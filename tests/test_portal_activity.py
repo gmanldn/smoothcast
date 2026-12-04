@@ -48,7 +48,7 @@ def test_stale_early_casts_ignores_starting_and_playing_casts():
 
 
 def _require_usable_gi():
-    """The desktop PortalController schedules on GLib; skip, never fail, without PyGObject."""
+    """Kept for the dispatch harness; the owner loop no longer needs PyGObject."""
     try:
         from gi.repository import GLib  # noqa: F401
     except ImportError as exc:
@@ -102,10 +102,10 @@ def _build_window(tmp_path, *, idle_add=None):
     window.w = window
     import portal_upload_recovery
     recovery = portal_upload_recovery.PortalUploadRecoveryController(window, glib=namespace["GLib"])
-    import cast_portal_room
-    room = cast_portal_room.PortalRoomController(window, save=namespace["save_config"])
-    window._publish_portal_status = room._publish_portal_status
-    window._portal_apply_music_autogain = room._portal_apply_music_autogain
+    import portal_room_core
+    window._publish_portal_status = lambda: portal_room_core.publish_status(window)
+    window._portal_apply_music_autogain = lambda value: portal_room_core.apply_music_autogain(
+        window, value, save=namespace["save_config"])
     window._reconcile_portal_casts = recovery.reconcile
     window._retry_portal_cast = recovery.retry
     window._portal_reset_queue_status_projection = lambda: None
@@ -135,6 +135,7 @@ def _build_window(tmp_path, *, idle_add=None):
     uploads.recovery_target = lambda upload_id, path: "confirmed"
     window._portal_upload_target = lambda: {"target_id": "confirmed"}
     window.saved_configs = saved
+    window._portal_health_reader = SimpleNamespace(get=lambda *_args: None)  # no disk or workers
     window._portal_fence = portal_commands.CommandFence()
     window._device = lambda: "TV"
     window.device_state = "PLAYING"
@@ -277,15 +278,15 @@ def test_published_external_status_has_explicit_length_and_reported_size(tmp_pat
 
 
 @requires_gui_modules("cast_portal.py")
-def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
+def test_portal_mutation_and_snapshot_publication_stay_on_the_owner_thread(tmp_path):
     callbacks = Queue()
     window, uploads, _idle = _build_window(tmp_path, idle_add=callbacks.put)
     window._portal_status = portal_status.PublishedStatus()
-    gtk_thread = threading.get_ident()
+    owner_thread = threading.get_ident()
     handle = window._portal_handle
 
     def guarded_handle(operation, payload):
-        assert threading.get_ident() == gtk_thread
+        assert threading.get_ident() == owner_thread
         if operation == "status":
             return {"music_autogain": window.cfg["music_autogain"]}
         return handle(operation, payload)
@@ -295,12 +296,12 @@ def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             mutation = pool.submit(window._portal_dispatch, "music_autogain", {"value": True})
-            run_on_gtk = callbacks.get(timeout=1)
+            run_on_owner = callbacks.get(timeout=1)
             before = pool.submit(window._portal_dispatch, "status", {}).result(timeout=1)
             assert before["music_autogain"] is False
             assert before["snapshot_version"] == 1
 
-            assert run_on_gtk() is False
+            assert run_on_owner() is False
             assert mutation.result(timeout=1) == "Music autogain enabled."
             after = pool.submit(window._portal_dispatch, "status", {}).result(timeout=1)
             assert after["music_autogain"] is True
@@ -374,17 +375,26 @@ def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     uploads.close()
 
 
-def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
-    _require_usable_gi()
-    import cast_portal_host
+def _activity_host(monkeypatch, portal):
+    import cast_host
+    import ui_async
+    monkeypatch.setattr(ui_async, "_dispatcher", None)  # restored after the test
+    monkeypatch.setattr("config_persistence.save_config", lambda cfg: None)
+    host = cast_host.HeadlessHost(sink=cast_host.RecordingSink(), cfg={
+        "device": "Fake", "recents": [], "keep_streaming": False, "subs": "off",
+        "autonext": True, "loop": False, "loop_all": False})
+    host._portal = portal
+    return cast_host, host
 
+
+def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
     jobs, rendered, reads = [], [], []
+
     def submit(work, done=None, failed=None, **kwargs):
         jobs.append((work, done, failed))
         assert kwargs["domain"] == "background"
         return True
 
-    monkeypatch.setattr(cast_portal_host.Async, "run", submit)
     def snapshot(value):
         reads.append(value)
         return value
@@ -396,13 +406,13 @@ def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
         peers=SimpleNamespace(snapshot=lambda: snapshot([])),
         peer_discovery_available=True,
     )
-    window = SimpleNamespace(_portal=portal, _closing=False, portal_activity_label=object())
-    controller = cast_portal_host.PortalHostController(window)
-    monkeypatch.setattr(controller, "_apply_portal_activity", rendered.append)
+    cast_host, window = _activity_host(monkeypatch, portal)
+    monkeypatch.setattr(cast_host.Async, "run", submit)
+    monkeypatch.setattr(window, "_apply_portal_activity", rendered.append)
 
-    assert controller._refresh_portal_activity()
-    assert controller._refresh_portal_activity()
-    assert not reads and len(jobs) == 1  # GTK never takes snapshot locks
+    assert window._refresh_portal_activity()
+    assert window._refresh_portal_activity()
+    assert not reads and len(jobs) == 1  # the owner loop never takes snapshot locks
     work, done, failed = jobs.pop()
     result = work()
     assert len(reads) == 4
@@ -410,13 +420,13 @@ def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
     done(result)
     assert not rendered  # a late snapshot cannot overwrite replacement room
     window._portal = portal
-    assert controller._refresh_portal_activity()
+    assert window._refresh_portal_activity()
     work, done, failed = jobs.pop()
     done(work())
     assert len(rendered) == 1
-    assert controller._refresh_portal_activity()
+    assert window._refresh_portal_activity()
     jobs.pop()[2]("busy")
-    assert controller._refresh_portal_activity()
+    assert window._refresh_portal_activity()
     work, done, failed = jobs.pop()
     window._closing = True
     done(work())
@@ -424,17 +434,15 @@ def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
 
 
 def test_portal_activity_rejected_worker_retries(monkeypatch):
-    _require_usable_gi()
-    import cast_portal_host
-
     calls = []
+
     def reject(*args, **kwargs):
         calls.append(1)
         return False
 
-    monkeypatch.setattr(cast_portal_host.Async, "run", reject)
-    window = SimpleNamespace(_portal=object(), _closing=False, portal_activity_label=object())
-    controller = cast_portal_host.PortalHostController(window)
-    assert controller._refresh_portal_activity()
-    assert controller._refresh_portal_activity()
-    assert calls == [1, 1] and controller._activity_flight is None
+    cast_host, window = _activity_host(monkeypatch, object())
+    monkeypatch.setattr(cast_host.Async, "run", reject)
+    monkeypatch.setattr(window, "_apply_portal_activity", lambda _result: None)
+    assert window._refresh_portal_activity()
+    assert window._refresh_portal_activity()
+    assert calls == [1, 1] and window._activity_flight is None
