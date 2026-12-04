@@ -1,4 +1,6 @@
 """Portless entry is a bounded, fixed LAN redirect, not an HTTP proxy."""
+import ipaddress
+import socket
 import sys
 from pathlib import Path
 
@@ -37,3 +39,26 @@ def test_untrusted_requests_never_redirect(header, peer):
 def test_wildcard_and_public_interface_are_never_bound():
     assert entry_redirect.start("0.0.0.0", "smoothcast.local", 58959) is None
     assert entry_redirect.start("8.8.8.8", "smoothcast.local", 58959) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses exclusive socket binding")
+def test_redirect_rebinds_after_serving_a_connection(monkeypatch):
+    address = "127.0.0.1"
+    monkeypatch.setattr(entry_redirect, "LAN_NETS", (ipaddress.ip_network(address),))
+    monkeypatch.setattr(entry_redirect, "ENTRY_PORT", 0)
+    redirect = entry_redirect.start(address, "smoothcast.local", 58959)
+    assert redirect is not None
+    try:
+        port = redirect.listener.getsockname()[1]
+        monkeypatch.setattr(entry_redirect, "ENTRY_PORT", port)
+        assert entry_redirect.start(address, "smoothcast.local", 58960) is None
+        with socket.create_connection((address, port), timeout=2) as client:
+            client.sendall(request() + b"\r\n\r\n")
+            with client.makefile("rb") as reply:
+                assert b"Location: http://smoothcast.local:58959/\r\n" in reply.read()
+    finally:
+        redirect.close()
+
+    replacement = entry_redirect.start(address, "smoothcast.local", 58960)
+    assert replacement is not None
+    replacement.close()
