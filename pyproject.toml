@@ -62,6 +62,7 @@ py-modules = [
     "a11y_audit",
     "a11y_prefs",
     "ab_repeat",
+    "ab_repeat_marks",
     "accent",
     "action_state",
     "actions",
