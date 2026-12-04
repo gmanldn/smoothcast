@@ -232,7 +232,12 @@ jobs:
       windows_only: true
 
   verdict:
-    name: Exact-SHA regression verdict
+    # A PATCH-class push passes by owner policy (29 Nov 2026) without running any
+    # suite; its name says so, and head_verdict/reconcile treat it as untested (#3555).
+    name: >-
+      ${{ needs.classify.result == 'success' && needs.classify.outputs.class == 'patch'
+      && inputs.full != true && 'PATCH: not qualified (no suites run)'
+      || 'Exact-SHA regression verdict' }}
     needs: [classify, portable, selfhosted, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
@@ -252,7 +257,11 @@ jobs:
           test "$CLASSIFY" = success
           echo "Release class: $CLASS" >> "$GITHUB_STEP_SUMMARY"
           if [ "$CLASS" != "minor_major" ]; then
-            echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "## PATCH: not qualified (no suites run)"
+              echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)."
+              echo "No regression suite ran and no JUnit exists: this run is not test evidence."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$FORCE_FULL" != true ]; then

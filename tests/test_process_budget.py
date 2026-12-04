@@ -285,3 +285,202 @@ def test_timed_out_waiter_leaves_no_ticket(tmp_path):
         pass
     held.release()
     assert not list(tmp_path.glob("q-*"))
+
+
+def test_run_bounded_with_a_held_permit_does_not_requeue_or_release_it(tmp_path):
+    permit = pb.acquire(slots=1, wait=2, root=tmp_path)
+    res = pb.run_bounded([sys.executable, "-c", "print(1)"], timeout=10, wait=0, slots=1, root=tmp_path, permit=permit)
+    assert res.status == "ok"  # would be budget-wait if it queued behind its own permit
+    assert permit._handles  # still held: the caller releases it
+    permit.release()
+
+
+def test_children_see_permit_held(tmp_path):
+    """run_bounded exports SMOOTHCAST_PERMIT_HELD so a child pytest never re-queues (idea: slot 3)."""
+    code = "import os;print(os.environ.get('SMOOTHCAST_PERMIT_HELD'))"
+    own = pb.run_bounded([sys.executable, "-c", code], timeout=10, wait=2, slots=1, root=tmp_path)
+    assert own.output.strip() == "1"
+
+
+def test_children_see_permit_held_when_the_caller_passed_the_permit(tmp_path):
+    code = "import os;print(os.environ.get('SMOOTHCAST_PERMIT_HELD'))"
+    held = pb.acquire(slots=1, wait=2, root=tmp_path)
+    try:
+        res = pb.run_bounded([sys.executable, "-c", code], timeout=10, wait=0, slots=1,
+                             root=tmp_path, permit=held)
+    finally:
+        held.release()
+    assert res.output.strip() == "1"
+
+
+# --- micro lane (#3444) ---------------------------------------------------------------
+
+linux = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="micro lane needs Linux /proc")
+_ALLOC = "import time;x=bytearray({mib}*2**20);x[::4096]=b'1'*len(x[::4096]);time.sleep({secs})"
+
+
+def test_micro_slots_need_memory_above_the_heavy_reserve_and_have_no_floor():
+    assert pb.micro_slots(available_mib=pb.MICRO_RESERVE_MIB + pb.MICRO_MIB - 1, cpus=64) == 0
+    assert pb.micro_slots(available_mib=0, cpus=64) == 0
+    assert pb.micro_slots(available_mib=pb.MICRO_RESERVE_MIB + 2 * pb.MICRO_MIB, cpus=64) == 2
+    assert pb.micro_slots(available_mib=10**6, cpus=64) == pb.MICRO_MAX
+    assert pb.micro_slots(available_mib=10**6, cpus=1) == 1
+
+
+def test_micro_lane_is_unavailable_without_proc_or_meminfo(monkeypatch):
+    monkeypatch.setattr(pb, "_mem_available_mib", lambda: None)
+    assert pb.micro_slots(cpus=8) == 0
+    monkeypatch.setattr(pb.os.path, "isdir", lambda path: False)
+    assert pb.micro_slots(available_mib=10**6, cpus=8) == 0
+
+
+@pytest.mark.parametrize("cmd, eligible", [
+    ([sys.executable, "-m", "compileall", "-q", "a.py"], True),
+    (["nice", "-n", "19", "ionice", "-c", "3", "ruff", "check", "a.py"], True),
+    ([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_a.py"], True),
+    ([sys.executable, "-m", "pytest", "-q", "tests/a.py", "tests/b.py::t", "tests/c.py"], True),
+    ([sys.executable, "-m", "pytest", "-q", "tests/a.py", "tests/b.py", "tests/c.py", "tests/d.py"], False),
+    ([sys.executable, "-m", "pytest", "-q", "-n", "2", "tests/a.py"], False),
+    ([sys.executable, "-m", "pytest", "-q", "tests"], False),       # a directory is the whole suite
+    (["mypy"], False),
+    (["ruff", "format", "a.py"], False),
+    ([sys.executable, "-c", "print(1)"], False),
+])
+def test_micro_eligibility(cmd, eligible):
+    assert pb.micro_eligible(cmd) is eligible
+
+
+@linux
+def test_tree_rss_charges_descendants_that_left_the_session(tmp_path):
+    marker = tmp_path / "ready"
+    code = ("import subprocess,sys,time;"
+            f"subprocess.Popen([sys.executable,'-c',{_ALLOC.format(mib=120, secs=30)!r}],start_new_session=True);"
+            f"time.sleep(2);open({str(marker)!r},'w').close();time.sleep(30)")
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+    try:
+        for _ in range(100):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert pb._tree_rss_mib(proc.pid) >= 120
+    finally:
+        pb._kill_group(proc)
+        for pid in [int(p) for p in os.listdir("/proc") if p.isdigit()]:
+            try:
+                with open(f"/proc/{pid}/stat") as handle:
+                    if int(handle.read().rsplit(")", 1)[1].split()[1]) == proc.pid:
+                        os.kill(pid, 9)
+            except (OSError, ValueError):
+                pass
+        proc.wait(5)
+
+
+@linux
+def test_memory_cap_kills_the_tree_and_is_never_a_pass_or_a_failure(tmp_path):
+    held = pb.acquire(1, 0, tmp_path)
+    try:
+        result = pb.run_bounded([sys.executable, "-c", _ALLOC.format(mib=150, secs=30)], timeout=60,
+                                permit=held, rss_cap_mib=60)
+    finally:
+        held.release()
+    assert result.status == "memory-cap" and result.returncode is None
+    assert "exceeded 60 MiB" in result.output
+
+
+@linux
+def test_micro_run_proceeds_while_every_heavy_slot_is_held(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 0)  # exercise the micro path itself
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 2)
+    with pb.acquire(1, 0, tmp_path):
+        pb._Ticket(tmp_path)  # a queued heavy waiter must not put micro work behind it
+        started = time.monotonic()
+        result = pb.run_micro([sys.executable, "-m", "compileall", "-q", __file__], timeout=60,
+                              wait=5, root=tmp_path, slots=1)
+    assert result.status == "ok" and time.monotonic() - started < 30
+
+
+@linux
+def test_over_cap_micro_run_is_rerun_under_a_heavy_permit(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
+    monkeypatch.setattr(pb, "MICRO_MIB", 60)
+    monkeypatch.setattr(pb, "micro_eligible", lambda cmd: True)
+    cmd = [sys.executable, "-c", _ALLOC.format(mib=150, secs=2)]
+    assert pb.run_micro(cmd, timeout=60, wait=5, root=tmp_path, slots=1).status == "ok"
+    with pb.acquire(1, 0, tmp_path):  # heavy lane busy: the over-cap run is UNVERIFIED, not a pass
+        assert pb.run_micro(cmd, timeout=60, wait=0.3, root=tmp_path, slots=1).status == "budget-wait"
+
+
+def test_no_micro_capacity_falls_back_to_the_heavy_permit_not_to_no_permit(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 0)  # exercise the micro path itself
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 0)
+    cmd = [sys.executable, "-m", "compileall", "-q", __file__]
+    with pb.acquire(1, 0, tmp_path):
+        assert pb.run_micro(cmd, timeout=30, wait=0.3, root=tmp_path, slots=1).status == "budget-wait"
+    assert pb.run_micro(cmd, timeout=30, wait=5, root=tmp_path, slots=1).status == "ok"
+
+
+def test_busy_micro_lane_tries_a_free_heavy_slot_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 0)  # exercise the micro path itself
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
+    cmd = [sys.executable, "-m", "compileall", "-q", __file__]
+    with pb.acquire(1, 0, pb.micro_root(tmp_path)):
+        assert pb.run_micro(cmd, timeout=30, wait=0.3, root=tmp_path, slots=1).status == "ok"
+        with pb.acquire(1, 0, tmp_path):
+            assert pb.run_micro(cmd, timeout=30, wait=0.3, root=tmp_path, slots=1).status == "budget-wait"
+
+
+# --- tiny lane for compile/ruff (#3533) --------------------------------------------------
+
+def test_tiny_slots_need_memory_above_the_heavy_reserve_and_have_no_floor():
+    assert pb.tiny_slots(available_mib=pb.MICRO_RESERVE_MIB + pb.TINY_MIB - 1, cpus=64) == 0
+    assert pb.tiny_slots(available_mib=pb.MICRO_RESERVE_MIB + 3 * pb.TINY_MIB, cpus=64) == 3
+    assert pb.tiny_slots(available_mib=10**6, cpus=64) == pb.TINY_MAX
+    assert pb.tiny_slots(available_mib=10**6, cpus=1) == 1
+
+
+@pytest.mark.parametrize("cmd, eligible", [
+    ([sys.executable, "-m", "compileall", "-q", "a.py"], True),
+    (["nice", "-n", "19", "ionice", "-c", "3", "ruff", "check", "a.py"], True),
+    ([sys.executable, "-m", "pytest", "-q", "tests/test_a.py"], False),
+    (["ruff", "format", "a.py"], False),
+    ([sys.executable, "-c", "import compileall"], False),
+])
+def test_tiny_eligibility_is_compile_and_ruff_only(cmd, eligible):
+    assert pb.tiny_eligible(cmd) is eligible
+
+
+@linux
+def test_compile_proceeds_while_every_micro_and_heavy_slot_is_held(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 1)
+    cmd = [sys.executable, "-m", "compileall", "-q", __file__]
+    with pb.acquire(1, 0, tmp_path), pb.acquire(1, 0, pb.micro_root(tmp_path)):
+        assert pb.run_micro(cmd, timeout=30, wait=0.3, root=tmp_path, slots=1).status == "ok"
+        pytest_cmd = [sys.executable, "-m", "pytest", "-q", "tests/test_a.py"]  # not tiny: still waits
+        assert pb.run_micro(pytest_cmd, timeout=30, wait=0.3, root=tmp_path, slots=1).status == "budget-wait"
+
+
+@linux
+def test_over_cap_tiny_run_continues_on_the_micro_path_never_a_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 1)
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
+    monkeypatch.setattr(pb, "TINY_MIB", 40)
+    monkeypatch.setattr(pb, "tiny_eligible", lambda cmd: True)
+    monkeypatch.setattr(pb, "micro_eligible", lambda cmd: True)
+    cmd = [sys.executable, "-c", _ALLOC.format(mib=120, secs=2)]
+    assert pb.run_micro(cmd, timeout=60, wait=5, root=tmp_path, slots=1).status == "ok"
+    with pb.acquire(1, 0, tmp_path), pb.acquire(1, 0, pb.micro_root(tmp_path)):
+        assert pb.run_micro(cmd, timeout=60, wait=0.3, root=tmp_path, slots=1).status == "budget-wait"
+
+
+def test_busy_tiny_lane_falls_through_without_a_second_full_wait(tmp_path, monkeypatch):
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 1)
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
+    cmd = [sys.executable, "-m", "compileall", "-q", __file__]
+    with pb.acquire(1, 0, pb.tiny_root(tmp_path)), pb.acquire(1, 0, pb.micro_root(tmp_path)), \
+            pb.acquire(1, 0, tmp_path):
+        started = time.monotonic()
+        assert pb.run_micro(cmd, timeout=30, wait=1.0, root=tmp_path, slots=1).status == "budget-wait"
+        assert time.monotonic() - started < 2.5
+    assert pb.run_micro(cmd, timeout=30, wait=1.0, root=tmp_path, slots=1).status == "ok"

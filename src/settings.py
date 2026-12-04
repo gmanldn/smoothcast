@@ -52,6 +52,14 @@ class AppearanceSettings:
                                  else "prefer-dark"))
 
 
+def explicit_link_kinds(cfg: dict, kinds: tuple[str, ...]) -> tuple[str, ...]:
+    """Link kinds whose ``portal_link_<kind>`` switch is explicitly ``True`` (headless room, #3439).
+
+    Unlike ``PortalSettings`` (missing key = default on), a missing or non-boolean switch is off.
+    """
+    return tuple(kind for kind in kinds if cfg.get("portal_link_" + kind) is True)
+
+
 @dataclass(frozen=True)
 class UpdateSettings:
     channel: str = "develop"
@@ -137,11 +145,13 @@ class PlaybackSettings:
     loop: bool = False
     loop_all: bool = False
     shuffle_seed: int = 1          # 1..9999; advances on every queue shuffle
+    auto_next: bool = False        # play the next queued item when one finishes
     auto_shutdown: bool = False    # close the app once playback is cleaned up
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
-        return cls(speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
+        return cls(auto_next=_flag(cfg, "autonext", False),
+                   speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
                    sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
                    loop=_flag(cfg, "loop", False), loop_all=_flag(cfg, "loop_all", False),
@@ -282,6 +292,7 @@ class HistorySettings:
     bookmarks: list = field(default_factory=list)
     watch_history: list = field(default_factory=list)
     positions: dict[str, float] = field(default_factory=dict)  # path -> resume seconds
+    recents: tuple[str, ...] = ()  # recently opened local files, newest first
 
     @classmethod
     def from_config(cls, cfg: dict) -> "HistorySettings":
@@ -289,7 +300,8 @@ class HistorySettings:
         saved = cfg.get("positions")
         return cls(bookmarks=marks if isinstance(marks, list) else [],
                    watch_history=history if isinstance(history, list) else [],
-                   positions=_positions(saved))
+                   positions=_positions(saved),
+                   recents=_strings(cfg, "recents", limit=32))
 
 
 @dataclass(frozen=True)

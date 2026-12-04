@@ -69,6 +69,20 @@ def exec_argument(path: Path) -> str:
     return f'"{value}"'
 
 
+def _startup_notify(root: Path) -> str:
+    """``false`` once the tree launches the windowless daemon by default, else ``true``.
+
+    A desktop shell with StartupNotify=true waits for a window that the web launch never
+    maps and shows a busy cursor. The mode is the single ``DEFAULT_MODE`` constant in
+    ``setup/daemon_default.py``, so the cutover flip changes this entry with no edit here.
+    """
+    try:
+        text = (Path(root) / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+    except OSError:
+        return "true"
+    return "false" if 'DEFAULT_MODE = "daemon"' in text else "true"
+
+
 def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
     """Build a desktop entry whose Exec is the selected absolute launcher."""
     exec_value = exec_argument(launcher)
@@ -87,7 +101,7 @@ def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
         f"{try_exec}{path_line}"
         f"Icon={APP_ID}\n"
         "Terminal=false\n"
-        "StartupNotify=true\n"
+        f"StartupNotify={_startup_notify(launcher.resolve().parent)}\n"
         f"StartupWMClass={APP_ID}\n"
         "Categories=AudioVideo;Video;Audio;\n"
         "Keywords=chromecast;cast;stream;video;audio;\n"

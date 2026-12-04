@@ -94,3 +94,37 @@ def test_console_lines_reach_the_redacted_web_feed(host, monkeypatch):
     host._console("Retry")
     lines = feed.snapshot()["lines"]
     assert [(r["text"], r["count"]) for r in lines] == [("Cast failed: No such file: [path]", 1), ("Retry", 2)]
+
+
+def test_headless_host_supervises_and_releases_the_encoder_with_gi_blocked():
+    """#2901 encoder supervision is engine-owned (SessionMixin) and works on HeadlessHost, no GTK (#3351)."""
+    code = (
+        "import importlib.abc, sys\n"
+        "class Block(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name.split('.')[0] in ('gi', 'cast_widgets'):\n"
+        "            raise ImportError('blocked ' + name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        f"sys.path.insert(0, {str(ROOT / 'src')!r})\n"
+        "import cast_host, app_supervisor\n"
+        "from types import SimpleNamespace\n"
+        "host = cast_host.HeadlessHost(sink=cast_host.RecordingSink(), cfg={'device': 'Fake', 'recents': [],"
+        " 'keep_streaming': False, 'subs': 'off', 'autonext': True, 'loop': False, 'loop_all': False})\n"
+        "assert host._supervised_encoder_session is None\n"
+        "class Proc:\n"
+        "    def poll(self): return None\n"
+        "    def terminate(self): pass\n"
+        "    def wait(self, timeout=None): return 0\n"
+        "session = SimpleNamespace(mode='transcode', ffmpeg=Proc())\n"
+        "host._sync_encoder_supervision(session)\n"
+        "assert host._supervised_encoder_session is session\n"
+        "assert 'encoder' in app_supervisor.of(host).supervisor.states()\n"
+        "host._sync_encoder_supervision(None)\n"
+        "assert host._supervised_encoder_session is None\n"
+        "assert 'encoder' not in app_supervisor.of(host).supervisor.states()\n"
+        "host._sync_encoder_supervision(session)\n"
+        "app_supervisor.shutdown(host)\n"
+        "assert 'gi' not in sys.modules\n")
+    import subprocess
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr

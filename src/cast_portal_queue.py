@@ -20,6 +20,7 @@ from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
 import queue_metadata
+import media_names
 from room_events import store_for
 import media_source
 
@@ -30,11 +31,29 @@ def portal_queue_id(path: str) -> str:
     return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
+ALREADY_PLAYING = "That item is already the current one; its position is unchanged."
+
+
+def playing_queue_id(queue, current) -> str | None:
+    """The opaque Up Next id of the item now playing, or None when it is not queued (#324).
+
+    The room page marks that row as playing instead of offering Play now (which would
+    restart it) or Play next (which the host refuses) on it.
+    """
+    return portal_queue_id(current) if current is not None and current in queue else None
+
+
 def _fetch_message(error: object, title: str) -> str:
     """User-presentable text for a failed copy (house_fetch errors are written for users)."""
     text = error.args[0] if getattr(error, "args", None) and isinstance(error.args[0], str) else ""
     return f"Couldn't copy “{title}”: {text}" if text else f"Couldn't copy “{title}”."
 
+
+
+def up_next_title(path, media: object | None, name: str | None) -> str:
+    """Tags win; otherwise the title Media and Now Playing show, never a raw file name (#3568)."""
+    raw = name.strip() if isinstance(name, str) and name.strip() else pathlib.Path(path).name
+    return queue_metadata.media_title(path, media, fallback=media_names.clean_title(raw))
 
 class PortalQueueController:
     """Composition replacement for PortalQueueMixin (#691); all state stays on the window."""
@@ -171,7 +190,7 @@ class PortalQueueController:
                 kind = ""
             rows.append({
                 "id": portal_queue_id(path),
-                "title": queue_metadata.media_title(path, media, name),
+                "title": up_next_title(path, media, name),
                 "duration": getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0),
                 "media_kind": kind,
                 **provenance.get(path, {}),
@@ -325,8 +344,8 @@ class PortalQueueController:
             raise PortalRequestError(404, "That media is no longer available")
         display_names = getattr(w, "_portal_queue_display_names", {})
         return {"path": str(path),
-                "title": queue_metadata.display_title(path, getattr(w, "_media_cache", {}),
-                                                      display_names.get(str(path))),
+                "title": up_next_title(path, queue_metadata.cached_media(getattr(w, "_media_cache", {}), path),
+                                       display_names.get(str(path))),
                 "duration": w.queue_durations.get(str(path), 0.0)}
 
     def _portal_queue_action(self, operation: str, payload: dict) -> str | dict | None:
@@ -435,6 +454,9 @@ class PortalQueueController:
             return "Playback requested; waiting for the room receiver."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
+            # Idempotent: a double tap or an old page never restarts the current item (#324).
+            if w.now_playing is not None and w.queue[index] == w.now_playing:
+                return ALREADY_PLAYING
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)

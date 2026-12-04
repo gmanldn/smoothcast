@@ -132,8 +132,9 @@ ACQUISITION_KEYS = {"remote_acquisition": "mesh_remote_acquisition",
 def set_acquisition(window: object, name: str, value: object, *, save=None, flush=None) -> bool:
     """Persist one remote-acquisition opt-in and restart the mesh so it takes effect.
 
-    Both switches are off by default and only ever flipped by an explicit user
-    action in the Network popover. Never raises; returns whether it was applied.
+    Both switches are on by default (``config_defaults``; ``mesh_service.load_settings``
+    retires the legacy default-off values once) and are changed only by an explicit
+    user action. Never raises; returns whether it was applied.
     """
     key = ACQUISITION_KEYS.get(name) if isinstance(name, str) else None
     cfg = getattr(window, "cfg", None)
@@ -242,14 +243,18 @@ def _submit_mesh_cleanup(window: object, remote: object, entry: object,
             runtime.errors.append((name, RuntimeError("task runtime rejected mesh cleanup")))
 
 
-def push_clients(window: object, *, people=None, screens=None) -> None:
-    """Publish changed roster/screens; GTK refresh supplies detached observations."""
+def push_clients(window: object, *, people=None, screens=None, discovered=None) -> None:
+    """Publish changed roster/screens; GTK refresh supplies detached observations.
+
+    *discovered* is an explicit ``(cast, dlna)`` scan snapshot (the daemon's receiver
+    directory); None reads the window's ``devices``/``dlna_devices`` as the desktop does.
+    """
     service = getattr(window, "_mesh", None)
     portal = getattr(window, "_portal", None)
     if service is None or portal is None or service.state != "running":
         return
     try:
-        _feed_discovery(window, service)
+        _feed_discovery(window, service, discovered)
         if people is None:
             people = portal.room.snapshot().get("participants", [])
         if screens is None:
@@ -264,13 +269,14 @@ def push_clients(window: object, *, people=None, screens=None) -> None:
         return
 
 
-def _feed_discovery(window: object, service: object) -> None:
+def _feed_discovery(window: object, service: object, discovered=None) -> None:
     """Hand the app's latest Cast/DLNA scan lists to the mesh when they change."""
     adapter = getattr(window, "_mesh_discovery", None)
     if adapter is None:
         return
-    cast = list(getattr(window, "devices", None) or [])
-    dlna = list(getattr(window, "dlna_devices", None) or [])
+    if discovered is None:
+        discovered = (getattr(window, "devices", None), getattr(window, "dlna_devices", None))
+    cast, dlna = (list(found or []) for found in discovered)
     signature = (tuple(mesh_discovery.cast_id(d) + str(getattr(d, "name", "")) for d in cast),
                  tuple(mesh_discovery.dlna_id(d) + str(getattr(d, "name", "")) for d in dlna))
     if signature != getattr(window, "_mesh_scan_sig", None):

@@ -18,16 +18,21 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+import error_log
 import guest_messages
+import headless_portal_room
+import media_names
 import portal
+import portal_cast_upload
 import portal_commands
 import portal_dispatch
 import portal_host_ops
 import portal_host_receivers
 import portal_status
 import portal_uploads
-from cast_portal_queue import PortalQueueMixin
+from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id
 import config_defaults
+import settings
 import paths
 from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
@@ -48,6 +53,8 @@ class HeadlessPortalHost(PortalQueueMixin):
 
     busy = False
     selected_index = None
+    _upload_contributor: str | None = None  # the guest behind the cast-now upload (#3507)
+    _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config,
@@ -90,6 +97,17 @@ class HeadlessPortalHost(PortalQueueMixin):
 
     def _poll_device(self) -> None:
         self.receivers.sync_manual_target()
+
+    media = None  # no desktop selection: "Check this film" answers "Select a film first."
+
+    def _device(self) -> str:
+        return str(self.cfg.get("device") or "")
+
+    def _dlna_renderer(self, _device: str | None = None) -> None:
+        return None  # DLNA rows are listed but not selectable yet
+
+    def _device_host(self, _device: str) -> str:
+        return str(self.owner.receiver_view()["host"] or "")
 
     # -- queue, backed by the shared RoomService ----------------------------
     @property
@@ -160,12 +178,16 @@ class HeadlessPortalHost(PortalQueueMixin):
         queue = self._portal_queue_status()
         session_id, revision, _owner = self.fence.snapshot()
         return {"session_id": session_id, "revision": revision,
-                "title": os.path.basename(room["item"] or ""), "state": room["status"].upper(),
+                # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
+                "title": media_names.clean_title(os.path.basename(room["item"] or "")),
+                "state": room["status"].upper(),
                 "state_label": room["status"].title(), "active": active,
                 "receiver": self.owner.snapshot()["receiver"] or "",
                 "busy": False, "last_error": self.owner.last_error,
+                "cast_recovery": self.owner.recovery_offer(closing=self._closing),
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
-                "queue_revision": self._portal_observe_queue(), **self.receivers.view()}
+                "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
+                "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None}
 
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
@@ -197,6 +219,30 @@ class HeadlessPortalHost(PortalQueueMixin):
             return portal_dispatch.dispatch(self, operation, payload, scheduler=scheduler)
         return run
 
+    def _portal_upload_target(self) -> dict:
+        view = self.owner.receiver_view()
+        return portal_host_ops.upload_target(
+            self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
+            state=view["state"], has_info=view["has_info"], active=view["active"])
+
+    def _cast_upload(self, payload: dict) -> str:
+        """A guest's finished upload, cast now: the desktop's ``portal_cast_upload`` (#3507)."""
+        if payload.get("early"):
+            # No growing-file HLS here, and a partial file must never be direct-cast.
+            # Transient: the finished upload is cast when it completes.
+            raise PortalRequestError(409, "Casting starts when the upload finishes.")
+        self._upload_contributor = PortalQueueController(self)._portal_contributor(payload)
+        return portal_cast_upload.cast_upload(self, payload)
+
+    def set_selection(self, path: str) -> None:
+        """Select a cast-now upload, adding it to Up Next for its guest if needed."""
+        if path not in self.queue:
+            PortalQueueController(self)._portal_enqueue_contributed(
+                path, self._upload_contributor, "upload")
+            if path not in self.queue:
+                raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+        self.selected_index = self.queue.index(path)
+
     def _portal_handle(self, operation: str, payload: dict) -> object:
         if self._closing:
             raise PortalRequestError(503, "SmoothCast is shutting down")
@@ -216,14 +262,18 @@ class HeadlessPortalHost(PortalQueueMixin):
         if operation == "music_autogain":
             return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
         if operation == "upload_target":
-            view = self.owner.receiver_view()
-            return portal_host_ops.upload_target(
-                self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
-                state=view["state"], has_info=view["has_info"], active=view["active"])
+            return self._portal_upload_target()
+        if operation == "cast_upload":
+            return self._cast_upload(payload)
         if operation == "status":
             return self.status()
         if operation in TRANSPORT_OPERATIONS:
             return self._transport(operation, payload)
+        if operation == "recover":  # the room page's one-click recovery (#3579, #3062)
+            refused = self.owner.recover(payload.get("token"), closing=self._closing)
+            if refused:
+                raise PortalRequestError(409, refused)
+            return "Recovery started; the dashboard will refresh with receiver state."
         handled = self._portal_queue_action(operation, payload)
         if handled is None:
             raise PortalRequestError(400, "Unsupported action")
@@ -260,26 +310,49 @@ class HostedPortal:
             active_playback_path=lambda: host.now_playing)
         self.server, self.port_fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),
-            uploads=uploads, status_snapshot=host._portal_status.read,
-            fence=host.fence, pin_required=pin_required)
+            uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
+            pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         self.server.status_peek = host._portal_status.peek
+        # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
+        self.on_pin_rotated: Callable[[str], object] | None = None
+        self.server.pin_rotated = self._pin_rotated
         host._portal = SimpleNamespace(server=self.server)
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
-        self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
-                                       kwargs={"poll_interval": 0.1}, daemon=True)
-        self.thread.start()
+        # Links, library, serve thread, presence and mesh, in the desktop room's order.
+        headless_portal_room.start(self, uploads.root)
+
+    def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:
+        """Publish ``core.json`` for launchers: the URL, plus the PIN only when one is required."""
+        import daemon_launch
+        (write or daemon_launch.write_endpoint)(self.url, self.pin if self.pin_required else None)
+
+    def _pin_rotated(self, pin: str) -> None:
+        self.pin = pin
+        listener = self.on_pin_rotated
+        if listener is None:
+            return
+        try:
+            listener(pin)
+        except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
+            error_log.log("Could not republish the new House PIN", exc_info=True,
+                          code="runtime.background_job_failed")
 
     def persist_port(self) -> None:
         """Remember the bound port (as the window did) so the URL stays stable."""
-        if self.host.cfg.get("portal_port") != self.port:
+        if settings.PortalSettings.from_config(self.host.cfg).port != self.port:
             self.host.cfg["portal_port"] = self.port
             self.host._save(self.host.cfg)
 
     def close(self) -> None:
         self.host._closing = True
         self.host.receivers.close()
+        self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
+        self.presence.close()
+        self.host._entry_name = None
         self.server.stopping.set()
+        self.links.close()
+        self.library.close()
         self.server.shutdown()
         self.server.server_close()
         self.scheduler.shutdown()

@@ -80,6 +80,8 @@ jobs:
             .github/workflows/verify.yml
       - name: Check Python syntax without GTK
         run: python -m compileall -q src scripts setup tests
+      - name: Refuse unresolved merge-conflict markers
+        run: git ls-files -z -- '*.py' '*.md' '*.yml' '*.yaml' '*.json' '*.toml' '*.js' '*.html' | xargs -0 python scripts/ci/conflict_markers.py
       - name: Check canonical launcher syntax
         run: python -m py_compile sc.py smoothcast
       - name: Verify release promotion race safety

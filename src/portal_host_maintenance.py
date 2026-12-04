@@ -13,16 +13,14 @@ import os
 import pathlib
 import threading
 
+import portal_host_session
+
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _write_lock = threading.Lock()
 
 
 def _is_host(handler) -> bool:
-    server = handler.server
-    try:
-        return bool(server.session_key_is_host(server._session_key(handler._cookie_token() or "")))
-    except Exception:  # noqa: BLE001 - an unreadable session is never the host
-        return False
+    return portal_host_session.is_host(handler)
 
 
 def write_diagnostics() -> dict:
@@ -197,7 +195,21 @@ ACTIONS = {
     "signal": "signal_response",
     "music_order": "music_order_response",
     "threads": "threads_response",
+    "failures": "failures_response",
+    "store_notice": "store_notice_response",
 }
+
+
+def store_notice_response(handler) -> None:
+    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#2094)."""
+    import portal_host_store_notice
+    portal_host_store_notice.store_notice_response(handler)
+
+
+def failures_response(handler) -> None:
+    """``POST /api/update {action: failures}``: host-only unexpected-failure notices (#3413)."""
+    import portal_host_failures
+    portal_host_failures.failures_response(handler)
 
 
 def threads_response(handler) -> None:
@@ -329,18 +341,29 @@ function showUpdate(d){
   upStatus.textContent=words+(d.channel?" Channel: "+d.channel+".":"");
   upApply.hidden=!(d.state==="available"&&d.can_start);
   upCheck.disabled=d.state==="updating"||d.state==="restarting";
+  upCheck.hidden=d.state==="unavailable";
 }
-async function loadUpdate(){
+async function loadUpdate(shared=false){
   try{
-    const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    let d=null;
+    // Opening Settings reuses the room's own update read when it is in flight or fresh,
+    // instead of a second GET /api/update for the same facts (#3478).
+    if(shared){
+      if(window.scUpdateInflight)await window.scUpdateInflight;
+      const snap=window.scUpdateSnapshot;
+      if(snap&&Date.now()-snap.at<10000)d=snap.d;
+    }
+    if(!d){
+      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+      d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    }
     showUpdate(d);
     if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running"}
     if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
 }
-function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate()}
+function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate(true)}
 new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
 upCheck.addEventListener("click",async()=>{
   upCheck.disabled=true;upStatus.textContent="Checking for updates… playback is not interrupted.";
@@ -393,7 +416,7 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done);if(d.speed_note)mnote.textContent=d.speed_note}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
   const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
   const recents=document.getElementById("hostRecentList");
@@ -452,7 +475,7 @@ function addDesktopShortcuts(){
   };
   window.addEventListener("keydown",event=>{
     if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
     if(document.querySelector("dialog[open]"))return;
     const key=event.key.length===1?event.key.toLowerCase():event.key,shift=event.shiftKey;
     let handled=true;
@@ -498,10 +521,13 @@ function addAbRepeat(){
   const row=document.getElementById("audioTrackRow");
   if(!row||document.getElementById("abRepeatRow"))return;
   const box=document.createElement("div");box.id="abRepeatRow";box.setAttribute("role","group");box.setAttribute("aria-label","A–B loop");
-  box.innerHTML='<button id="abMarkA" type="button" class="secondary" disabled title="Set the loop start at the current position">Mark A</button>'
-    +'<button id="abMarkB" type="button" class="secondary" disabled title="Set the loop end at the current position">Mark B</button>'
-    +'<button id="abClear" type="button" class="secondary" disabled title="Stop looping and forget both marks">Clear A–B</button>';
-  const markA=box.querySelector("#abMarkA"),markB=box.querySelector("#abMarkB"),clear=box.querySelector("#abClear");
+  const abButton=(label,title)=>{const b=document.createElement("button");b.type="button";b.className="secondary";b.disabled=true;b.title=title;b.textContent=label;return b};
+  const markA=abButton("Mark A","Set the loop start at the current position"),
+    markB=abButton("Mark B","Set the loop end at the current position"),
+    clear=abButton("Clear A–B","Stop looping and forget both marks");
+  // Literal ids, so the parity ratchet can see them in the served page.
+  markA.id="abMarkA";markB.id="abMarkB";clear.id="abClear";
+  box.append(markA,markB,clear);
   const send=op=>{
     const state=shortcutState;
     if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -624,3 +650,19 @@ def _with_threads(html: str) -> str:
 
 
 _PANEL = _with_threads(_PANEL)
+
+
+def _with_store_notice(html: str) -> str:
+    import portal_host_store_notice
+    return html + portal_host_store_notice.PANEL
+
+
+_PANEL = _with_store_notice(_PANEL)
+
+
+def _with_failure_notice(html: str) -> str:
+    import portal_host_failures
+    return html + portal_host_failures.PANEL
+
+
+_PANEL = _with_failure_notice(_PANEL)

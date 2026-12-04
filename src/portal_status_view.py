@@ -13,6 +13,7 @@ from typing import Protocol
 import ab_repeat_marks
 import action_state
 import castctl
+from cast_portal_queue import playing_queue_id
 import media_names
 import network_activity
 import portal_commands
@@ -141,6 +142,7 @@ def build(host: StatusHost, *, title: str) -> dict:
         "volume": castctl.volume_percent(host.device_info),
         "queue": queue, "queue_total": len(host.queue),
         "queue_revision": host._portal_observe_queue(),
+        "queue_playing_id": playing_queue_id(host.queue, host.now_playing) if active else None,
         "library_copies": host._portal_copy_status(),
         "active": active, "busy": bool(host.busy),
         "recovery": recovery_view.view(

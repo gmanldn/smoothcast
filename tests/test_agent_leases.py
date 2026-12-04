@@ -118,3 +118,21 @@ def test_expired_foreign_lease_never_blocks(monkeypatch):
     monkeypatch.setattr(agent, "utcnow", lambda: NOW)
     monkeypatch.setattr(agent, "cmd_claim", lambda ns: 0)
     assert agent.ensure_live_task_claim({"issue": 9, "files": []}, {"src/hot.py"}) is True
+
+
+def test_blocked_ship_names_the_holder_and_an_eta():
+    ship = claim(2, 2, "holder", ["src/hot.py"], "ship", 8, ago=3)
+    msg = L.ship_conflicts(["src/hot.py"], live(ship), "me", 9, agent.lease_paths, now=NOW)[0]
+    assert "holder" in msg and "src/hot.py" in msg and "~6 min" in msg
+
+
+def test_lease_metrics_count_conflicts_and_waited_seconds():
+    slept, results = [], iter([False, False, True])
+    lease = L.ShipLease(lambda f, r: next(results), lambda: None, sleep=slept.append, beat=0)
+    assert lease.begin(["src/x.py"]) is True
+    assert lease.stats == {"attempts": 3, "conflicts": 2, "waited": 2 * L.ACQUIRE_WAIT, "acquired": True}
+    assert L.LAST_STATS == lease.stats
+    lease.end()
+    gave_up = L.ShipLease(lambda f, r: False, lambda: None, sleep=lambda s: None, beat=0)
+    assert gave_up.begin(["src/x.py"]) is False
+    assert gave_up.stats["acquired"] is False and gave_up.stats["conflicts"] == L.ACQUIRE_TRIES

@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 import daemon_launch
+import daemon_telemetry
 import portal
 import headless_portal
 import headless_state
@@ -33,43 +34,56 @@ make_handler = sc_core_steps.make_handler
 
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
-    core = sc_core.ScCore(ports=make_ports(stop))
     receiver = os.environ.get("SMOOTHCAST_RECEIVER", "").strip()
-    owner = sc_core_steps.make_owner(receiver)
-    checkpoint = headless_state.QueueCheckpoint(owner)
+    owner = sc_core_steps.make_owner()
+    receiver_port = sc_core_steps.make_receiver(receiver)
+    checkpoint = sc_core_steps.ProfileCheckpoint(headless_state.QueueCheckpoint(owner))
     hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
+    core = sc_core.ScCore(ports=make_ports(stop, hosted))  # each tick keeps the room's mesh alive
     publish = sc_core_steps.publisher(checkpoint, hosted)
+    owner.on_change = publish  # receiver-status outcomes (#3369) reach the portal too
     path = path or socket_path()
     server = local_api_transport.LocalApiServer(
         path, make_handler(core, owner, publish, checkpoint))
     if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
+    owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
+    daemon_telemetry.start()  # only a claimed core counts a start (#3330)
     try:
-        checkpoint.restore()  # only the owner reads the queue a previous run saved
+        checkpoint.restore()  # only the profile owner reads the queue a previous run saved
         try:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
                 hosted.append(portal_host)
                 checkpoint.bind_portal(portal_host.host)
+                sc_core_steps.bind_settings(owner, portal_host.host)
                 portal_host.persist_port()
                 headless_portal.start_mpris(portal_host)
-                daemon_launch.write_endpoint(
-                    portal_host.url, portal_host.pin if portal_host.pin_required else None)
+                portal_host.publish_endpoint()
+                portal_host.on_pin_rotated = lambda _pin: portal_host.publish_endpoint()
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
         core.start()
         daemon_launch.publish_build_identity()
-        stop.wait()
+        while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
+            pass
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
+        daemon_telemetry.stop()
+        owner_arbitration.release(owner_fd)
     return 0
 
 
 def main() -> int:
+    import portal_host_failures
+    portal_host_failures.install()  # escaped failures reach the host's page, not only the log (#3413)
     stop = threading.Event()
-    for name in ("SIGINT", "SIGTERM"):
-        signal.signal(getattr(signal, name), lambda *_: stop.set())
+    # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            signal.signal(number, lambda *_: stop.set())
     return run(stop=stop)
 
 

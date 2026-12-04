@@ -1,0 +1,121 @@
+"""Integration-queue health for ``agent.py fleet`` and ``board`` (#3356).
+
+A stalled serial coordinator (for example standing down under CPU load) must be
+visible within minutes. Read-only, best effort, never raises. Age is measured
+from PR creation, which bounds how long a ready PR has waited.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+LABEL = "sc-integration-ready"
+STALL_MINUTES = 15
+UNIT = "smoothcast-integration"
+
+
+@dataclass(frozen=True)
+class Health:
+    count: int
+    oldest_minutes: float | None
+
+    @property
+    def stalled(self) -> bool:
+        return self.oldest_minutes is not None and self.oldest_minutes > STALL_MINUTES
+
+
+def summarize(rows: list[dict], now: datetime) -> Health:
+    ages, count = [], 0
+    for r in rows:
+        if not isinstance(r, dict) or "pull_request" not in r:
+            continue
+        if LABEL not in {label.get("name") for label in r.get("labels") or [] if isinstance(label, dict)}:
+            continue
+        count += 1
+        try:
+            made = datetime.fromisoformat(str(r["created_at"]).replace("Z", "+00:00"))
+            ages.append((now - made).total_seconds() / 60)
+        except (KeyError, ValueError):
+            continue
+    return Health(count, max(ages) if ages else None)
+
+
+def coordinator_reason() -> str | None:
+    """Last log line of the local coordinator unit, if one runs here."""
+    try:
+        out = subprocess.run(["journalctl", "--user", "-u", UNIT, "-n", "1", "--no-pager", "-o", "cat"],
+                             capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = out.stdout.strip().splitlines()
+    if out.returncode or not text:
+        return None
+    return re.sub(r"^.*?\w+\[\d+\]:\s*", "", text[-1]).strip()[:160] or None
+
+
+def lines(health: Health, reason: str | None) -> list[str]:
+    if not health.count:
+        out = ["integration queue: empty"]
+    else:
+        age = f", oldest {int(health.oldest_minutes)} min" if health.oldest_minutes is not None else ""
+        out = [f"integration queue: {health.count} ready PR{'s' * (health.count != 1)}{age}"]
+    if health.stalled:
+        out.append(f"WARNING: oldest queued PR has waited over {STALL_MINUTES} min; "
+                   "the coordinator may be stalled (CPU load or crashed)")
+    if reason:
+        out.append(f"  coordinator: {reason}")
+    return out
+
+
+CONFLICTS_NAME = "sc-integration-conflicts.json"  # integration_queue's own memo (#3544)
+
+
+def _memo_path():
+    try:
+        out = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    common = out.stdout.strip()
+    return Path(common).resolve() / CONFLICTS_NAME if out.returncode == 0 and common else None
+
+
+def conflict_lines(now: datetime, path: Path | None = None) -> list[str]:
+    """PRs the coordinator has stopped retrying until their owner rebases (this host's memo)."""
+    path = path or _memo_path()
+    try:
+        memo = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        return []
+    rows = []
+    for number, entry in memo.items() if isinstance(memo, dict) else ():
+        if not isinstance(entry, dict) or not str(number).isdigit():
+            continue
+        since = entry.get("since")
+        when = (datetime.fromtimestamp(since, timezone.utc) if isinstance(since, (int, float))
+                and not isinstance(since, bool) else None)
+        rows.append((when or now, int(number), entry))
+    out = []
+    for when, number, entry in sorted(rows, key=lambda r: r[0]):
+        mins = int((now - when).total_seconds() // 60)
+        paths = ", ".join((entry.get("paths") or sorted(entry.get("blobs") or {}))[:3])
+        head = str(entry.get("head", ""))[:12]
+        out.append(f"  waiting on owner rebase: #{number} since {when:%H:%M}Z ({mins // 60}h {mins % 60:02d}m) "
+                   f"at {head}: {paths}")
+    return out
+
+
+def report(fetch, now: datetime | None = None) -> list[str]:
+    """``fetch(path)`` returns decoded GitHub JSON (agent.py's ``gh``)."""
+    try:
+        rows = fetch(f"repos/gmanldn/smoothcast/issues?labels={LABEL}&state=open&per_page=100")
+        if not isinstance(rows, list):
+            raise ValueError("unexpected response")
+        now = now or datetime.now(timezone.utc)
+        health = summarize(rows, now)
+        return lines(health, coordinator_reason() if health.count else None) + conflict_lines(now)
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never break fleet/board
+        return [f"integration queue: unavailable ({type(exc).__name__})"]

@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import threading
+from datetime import timedelta
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ SHIP_TTL = 8          # minutes; extended every SHIP_BEAT seconds while ship run
 SHIP_TTL_MIN, SHIP_TTL_MAX = 3, 15
 SHIP_BEAT = 180
 ACQUIRE_TRIES, ACQUIRE_WAIT = 3, 15
+LAST_STATS: dict = {}  # lease conflict/wait metrics of the latest ShipLease.begin (read by ship_telemetry)
 WORK_TTL = 15         # minutes; work leases are advisory and lapse unless the worker beats (#3269)
 WORK_TTL_MIN, WORK_TTL_MAX = 10, 15
 
@@ -89,11 +91,35 @@ class LocalLeaseTable:
                 if other and other != agent:
                     return "held", other
                 tmp = self._path(issue).with_suffix(f".{os.getpid()}.tmp")
-                tmp.write_text(json.dumps({"agent": agent, "expires": now + ttl_min * 60}), encoding="utf-8")
+                pid = os.getpid()  # creator, so prune can reap an orphan of a failed start (#3417)
+                tmp.write_text(json.dumps({"agent": agent, "expires": now + ttl_min * 60, "pid": pid,
+                                           "started": _starttime(pid)}), encoding="utf-8")
                 os.replace(tmp, self._path(issue))
                 return "ok", agent
         except (OSError, ImportError):
             return "unavailable", ""
+
+    def orphans(self, known_agents: set[str], alive=None, now: float | None = None) -> list[tuple[int, str]]:
+        """Live entries whose agent id no worktree records and whose creating process is dead.
+
+        A start that failed after acquire leaves such an entry; nothing else can release it
+        before its TTL. Entries without a pid record (older writers) are left to expire.
+        """
+        alive = pid_alive if alive is None else alive
+        now = time.time() if now is None else now
+        out = []
+        for path in sorted(self.root.glob("issue-*.json")):
+            try:
+                issue = int(path.stem.split("-", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            rec = self._read(issue)
+            if (not rec or rec["agent"] in known_agents or self.holder(issue, now) is None
+                    or type(rec.get("pid")) is not int):
+                continue
+            if not alive(rec["pid"], rec.get("started")):
+                out.append((issue, rec["agent"]))
+        return out
 
     def release(self, issue: int, agent: str) -> bool:
         try:
@@ -117,7 +143,7 @@ def clamp_ship_ttl(raw) -> int:
         return SHIP_TTL_MAX
 
 
-def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths) -> list[str]:
+def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths, now=None) -> list[str]:
     """Other agents' live exclusive/ship leases that overlap the files really changed.
 
     Advisory work-phase scopes never block; only held leases on actual diff files do.
@@ -129,7 +155,11 @@ def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths
             continue
         hit = files & lease_paths(c["files"])
         if hit:
-            out.append(f"#{c['issue']} ({c['agent']}) holds {', '.join(sorted(hit)[:3])}")
+            eta = ""
+            if now is not None and c.get("at") is not None and c.get("ttl"):
+                mins = max(0, int((c["at"] + timedelta(minutes=c["ttl"]) - now).total_seconds() // 60) + 1)
+                eta = f"; frees in at most ~{mins} min"
+            out.append(f"#{c['issue']} ({c['agent']}) holds {', '.join(sorted(hit)[:3])}{eta}")
     return out
 
 
@@ -196,6 +226,7 @@ class ShipLease:
         self.pid_dir, self.agent, self.issue = pid_dir, agent, issue
         self.sleep, self.beat = sleep, beat
         self.held = False
+        self.stats = {"attempts": 0, "conflicts": 0, "waited": 0.0, "acquired": False}
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._hooked = False
@@ -206,13 +237,21 @@ class ShipLease:
             return True  # nothing lease-worthy in the diff
         if self.held:
             return True
+        LAST_STATS.clear()
+        LAST_STATS.update(self.stats)
         for attempt in range(ACQUIRE_TRIES):
+            self.stats["attempts"] += 1
             if self.acquire_fn(files, False):
                 break
+            self.stats["conflicts"] += 1
             if attempt + 1 < ACQUIRE_TRIES:
+                self.stats["waited"] = round(self.stats["waited"] + ACQUIRE_WAIT, 3)
                 self.sleep(ACQUIRE_WAIT)
+            LAST_STATS.update(self.stats)
         else:
             return False
+        self.stats["acquired"] = True
+        LAST_STATS.update(self.stats)
         self.held = True
         self._stop.clear()
         if self.pid_dir:
@@ -262,3 +301,165 @@ class ShipLease:
                     clear_pid(self.pid_dir, self.agent)
                 except OSError:
                     pass
+
+
+# --- Fair, bounded wait for overlapping ship leases (#3513) -----------------
+# A foreign ship lease on a file in this diff used to end ship with exit 3 at
+# once (49 of 426 ships on one host, 4 Dec 2026). Ship leases live for minutes,
+# so waiting is cheaper than a rerun. Waiters on this host queue in FIFO order
+# per overlapping file; nothing here edits, extends or releases another agent's
+# lease, and the issue-comment lease stays the only cross-host record.
+
+SHIP_WAIT_DEFAULT = 600.0   # seconds; SC_SHIP_LEASE_WAIT overrides, 0 restores the immediate exit
+SHIP_WAIT_MAX = 3600.0
+SHIP_WAIT_POLL = 20.0
+QUEUE_STALE = 2 * 3600      # an entry older than this is dropped even if its pid looks alive
+
+
+def ship_wait_budget(env=None) -> float:
+    raw = (os.environ if env is None else env).get("SC_SHIP_LEASE_WAIT", "")
+    try:
+        value = float(raw) if str(raw).strip() else SHIP_WAIT_DEFAULT
+    except ValueError:
+        return SHIP_WAIT_DEFAULT
+    return min(max(value, 0.0), SHIP_WAIT_MAX) if value == value else SHIP_WAIT_DEFAULT
+
+
+class ShipQueue:
+    """Host-wide FIFO of ships waiting for overlapping leases (flock'd JSON, git common dir).
+
+    Entries are keyed by agent id and ordered by a monotonic ticket. A waiter
+    may proceed only when no live earlier entry overlaps its files. Dead or
+    stale entries are pruned under the lock. I/O trouble degrades to no queue
+    (plain bounded wait), never to a stolen turn.
+    """
+
+    def __init__(self, path: Path, alive=None, clock=time.time):
+        self.path = Path(path)
+        self.alive = pid_alive if alive is None else alive
+        self.clock = clock
+
+    def _locked(self):
+        import contextlib
+        import fcntl
+
+        @contextlib.contextmanager
+        def ctx():
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(fd)
+        return ctx()
+
+    def _load(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"next": 1, "waiting": {}}
+        if not isinstance(data, dict) or not isinstance(data.get("waiting"), dict):
+            return {"next": 1, "waiting": {}}
+        return data
+
+    def _save(self, data: dict) -> None:
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def _live(self, data: dict) -> dict:
+        now = self.clock()
+        keep = {}
+        for agent, entry in data["waiting"].items():
+            try:
+                fresh = now - float(entry["ts"]) < QUEUE_STALE
+                running = self.alive(int(entry["pid"]), entry.get("started"))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if fresh and running:
+                keep[agent] = entry
+        data["waiting"] = keep
+        return data
+
+    def join(self, agent: str, issue: int, files) -> int | None:
+        try:
+            with self._locked():
+                data = self._live(self._load())
+                entry = data["waiting"].get(agent)
+                if entry is None:
+                    seq = int(data.get("next", 1))
+                    data["next"] = seq + 1
+                    pid = os.getpid()
+                    entry = {"seq": seq, "issue": int(issue), "files": sorted(files), "pid": pid,
+                             "started": _starttime(pid), "ts": self.clock()}
+                    data["waiting"][agent] = entry
+                self._save(data)
+                return int(entry["seq"])
+        except (OSError, ImportError, ValueError):
+            return None
+
+    def ahead(self, agent: str, files) -> list[dict]:
+        """Live earlier waiters (other agents) whose files overlap *files*."""
+        files = set(files)
+        try:
+            with self._locked():
+                data = self._live(self._load())
+                self._save(data)
+        except (OSError, ImportError, ValueError):
+            return []
+        mine = data["waiting"].get(agent)
+        limit = int(mine["seq"]) if mine else float("inf")
+        return sorted((dict(e, agent=a) for a, e in data["waiting"].items()
+                       if a != agent and int(e["seq"]) < limit and files & set(e["files"])),
+                      key=lambda e: e["seq"])
+
+    def leave(self, agent: str) -> None:
+        try:
+            with self._locked():
+                data = self._load()
+                if data["waiting"].pop(agent, None) is not None:
+                    self._save(data)
+        except (OSError, ImportError, ValueError):
+            pass
+
+
+def wait_for_leases(blockers, *, budget: float, files, agent: str = "", issue: int = 0,
+                    queue: ShipQueue | None = None, poll: float = SHIP_WAIT_POLL,
+                    sleep=time.sleep, clock=time.monotonic, say=print) -> bool:
+    """Bounded FIFO wait until ``blockers()`` is empty and no earlier local waiter overlaps.
+
+    ``blockers()`` returns one line per foreign lease still held on these files
+    (holder and remaining TTL; see ``ship_conflicts``). True means go; this
+    agent stays queued (so later waiters keep their place behind it) until the
+    caller has its own lease and calls ``queue.leave``. False means the budget
+    ran out; the reason names every holder and waiter still in the way.
+    """
+    files = set(files)
+    start = clock()
+    joined = False
+    last: tuple = ()
+    while True:
+        held = list(blockers())
+        ahead = queue.ahead(agent, files) if queue is not None else []
+        if not held and not ahead:
+            return True
+        if queue is not None and not joined:
+            joined = queue.join(agent, issue, files) is not None
+            ahead = queue.ahead(agent, files)
+            if not held and not ahead:
+                return True
+        waiting_on = held + [f"queued ship #{e['issue']} ({e['agent']}) waits ahead for "
+                             f"{', '.join(sorted(files & set(e['files']))[:3])}" for e in ahead]
+        remaining = budget - (clock() - start)
+        if remaining <= 0:
+            say(f"ship lease wait gave up after {budget:.0f}s (SC_SHIP_LEASE_WAIT); still in the way:")
+            for line in waiting_on:
+                say(f"  {line}")
+            return False
+        if tuple(waiting_on) != last:
+            say(f"waiting up to {remaining:.0f}s for overlapping ship leases (never taking them over):")
+            for line in waiting_on:
+                say(f"  {line}")
+            last = tuple(waiting_on)
+        sleep(min(poll, remaining))

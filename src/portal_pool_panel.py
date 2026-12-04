@@ -38,7 +38,7 @@ _PANEL = r"""
 #mediaPanel .media-meta{grid-column:2;font-size:.78rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 #mediaPanel .media-foot{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px}
 #mediaPanel .media-state{font-size:.76rem;font-weight:650;color:var(--muted)}
-#mediaPanel .media-item button{min-height:40px;padding:6px 14px;font-size:.84rem}
+#mediaPanel .media-item button,#mediaPanel .media-ask button{min-height:44px;min-width:44px;padding:6px 14px;font-size:.84rem}
 #mediaPanel .media-item.away{background:transparent;border-style:dashed;border-color:var(--border)}
 #mediaPanel .media-item.away strong,#mediaPanel .media-item.away .media-meta{color:var(--dim)}
 #mediaPanel .media-item.away .media-glyph{background:var(--tint);color:var(--dim)}
@@ -73,11 +73,12 @@ _PANEL = r"""
   const $=id=>document.getElementById(id);
   const list=$("mediaList"),status=$("mediaStatus"),more=$("mediaMore"),search=$("mediaSearch");
   const tabs=[...panel.querySelectorAll(".media-tabs button")];
+  const KINDS=["video","music","pictures","other"];
   const EMPTY={video:"No video in the pool yet. Share a library folder or upload a film.",
     music:"No music in the pool yet. Share a library folder or upload a track.",
     pictures:"No pictures in the pool. Shared libraries hold video and music today.",
     other:"Nothing else in the pool."};
-  const pages=new Map();let kind="video",query="",request=null,generation=0,timer=null,typing=null;
+  const pages=new Map();let kind="video",picked=false,query="",request=null,generation=0,timer=null,typing=null;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
   const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="mediaPanel";
   const size=n=>!Number.isFinite(n)||n<=0?"":n>=1073741824?(n/1073741824).toFixed(1)+" GB":n>=1048576?(n/1048576).toFixed(0)+" MB":Math.max(1,Math.round(n/1024))+" KB";
@@ -187,6 +188,12 @@ _PANEL = r"""
       const text=(page.counts[key]||0).toLocaleString();if($(id).textContent!==text)$(id).textContent=text;
     }
     const total=Object.values(page.counts).reduce((a,b)=>a+b,0);
+    // Until the user picks a tab, open on the first kind that has something (#3550):
+    // a music-only house must not greet them with "No video in the pool yet".
+    if(!append&&!picked&&!query&&!(page.counts[kind]>0)){
+      const first=KINDS.find(k=>page.counts[k]>0);
+      if(first&&first!==kind){choose(first,false,true);return}
+    }
     $("mediaTotal").textContent=total.toLocaleString()+(total===1?" file known":" files known");
     renderNodes(page.nodes||[]);renderAsks(page.asks||[]);
     // An unchanged refresh must not rebuild rows: that would drop focus and replay the entrance.
@@ -223,7 +230,8 @@ _PANEL = r"""
       say(error.message||"The media pool is unavailable right now.");
     }finally{if(request===controller)request=null}
   }
-  function choose(next,focus){
+  function choose(next,focus,auto){
+    if(!auto)picked=true;
     kind=next;
     for(const tab of tabs){
       const on=tab.dataset.kind===kind;

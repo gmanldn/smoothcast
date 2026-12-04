@@ -30,7 +30,7 @@ ALLOWED = {
 
 def _counts() -> dict[str, int]:
     return {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
-            for p in SRC.glob("*.py") if p.name != "task_runtime.py"}
+            for p in sorted(SRC.glob("*.py")) if p.name != "task_runtime.py"}
 
 
 def test_no_new_raw_threads():
@@ -55,7 +55,7 @@ SETUP_ALLOWED = {
 
 def test_setup_raw_threads_are_allowlisted():
     found = {p.name: p.read_text(encoding="utf-8").count("threading.Thread(")
-             for p in SETUP.rglob("*.py")}
+             for p in sorted(SETUP.rglob("*.py"))}
     found = {n: c for n, c in found.items() if c}
     assert found == SETUP_ALLOWED, (
         f"setup/ raw threading.Thread must match SETUP_ALLOWED (found, allowed): {found} vs {SETUP_ALLOWED}")
@@ -64,7 +64,7 @@ def test_setup_raw_threads_are_allowlisted():
 def test_thread_pools_are_created_only_by_the_task_runtime():
     offenders = {
         path.name: path.read_text(encoding="utf-8").count("ThreadPoolExecutor(")
-        for path in SRC.glob("*.py")
+        for path in sorted(SRC.glob("*.py"))
         if path.name != "task_runtime.py"
         and "ThreadPoolExecutor(" in path.read_text(encoding="utf-8")
     }

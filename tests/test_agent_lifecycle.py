@@ -662,9 +662,10 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
             stderr="")
         return done, ""
 
-    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests: [("pytest (1 files)", ["pytest"])])
+    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [("pytest (1 files)", ["pytest"])])
     monkeypatch.setattr(agent, "run_headless_check", check)
-    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: set())  # the failure is ours
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {  # the failure is ours
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
     args = agent.build_parser().parse_args(["ship", "--next", "none"])
 
     commit(worker, "feature.txt", "needs a fix\n")
@@ -1287,7 +1288,7 @@ def test_finish_refuses_stale_issue_specific_develop_revision(monkeypatch):
                         "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: True)
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
-    monkeypatch.setattr(agent, "ticket_commits", lambda number: ["b" * 40])
+    monkeypatch.setattr(agent, "ticket_commits", lambda number, *_rev: ["b" * 40])
     monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
         AssertionError("must not publish, close or release with stale ticket state")))
     calls = []
@@ -1309,6 +1310,8 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "ticket_commits", lambda n: ["a" * 40])
     monkeypatch.setattr(agent, "owner_checkout", lambda: None)  # #2342: no real git here
+    # Hermetic identity: agent_id() otherwise reads the git dir (#3270 handover marker).
+    monkeypatch.setenv("SC_AGENT", "agent-test584")
     def fake_subprocess(args, **kwargs):
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             return SimpleNamespace(returncode=0)
@@ -1334,6 +1337,7 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
         ["finish", "--done", "implementation", "--next", "still testing"])
     assert agent.cmd_finish(partial) == 0
     assert len(state) == 1 and "sc-close v1" not in state[0]
+    assert "<!-- sc-handover v1 agent=agent-test584 empty=0 -->" in state[0]
     complete = agent.build_parser().parse_args(
         ["finish", "--done", "completed", "--next", "none",
          "--verification", "tests: 10 passed", "--checklist", "all criteria", "--close"])
@@ -1442,12 +1446,27 @@ def test_deferred_closure_receipt_requires_owner_and_no_newer_work():
     assert agent.acceptance_digest(dict(issue, body="New acceptance")) != digest
 
 
+GATE_SUITES_RAN = {"Classify release bump": "success", "Regression suite (ubuntu-24.04)": "success",
+                   "Regression suite (macos-15)": "success", "Regression suite (windows-2025)": "success",
+                   "Regression suite (isolated GTK)": "skipped",
+                   "Windows artifact qualification (native and Wine)": "success",
+                   "Exact-SHA regression verdict": "success"}
+
+
+def _gate_gh(payload, jobs):
+    def gh(endpoint, *rest):
+        if endpoint.endswith("/jobs?per_page=100"):
+            return {"jobs": [{"name": n, "conclusion": c} for n, c in jobs.items()]}
+        return payload
+    return gh
+
+
 def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypatch):
     sha = "a" * 40
     run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
            "status": "completed", "conclusion": "success"}
     payload = {"workflow_runs": [run], "total_count": 1}
-    monkeypatch.setattr(agent, "gh", lambda *args: payload)
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, GATE_SUITES_RAN))
     assert agent.regression_run(sha).endswith("/actions/runs/10")
     for change in ({"status": "in_progress"}, {"conclusion": "failure"},
                    {"head_sha": "b" * 40}, {"event": "pull_request"}):
@@ -1456,6 +1475,28 @@ def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypat
     payload["workflow_runs"] = [run]
     payload["total_count"] = 2
     assert agent.regression_run(sha) is None
+
+
+def test_patch_free_pass_gate_run_with_every_suite_skipped_is_not_evidence(monkeypatch):
+    """#3551: run 47261795791 (a1f46daad19f) concluded success while every suite was skipped."""
+    sha = "a" * 40
+    run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
+           "status": "completed", "conclusion": "success"}
+    payload = {"workflow_runs": [run], "total_count": 1}
+    free_pass = {"Classify release bump": "success", "Regression suite (${{ matrix.os }})": "skipped",
+                 "Regression suite (isolated GTK)": "skipped",
+                 "Windows artifact qualification (native and Wine)": "skipped",
+                 "Exact-SHA regression verdict": "success"}
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, free_pass))
+    assert agent.regression_run(sha) is None
+    one_skipped = dict(GATE_SUITES_RAN, **{"Regression suite (macos-15)": "skipped"})
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, one_skipped))
+    assert agent.regression_run(sha) is None
+    gtk_failed = dict(GATE_SUITES_RAN, **{"Regression suite (isolated GTK)": "failure"})
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, gtk_failed))
+    assert agent.regression_run(sha) is None
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, GATE_SUITES_RAN))
+    assert agent.regression_run(sha).endswith("/actions/runs/10")
 
 
 def test_deferred_closure_refuses_new_source_or_active_claim(monkeypatch):
@@ -1525,8 +1566,17 @@ def test_reconcile_closes_only_after_review_and_recheck(monkeypatch):
     assert calls == ["claim", "release"]
 
 
-def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path):
+def _ship_with_head_red(monkeypatch, tmp_path, base_run):
+    """Ship a commit whose selected test fails at head; *base_run* fakes the exact-base pytest run.
+
+    Only the base pytest process is faked: the merge-base, the temporary base
+    worktree, the per-test classification and the cache are all real (#3449).
+    """
     remote, _first, worker = seed_git(tmp_path)
+    node = "tests/test_x.py::test_existing"
+    commit(worker, "tests/test_x.py", "def test_existing():\n    assert False\n")
+    run(worker, "push", "-q", "origin", "develop")
+    base = run(worker, "rev-parse", "HEAD")
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
@@ -1536,16 +1586,60 @@ def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: handovers.append(args) or True)
     github_pr(monkeypatch, worker, remote)
-    node = "tests/test_x.py::test_existing"
     monkeypatch.setattr(agent, "plan_checks", lambda *args: [("pytest (1 files)", ["pytest"])])
-    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (
-        subprocess.CompletedProcess(["pytest"], 1, stdout=f"FAILED {node}\n", stderr=""), ""))
-    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: {node})
+    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (subprocess.CompletedProcess(
+        ["pytest"], 1, stdout=f"FAILED {node} - assert False\n", stderr=""), ""))
     monkeypatch.setattr(agent, "unquarantined", lambda ids: ids)
+    seen = []
+
+    def runner(cmd, cwd):
+        seen.append(run(Path(cwd), "rev-parse", "HEAD"))
+        return base_run(node)
+
+    monkeypatch.setattr(agent.regression_attribution, "_default_runner", runner)
     commit(worker, "feature.txt", "independent improvement\n")
-    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"])) == 0
+    code = agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"]))
+    return code, worker, handovers, node, base, seen
+
+
+def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path, capsys):
+    code, worker, handovers, node, base, seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (1, f"FAILED {node} - assert False\n", ""))
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert seen == [base]  # ran at the exact base commit, not a moving ref
     assert run(worker, "show", "origin/develop:feature.txt") == "independent improvement"
     assert "baseline red" in handovers[-1][3] and node in handovers[-1][3]
+    assert base[:12] in handovers[-1][3]
+    assert f"baseline red (nonblocking, recorded): {node}" in out
+    assert "YOUR failures" not in out
+
+
+def test_test_passing_at_base_but_red_at_head_blocks(monkeypatch, tmp_path, capsys):
+    code, worker, handovers, node, base, seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (0, f"PASSED {node}\n", ""))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert f"{node}: passes at base {base[:12]}" in out and "YOUR failures" in out
+    assert subprocess.run(["git", "-C", str(worker), "cat-file", "-e", "origin/develop:feature.txt"],
+                          capture_output=True).returncode  # nothing integrated
+
+
+def test_changed_failure_at_head_blocks_even_when_base_is_red(monkeypatch, tmp_path, capsys):
+    code, _worker, handovers, node, _base, _seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (1, f"FAILED {node} - assert 3 > 2\n", ""))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert "the failure changed" in out and "assert 3 > 2" in out
+
+
+def test_unestablished_base_result_fails_closed_naming_tests_and_reason(monkeypatch, tmp_path, capsys):
+    code, _worker, handovers, node, _base, _seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (None, "", "no host test permit within 600s"))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert "BASELINE UNPROVEN" in out and f"{node}: no host test permit within 600s" in out
+    assert "YOUR failures" not in out
 
 
 @pytest.mark.parametrize("base,head", [("main", "a"*40), ("develop", "b"*40)])
@@ -2059,3 +2153,38 @@ def test_qualification_workflow_sweeps_prior_completed_run_only():
     assert "name: Close verified tickets (advisory)" in workflow
     assert "PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}" in workflow
     assert 'reconcile --close-tested --limit 30 --tested-sha "$PREVIOUS_TEST"' in workflow
+
+
+def test_unrun_ship_pytest_files_are_deferred_and_still_reported_unverified(monkeypatch, tmp_path, capsys):
+    """#3539: a permit wait leaves owed work in the ledger, never a pass; a real failure still blocks."""
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    github_pr(monkeypatch, worker, remote)
+    deferred = []
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified",
+                        lambda files, changed, issue=None: deferred.append((files, issue)) or "0123456789ab")
+    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [
+        ("pytest (2 files)", ["pytest", "tests/test_a.py", "tests/test_b.py"])])
+    outcome = {"res": None}
+    monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout=180: (
+        outcome["res"], "" if outcome["res"] else "shared process budget unavailable"))
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.txt", "waits for a permit\n")
+    assert agent.cmd_ship(args) == 0
+    out = capsys.readouterr().out
+    assert ("pytest (2 files): UNVERIFIED (shared process budget unavailable); "
+            "deferred to batch_certify (ledger id 0123456789ab)") in out
+    assert deferred == [(["tests/test_a.py", "tests/test_b.py"], task["issue"])]
+
+    outcome["res"] = subprocess.CompletedProcess(["pytest"], 1, stdout="FAILED tests/test_a.py::t\n", stderr="")
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    commit(worker, "more.txt", "now it ran and failed\n")
+    assert agent.cmd_ship(args) == 1  # a file that ran and failed still blocks
+    assert len(deferred) == 1

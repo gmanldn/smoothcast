@@ -79,16 +79,23 @@ def _browser_controls(cell: str) -> list[str]:
 
 
 def test_browser_controls_still_exist_and_gaps_are_referenced():
-    # The page is portal.py plus the injected room-controls script (#3060).
-    portal = PORTAL.read_text(encoding="utf-8") + (
-        ROOT / "src" / "portal_host_maintenance.py").read_text(encoding="utf-8") + (
-        ROOT / "src" / "portal_music_folder.py").read_text(encoding="utf-8")  # #3063
+    # Check the page the room actually serves, not a hand-kept list of source files:
+    # panels injected by helper modules (#3060, #3063, #3187, #3403) are part of it.
+    import portal
+    page = portal._HTML
+    checked = {c for _a, _d, browser, _s in _rows() for c in _browser_controls(browser)}
+    # Injected helper panels must be rows checked here, not skipped (#3187, #3403).
+    assert {'id="hostThreads"', 'id="hostStoreNotice"'} <= checked
     for area, _desktop, browser, state in _rows():
         controls = _browser_controls(browser)
         if state.startswith(("present", "partial")):
             assert controls, (area, "a present/partial row needs a browser control")
             for control in controls:
-                assert control in portal, (area, control)
+                # Script-built elements are served too: #3358 builds the music-folder
+                # controls with el(..., {id:"x"}) and the A-B row assigns .id="x".
+                name = control[len('id="'):-1] if control.startswith('id="') else None
+                forms = [control] + ([f'id:"{name}"', f'.id="{name}"'] if name else [])
+                assert any(form in page for form in forms), (area, control)
         if state.startswith(("gap", "partial")):
             assert re.search(r"#\d+", state), (area, state)
 

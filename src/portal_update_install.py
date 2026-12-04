@@ -5,6 +5,7 @@ GUI-free; split from ``portal_update_status`` to keep that module small.
 from __future__ import annotations
 
 from portal_update_status import _clean
+import settings as app_settings
 
 
 _INSTALL_TONES = {
@@ -23,9 +24,9 @@ def install_status(cfg: object, root: object, *, playing: bool = False) -> dict:
     network or writes. Any failure yields ``available: False`` rather than a guessed status.
     """
     cfg = cfg if isinstance(cfg, dict) else {}
-    channel = cfg.get("update_channel")
-    settings = {"channel": channel if channel in ("develop", "main") else "develop",
-                "check_release_updates": cfg.get("check_release_updates") is True,
+    update = app_settings.UpdateSettings.from_config(cfg)
+    settings = {"channel": update.channel,
+                "check_release_updates": update.check_releases,
                 "channels": ["develop", "main"]}
     try:
         import update_facts

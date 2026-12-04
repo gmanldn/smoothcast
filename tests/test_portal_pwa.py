@@ -72,3 +72,22 @@ def test_service_worker_never_references_private_routes_and_falls_back_offline()
     for private in ("/api/", "/queue", "/history", "/media", "/pair"):
         assert private not in js
     assert "/offline.html" in js and "navigate" in js
+
+
+def test_worker_registers_over_https_or_this_computers_loopback_only():
+    """The headless daemon page is http://127.0.0.1 (a secure context): installable there, never on a LAN IP."""
+    head = portal_pwa.REGISTER_HEAD
+    assert 'location.protocol==="https:"' in head and "isSecureContext" in head
+    assert '["localhost","127.0.0.1","[::1]"].indexOf(location.hostname)>=0' in head
+    assert "192.168" not in head and "0.0.0.0" not in head
+
+
+def test_install_button_script_is_inline_and_never_carries_room_data(rig):
+    status, body, headers = rig.request("GET", "/")
+    html = body.decode()
+    assert "beforeinstallprompt" in html and 'id="installApp"' in html.replace("r.id=\"installApp\"", 'id="installApp"')
+    assert "script-src 'unsafe-inline'" in headers["Content-Security-Policy"]
+    # Whole words: the standard "appinstalled" event name contains the letters "pin" (#3457).
+    import re
+    for secret in ("pin", "token", "session"):
+        assert not re.search(rf"\b{secret}\b", portal_pwa.INSTALL_SCRIPT.lower()), secret

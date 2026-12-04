@@ -179,6 +179,11 @@ class ReceiverDirectory:
                          "selectable": False, "selected": False, "note": DLNA_NOTE})
         return rows
 
+    def discovered(self) -> tuple[list, list]:
+        """The raw last-known ``(cast_devices, dlna_renderers)``: a feed for other daemon parts."""
+        with self._lock:
+            return list(self._cast), list(self._dlna)
+
     def view(self) -> dict:
         return {"receivers": self.rows(), "receivers_scanning": self.scan_busy}
 

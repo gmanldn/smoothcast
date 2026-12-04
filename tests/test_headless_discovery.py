@@ -29,6 +29,10 @@ class FakePort:
     def set_volume(self, level): return True
     def close(self): self.closed = True
 
+    def view(self):
+        return {"host": self.name.rpartition(":")[0], "state": "UNKNOWN", "has_info": False,
+                "active": False}
+
 
 def sync_run(work, done, failed, domain=""):
     try:
@@ -197,4 +201,40 @@ def test_gtk_window_without_directory_rejects_list(monkeypatch):
     w = SimpleNamespace(_portal=SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: True)))
     with pytest.raises(PortalRequestError) as err:
         phr.apply(w, {"op": "list", "_portal_auth_key": KEY})
+    assert err.value.status == 400
+
+
+def test_discovered_returns_raw_rows_as_copies():
+    import dlna
+    renderer = dlna.Renderer("Bedroom TV", "192.168.1.30", "", "", "")
+    d, *_ = make(devices=((TV,), (renderer,)))
+    assert d.discovered() == ([], [])
+    d.refresh()
+    cast, dlna_rows = d.discovered()
+    assert cast == [TV] and dlna_rows == [renderer]
+    cast.clear()
+    assert d.discovered()[0] == [TV]
+
+
+def test_every_host_receivers_op_is_handled_under_the_daemon(monkeypatch):
+    """add, scan, check, check_film and clear_activity used to answer 400 Unsupported action."""
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    h = host(port_factory=lambda a: FakePort(a))
+    server = SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True,
+                             activity_feed=None)
+    h._portal = SimpleNamespace(server=server)
+
+    def op(name, **fields):
+        return h._portal_handle("host_receivers", {"op": name, "_portal_auth_key": KEY, **fields})
+
+    assert op("scan") == {"scanning": True}
+    assert op("add", address="192.168.1.40") == {"added": "192.168.1.40"}
+    assert op("check") == {"check_host": "192.168.1.40"}
+    assert op("clear_activity") == {"cleared": True}
+    with pytest.raises(PortalRequestError) as err:
+        op("check_film")
+    assert err.value.status == 400 and "film" in str(err.value)
+    with pytest.raises(PortalRequestError) as err:
+        op("bogus")
     assert err.value.status == 400

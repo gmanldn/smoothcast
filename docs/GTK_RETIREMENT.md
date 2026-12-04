@@ -96,6 +96,14 @@ Status: SHIPPED = on develop; TARGET = not started.
       (`host.settings_effects`, `host.ui.peer_links`). Queue logic reuses `QueueController`
       methods by adapter until `queue_core` lands. Gap for slice 7: `_poll_device`/`_poll_done`
       (widget-heavy in `cast_discovery`) is the `poll_port` hook.
+   DLNA parity (so TV users keep casting): `src/dlna_receiver_port.py` is the GTK-free DLNA
+   `ReceiverPort` over `dlna.Session` and the AVTransport/RenderingControl calls, with
+   `DlnaStatusPoller` feeding position and state into `RoomService.observe_receiver_status`;
+   `src/receiver_ports.py` picks cast or dlna by spec (`host:port`, `DLNA · name · host`
+   catalogue key, or description URL). Tested against the fake renderer
+   (`tests/test_dlna_receiver_port.py`, `tests/test_headless_e2e_dlna.py`); UNVERIFIED on a
+   real TV. Still TARGET: daemon wiring (`make_receiver_port` in `sc_core_daemon`, start the
+   poller) and selecting a renderer from the web Receivers panel, both after discovery lands.
    6. Characterisation tests for the session engine with fakecast (cast, pause, seek,
       stop, next, finish, failed LOAD, receiver drop/adopt). This is the safety net
       before any `cast_session` edit, which then needs its own plan-mode PR.
@@ -132,10 +140,11 @@ Status: SHIPPED = on develop; TARGET = not started.
    Transport: optional `dbus-fast` (extra `mpris`, pure Python, lazy import, own thread and
    asyncio loop, commands run on a one-thread executor so a slow portal call never stalls the
    bus). No Linux, library, session bus or free name: one log line, `start` returns `None`;
-   it never starts a bus and never blocks. `CanRaise`/`CanQuit` false. Still TARGET: the
-   daemon wiring (below), `dbus-fast` in packaging, and a real-session check (UNVERIFIED
-   beyond a private `dbus-daemon` round trip). Wiring, from the daemon after the owner and
-   portal status exist and before serving; call `stop()` during shutdown:
+   it never starts a bus and never blocks. `CanRaise`/`CanQuit` false. The daemon wiring
+   shipped (73898eea, `headless_portal.start_mpris`); gate scenario 9 claims the name on a
+   private `dbus-daemon` wherever dbus-fast is installed (skipped, UNVERIFIED, elsewhere).
+   Still TARGET: a real-session check. Wiring as shipped, from the daemon after the owner
+   and portal status exist and before serving; `stop()` during shutdown:
 
    ```python
    import mpris_service
@@ -178,13 +187,54 @@ address, port and `house_pin_enabled` from the profile; `start`/`attach` are the
 Receiver discovery and selection (`src/headless_discovery.py`, #3247): `ReceiverDirectory` runs a
 bounded background scan (Cast mDNS plus DLNA/SSDP via `device_discovery_core`, one in flight),
 publishes `receivers` in the portal status and serves host ops `list`/`select` on
-`POST /api/receivers`. `select` switches the owner (`HeadlessOwner.switch`, refused while casting)
+`POST /api/receivers`. `select` switches the owner (refused while casting)
 and persists `device`/`device_uuid`; a restart reconnects (saved IPv4 at once, named after the scan).
 `SMOOTHCAST_RECEIVER` stays an explicit override. DLNA rows are listed but not selectable: there is
 no headless DLNA port yet. UNVERIFIED on a real LAN/TV (tests inject the scan source; the harness
 fixture env is honoured only under `SMOOTHCAST_TEST_CONTEXT`).
-BLOCKER for the default flip: DLNA playback in the daemon, and `LocalApiServer` needs
-`os.getuid`/AF_UNIX (no Windows).
+BLOCKER for the default flip: DLNA playback in the daemon (no Windows gap any more, see #3249).
+
+## Windows daemon (#3249)
+
+`src/ipc_platform.py` is the one module that splits by OS (Linux/macOS unchanged: Unix socket,
+0700/0600, SO_PEERCRED, `flock`). On Windows the endpoint file (`%LOCALAPPDATA%\...\runtime\core.sock`)
+holds `{port, token, pid}` for a 127.0.0.1-only TCP listener; the client sends the token first;
+singleton is `msvcrt.locking`; pid liveness is `OpenProcess` (never `os.kill(pid, 0)`, which
+terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fake `msvcrt`,
+`kernel32` and delete `getuid`; the loopback transport is real). Known gaps: the profile ACL
+(not an explicit DACL) is the privacy boundary; the daemon is spawned `DETACHED_PROCESS`, so
+`terminate()` is a hard kill with no state save (no graceful stop yet); macOS peer credentials
+and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
+
+**The flip is one line.** `DEFAULT_MODE = "daemon"` in `setup/daemon_default.py` (default
+`"native"`; `SMOOTHCAST_LAUNCH=daemon` or `--web-daemon` opts in today). The desktop entry
+derives `StartupNotify` from it (`scripts/install_desktop.py`). Prepared before the flip:
+`launch.gui_instances` also matches `sc_core_daemon.py` (a native launch beside a daemon
+prints its web URL and never reclaims it); `auto_update.request_primary_quit` sends SIGTERM
+only to a pid named by `core.json`, owned by this user and running `sc_core_daemon.py`
+(a GTK pid keeps gdbus); `managed_probe.entry_present` accepts either entry; `--minimised`
+starts or attaches without opening a browser. Windows/macOS process discovery (psutil, `ps`)
+and the SIGTERM path are UNVERIFIED (no host).
+
+### Decisions for the owner before the flip (#2007 cutover prep)
+
+1. **Daemon shutdown and a live cast.** Superseded finding: since #3284 a SIGTERM/SIGINT
+   exit runs `lifecycle_core.shutdown(reason="signal")` (`headless_lifecycle`), which STOPS a
+   live cast (`keep_streaming` is false, owner ruling). The old GTK handoff promise that the
+   stream survives the updater's quit therefore does not hold for the daemon. The updater
+   treats a daemon primary as having no qualified handoff (`gather_facts`), so a live cast
+   defers the restart instead of being stopped by it. Re-adopting a stream across a daemon
+   restart is not offered (UNVERIFIED, needs an owner decision and a fakecast test).
+2. **Version skew.** The first update across the flip is run by the previous generation's
+   updater, whose `gui_instances` only knows `cast_control.py`: after relaunching the daemon
+   it sees no primary, reports the live build unverified and may roll back. Decision: ship
+   the daemon-aware updater (`launch`, `auto_update`, `managed_probe` above) in at least one
+   release before `DEFAULT_MODE` flips, so the updater that performs the flip understands it.
+3. **Rollback to a pre-cutover generation.** The mode is read from each generation's own
+   `daemon_default.py`, so a rolled-back generation launches what it launched then (GTK).
+   The updater stops the daemon first (SIGTERM above) so the old GTK app does not meet a live
+   core lock. A generation older than #3239 has a portal-less `--core` daemon: never start
+   it from a newer launcher (the launcher reports the log path and exits non-zero; no silent fallback).
 
 ## Open parity evidence before step 5
 
@@ -221,8 +271,10 @@ The daemon owns a receiver when `SMOOTHCAST_RECEIVER=host:port` is set (`src/cas
 Play is accepted at once and loaded on a worker. The media-read step is blocked: the engine
 advertises the LAN address to a loopback receiver (`streamer.host_ip`), which the fake refuses;
 needs a loopback branch in that protected file. MPRIS is published by the daemon (`headless_portal.start_mpris`, a logged no-op without
-dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is in flight
-separately (`owner_arbitration`). The daemon contract it expects is `Sandbox.service_env`.
+dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is
+`owner_arbitration`: runtime-dir locks plus a per-profile `owner.lock` in the config dir, taken by
+the GTK app and by the daemon at start; a daemon that finds it held attaches no receiver and
+neither restores nor saves the checkpoint (gate scenario 7 passes, #3260). The daemon contract it expects is `Sandbox.service_env`.
 
 ## Daemon queue persistence (#3261)
 

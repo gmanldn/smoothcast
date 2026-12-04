@@ -116,6 +116,7 @@ keepScreenOn.addEventListener("change",()=>{
   return syncRemoteWakeLock();
 });
 const PIN_REQUIRED="__PIN_REQUIRED__"!=="0";
+const HOST_CLIENT="__HOST_CLIENT__"==="1";  // copy only; login() still checks the address and PIN (#3421)
 const loginButton=$("loginForm").querySelector("button");
 function showJoinedName(value){
   const name=typeof value==="string"&&value.trim()?value.trim():"Guest";
@@ -126,8 +127,9 @@ function configureOpenJoin(){
   $("pinRow").hidden=true;
   $("pin").required=false;
   $("pin").value="";
-  $("loginHint").textContent="Enter your name to join the house.";
-  loginButton.textContent="Join";
+  const owner=typeof HOST_CLIENT!=="undefined"&&HOST_CLIENT;  // lifted-helper harnesses model guests
+  $("loginHint").textContent=owner?"You are on the computer that runs SmoothCast. You can change this name later.":"Enter your name to join the house.";
+  loginButton.textContent=owner?"Open SmoothCast":"Join";
 }
 if(!PIN_REQUIRED)configureOpenJoin();
 function enterRoom(d){
@@ -257,7 +259,12 @@ function expireSession(){
 }
 function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
 // Format only recognisable dot-separated episode release names; preserve original in tooltip.
-function nowPlayingTitle(title){const text=String(title||"");const match=/^(.+?)\.S(\d{2,3})E(\d{2,3})\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|DVDRip)(?:[.\s-]|$)/i.exec(text);return match&&match[1].includes(".")?match[1].replace(/\./g," ")+" · S"+match[2]+" E"+match[3]:text}
+// #2076: only dotted release names that end in a quality tag are rewritten; anything else is shown as given.
+function nowPlayingTitle(title){const text=String(title||"");
+  const episode=/^(.+?)\.S(\d{2,3})E(\d{2,3})((?:\.[^.]+){0,6}?)\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
+  if(episode&&episode[1].includes(".")){const name=episode[4].slice(1).replace(/\./g," ");return episode[1].replace(/\./g," ")+" · S"+episode[2]+" E"+episode[3]+(name?" · "+name:"")}
+  const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
+  return film&&film[1].includes(".")?film[1].replace(/\./g," ")+" ("+film[2]+")":text}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
 let playhead=null,paintedAt=-1,playheadTimer=null;
 function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
@@ -281,6 +288,8 @@ function trackPlayhead(s){
 }
 function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
+// #324: the Up Next row that is playing now, from status; kept here because Show more and deferred renders reuse queueState.
+let queuePlayingId=null;
 const selectedQueueIds=new Set();
 let queueBulkRemoving=false;
 let pendingQueueAnnouncement=null;
@@ -473,7 +482,8 @@ function renderQueue(items,revision=queueRevision){
     if(position>=0&&position!==pendingQueueAnnouncement.position)
       pendingQueueAnnouncement.updated=true;
   }
-  const key=queueLimit+JSON.stringify(rows.map(item=>[
+  const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
+  const key=queueLimit+"|"+playingIndex+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
@@ -530,7 +540,9 @@ function renderQueue(items,revision=queueRevision){
       +(item.duration?" · "+clock(item.duration):"")
       +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
       +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
-    set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
+    const playing=index===playingIndex;
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
+    attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
     selector.dataset.queueSelect=id;
     attr(selector,"aria-label","Select "+itemTitle+" for queue management");
@@ -552,7 +564,9 @@ function renderQueue(items,revision=queueRevision){
       set(button,"title",labels[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
         +([2,3,4,5].includes(i)?" secondary":""));
-      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===0));
+      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===upNextIndex));
+      // Play now would restart the playing item and the host refuses Play next on it.
+      set(button,"hidden",playing&&(i===1||i===4));
     });
     nodes.push(li);
   });
@@ -664,10 +678,21 @@ function playbackToggleCopy(state){
   if(state==="PAUSED")return ["Resume","Resume playback on the TV or speaker for everyone"];
   return ["Play / pause","Toggle playback on the TV or speaker for everyone"];
 }
+// With nothing playing, the main Play starts Up Next from the top (#3553). When it
+// cannot, it stays visibly disabled and says why, never silently.
+function upNextStart(s){
+  const queue=Array.isArray(s&&s.queue)?s.queue:[];
+  if(!s||s.active||s.preparing)return null;
+  if(s.busy)return {ok:false,why:"SmoothCast is finishing another command."};
+  if(!queue.length||typeof queue[0].id!=="string")return {ok:false,why:"Add something to Up Next, then press Play."};
+  if(!(typeof s.receiver==="string"&&s.receiver.trim()))return {ok:false,why:"Choose a TV or speaker first, then press Play."};
+  return {ok:true,id:queue[0].id,why:"Press Play to start Up Next on "+s.receiver.trim()+"."};
+}
 function renderPlaybackToggle(state){
   const button=document.querySelector('[data-action="play_pause"]');
   if(!button)return;
-  const [label,description]=playbackToggleCopy(state);
+  const start=upNextStart(typeof shortcutState==="undefined"?null:shortcutState);
+  const [label,description]=start?["Play",start.ok?"Start Up Next on the TV or speaker for everyone":start.why]:playbackToggleCopy(state);
   if(button.textContent!==label)button.textContent=label;
   if(button.title!==description)button.title=description;
   if(button.getAttribute("aria-label")!==description)button.setAttribute("aria-label",description);
@@ -703,13 +728,13 @@ function updateLinkControls(){
   function linkWorkerExplanation(kind){
     const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
     const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
-    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in desktop Preferences → Queue.";
+    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
     const local=prerequisites?.[kind],missing=[];
     if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
     if(local?.probe===false)missing.push("FFprobe");
     if(local?.isolation===false)missing.push("isolated worker launcher");
-    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to check desktop Preferences → Queue and restart after repair.";
-    return "Ask the host to check the acquisition worker in desktop Preferences → Queue. You can keep the link here.";
+    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
+    return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
   }
   const search=$("youtubeSearch"),availability=$("youtubeAvailability");
   if(search&&availability){
@@ -780,7 +805,7 @@ function updateLinkControls(){
   }else if(kind){
     label.textContent=sourceName+" recognised. "+(consent.checked?"Ready to request download; playback will not be interrupted.":"Confirm permission to download and add to Up Next.");
   }else{
-    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable or check the acquisition worker in desktop Preferences → Queue. You can still add files or use shared libraries.";
+    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
   }
   return !button.disabled;
 }
@@ -1046,6 +1071,7 @@ function renderNetworkActivity(entries){
 }
 function renderSharedQueue(s){
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
+  queuePlayingId=typeof s.queue_playing_id==="string"?s.queue_playing_id:null;
   renderQueue(s.queue,revision);
   const rows=Array.isArray(s.queue)?s.queue:[];
   const total=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;
@@ -1091,13 +1117,14 @@ function applyStatus(d){
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(s);window.scRenderNetwork&&window.scRenderNetwork(s);renderNetworkActivity(s.network_activity);
     if(busy)return true;
-    applyAccentPreset(s.accent);shortcutState=s;renderExtraTransport(s);
+    applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
-      const allowed=action==="stop"?s.can_stop:action==="play_pause"?s.can_play_pause:undefined;
+      const start=action==="play_pause"?upNextStart(s):null;
+      const allowed=action==="stop"?s.can_stop:action==="play_pause"?(start?start.ok:s.can_play_pause):undefined;
       b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
@@ -1106,7 +1133,9 @@ function applyStatus(d){
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     monitorText("title",nowPlayingTitle(titleCopy));const titleNode=$("title");if(titleNode.title!==titleCopy)titleNode.title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
-    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
+    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
+      const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find something to play.";
+      if(h&&h.textContent!==text)h.textContent=text}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
     const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
     monitorText("receiver","Playing on: "+receiverCopy);
@@ -1223,7 +1252,7 @@ function renderGlanceQueue(items,total){
   if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
 __SC_MAGNET_SCRIPT__
-let hostSettingsLoaded=false,hostSettingsLoading=false;
+let hostSettingsLoaded=false,hostSettingsLoading=false,hostSettingsRetryAt=0;
 function renderHostSettings(values){
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
@@ -1234,7 +1263,7 @@ function renderHostSettings(values){
   }
 }
 async function loadHostSettings(){
-  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage)return;
+  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
   hostSettingsLoading=true;
   try{
     const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
@@ -1248,8 +1277,14 @@ async function loadHostSettings(){
     if(storage&&path&&typeof data.settings.storage_folder==="string"){
       path.textContent=data.settings.storage_folder;storage.hidden=false;
     }
-  }catch(_){const controls=$("hostSettingsControls");if(controls)controls.hidden=true}
-  finally{hostSettingsLoaded=true;hostSettingsLoading=false}
+    hostSettingsLoaded=true;
+  }catch(error){
+    // The host must see why its settings are missing (#3148); controls stay disabled until a retry loads them.
+    const controls=$("hostSettingsControls"),status=$("hostSettingsStatus"),host=lastRoom?.can_rename===true;
+    if(controls)controls.hidden=!host;
+    if(host&&status)status.textContent=(error.message||"Host settings are unavailable")+". Retrying shortly…";
+    hostSettingsRetryAt=Date.now()+10000;
+  }finally{hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
   if(stalePage||!csrf)return;
@@ -1273,7 +1308,8 @@ function renderRoomIdentity(room){
   if(renameForm)renameForm.hidden=!canRename;
   if(typeof room?.name!=="string"||!room.name.trim())return;
   const name=room.name;
-  const title=name==="Your room"?"Join the house":"Join "+name;
+  const owner=typeof HOST_CLIENT!=="undefined"&&HOST_CLIENT;  // lifted-helper harnesses model guests
+  const title=owner?"Open SmoothCast on this computer":name==="Your room"?"Join the house":"Join "+name;
   const heading=$("homeHeading");
   if(heading&&heading.textContent!==name)heading.textContent=name;
   const join=$("joinTitle");
@@ -1547,7 +1583,7 @@ for(const [id,action] of extraTransportControls){
 }
 window.addEventListener("keydown",event=>{
   if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
   if($("shortcutsHelp").open)return;
   const key=event.key.length===1?event.key.toLowerCase():event.key;
   const shortcut=shortcutMap.get(key);
@@ -1667,7 +1703,11 @@ function confirmClearQueue(){
 $("clearQueue").addEventListener("click",()=>{
   if(confirmClearQueue())void act("queue_clear");
 });
-document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>act(b.dataset.action)));
+document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>{
+  const start=b.dataset.action==="play_pause"?upNextStart(typeof shortcutState==="undefined"?null:shortcutState):null;
+  if(start&&start.ok)return act("queue_play",undefined,{id:start.id});
+  return act(b.dataset.action);
+}));
 for(const id of ["seek","volume"]){
   const control=$(id);
   control.addEventListener("pointerdown",()=>editingControls.add(id));
@@ -2648,16 +2688,20 @@ queuePanel?.addEventListener("drop",event=>{
     $("queueFeedback").textContent="Finish or cancel your existing transfer before adding more files.";
     return;
   }
+  selectQueueFiles(event.dataTransfer.files,text=>{$("queueFeedback").textContent=text});
+});
+// Selects dropped files for review into Up Next; never uploads or casts by itself.
+function selectQueueFiles(files,say){
   try{
     quickCastIntent=false;
     $("uploadQueue").checked=true;
-    $("videoFile").files=event.dataTransfer.files;
+    $("videoFile").files=files;
     $("videoFile").dispatchEvent(new Event("change"));
-    $("queueFeedback").textContent="Files selected. Review and choose Upload and add.";
+    say("Files selected. Review and choose Upload and add.");
     uploadPanel.scrollIntoView({block:"nearest"});
     $("uploadButton").focus({preventScroll:true});
-  }catch(_){$("queueFeedback").textContent="Use Choose files to select media in this browser."}
-});
+  }catch(_){say("Use Choose files to select media in this browser.")}
+}
 uploadPanel.addEventListener("dragover",event=>{
   if(!canDropQueueFiles(event))return;
   event.preventDefault();event.dataTransfer.dropEffect="copy";
@@ -2676,6 +2720,24 @@ uploadPanel.addEventListener("drop",event=>{
   }
   try{$("videoFile").files=event.dataTransfer.files;$("videoFile").dispatchEvent(new Event("change"));}
   catch(_){showError("uploadStatus","This browser cannot accept dropped files. Use Choose files instead.");}
+});
+// A file dropped anywhere else would make the browser open it and leave the room
+// (#3367). Keep the page, and send joined guests' files to the Up Next review.
+// A native file input (e.g. the host import picker) keeps its own drop behaviour.
+function fileDrag(event){return !!event.dataTransfer?.types?.includes("Files")&&!event.target?.closest?.('input[type="file"]')}
+function roomAcceptsDrops(){return !!csrf&&!uploadPanel.hidden}
+window.addEventListener("dragover",event=>{
+  if(event.defaultPrevented||!fileDrag(event))return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect=roomAcceptsDrops()&&canDropQueueFiles(event)?"copy":"none";
+});
+window.addEventListener("drop",event=>{
+  if(event.defaultPrevented||!fileDrag(event))return;
+  event.preventDefault();
+  if(!roomAcceptsDrops()||!event.dataTransfer.files?.length)return;
+  location.hash="#uploadCard";
+  if(!canDropQueueFiles(event)){showError("uploadStatus","Finish or cancel your existing transfer before adding more files.");return}
+  selectQueueFiles(event.dataTransfer.files,text=>showError("uploadStatus",text));
 });
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
@@ -2889,18 +2951,21 @@ function syncMediaSession(s){
   }
 
   let kind="",availableOnly=false;
+  // #2070: the same kind chip filters loaded torrent groups too, without a new external query.
+  const announceKind=()=>input.dispatchEvent(new CustomEvent("sc-find-kind",{detail:kind}));
   for(const chip of document.querySelectorAll("#findChips button")){
     chip.addEventListener("click",()=>{
       if(chip.dataset.available){availableOnly=!availableOnly;chip.setAttribute("aria-pressed",String(availableOnly))}
       else{const on=kind!==chip.dataset.kind;kind=on?chip.dataset.kind:"";
-        for(const other of document.querySelectorAll("#findChips button[data-kind]"))other.setAttribute("aria-pressed",String(other.dataset.kind===kind))}
+        for(const other of document.querySelectorAll("#findChips button[data-kind]"))other.setAttribute("aria-pressed",String(other.dataset.kind===kind));
+        announceKind()}
       run();
     });
   }
   const lib=$("libraries"),body=$("libBody");
   const form=$("findForm"),clear=$("findClear"),browseLink=$("findBrowse");
   if(form)form.addEventListener("submit",event=>{event.preventDefault();input.dispatchEvent(new Event("sc-find-submit"));run(true)});
-  function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");}
+  function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");announceKind()}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
   if(browseLink)browseLink.addEventListener("click",()=>{lib.open=true});
@@ -3058,8 +3123,12 @@ function syncMediaSession(s){
     status=$("magnetSearchStatus"),out=$("magnetResults"),consent=$("magnetAuthorised");
   if(!input||!button||!auto||!panel||!status||!out||!consent)return;
   let generation=0,busy=false,pending=null,lastAutomatic=null,lastRequested=null;
+  // #2070: rows keyed by validated infohash, so a repeat search for the shown query
+  // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
+  const rows=new Map(),groupItems=new Map();let shownQuery="";
+  function forget(){rows.clear();groupItems.clear();shownQuery="";staleNote="";out.replaceChildren()}
   function invalidate(){
-    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;out.replaceChildren();consent.checked=false;
+    generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();consent.checked=false;
   }
   try{auto.checked=localStorage.getItem("sc_magnet_fallback")!=="0"}catch(_){}
   function fallback(){
@@ -3074,11 +3143,68 @@ function syncMediaSession(s){
     if(!linkCapabilities.magnet_search){panel.hidden=false;status.textContent=$("magnetAvailability").textContent;return}
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     lastRequested=q;pending={q,session,generation:++generation};
-    out.replaceChildren();consent.checked=false;panel.hidden=false;
+    if(q!==shownQuery)forget();
+    consent.checked=false;panel.hidden=false;
     status.textContent=busy?"Waiting for the previous search…":"Searching open torrents…";
     void drain();
   }
   const groupOpen={};
+  let kindFilter="",lastStatus="",staleNote="";
+  function applyKind(){
+    let shown=0;
+    for(const group of out.querySelectorAll(".find-group")){
+      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
+    }
+    const total=out.querySelectorAll(".queue-item").length;
+    if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
+    else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
+  }
+  input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind()});
+  function metaText(result){
+    const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
+    return [result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+  }
+  // A row stays live while it is still the shown row for this hash and session, so its
+  // buttons keep working across in-place count updates and die when the query changes.
+  function makeRow(result,session){
+    const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
+    const row=document.createElement("li");row.className="queue-item";
+    const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+    title.textContent=result.title||"Open media";meta.className="muted";
+    meta.textContent=metaText(result);
+    info.append(title,meta);
+    const source=document.createElement("a");
+    if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
+      source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+    }else if(result.source==="WebTorrent · Blender Foundation"){
+      source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
+    }
+    const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
+    const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
+    const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
+    const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
+    copy.addEventListener("click",async()=>{
+      if(!alive())return;
+      try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(alive())status.textContent="Magnet copied."}
+      catch(_){if(alive()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
+    });
+    actions.append(copy);info.append(link);
+    const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+    add.addEventListener("click",async()=>{
+      if(add.disabled||!alive())return;
+      if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
+      if(!consent.checked){status.textContent="Confirm you have permission to download this media.";consent.focus();return}
+      add.disabled=true;add.textContent="Submitting…";
+      try{
+        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id,authorised:true});
+        if(alive()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
+        void refresh();
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
+    });
+    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;return entry;
+  }
+  const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other";
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -3090,57 +3216,52 @@ function syncMediaSession(s){
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
-      const groups={film:[],show:[],music:[],book:[],other:[]};
+      const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
+      if(job.q!==shownQuery)forget();
+      shownQuery=job.q;
+      const groups={book:[],film:[],music:[],show:[],other:[]},seen=new Set();
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
-        const row=document.createElement("li");row.className="queue-item";
-        const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
-        title.textContent=result.title||"Open media";meta.className="muted";
-        const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-        meta.textContent=[result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders_observed_at?result.seeders+" seeds":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
-        info.append(title,meta);
-        const source=document.createElement("a");
-        if(typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)){
-          source.href="https://archive.org/details/"+encodeURIComponent(result.archive_id);source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-        }else if(result.source==="WebTorrent · Blender Foundation"){
-          source.href="https://webtorrent.io/free-torrents";source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";info.append(source);
-        }
-        const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
-        const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
-        const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
-        const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
-        copy.addEventListener("click",async()=>{
-          if(!current())return;
-          try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(current())status.textContent="Magnet copied."}
-          catch(_){if(current()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
-        });
-        actions.append(copy);info.append(link);
-        const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
-        add.addEventListener("click",async()=>{
-          if(add.disabled||!current())return;
-          if(!linkCapabilities.magnet||linkStorageAvailable===false){status.textContent="No eligible download worker or storage.";return}
-          if(!consent.checked){status.textContent="Confirm you have permission to download this media.";consent.focus();return}
-          add.disabled=true;add.textContent="Submitting…";
-          try{
-            const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id,authorised:true});
-            if(current()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
-            void refresh();
-          }catch(err){if(current()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
-        });
-        row.append(info,actions);(groups[result.kind]||groups.other).push(row);
+        if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
+        seen.add(result.id);
+        let entry=rows.get(result.id);
+        if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
+        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
+        else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
+        groups[entry.kind].push(entry.row);
       }
-      const heads={film:"Films",show:"TV shows",music:"Music",book:"Books",other:"Other"};
+      for(const [id,entry] of rows)if(!seen.has(id)){entry.row.remove();rows.delete(id)}
+      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
+      const order=[];
       for(const kind of Object.keys(groups)){
-        const rows=groups[kind];if(!rows.length)continue;
-        const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-        item.className="find-group";box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
-        head.className="find-group-head";head.textContent=heads[kind]+" ("+rows.length+")";
-        box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
-        list.append(...rows);box.append(head,list);item.append(box);out.append(item);
+        const kindRows=groups[kind];let group=groupItems.get(kind);
+        if(!kindRows.length){if(group){group.item.remove();groupItems.delete(kind)}continue}
+        if(!group){
+          const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
+          item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+          head.className="find-group-head";
+          box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
+          box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
+        }
+        const label=heads[kind]+" ("+kindRows.length+")";if(group.head.textContent!==label)group.head.textContent=label;
+        // Move nodes only when the seed order really changed; moving a focused node blurs it.
+        const now=group.list.children;
+        if(now.length!==kindRows.length||kindRows.some((row,n)=>now[n]!==row))group.list.append(...kindRows);
+        order.push(group.item);
       }
+      const placed=out.children;
+      if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
+      if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
+      staleNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      status.textContent=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
-    }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
+      status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
+      applyKind();
+    }catch(err){
+      if(!current())return;
+      const message=err.message||"Magnet search unavailable.";
+      // Kept rows from the last good search must not pass for fresh counts (#2070).
+      if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
+      else status.textContent=message;
+    }
     finally{busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
@@ -3241,7 +3362,7 @@ function syncMediaSession(s){
 
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
-  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0;
+  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
   function show(d){
     if(!d||!d.ok){
       btn.hidden=true;
@@ -3253,6 +3374,8 @@ function syncMediaSession(s){
     const inst=d.install;
     if(line&&inst&&inst.available&&inst.restart_needed){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
+    // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
+    const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
     btn.title=d.message||"";
     delete btn.dataset.updateAction;
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
@@ -3272,6 +3395,7 @@ function syncMediaSession(s){
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
+    let settle;window.scUpdateInflight=new Promise(done=>{settle=done});
     const controller=new AbortController();
     const deadline=setTimeout(()=>controller.abort(),8000);
     try{
@@ -3281,7 +3405,9 @@ function syncMediaSession(s){
         return;
       }
       const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
+      updateFailures=0;
       const d=await r.json();
+      if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
       if(reloadForChangedBuild(d))return;
       show(r.ok?d:null);
       if(!r.ok){
@@ -3290,8 +3416,8 @@ function syncMediaSession(s){
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(config.ok)reloadForChangedBuild(await config.json());
       }
-    }catch(_){if(csrf&&!stalePage)show(null)}
-    finally{clearTimeout(deadline);loading=false}
+    }catch(_){updateFailures=Math.min(updateFailures+1,2);if(csrf&&!stalePage)show(null)}
+    finally{clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
   }
   btn.addEventListener("click",async()=>{
     if(busy||btn.disabled||btn.hidden)return;
@@ -3322,10 +3448,11 @@ function syncMediaSession(s){
       busy=false;btn.disabled=false;
     }
   });
+  // An unreachable host is asked every 15 s, then 30 s, then 60 s; any answer resets it (#3478).
   let last=-Infinity;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
-    const n=Date.now();if(n-last<15000)return;last=n;void load();
+    const n=Date.now();if(n-last<Math.min(60000,15000*2**updateFailures))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
   // discover changes, including after losing a session during restart.
@@ -3367,3 +3494,7 @@ function syncMediaSession(s){
 import portal_music_folder  # noqa: E402
 
 JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
+
+import portal_first_run  # noqa: E402
+
+JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)

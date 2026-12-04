@@ -8,7 +8,8 @@ CSS = r"""
 h1{font-size:1.4rem;margin:.2rem 0}h2{font-size:1.05rem;margin:0 0 var(--sc-space-md)}p{color:var(--muted);margin:.35rem 0}
 section{background:var(--card);border-radius:var(--sc-radius-md);padding:18px;margin:14px 0;box-shadow:0 8px 26px var(--shadow)}
 label{display:block;margin:var(--sc-space-md) 0 6px}select{font:inherit;min-height:44px;max-width:100%;padding:0 10px;border-radius:var(--sc-radius-sm);border:1px solid var(--border);background:var(--input);color:inherit}input,button{font:inherit;min-height:44px;border-radius:var(--sc-radius-sm);border:1px solid var(--border);padding:var(--sc-space-sm) var(--sc-space-md)}
-input{width:100%;color:inherit;background:var(--input)}button{background:var(--accent);color:white;border:0;font-weight:650;cursor:pointer}
+input{width:100%;color:inherit;background:var(--input)}
+::placeholder{color:var(--muted);opacity:1}button{background:var(--accent);color:white;border:0;font-weight:650;cursor:pointer}
 #musicAutogain{width:auto;min-height:0;margin-right:var(--sc-space-sm)}
 dialog#shortcutsHelp{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--sc-radius-md);max-width:min(92vw,480px);width:100%;padding:20px}
 dialog#shortcutsHelp::backdrop{background:var(--scrim)}
@@ -43,6 +44,14 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #login .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sc-space-sm);padding:0;margin:var(--sc-space-xl) 0;list-style:none}
 #login .steps li{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:var(--sc-space-md);min-width:0;font-size:.88rem}
 .steps strong{display:block;margin-bottom:var(--sc-space-xs);color:var(--text)}
+.get-started-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sc-space-sm);padding:0;margin:var(--sc-space-md) 0;list-style:none}
+.get-started-steps li{display:flex;flex-direction:column;gap:var(--sc-space-xs);background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:var(--sc-space-md);min-width:0;font-size:.88rem}
+.get-started-steps li[data-done="1"]{border-color:var(--accent)}
+.get-started-state{font-weight:700;font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.get-started-steps li[data-done="1"] .get-started-state{color:var(--accent)}
+.get-started-links{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:auto}
+#getStarted .actions{display:flex;justify-content:flex-end}
+#getStarted .actions button{width:auto}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 var(--sc-space-md)}
 .field-hint{margin:6px 0}
 #activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:var(--sc-radius-sm)}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:var(--warn)}#activityLog li[data-level="error"]{color:var(--danger)}#activityLog li[data-level="ok"]{color:var(--ok)}#recoveryBanner{margin:var(--sc-space-sm) 0;padding:10px var(--sc-space-md);border-radius:var(--sc-radius-sm);border:1px solid currentColor;font-weight:600}
@@ -67,7 +76,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 .room-heading h2{margin:0 0 9px}
 #dashboard section{scroll-margin-top:78px}
 #playback .actions button{min-height:52px}
-#playback #title{overflow-wrap:anywhere}
+#playback #title{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 #playback #volume{margin-top:5px}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
@@ -198,6 +207,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 }
 @media(max-width:560px){
   #login .steps{grid-template-columns:1fr}
+  .get-started-steps{grid-template-columns:1fr}
   #login .steps li{padding:9px var(--sc-space-md)}
   .site-mark{width:42px;height:42px}
   .welcome{padding:14px}
@@ -651,12 +661,12 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #hostSettingsControls .host-setting{position:relative}
 #hostSettingsControls .setting-default{grid-column:1;grid-row:2;font-size:.74rem;color:var(--dim);line-height:1.35}
 #hostSettingsControls .setting-advanced{display:inline;font-size:.68rem;font-weight:500;color:var(--muted)}
-#hostSettingsControls .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px #0005;font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
+#hostSettingsControls .setting-tooltip{position:absolute;inset:auto 0 calc(100% + 4px);z-index:20;margin:0;padding:10px var(--sc-space-md);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card);color:var(--text);box-shadow:0 4px 16px var(--shadow);font-size:.84rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;visibility:hidden;opacity:0;pointer-events:none}
 #hostSettingsControls .host-setting:hover,#hostSettingsControls .host-setting:focus-within{z-index:2}
 #hostSettingsControls .host-setting:hover>.setting-tooltip,#hostSettingsControls .host-setting:focus-within>.setting-tooltip{visibility:visible;opacity:1}
 #advancedPanel .preference-catalog{grid-template-columns:minmax(0,1fr);align-items:stretch}
 #advancedPanel .preference-catalog>section{width:100%;box-sizing:border-box;min-width:0}
-#hostSettingsControls>section>section{margin:10px 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
+#hostSettingsControls>section>section{margin:10px 0;padding:var(--sc-space-md) 14px;border:1px solid var(--line);border-radius:var(--r-md);min-width:0}
 #hostSettingsControls>section>section>h5{margin:0 0 var(--sc-space-sm)}
 #hostSettingsControls .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:stretch}
 #hostSettingsControls .host-setting{min-height:54px}
@@ -685,4 +695,24 @@ html.sc-boot #scBoot{visibility:visible}
 #scBootHint{color:var(--boot-text);max-width:min(85vw,30rem);margin:var(--sc-space-lg) auto 0}
 #scBootRetry{justify-self:center;margin-top:var(--sc-space-md)}
 @media(prefers-reduced-motion:reduce){#scBoot.sc-boot-fade{transition:none}}
+"""
+
+# Phone widths (#3442): every control in the room's main views is at least a
+# 44 px touch target. Links keep their look; only their hit area grows.
+CSS += r"""
+@media(max-width:480px){
+#roomRenameLink,.home-lead a,#glanceQueue,.get-started-links a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+#hostSettingsControls .host-setting>select,#hostSettingsControls .host-setting>input:not([type="checkbox"]),#hostMaintenance select,#hostTransfer select{min-height:44px}
+#queuePanel [data-queue-id] .queue-select{appearance:none;-webkit-appearance:none;position:relative;width:44px;height:44px;margin:0;border:0;background:none;cursor:pointer}
+#queuePanel [data-queue-id] .queue-select::before{content:"";position:absolute;inset:12px;box-sizing:border-box;border:2px solid var(--muted);border-radius:var(--r-sm);background:var(--input)}
+#queuePanel [data-queue-id] .queue-select:checked::before{border-color:var(--accent);background:var(--accent)}
+#queuePanel [data-queue-id] .queue-select:checked::after{content:"";position:absolute;left:18px;top:14px;width:6px;height:11px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#queuePanel [data-queue-id] .queue-select:focus-visible{outline:2px solid var(--accent);outline-offset:-8px}
+/* The Media type tabs wrap instead of hiding the last tab past a scrollbar-less edge. */
+#dashboard #mediaPanel .media-tabs{flex-wrap:wrap}
+}
+@media(max-width:480px) and (forced-colors:active){
+#queuePanel [data-queue-id] .queue-select{appearance:auto;-webkit-appearance:auto;width:24px;height:24px;margin:10px}
+#queuePanel [data-queue-id] .queue-select::before,#queuePanel [data-queue-id] .queue-select::after{content:none}
+}
 """

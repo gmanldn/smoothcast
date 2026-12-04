@@ -30,6 +30,7 @@ from typing import Any, Callable
 import cast_mesh
 import castctl
 import config_persistence
+import error_log
 import device_catalog_state
 import lifecycle_core
 import local_playback
@@ -139,7 +140,8 @@ class RecordingSink(UiSink):
             try:
                 callback(kind, data)
             except Exception:  # noqa: BLE001 - a bad subscriber must not break the engine
-                pass
+                error_log.log_throttled("host.subscriber:" + kind, "Host view subscriber failed",
+                                        code="runtime.background_job_failed")
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -550,7 +552,7 @@ class HeadlessHost(SessionMixin):
         self.ui.widget("direct_note", "refresh")
 
     def _apply_color_scheme(self) -> None:
-        self.ui.setting("color_scheme", self.cfg.get("color_scheme"))
+        self.ui.setting("color_scheme", settings.AppearanceSettings.from_config(self.cfg).color_scheme)
 
     def _build_menu(self):
         return None
@@ -559,7 +561,7 @@ class HeadlessHost(SessionMixin):
         pass
 
     def _add_recent(self, path: str) -> None:
-        recents = [p for p in self.cfg.get("recents", []) if p != path]
+        recents = [p for p in settings.HistorySettings.from_config(self.cfg).recents if p != path]
         recents.insert(0, path)
         self.cfg["recents"] = recents[:8]
         config_persistence.save_config(self.cfg)

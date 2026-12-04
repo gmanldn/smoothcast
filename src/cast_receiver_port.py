@@ -10,6 +10,7 @@ portal reads (host, state, has_info, active).
 """
 from __future__ import annotations
 
+import math
 import pathlib
 import sys
 import threading
@@ -25,6 +26,7 @@ import streamer
 from pychromecast_backend import PyChromecastBackend
 
 DEFAULT_APP = "CC1AD845"  # the default media receiver
+LOAD_SETTLE_TIMEOUT = 60.0  # longest a transport command waits for an accepted play's LOAD
 
 
 class CastReceiverPort:
@@ -79,6 +81,11 @@ class CastReceiverPort:
         until it settles, so an immediate pause is ordered after the LOAD, not refused."""
         self._loaded.clear()
 
+    def wait_loaded(self, timeout: float = LOAD_SETTLE_TIMEOUT) -> bool:
+        """Block until a pending LOAD settles (bounded). The owner calls this *before*
+        taking its lock, so one slow LOAD does not serialise every other command (#3343)."""
+        return self._loaded.wait(timeout)
+
     def load(self, media: str) -> bool:
         try:
             return self._load(media)
@@ -88,7 +95,18 @@ class CastReceiverPort:
     def _load(self, media: str) -> bool:
         try:
             device = self._connect()
-            info = streamer.ffprobe(pathlib.Path(media))
+            info = streamer.ffprobe(pathlib.Path(media))  # unreadable media keeps the current stream
+        except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+            error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            return False
+        # Retire the previous stream *before* starting the next, as cast_session does:
+        # Session.stop clears shared HLS state (server, segments, playlist, session
+        # record), so stopping it after the new start reset the new stream (#3369).
+        with self._lock:
+            previous, self._session = self._session, None
+        if previous is not None:
+            self._stop_session(previous, send_stop=False)
+        try:
             session = self._session_factory()
             cfg = self._cfg
             session.start_transcode(
@@ -99,13 +117,11 @@ class CastReceiverPort:
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             return False
         with self._lock:
-            previous, self._session = self._session, session
-        if previous is not None:
-            self._stop_session(previous, send_stop=False)
+            self._session = session
         return True
 
     def _command(self, *args: str) -> bool:
-        self._loaded.wait(60)  # bounded: a wedged LOAD must not wedge the owner forever
+        self._loaded.wait(LOAD_SETTLE_TIMEOUT)  # backstop; bounded so a wedged LOAD cannot wedge the owner
         if not self._device:
             return False
         return bool(castctl.command(self._device, *args)[0])
@@ -120,7 +136,23 @@ class CastReceiverPort:
         return self._command("seek", str(position))
 
     def set_volume(self, level: float) -> bool:
-        return self._command("volume", str(level))
+        """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
+        if not math.isfinite(level):  # never send a guessed level
+            return False
+        return self._command("volume", str(max(0, min(100, round(level * 100)))))
+
+    def connect(self) -> str:
+        """Connect (once) and return the device name, for status subscription before a LOAD."""
+        return self._connect()
+
+    def retire(self) -> None:
+        """Retire the local stream after the receiver reported the item over (finished,
+        failed, gone). Sends nothing to the receiver: after a confirmed IDLE another app
+        may already be playing, so the desktop never stops then either."""
+        with self._lock:
+            session, self._session = self._session, None
+        if session is not None:
+            self._stop_session(session, send_stop=False)
 
     def stop(self) -> bool:
         with self._lock:

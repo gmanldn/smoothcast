@@ -229,11 +229,27 @@ def is_gui_python_command(argv: list[str], target: str) -> bool:
     return index < len(argv) and argv[index] == target
 
 
+# The two entries that own a user's receivers: the GTK app and the headless daemon
+# (``sc.py --core`` / the web launch run ``sc_core_daemon.py``). Both are "an instance".
+GUI_SCRIPT = "cast_control.py"
+DAEMON_SCRIPT = "sc_core_daemon.py"
+APP_SCRIPTS = (GUI_SCRIPT, DAEMON_SCRIPT)
+
+
+def _instance_targets(target: str, *, daemon_only: bool = False) -> list[str]:
+    """The exact script paths one instance probe matches: the app and its sibling daemon."""
+    path = Path(target)
+    if path.name == DAEMON_SCRIPT:
+        return [target]
+    daemon = str(path.with_name(DAEMON_SCRIPT))
+    return [daemon] if daemon_only else [target, daemon]
+
+
 def known_gui_script(candidate: str) -> bool:
     """Recognise a SmoothCast source tree, not just a matching filename."""
     try:
         path = Path(candidate)
-        if not path.is_absolute() or path.name != "cast_control.py" or path.parent.name != "src":
+        if not path.is_absolute() or path.name not in APP_SCRIPTS or path.parent.name != "src":
             return False
         root = path.parent.parent
         return (path.is_file() and (root / "setup" / "launch.py").is_file()
@@ -291,32 +307,48 @@ def _flat_argv(command: str, target: str) -> list[str] | None:
 def gui_instances(proc_root: Path = Path("/proc"),
                   exclude: set[int] | None = None, *,
                   all_installations: bool = False,
-                  target: Path | None = None) -> list[int]:
-    """Same-user GUI PIDs; optionally include recognised other installations."""
+                  target: Path | None = None, daemon_only: bool = False) -> list[int]:
+    """Same-user instance PIDs (GTK app or headless daemon); optionally other installations.
+
+    ``daemon_only`` narrows the match to ``sc_core_daemon.py`` so callers can tell a
+    daemon (stopped by signal, never activated over D-Bus) from a GTK primary.
+    """
     target = str((target or ROOT / "src" / "cast_control.py").resolve())
+    targets = _instance_targets(target, daemon_only=daemon_only)
+    scripts = (DAEMON_SCRIPT,) if daemon_only else APP_SCRIPTS
+
+    def ours(argv: list[str]) -> bool:
+        return any(is_gui_python_command(argv, t) for t in targets) or (
+            all_installations and any(
+                argument.replace("\\", "/").rsplit("/", 1)[-1] in scripts
+                and is_gui_python_command(argv, argument) and known_gui_script(argument)
+                for argument in argv[1:]))
+
     skip = {os.getpid()} | ({os.getppid()} if hasattr(os, "getppid") else set()) | (exclude or set())
     found: list[int] = []
     if not proc_root.is_dir():  # not Linux: enumerate through psutil / ps
-        for pid, argv in _portable_processes():
+        listing = _portable_processes()
+        if not listing and all_installations and sys.platform not in ("linux", "darwin"):
+            # Windows without psutil cannot list command lines. The daemon publishes its pid
+            # (core.json) and ipc_platform.pid_alive is Windows-safe, so it is still found.
+            endpoint = _daemon_endpoint()
+            if endpoint and endpoint["pid"] not in skip:
+                found.append(int(endpoint["pid"]))
+            return found
+        for pid, argv in listing:
             if pid in skip:
                 continue
             if argv[:1] == ["\0flat"]:
-                rebuilt = _flat_argv(argv[1], target)
-                argvs = [rebuilt] if rebuilt else []
+                argvs = [a for a in (_flat_argv(argv[1], t) for t in targets) if a]
                 if all_installations and not argvs:
                     argvs = [a for a in (
                         _flat_argv(argv[1], token) for token in argv[1].split()
-                        if token.endswith("cast_control.py")) if a]
+                        if token.endswith(scripts)) if a]
                 argv_options = argvs
             else:
                 argv_options = [argv]
-            for candidate in argv_options:
-                if is_gui_python_command(candidate, target) or (
-                    all_installations and any(
-                        is_gui_python_command(candidate, argument) and known_gui_script(argument)
-                        for argument in candidate[1:])):
-                    found.append(pid)
-                    break
+            if any(ours(candidate) for candidate in argv_options):
+                found.append(pid)
         return found
     try:
         entries = [entry for entry in proc_root.iterdir() if entry.name.isdecimal()]
@@ -332,12 +364,7 @@ def gui_instances(proc_root: Path = Path("/proc"),
                     for part in (entry / "cmdline").read_bytes().split(b"\0") if part]
         except OSError:
             continue
-        if is_gui_python_command(argv, target) or (
-            all_installations and any(
-                is_gui_python_command(argv, argument) and known_gui_script(argument)
-                for argument in argv[1:]
-            )
-        ):
+        if ours(argv):
             found.append(int(entry.name))
     return found
 
@@ -374,6 +401,26 @@ def activate_existing(timeout: float = 6.0) -> bool | None:
 RELOAD_SERVICES_ARG = "--reload-services"
 
 
+def _daemon_endpoint() -> dict | None:
+    try:
+        import daemon_launch
+        return daemon_launch.read_endpoint()
+    except Exception:  # noqa: BLE001 - discovery must never fail the launch
+        return None
+
+
+def _only_the_daemon(pids: list[int]) -> bool:
+    """True when every found instance is the daemon that published its endpoint."""
+    endpoint = _daemon_endpoint()
+    return bool(endpoint) and set(pids) == {endpoint["pid"]}
+
+
+def _daemon_url_hint() -> str:
+    """`` at <url>`` from the daemon's published endpoint, or an empty string."""
+    endpoint = _daemon_endpoint()
+    return f" at {endpoint['url']}" if endpoint else ""
+
+
 def ensure_single_instance(args: list[str], target: Path | None = None,
                            reclaim=None) -> int | None:
     """Exit code to stop launching, or None to start a new instance.
@@ -384,6 +431,12 @@ def ensure_single_instance(args: list[str], target: Path | None = None,
     pids = gui_instances(all_installations=True)
     if not pids:
         return None
+    if _only_the_daemon(pids):
+        # A headless daemon owns the receivers. It has no D-Bus window to activate and
+        # must never be reclaimed as "hung"; point at its web UI instead (#2007).
+        print("SmoothCast is already running as the background service. Open its web UI"
+              f"{_daemon_url_hint()} or stop that process first.", file=sys.stderr)
+        return 3
     # Do not mistake successful activation of a different source tree for
     # successful startup of the selected installed runtime.
     if target is None:

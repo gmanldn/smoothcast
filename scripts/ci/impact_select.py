@@ -43,6 +43,64 @@ VERSION_TESTS = ("tests/test_version_integrity.py",)
 VERSION_SCRIPTS = ("scripts/ci/check_version_history.py",)
 
 
+# A pyproject.toml edit proven (tomllib, per key) to touch only these is not a suite-wide
+# change: it selects the tests that read pyproject.toml or test packaging (see select()).
+# Its basename stays ``pyproject.toml``, so a reader without this rule (an older checkout
+# consuming a newer deferral) sees a full-suite trigger and fails CLOSED, never empty.
+PYPROJECT_CONFIG = "config-only/pyproject.toml"
+CONFIG_ONLY_TABLES = (("tool", "mypy"), ("tool", "ruff"), ("tool", "coverage", "report"))
+_PACKAGING_TEST = re.compile(r"packag|manifest|install|wheel|sdist")
+
+
+def _pop(table: dict, path: tuple[str, ...]):
+    for key in path[:-1]:
+        table = table.get(key)
+        if not isinstance(table, dict):
+            return None
+    return table.pop(path[-1], None)
+
+
+def pyproject_narrowing(old: str, new: str) -> list[str] | None:
+    """Paths that replace ``pyproject.toml`` in a selection, or None to stay fail-closed.
+
+    Allowed: edits confined to CONFIG_ONLY_TABLES, and additions to
+    ``[tool.setuptools] py-modules`` (each added module contributes ``src/<name>.py`` to the
+    normal import-graph selection). Every other key must compare equal after parsing. A
+    removal, any other setuptools key, an unparsable file or no tomllib (Python 3.10)
+    returns None.
+    """
+    try:
+        import tomllib
+        before, after = tomllib.loads(old), tomllib.loads(new)
+    except (ImportError, ValueError):
+        return None
+    for path in CONFIG_ONLY_TABLES:
+        _pop(before, path), _pop(after, path)
+    old_mods = _pop(before, ("tool", "setuptools", "py-modules"))
+    new_mods = _pop(after, ("tool", "setuptools", "py-modules"))
+    if before != after:
+        return None
+    if old_mods != new_mods:
+        if not (isinstance(old_mods, list) and isinstance(new_mods, list)
+                and all(isinstance(m, str) for m in old_mods + new_mods)):
+            return None
+        if not set(old_mods) <= set(new_mods) or len(set(new_mods)) != len(new_mods):
+            return None
+    added = sorted(set(new_mods or []) - set(old_mods or []))
+    return [PYPROJECT_CONFIG, *(f"src/{name}.py" for name in added)]
+
+
+def narrow_pyproject(changed: list[str], old: str | None, new: str | None) -> list[str]:
+    """*changed* with ``pyproject.toml`` replaced when the edit is provably config-only."""
+    if "pyproject.toml" not in changed or old is None or new is None:
+        return changed
+    extra = pyproject_narrowing(old, new)
+    if extra is None:
+        return changed
+    rest = [c for c in changed if c != "pyproject.toml"]
+    return rest + [e for e in extra if e not in rest]
+
+
 def version_stamp_only(diff: str) -> bool:
     """True only for the generated PATCH/BUILD_ALLOCATION stamp in src/version.py and nothing else.
 
@@ -210,10 +268,16 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
     """Impacted tests for *changed*. ``max_depth`` bounds import distance (1 = direct importers);
     tests beyond it are returned as ``deferred`` so the batch certifier still owes them."""
     idx = idx or build_index(root, cache_path)
-    trigger = [c for c in changed if Path(c).name in FULL_TRIGGERS]
+    # Exact marker only; any other spelling of a trigger (e.g. the retired
+    # "pyproject.toml#config") or an unknown "#" marker fails closed.
+    trigger = [c for c in changed if c != PYPROJECT_CONFIG
+               and (Path(c).name in FULL_TRIGGERS or "#" in c
+                    or any(Path(c).name.startswith(t) for t in FULL_TRIGGERS))]
     if trigger:
         return Selection(idx.tests, True, f"fail-closed: {trigger[0]} affects every test")
     if idx.broken:
+        print(f"WARNING: impact_select cannot parse {', '.join(idx.broken[:5])}; selecting the FULL suite "
+              "(unresolved conflict markers or a syntax error?)", file=sys.stderr)
         return Selection(idx.tests, True, f"fail-closed: cannot parse {idx.broken[0]}")
     stamp = stamp_only and changed == ["src/version.py"]
     if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
@@ -225,6 +289,10 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
         return Selection(idx.tests, True, f"fail-closed: unindexed Python path {unknown[0]}")
     dist: dict[str, int] = {}
     frontier = [c for c in changed if c in idx.records]
+    if PYPROJECT_CONFIG in changed:  # code that reads pyproject.toml at runtime changes behaviour too
+        tests, seeded = set(idx.tests), set(frontier)
+        frontier += sorted(r for r in idx.records if r not in tests and r not in seeded
+                           and idx.mentions(r, "pyproject.toml"))
     for c in frontier:
         dist[c] = 0
     depth = 0
@@ -238,7 +306,11 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
                     nxt.append(r)
         frontier = nxt
     for rel in changed:
-        if not rel.endswith(".py"):
+        if rel == PYPROJECT_CONFIG:  # proven config-only: tests that read it or test packaging
+            for t in idx.tests:
+                if idx.mentions(t, "pyproject.toml") or _PACKAGING_TEST.search(Path(t).name):
+                    dist[t] = min(dist.get(t, 1), 1)
+        elif not rel.endswith(".py"):
             for t in idx.tests:
                 if idx.mentions(t, Path(rel).name):
                     dist[t] = min(dist.get(t, 1), 1)

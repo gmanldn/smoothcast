@@ -11,7 +11,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 def _install_params() -> dict[str, tuple[int, int]]:
     """Class name -> (required, max) positional args after ``window`` for its ``install``."""
     found = {}
-    for path in SRC.glob("*.py"):
+    for path in sorted(SRC.glob("*.py")):
         for cls in ast.walk(ast.parse(path.read_text())):
             if not isinstance(cls, ast.ClassDef):
                 continue

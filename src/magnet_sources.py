@@ -136,6 +136,32 @@ class Policy:
         return clean
 
 
+def save_settings(body: object, *, policy: Policy | None = None, book=None) -> dict:
+    """Validate and persist the host's magnet settings as one unit (#2143).
+
+    Everything is validated before anything is written. The catalogue policy and the
+    managed-tracker switch live in two files, so a failed second write restores the
+    first: a 503 never leaves half the settings applied. Raises ``ValueError`` for bad
+    input and ``OSError`` when nothing could be saved.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("Supply all magnet discovery settings.")
+    body = dict(body)
+    harvested = body.pop("use_harvested_trackers", None)
+    if harvested is not None and type(harvested) is not bool:
+        raise ValueError("Harvested trackers must be on or off.")
+    clean = validate_policy(body)
+    policy = policy if policy is not None else Policy()
+    book = book if book is not None else tracker_book.Book()
+    previous = policy.read()
+    policy.save(clean)
+    if harvested is not None and not book.set_enabled(harvested):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save magnet discovery settings.")
+    return clean
+
+
 def tracker_options(policy: dict, harvested=()) -> list[str]:
     """Owner trackers first, then ``harvested`` in priority order; worker must be qualified."""
     clean = validate_policy(policy)
@@ -190,7 +216,8 @@ def settings_script() -> str:
     return _SETTINGS_SCRIPT.rstrip("\n")
 
 
-_SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null;
+_SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
+function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elements)el.disabled=!on}
 function renderMagnetSettings(data){
   const policy=data.policy,health=data.health||{};
   if(data.defaults)magnetDefaults=data.defaults;
@@ -212,15 +239,23 @@ function renderMagnetHealth(health){
   }
 }
 async function loadMagnetSettings(){
-  if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage)return;
+  if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage||Date.now()<magnetSettingsRetryAt)return;
   magnetSettingsLoading=true;const session=csrf;
   try{
     const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
-    if(!response.ok||session!==csrf||lastRoom?.can_rename!==true)return;
-    renderMagnetSettings(data);$("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
-  }catch(_){/* host can retry after the next room update */}
-  finally{magnetSettingsLoading=false}
+    if(session!==csrf||lastRoom?.can_rename!==true)return;
+    if(!response.ok)throw Error(data.error||"Magnet settings are unavailable");
+    renderMagnetSettings(data);magnetSettingsUsable(true);$("magnetSettingsStatus").textContent="";
+    $("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
+  }catch(error){
+    // Shown, never silent (#3148): the form stays disabled so unloaded defaults cannot be saved over the host's choices.
+    if(session===csrf&&lastRoom?.can_rename===true){
+      magnetSettingsUsable(false);$("magnetSettingsPanel").hidden=false;
+      $("magnetSettingsStatus").textContent=(error.message||"Magnet settings are unavailable")+". Retrying shortly…";
+      magnetSettingsRetryAt=Date.now()+10000;
+    }
+  }finally{magnetSettingsLoading=false}
 }
 $("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults)renderMagnetSettings({policy:magnetDefaults})});
 $("magnetSettingsRefresh").addEventListener("click",async()=>{
@@ -236,7 +271,7 @@ $("magnetSettingsRefresh").addEventListener("click",async()=>{
   finally{button.disabled=false;magnetSettingsLoading=false}
 });
 $("magnetSettingsForm").addEventListener("submit",async event=>{
-  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true)return;
+  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true||!magnetSettingsLoaded)return;
   const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
   if(save.disabled)return;
   save.disabled=true;status.textContent="Saving magnet settings…";

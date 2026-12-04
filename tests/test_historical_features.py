@@ -7,6 +7,7 @@ display is used.
 """
 from __future__ import annotations
 
+import inspect
 import pathlib
 import sys
 import tempfile
@@ -108,7 +109,14 @@ class HistoricalFeatureTests(unittest.TestCase):
         for bad in ("file:///etc/passwd", "ftp://host/x", "https://u:p@host/x"):
             with self.assertRaises(ValueError):
                 url_control.validate_media_url(bad)
-        self.assertIn("validate_media_url", main_window_methods()["_cast_remote_url"])
+        # The validation moved into the GTK-free url_control layer (#3400).
+        self.assertIn("url_control.checked_media_url(value)", main_window_methods()["_cast_remote_url"])
+        self.assertIn("validate_media_url(value)", inspect.getsource(url_control.checked_media_url))
+        self.assertEqual(url_control.checked_media_url("https://example.com/film.mp4"),
+                         ("https://example.com/film.mp4", ""))
+        url, message = url_control.checked_media_url("file:///etc/passwd")
+        self.assertEqual(url, "")
+        self.assertTrue(message)
 
 
 if __name__ == "__main__":

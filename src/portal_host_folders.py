@@ -158,10 +158,9 @@ def state(cfg: dict) -> dict:
     """Current folder settings for the host UI."""
     import storage_folder
     configured = storage_folder.configured(_app_root())
-    screenshot = cfg.get("screenshot_dir")
-    if not isinstance(screenshot, str) or not screenshot.strip():
-        screenshot = ""
-    screenshot_path = Path(screenshot).expanduser() if screenshot else Path.home() / "Pictures"
+    import settings
+    screenshot = settings.CaptureSettings.from_config(cfg).screenshot_dir
+    screenshot_path = Path(screenshot).expanduser() if screenshot else paths.home() / "Pictures"
     return {
         "library": [{"id": f.id, "label": f.label, "kind": f.kind, "shared": f.shared, "path": f.path}
                     for f in library_folders.load(cfg)],

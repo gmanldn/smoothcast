@@ -142,6 +142,13 @@ def _no_real_local_lease_table(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_ship_lease_wait(monkeypatch):
+    """Ship tests mock GitHub; the bounded ship-lease wait (#3513) must not poll the real
+    claim feed or the host FIFO. Tests of the wait set SC_SHIP_LEASE_WAIT themselves."""
+    monkeypatch.setenv("SC_SHIP_LEASE_WAIT", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_cast_status_connection():
     """A failed fake catt read must never open a real PyChromecast socket.
 

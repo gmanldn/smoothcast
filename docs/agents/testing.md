@@ -66,6 +66,8 @@ it. `pip-audit`, CodeQL, Dependabot and `.pre-commit-config.yaml` back this.
 **Fuzzing:** `tests/test_fuzz_parsers.py` (Hypothesis, seeded) holds parsers to
 their documented error; add each find as a regression.
 
+**Conflict markers (#3441):** `agent.py ship` and the fast CI lane refuse column-0 conflict markers via `scripts/ci/conflict_markers.py`, even under `--skip-checks` ([details](../TESTING.md#conflict-marker-guard-3441)).
+
 **Action integrity (#256):** every remote `uses:` in `.github/workflows/*.yml`
 pins the immutable 40-character commit SHA with the upstream major as a comment
 (`# v4`). `tests/test_actions_sha_pinning.py` scans all workflows.
@@ -124,3 +126,16 @@ error paths.
 
 Keep full failing logs, concise success output, reproducible commands and
 honest untested conditions.
+
+## Host test permit (#3271)
+
+Every `pytest` run in this repo takes a host-wide `process_budget` permit (via the root
+`conftest.py` and `scripts/ci/pytest_permit.py`), weight = the xdist worker count, so many
+sessions cannot overload one machine. You will see `waiting for test permit ...` on stderr
+while the pool is busy. If no permit is free within `SMOOTHCAST_PYTEST_PERMIT_WAIT` seconds
+(default 900) the run exits 3 with `UNVERIFIED`; report it as UNVERIFIED, never as a pass.
+
+Nested runs, the opt-out (`SMOOTHCAST_PYTEST_PERMIT=0`) and the micro lane for small ship
+checks (#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
+
+A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).

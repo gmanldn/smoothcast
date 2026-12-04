@@ -16,10 +16,17 @@ PATTERN = re.compile(
     r"|import (fcntl|pwd|grp|termios|resource)|from (fcntl|pwd|grp|termios|resource) import)\b")
 
 BASELINE = {
-    "cache_policy.py": 4, "cache_privacy.py": 2, "config_control.py": 2, "library_index.py": 1,
-    "link_acquisition.py": 11, "portal_uploads.py": 1, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
+    "cache_policy.py": 4, "cache_privacy.py": 2, "config_control.py": 1, "library_index.py": 1,
+    "link_acquisition.py": 11, "room_checkpoint.py": 2, "startup_cleanup.py": 3,
     # Owner check on the update receipt runs only after `os.name != "nt"` (#1975).
     "update_installed.py": 1,
+    # The one place the daemon's fcntl import lives: guarded, with the Windows branch next to it (#2007).
+    "ipc_platform.py": 1,
+    # prctl(PDEATHSIG) in a Linux-only preexec hook; never reached on Windows.
+    "encoder_supervised.py": 1,
+    # pwd real-name lookup for the #3421 welcome suggestion; guarded by os.name == 'posix'
+    # and ImportError; no portable equivalent (#3578).
+    "portal_host_welcome.py": 1,
 }
 
 

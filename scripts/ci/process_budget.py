@@ -17,12 +17,14 @@ a crashed worker can never leak a permit and no expiry clock is needed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import os
 import random
 from pathlib import Path
 import signal
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -35,10 +37,27 @@ except ImportError:  # Windows
     import msvcrt
 
 MAX_SLOTS = 8
+PERMIT_HELD_ENV = "SMOOTHCAST_PERMIT_HELD"  # set in every run_bounded child: a permit is already held
 WORKER_MIB = 600       # memory budgeted per concurrent heavy process
 POLL_SECONDS = 0.1
 MAX_POLL_SECONDS = 0.5
 CLEANUP_SECONDS = 3.0
+# Micro lane (#3444): compile, ruff and 1-3 file serial pytest runs. Measured on the
+# 4-CPU/8 GiB swarm host (peak process-tree RSS, 1-3 file pytest p50 90 MiB, max 196, n=30):
+# see docs/agents/testing.md "Micro lane".
+# The cap is enforced: a micro run whose tree RSS exceeds it is killed and rerun under
+# an ordinary heavy permit, so the estimate can never overcommit memory.
+MICRO_MIB = 320
+MICRO_MAX = 4
+MICRO_RESERVE_MIB = WORKER_MIB  # headroom kept for one heavy worker's growth
+MICRO_TEST_FILES = 3
+MICRO_SAMPLE_SECONDS = 0.2
+# Tiny lane (#3533): compileall and ruff only. Peak tree RSS measured at 18-31 MiB (ruff over
+# all of src, tests and scripts: 31 MiB, 0.9 s). On the micro lane they waited behind 1-3 file
+# pytest runs holding every micro slot for tens of seconds; after #3481 every compile/ruff
+# UNVERIFIED at ship was such a wait. Same enforced-cap rule: over the cap reruns elsewhere.
+TINY_MIB = 96
+TINY_MAX = 4
 
 
 class BudgetWaitExceeded(TimeoutError):
@@ -66,6 +85,123 @@ def default_slots(available_mib: int | None = None, cpus: int | None = None) -> 
     if available_mib is not None:
         cap = min(cap, max(1, available_mib // WORKER_MIB))
     return max(1, cap)
+
+
+def _mem_available_mib() -> int | None:
+    try:
+        with open("/proc/meminfo", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def micro_slots(available_mib: int | None = None, cpus: int | None = None) -> int:
+    """Micro-lane permit count; 0 means unavailable (callers fall back to a heavy permit).
+
+    Unlike ``default_slots`` there is no floor of one: the lane exists only where the
+    per-process cap can be enforced (Linux /proc) and memory above one heavy worker's
+    reserve covers every micro process at its cap.
+    """
+    if not os.path.isdir("/proc/self"):
+        return 0
+    if available_mib is None:
+        available_mib = _mem_available_mib()
+    if available_mib is None:
+        return 0
+    cpus = cpus or os.cpu_count() or 1
+    return max(0, min(MICRO_MAX, cpus, (available_mib - MICRO_RESERVE_MIB) // MICRO_MIB))
+
+
+def tiny_slots(available_mib: int | None = None, cpus: int | None = None) -> int:
+    """Tiny-lane permit count; 0 means unavailable (callers use the micro lane instead)."""
+    if not os.path.isdir("/proc/self"):
+        return 0
+    if available_mib is None:
+        available_mib = _mem_available_mib()
+    if available_mib is None:
+        return 0
+    cpus = cpus or os.cpu_count() or 1
+    return max(0, min(TINY_MAX, cpus, (available_mib - MICRO_RESERVE_MIB) // TINY_MIB))
+
+
+def _unwrapped(cmd: list[str]) -> list[str]:
+    args = list(cmd)
+    while args and Path(args[0]).name in ("nice", "ionice"):  # agent.polite() wrappers
+        args = args[1:]
+        while args and (args[0].startswith("-") or args[0].isdigit()):
+            args = args[1:]
+    return args
+
+
+def tiny_eligible(cmd: list[str]) -> bool:
+    """``ruff check`` or ``python -m compileall``: sub-second, a few tens of MiB."""
+    args = _unwrapped(cmd)
+    if not args:
+        return False
+    if Path(args[0]).name == "ruff":
+        return args[1:2] == ["check"]
+    return "-m" in args[:2] and len(args) > 2 and args[args.index("-m") + 1] == "compileall"
+
+
+def micro_eligible(cmd: list[str]) -> bool:
+    """compileall, ruff, or a serial pytest over at most MICRO_TEST_FILES files."""
+    if tiny_eligible(cmd):
+        return True
+    args = _unwrapped(cmd)
+    if not args:
+        return False
+    module = args[args.index("-m") + 1] if "-m" in args[:2] and len(args) > 2 else None
+    if module != "pytest":
+        return False
+    if any(a.startswith(("-n", "--numprocesses", "--dist", "--tx", "--px")) for a in args):
+        return False
+    files = {a.split("::")[0] for a in args if a.split("::")[0].endswith(".py")}
+    return 1 <= len(files) <= MICRO_TEST_FILES
+
+
+def tiny_root(root: Path | None = None) -> Path:
+    return (Path(root) if root else default_root()) / "tiny"
+
+
+def micro_root(root: Path | None = None) -> Path:
+    """Its own directory: a micro waiter never queues behind a heavy waiter's ticket."""
+    return (Path(root) if root else default_root()) / "micro"
+
+
+def _tree_rss_mib(leader: int) -> int:
+    """Summed RSS of *leader*'s process group, its session and every descendant (Linux)."""
+    parent: dict[int, int] = {}
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/stat", encoding="ascii", errors="replace") as handle:
+                    parent[int(name)] = int(handle.read().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+    members = {leader}
+    grew = True
+    while grew:  # descendants that started their own session are still charged
+        before = len(members)
+        members |= {pid for pid, ppid in parent.items() if ppid in members}
+        grew = len(members) != before
+    for pid in parent:
+        try:
+            if os.getpgid(pid) == leader:
+                members.add(pid)
+        except OSError:
+            continue
+    page = os.sysconf("SC_PAGE_SIZE")
+    total = 0
+    for pid in members:
+        try:
+            with open(f"/proc/{pid}/statm", encoding="ascii") as handle:
+                total += int(handle.read().split()[1]) * page
+        except (OSError, ValueError, IndexError):
+            continue
+    return total // (1024 * 1024)
 
 
 def _try_lock(handle) -> bool:
@@ -187,10 +323,33 @@ def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = No
         ticket.drop()
 
 
-def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float, root: Path) -> Permit:
+def acquire_micro_session(wait: float, root: Path | None = None) -> Permit | None:
+    """A micro permit for a bare pytest session (#3472), or None when the lane is under two slots.
+
+    Sessions queue in their own FIFO (``micro/sessions``) and never take slot 0, so a long
+    session can neither queue ahead of nor occupy every slot needed by 10-second ship checks;
+    both still draw on the same memory-sized slot count.
+    """
+    slots = micro_slots()
+    if slots < 2:
+        return None
+    lane = micro_root(root)
+    queue = lane / "sessions"
+    queue.mkdir(parents=True, exist_ok=True)
+    if not math.isfinite(wait) or wait < 0:
+        raise ValueError("wait must be finite and nonnegative")
+    ticket = _Ticket(queue)
+    try:
+        return _acquire_in_order(ticket, slots, 1, time.monotonic() + wait, lane, queue=queue, first=1)
+    finally:
+        ticket.drop()
+
+
+def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float, root: Path,
+                      *, queue: Path | None = None, first: int = 0) -> Permit:
     delay = POLL_SECONDS
     while True:
-        if not ticket.is_head(root):
+        if not ticket.is_head(queue or root):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait (queued)")
@@ -199,7 +358,7 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
         reservation = None
         complete = False
         try:
-            for index in range(slots):
+            for index in range(first, slots):
                 handle = open(root / f"slot-{index}.lock", "a+b")
                 try:
                     locked = _try_lock(handle)
@@ -273,17 +432,31 @@ def _drain_after_kill(proc: subprocess.Popen, partial: bytes | str | None) -> st
 
 
 def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: int | None = None,
-                root: Path | None = None, cwd: Path | None = None, weight: int = 1) -> Result:
-    """Run *cmd* under a host-wide permit; the whole process group dies on timeout."""
-    try:
-        permit = acquire(slots, wait, root, weight=weight)
-    except BudgetWaitExceeded as exc:
-        return Result("budget-wait", None, str(exc))
-    with permit:
+                root: Path | None = None, cwd: Path | None = None, weight: int = 1,
+                permit: Permit | None = None, rss_cap_mib: int | None = None) -> Result:
+    """Run *cmd* under a host-wide permit; the whole process group dies on timeout.
+
+    A caller that already holds a *permit* (a batch running several commands) passes it in:
+    it is used, never re-queued for, and left held for the caller to release.
+    With *rss_cap_mib* the process tree is sampled and killed above the cap (status
+    ``memory-cap``, never a pass or a test failure).
+    """
+    if permit is None:
+        try:
+            permit = acquire(slots, wait, root, weight=weight)
+        except BudgetWaitExceeded as exc:
+            return Result("budget-wait", None, str(exc))
+        guard = permit
+    else:
+        guard = contextlib.nullcontext()
+    with guard:
         flags = {"start_new_session": True} if os.name == "posix" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, **flags)
+                                text=True, env={**os.environ, PERMIT_HELD_ENV: "1"}, **flags)
+        capped = threading.Event()
+        if rss_cap_mib is not None:
+            threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped), daemon=True).start()
         try:
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -295,7 +468,60 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         # A finished leader may leave background children; reap the group too.
         if os.name == "posix":
             _kill_group(proc)
+        if capped.is_set():
+            return Result("memory-cap", None, (out or "") + f"\nprocess tree exceeded {rss_cap_mib} MiB\n")
         return Result("ok" if proc.returncode == 0 else "failed", proc.returncode, out or "")
+
+
+def _watch_rss(proc: subprocess.Popen, cap_mib: int, capped: threading.Event) -> None:
+    while proc.poll() is None:
+        if _tree_rss_mib(proc.pid) > cap_mib:
+            capped.set()
+            _kill_group(proc)
+            return
+        time.sleep(MICRO_SAMPLE_SECONDS)
+
+
+def run_micro(cmd: list[str], *, timeout: float, wait: float = 60.0, root: Path | None = None,
+              cwd: Path | None = None, slots: int | None = None) -> Result:
+    """A small check on the memory-capped micro lane, else an ordinary heavy permit.
+
+    Micro capacity zero (no /proc, low memory): the heavy path with the full *wait*.
+    Micro queue busy: one immediate heavy attempt, never a second full wait.
+    Over the cap: rerun once under a heavy permit, so a heavy test is never misreported.
+    compileall/ruff first try the tiny lane; there a busy queue or a cap kill continues
+    on the micro path with whatever wait and time remain.
+    """
+    if not micro_eligible(cmd):
+        return run_bounded(cmd, timeout=timeout, wait=wait, root=root, cwd=cwd, slots=slots)
+    tiny = tiny_slots() if tiny_eligible(cmd) else 0
+    if tiny:
+        began = time.monotonic()
+        try:
+            permit = acquire(tiny, wait, tiny_root(root))
+        except BudgetWaitExceeded:
+            permit = None
+        if permit is not None:
+            with permit:
+                result = run_bounded(cmd, timeout=timeout, permit=permit, cwd=cwd, rss_cap_mib=TINY_MIB)
+            if result.status != "memory-cap":
+                return result
+        spent = time.monotonic() - began
+        wait, timeout = max(0.0, wait - spent), max(1.0, timeout - spent)
+    micro = micro_slots()
+    if micro == 0:
+        return run_bounded(cmd, timeout=timeout, wait=wait, root=root, cwd=cwd, slots=slots)
+    started = time.monotonic()
+    try:
+        permit = acquire(micro, wait, micro_root(root))
+    except BudgetWaitExceeded:
+        return run_bounded(cmd, timeout=timeout, wait=0, root=root, cwd=cwd, slots=slots)
+    with permit:
+        result = run_bounded(cmd, timeout=timeout, permit=permit, cwd=cwd, rss_cap_mib=MICRO_MIB)
+    if result.status != "memory-cap":
+        return result
+    remaining = max(1.0, timeout - (time.monotonic() - started))
+    return run_bounded(cmd, timeout=remaining, wait=wait, root=root, cwd=cwd, slots=slots)
 
 
 def main(argv: list[str] | None = None) -> int:

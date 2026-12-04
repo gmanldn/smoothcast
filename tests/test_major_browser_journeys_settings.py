@@ -1,0 +1,367 @@
+"""Acceptance journey for the host Settings panels in a real browser (#3148, #2094).
+
+Each host panel (Shared room, appearance, Folders, Maintenance, Transfer, magnets,
+room access, room lock, receivers) must be named and reachable by keyboard at 320 px
+and at desktop width; a guest never sees the controls and gets 403 from every
+host-only route; every write carries the session's CSRF token and is refused
+without it; and a failed load or save is shown, never silent. Persistence across a
+daemon restart is proved against the real daemon in
+``tests/test_major_browser_journeys_settings_restart.py``.
+"""
+from __future__ import annotations
+
+import pytest
+
+import api_spec
+import portal_host_maintenance
+import portal_routing
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+
+pytestmark = pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)
+
+PANELS = ("@#roomNameForm",  # Shared room: the section holding the rename form
+          "#hostSettingsControls", "#hostFolders", "#hostMaintenance", "#hostTransfer",
+          "#magnetSettingsPanel", "#roomAccessPanel", "#roomLockPanel", "#hostReceiversPanel")
+
+# Accessible name per WAI-ARIA order (labelledby, label, <label>, content, title);
+# a placeholder alone is not a name.
+_NAME_JS = """
+const nameOf = el => {
+  const by = el.getAttribute('aria-labelledby');
+  if (by) { const t = by.split(/\\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').trim(); if (t) return t; }
+  const aria = (el.getAttribute('aria-label') || '').trim(); if (aria) return aria;
+  if (el.labels && el.labels.length) { const t = [...el.labels].map(l => l.textContent).join(' ').trim(); if (t) return t; }
+  if (['BUTTON', 'SUMMARY', 'A'].includes(el.tagName)) { const t = (el.textContent || '').trim(); if (t) return t; }
+  if (el.tagName === 'INPUT' && ['button', 'submit'].includes(el.type) && el.value.trim()) return el.value.trim();
+  return (el.getAttribute('title') || '').trim();
+};
+"""
+
+_INVENTORY = "(panels) => {" + _NAME_JS + """
+  const out = {panels: {}, controls: [], unnamed: [], overflow: []};
+  const vw = document.documentElement.clientWidth;
+  let n = 0;
+  for (const id of panels) {
+    const panel = id.startsWith('@') ? document.querySelector(id.slice(1))?.closest('section') : document.querySelector(id);
+    if (!panel || !panel.checkVisibility()) { out.panels[id] = null; continue; }
+    const head = panel.querySelector('h2,h3,h4,legend,summary');
+    out.panels[id] = nameOf(panel) || (head ? head.textContent.trim() : '');
+    if (panel.scrollWidth > panel.clientWidth + 1) out.overflow.push(id + ' scrolls sideways');
+    for (const el of panel.querySelectorAll('button,select,input,textarea,summary,a[href]')) {
+      if (!el.checkVisibility() || el.disabled || el.tabIndex < 0) continue;
+      if (el.type === 'radio' && !el.checked && panel.querySelector(`input[type=radio][name="${el.name}"]:checked`)) continue;
+      const mark = 'p' + (n++);
+      el.dataset.scProbe = mark;
+      const label = nameOf(el);
+      out.controls.push(mark);
+      if (!label) out.unnamed.push(id + ': ' + el.outerHTML.slice(0, 120));
+      const r = el.getBoundingClientRect();
+      if (r.right > vw + 1 || r.left < -1) out.overflow.push(id + ': ' + (label || el.tagName) + ' clipped');
+    }
+  }
+  return out;
+}"""
+
+
+def _join(browser, room, name, viewport, *, host):
+    room.server.is_host_client = lambda client: host  # the role is fixed at login
+    return Guest(browser, room, name, viewport)
+
+
+def _settled_host(browser, room, viewport):
+    host = _join(browser, room, "Host", viewport, host=True)
+    host.open("advancedPanel")
+    page = host.page
+    page.wait_for_function("() => { const c = document.getElementById('hostSettingsControls');"
+                           " return c && !c.hidden && !c.querySelector('[id^=hostSetting-]:disabled'); }")
+    for panel in PANELS:  # the access, lock and receiver panels load on their own reads
+        page.locator(panel.lstrip("@")).first.wait_for(state="visible")
+    return host
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_host_settings_panels_are_named_and_every_control_is_reached_by_tab(width):
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            # Collapsed Maintenance details open by keyboard; their controls are then audited too.
+            closed = page.locator("#hostMaintenance details:not([open]) > summary")
+            for _ in range(closed.count()):
+                closed.first.focus()
+                page.keyboard.press("Enter")
+            seen = page.evaluate(_INVENTORY, list(PANELS))
+            hidden = [pid for pid, label in seen["panels"].items() if label is None]
+            assert not hidden, f"host panels not shown to the host: {hidden}"
+            unnamed_panels = [pid for pid, label in seen["panels"].items() if not label]
+            assert not unnamed_panels, f"host panels without an accessible name: {unnamed_panels}"
+            assert not seen["unnamed"], f"controls without an accessible name: {seen['unnamed']}"
+            assert not seen["overflow"], f"at {width} px: {seen['overflow']}"
+
+            wanted = set(seen["controls"])
+            page.locator("#roomSettingsHeading").evaluate("el => { el.tabIndex = -1; el.focus(); }")
+            reached: set[str] = set()
+            for _ in range(len(wanted) * 3 + 200):
+                page.keyboard.press("Tab")
+                mark = page.evaluate("() => document.activeElement?.dataset?.scProbe || ''")
+                if mark:
+                    reached.add(mark)
+                if reached >= wanted:
+                    break
+            missing = sorted(wanted - reached, key=lambda m: int(m[1:]))
+            described = page.evaluate(
+                "marks => marks.map(m => document.querySelector(`[data-sc-probe=${m}]`).outerHTML.slice(0, 120))",
+                missing)
+            assert not missing, f"not reachable by Tab at {width} px: {described}"
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+# Deliberately open to any paired session: pure ordering of names the guest supplies (#3063).
+GUEST_ACTIONS = {"music_order"}
+
+
+def test_the_only_guest_maintenance_action_is_documented_as_such():
+    doc = getattr(portal_host_maintenance, portal_host_maintenance.ACTIONS["music_order"]).__doc__
+    assert "any paired session" in doc
+
+
+def _host_routes():
+    """Every host-only route in the API contract, plus every host maintenance action."""
+    routes = []
+    for (path, method), cap in api_spec.ROUTE_CAPABILITIES.items():
+        if cap == "room:host" and "{" not in path:
+            routes.append((method.upper(), path, {}))
+    for action in portal_host_maintenance.ACTIONS:
+        if action not in GUEST_ACTIONS:
+            routes.append(("POST", "/api/update", {"action": action}))
+    return routes
+
+
+_FETCH = """async ([method, path, body, token]) => {
+  const headers = {...clientHeaders};
+  if (method !== 'GET') { headers['Content-Type'] = 'application/json'; if (token !== null) headers['X-CSRF-Token'] = token; }
+  const r = await fetch(path, {method, credentials: 'same-origin', cache: 'no-store', headers,
+                               body: method === 'GET' ? undefined : JSON.stringify(body)});
+  let data = {}; try { data = await r.json(); } catch (_) {}
+  return [r.status, data.error || '', data.code || ''];
+}"""
+
+
+def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
+    room = Room([])
+    try:
+        with chromium() as browser:
+            _settled_host(browser, room, (1280, 900))
+            guest = _join(browser, room, "Ann", (1280, 900), host=False)
+            guest.open("advancedPanel")
+            page = guest.page
+            page.wait_for_timeout(1500)  # give any late host-panel loader its chance to misfire
+            seen = page.evaluate(_INVENTORY, list(PANELS[1:]))  # Shared room is everyone's; its rename form is not
+            shown = {pid: label for pid, label in seen["panels"].items() if label is not None}
+            assert not shown, f"guest sees host panels: {shown}"
+            assert not page.locator("#roomNameForm").is_visible(), "guest sees the room rename form"
+            token = page.evaluate("() => csrf")
+            assert token
+            leaks = []
+            for method, path, body in _host_routes():
+                status, error, code = page.evaluate(_FETCH, [method, path, body, token])
+                # Attributable: refused for want of host authority, not for a dead session.
+                if status != 403 or not (code == "portal.missing_capability" or "host" in error.lower()):
+                    leaks.append(f"{method} {path} {body} -> {status} {code} {error}")
+            assert not leaks, "host-only routes answered a guest:\n" + "\n".join(leaks)
+            # Every refusal was the guest's (403); nothing else may have failed.
+            assert all(e.endswith("-> 403") for e in guest.http_errors), guest.http_errors
+    finally:
+        room.close()
+
+
+def test_every_settings_write_is_a_csrf_checked_route_and_the_page_always_sends_the_token():
+    unchecked = [r.path for r in portal_routing.ROUTES
+                 if r.method != "GET" and not r.csrf and r.path != "/api/login"]
+    assert not unchecked, f"state-changing routes without CSRF: {unchecked}"
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (1280, 900))
+            page = host.page
+            token = page.evaluate("() => csrf")
+            writes = []
+            page.on("request", lambda req: writes.append(req) if req.method != "GET" else None)
+            box = page.locator("[id^=hostSetting-][type=checkbox]").first
+            box.check() if not box.is_checked() else box.uncheck()
+            page.wait_for_function("() => /Saved on this computer/.test(document.getElementById('hostSettingsStatus').textContent)")
+            # The journey host does not model a rename (the daemon journey proves it saves); the
+            # request the page sends is what is checked here.
+            page.locator("#roomNameInput").fill("Den")
+            with page.expect_request(lambda req: req.url.endswith("/api/room/rename")):
+                page.locator("#saveRoomName").click()
+            sent = [(req.url, req.headers.get("x-csrf-token")) for req in writes]
+            assert sent and all(value == token for _, value in sent), sent
+
+            refused = []
+            for method, path, body in _host_routes():
+                if method == "GET":
+                    continue
+                for label, bad in (("missing", None), ("wrong", "0" * len(token))):
+                    status, _error, _code = page.evaluate(_FETCH, [method, path, body, bad])
+                    if status != 403:
+                        refused.append(f"{label} token: {method} {path} {body} -> {status}")
+            assert not refused, "writes accepted without the session's CSRF token:\n" + "\n".join(refused)
+            # Positive control: the same request with the right token is not refused.
+            status, error, _ = page.evaluate(_FETCH, ["POST", "/api/update", {"action": "threads"}, token])
+            assert status == 200, error
+    finally:
+        room.close()
+
+
+def _fail(page, path, method, status, message):
+    def handle(route):
+        if route.request.method != method:
+            return route.fallback()
+        route.fulfill(status=status, content_type="application/json",
+                      body='{"ok":false,"error":"%s"}' % message)
+    page.route(lambda url: url.split("?", 1)[0].endswith(path), handle)
+
+
+def _fail_op(page, path, method, match, message):
+    """Fail only the request whose JSON body carries *match* (one panel's op on a shared route)."""
+    def handle(route):
+        req = route.request
+        if req.method != method:
+            return route.fallback()
+        if match:
+            try:
+                body = req.post_data_json or {}
+            except ValueError:
+                body = {}
+            if any(body.get(key) != value for key, value in match.items()):
+                return route.fallback()
+        route.fulfill(status=500, content_type="application/json",
+                      body='{"ok":false,"error":"%s"}' % message)
+    page.route(lambda url: url.split("?", 1)[0].endswith(path), handle)
+
+
+def _confirm(page):
+    page.on("dialog", lambda dialog: dialog.accept())  # confirm() is auto-dismissed otherwise
+
+
+# One write per host panel, failed at its own route and op, must say so in that panel (#3587).
+WRITE_FAILURES = {
+    "folders": ("/api/update", {"action": "folders", "op": "screenshot_reset"},
+                "() => { const b = document.getElementById('hostScreenshotFolderReset'); b.disabled = false; b.click(); }",
+                "#hostFoldersStatus"),
+    "maintenance": ("/api/update", {"action": "playback", "op": "screenshot"},
+                    "() => document.getElementById('hostScreenshot').click()", "#hostHousekeepStatus"),
+    "transfer": ("/api/export", None, "() => document.getElementById('hostExportRun').click()", "#hostExportFiles"),
+    "room-access": ("/api/room/access", {"op": "sign_out_all"},
+                    "() => document.getElementById('roomAccessSignOutAll').click()", "#roomAccessStatus"),
+    "room-lock": ("/api/room/access", {"op": "lock"},
+                  "() => document.getElementById('roomLockToggle').click()", "#roomLockStatus"),
+    "receivers": ("/api/receivers", {"op": "add"},
+                  "() => { document.getElementById('hostReceiverAddress').value = '192.168.1.40';"
+                  " document.getElementById('hostReceiverAdd').click(); }", "#hostReceiverStatus"),
+}
+
+
+@pytest.mark.parametrize("panel", sorted(WRITE_FAILURES))
+def test_every_host_panel_shows_its_failed_write(panel):
+    path, match, trigger, status = WRITE_FAILURES[panel]
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (1280, 900))
+            page = host.page
+            if panel == "room-lock":  # the toggle is usable only once the lock state is known
+                page.locator("#roomLockToggle:enabled").wait_for(timeout=8000)
+            _confirm(page)
+            _fail_op(page, path, "GET" if path == "/api/export" else "POST", match, "Injected failure (test)")
+            page.evaluate(trigger)
+            page.wait_for_function("sel => /Injected failure \\(test\\)/.test(document.querySelector(sel).textContent)",
+                                   arg=status, timeout=8000)
+    finally:
+        room.close()
+
+
+# Panels that load their own state: a failed load is shown, and nothing claims a state it never read.
+LOAD_FAILURES = {
+    "folders": ("/api/update", "POST", {"action": "folders", "op": "state"}, "#hostFoldersStatus"),
+    "maintenance": ("/api/update", "GET", None, "#hostUpdateStatus"),
+    "room-lock": ("/api/room/access", "POST", {"op": "status"}, "#roomLockStatus"),
+}
+
+
+@pytest.mark.parametrize("panel", sorted(LOAD_FAILURES))
+def test_host_panels_that_cannot_load_say_so(panel):
+    path, method, match, status = LOAD_FAILURES[panel]
+    room = Room([])
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True
+            context = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
+            page = context.new_page()
+            _fail_op(page, path, method, match, "Unavailable here (test)")
+            page.goto(room.origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Host")
+            page.locator("#loginForm button").click()
+            page.locator("#playbackHeading").wait_for(state="attached")
+            page.locator('nav a[href="#advancedPanel"]').first.click()
+            page.wait_for_function("sel => /Unavailable here \\(test\\)/.test(document.querySelector(sel).textContent)",
+                                   arg=status, timeout=8000)
+            if panel == "room-lock":
+                toggle = page.locator("#roomLockToggle")
+                assert toggle.is_disabled(), "the lock toggle acts on a state it never read"
+                assert "open to new guests" not in page.locator("#roomLockState").text_content()
+                page.unroute_all()
+                page.locator("#roomLockToggle:enabled").wait_for(timeout=30000)  # retried by itself
+                page.wait_for_function("() => !/test/.test(document.getElementById('roomLockStatus').textContent)")
+                assert "open to new guests" in page.locator("#roomLockState").text_content()
+    finally:
+        room.close()
+
+
+def test_a_failed_settings_save_is_shown_and_the_control_stays_usable():
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (1280, 900))
+            page = host.page
+            _fail(page, "/api/settings", "POST", 500, "Settings disk is full (test)")
+            box = page.locator("[id^=hostSetting-][type=checkbox]").first
+            box.check() if not box.is_checked() else box.uncheck()
+            page.wait_for_function("() => /disk is full/.test(document.getElementById('hostSettingsStatus').textContent)")
+            assert box.is_enabled()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("path,status_id,save_id", [
+    ("/api/settings", "hostSettingsStatus", None),
+    ("/api/settings/magnets", "magnetSettingsStatus", "magnetSettingsSave"),
+])
+def test_host_settings_that_cannot_load_say_so_instead_of_vanishing(path, status_id, save_id):
+    room = Room([])
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True
+            context = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
+            page = context.new_page()
+            _fail(page, path, "GET", 503, "Unavailable here (test)")
+            page.goto(room.origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Host")
+            page.locator("#loginForm button").click()
+            page.locator("#playbackHeading").wait_for(state="attached")
+            page.locator('nav a[href="#advancedPanel"]').first.click()
+            status = page.locator(f"#{status_id}")
+            status.wait_for(state="visible", timeout=8000)
+            page.wait_for_function("id => /Unavailable here \\(test\\)/.test(document.getElementById(id).textContent)",
+                                   arg=status_id, timeout=8000)
+            if save_id:  # nothing unloaded can be saved over the host's real choices
+                assert page.locator(f"#{save_id}").is_disabled()
+            page.unroute_all()
+            page.wait_for_function("id => !/test/.test(document.getElementById(id).textContent)",
+                                   arg=status_id, timeout=30000)  # retried by itself
+    finally:
+        room.close()

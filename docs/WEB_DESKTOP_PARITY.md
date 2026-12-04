@@ -38,7 +38,9 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Stream health | `src/cast_ui.py::stream_health_view.rows(` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` | present |
 | Info tab: stream diagnostics | `src/cast_ui.py::_build_details_card` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` `#state` `#elapsed` | partial (Mode, Encoder, Buffer health, Encoder segments, Video, Audio, Subtitles and Stream URL tracked by #3058) |
 | Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | `#hostThreads` `#hostThreadsList` `#hostThreadsRefresh` (host-only, `POST /api/update {action:"threads"}`, `src/portal_host_threads.py`) | present |
+| Info tab: audio signal meter | `src/cast_ui.py::_build_live_levels` | `#hostSignal` `#hostSignalBars` `#hostSignalHint` (host-only, `POST /api/update {action:"signal"}`, `src/signal_meter_log.py`) | present |
 | Info tab: mesh heartbeat | `src/cast_ui.py::_build_mesh_heartbeat_card` | `#meshPanel` | present |
+| Start-up notice: data files set aside | `src/error_banner_ui.py::def announce_store_notice` | `#hostStoreNotice` `#hostStoreNoticeDismiss` (host-only, `POST /api/update {action:"store_notice"}`, `src/portal_host_store_notice.py`) | present |
 | Keyboard shortcuts | `src/cast_ui.py::_install_shortcuts` | shared map in `src/shortcut_map.py`, `#shortcutsHelp`, `#findInput` | present |
 
 See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal steps (#2007).

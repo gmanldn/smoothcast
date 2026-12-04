@@ -24,6 +24,8 @@ def entry(monkeypatch):
     runtime.ensure_single_instance.return_value = None
     runtime.runtime_ready.return_value = True
     runtime.main.return_value = 0
+    # Desktop routing under test; the daemon route (#3262) has its own tests.
+    runtime.daemon_default.selected.return_value = False
     monkeypatch.setitem(sys.modules, "launch", runtime)
     refresher = mock.Mock()
     refresher.refresh.return_value = 0
@@ -34,6 +36,8 @@ def entry(monkeypatch):
     sys.modules["installed_update"].refresh.return_value = 0
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    # The not-installed path asks GitHub for the latest develop (#3020); never from a test.
+    monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
     monkeypatch.setattr(module, "_target", lambda: "linux")
     monkeypatch.setattr(module, "_install_desktop", mock.Mock())
     monkeypatch.setattr(module, "_bootstrap", mock.Mock(return_value=0))

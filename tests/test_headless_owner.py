@@ -85,3 +85,218 @@ def test_playing_other_media_while_owning_the_receiver_switches_instead_of_refus
     assert owner.handle("play", {"media": "a"})["accepted"]
     assert owner.handle("play", {"media": "b"})["accepted"]
     assert owner.room.snapshot()["playback"]["item"] == "b"
+
+
+def test_a_command_waiting_for_a_pending_load_does_not_hold_the_owner_lock():
+    """#3343: pause right after play waits for the LOAD outside the owner lock, so other
+    commands are not serialised behind it; the pause still reaches the receiver after."""
+    import threading
+
+    gate = threading.Event()
+
+    class Loading(FakeReceiver):
+        def wait_loaded(self, timeout=60.0):
+            return gate.wait(timeout)
+
+    r = Loading()
+    o = ho.HeadlessOwner(port=r)
+    assert o.handle("play", {"media": "a"})["accepted"]
+    replies = []
+    pauser = threading.Thread(target=lambda: replies.append(o.handle("pause", {})))
+    pauser.start()
+    pauser.join(0.2)
+    assert pauser.is_alive() and not replies  # still waiting for the LOAD to settle
+    done = threading.Event()
+    threading.Thread(target=lambda: (o.handle("play", {"media": "b"}), done.set())).start()
+    assert done.wait(2), "play queued behind a pending LOAD's waiting pause"
+    gate.set()
+    pauser.join(2)
+    assert replies == [{"accepted": True, "command": "pause"}]
+    assert [c[0] for c in r.calls] == ["load", "load", "pause"]
+
+
+# -- receiver status wiring (#3369) -------------------------------------------------------
+
+class FakeStatus:
+    def __init__(self, on_event):
+        self.on_event, self.log = on_event, []
+
+    def arm(self, item): self.log.append(("arm", item))
+    def disarm(self): self.log.append(("disarm",))
+    def start(self, device): self.log.append(("start", device))
+    def close(self): self.log.append(("close",))
+
+
+class WatchedReceiver(FakeReceiver):
+    def connect(self):
+        self.calls.append(("connect",))
+        return "dev"
+
+    def retire(self):
+        self.calls.append(("retire",))
+
+
+def watched_owner(settings=None, items=("a", "b")):
+    import receiver_watch
+    r = WatchedReceiver()
+    made = []
+    o = ho.HeadlessOwner(port=r, status=lambda cb: made.append(FakeStatus(cb)) or made[-1],
+                         settings=settings)
+    for item in items:
+        o.handle("queue.add", {"media": item})
+    return o, r, made[0], receiver_watch
+
+
+def test_first_play_arms_then_subscribes_before_the_load():
+    o, r, status, _ = watched_owner()
+    assert o.handle("play", {"media": "a"})["accepted"]
+    assert status.log == [("arm", "a"), ("start", "dev")]
+    assert [c[0] for c in r.calls] == ["connect", "load"]  # subscribed before LOAD
+
+
+def test_finish_with_autonext_plays_the_next_queue_item():
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    pb = o.snapshot()["playback"]
+    assert (pb["owner"], pb["status"], pb["item"]) == ("core", "playing", "b")
+    assert ("load", "b") in r.calls and ("arm", "b") in status.log
+
+
+def test_finish_without_a_next_item_goes_idle_and_keeps_the_receiver():
+    o, r, status, rw = watched_owner()  # desktop default: autonext off
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    pb = o.snapshot()["playback"]
+    assert (pb["owner"], pb["status"]) == ("core", "idle")
+    assert r.calls[-1] == ("retire",) and ("stop",) not in r.calls  # never STOP after IDLE
+    assert o.snapshot()["last_error"] == ""
+
+
+def test_failure_and_loss_are_reported_and_release_the_receiver():
+    for kind, detail in (("failed", "The receiver stopped the media (error 104)."),
+                         ("lost", "The receiver stopped answering.")):
+        o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+        o.handle("play", {"media": "a"})
+        status.on_event(rw.WatchEvent(kind, "a", detail))
+        snap = o.snapshot()
+        assert (snap["playback"]["owner"], snap["playback"]["status"]) == (None, "idle")
+        assert snap["last_error"] == detail  # reported, never silent; no auto-advance
+        assert r.calls[-1] == ("retire",) and ("load", "b") not in r.calls
+
+
+def test_an_outcome_for_an_item_no_longer_playing_is_ignored():
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    o.handle("play", {"media": "a"})
+    o.handle("play", {"media": "b"})  # the user switched
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert o.snapshot()["playback"]["item"] == "b" and r.calls.count(("load", "b")) == 1
+    assert o.handle("stop", {})["accepted"]
+    status.on_event(rw.WatchEvent(rw.LOST, "b", "gone"))
+    assert o.snapshot()["last_error"] == ""
+
+
+def test_our_stop_disarms_and_detach_closes_the_watch():
+    o, r, status, _ = watched_owner()
+    o.handle("play", {"media": "a"})
+    o.handle("stop", {})
+    assert ("disarm",) in status.log
+    o.detach()
+    assert status.log[-1] == ("close",)
+
+
+def test_status_events_run_on_the_owner_worker_not_the_feed_thread():
+    import receiver_watch as rw
+    queued = []
+    r = WatchedReceiver()
+    made = []
+    o = ho.HeadlessOwner(port=r, spawn=queued.append,
+                         status=lambda cb: made.append(FakeStatus(cb)) or made[-1])
+    o.handle("play", {"media": "a"})
+    queued.pop()()  # the LOAD worker
+    made[0].on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert o.snapshot()["playback"]["status"] == "playing"  # nothing ran on the feed thread
+    queued.pop()()
+    assert o.snapshot()["playback"]["status"] == "idle"
+
+
+def test_a_status_outcome_republishes_like_a_command_does():
+    o, r, status, rw = watched_owner()
+    changes = []
+    o.on_change = lambda: changes.append(o.snapshot()["last_error"])
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
+    assert changes == ["The receiver stopped answering."]  # the portal sees the report
+
+
+# -- one-click recovery (#3579, #3062) ----------------------------------------
+def failed_owner():
+    r = FakeReceiver(ok=False)
+    o = ho.HeadlessOwner(port=r)
+    assert not o.handle("play", {"media": "a"})["accepted"]
+    return o, r
+
+
+def test_a_refused_load_offers_retry_on_the_same_receiver_once():
+    import web_recovery
+    o, r = failed_owner()
+    offer = o.recovery_offer()
+    assert offer["kind"] == "retry" and offer["label"] == "Try again"
+    assert offer["device"] == "fake-tv"
+    assert set(offer) == {"token", "kind", "label", "reason", "device"}  # no media path published
+    assert o.snapshot()["last_error"]  # reported, not silent
+    r.ok = True
+    assert o.recover(offer["token"]) is None  # same receiver: not refused as changed
+    assert r.calls.count(("load", "a")) == 2
+    assert o.snapshot()["playback"]["status"] == "playing" and o.recovery_offer() is None
+    assert o.recover(offer["token"]) == web_recovery.STALE  # one click, one attempt
+
+
+def test_recovery_never_loops_the_same_receiver_and_media():
+    o, r = failed_owner()
+    assert o.recover(o.recovery_offer()["token"])  # retried, refused again by the TV
+    assert r.calls.count(("load", "a")) == 2
+    assert o.recovery_offer() is None  # failed twice on this receiver: nothing to offer
+
+
+def test_a_stale_or_unsafe_offer_is_withdrawn_and_refused():
+    import web_recovery
+    o, r = failed_owner()
+    token = o.recovery_offer()["token"]
+    assert o.recover(token + 1) == web_recovery.STALE
+    o.room.command({"kind": "claim", "key": "x", "owner": "gui", "receiver": "tv"})  # another caster
+    assert o.recovery_offer() is None
+    assert o.recover(token) == web_recovery.PLAYBACK_CHANGED and r.calls == [("load", "a")]
+    o2, _ = failed_owner()
+    token = o2.recovery_offer()["token"]
+    o2.detach()
+    other = FakeReceiver()
+    other.name = "kitchen"
+    o2.attach(other)
+    assert o2.recovery_offer() is None
+    assert o2.recover(token) == web_recovery.RECEIVER_CHANGED and other.calls == []
+
+
+def test_a_new_play_clears_the_offer():
+    o, r = failed_owner()
+    r.ok = True
+    o.handle("queue.add", {"media": "b"})
+    assert o.handle("play", {"media": "b"})["accepted"] and o.recovery.pending is None
+
+
+def test_a_watched_failure_or_loss_offers_recovery():
+    o, r, status, rw = watched_owner()
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
+    offer = o.recovery_offer()
+    assert offer["kind"] == "retry" and offer["device"] == "fake-tv"
+    assert o.recover(offer["token"]) is None and r.calls.count(("load", "a")) == 2
+
+
+def test_an_async_load_failure_offers_recovery_and_republishes():
+    work, published = [], []
+    o = ho.HeadlessOwner(port=FakeReceiver(ok=False), spawn=work.append)
+    o.on_change = lambda: published.append(o.recovery_offer())
+    assert o.handle("play", {"media": "a"})["accepted"]
+    work.pop()()
+    assert published and published[-1]["kind"] == "retry"

@@ -36,6 +36,11 @@ not beside the owner checkout. Stage named files. Never use `main`.
 - A successful branch push is not a merged PR. Exit 7 means the PR or issue
   handover remains pending. Retry `ship` in the same worktree; do not create a
   second branch or assume integration.
+- GitHub's "CONFLICTING" badge on a queued PR is expected noise: it compares the PR head with
+  its generated PATCH tail, which the coordinator drops and regenerates. Rebase only when the
+  coordinator comments. It comments once per (head, conflict set) with the files and the exact
+  rebase command. Then it skips that head until the head or develop's blobs of those paths
+  change, so after you push the next sweep retries (#3544).
 - An uncertain branch push is checked against that exact ticket branch. Agents
   never reinterpret a branch push as a `develop` push.
 - `finish --close` may close only after acceptance evidence and only when the
@@ -122,7 +127,11 @@ commit messages or use a private runner result as a public deployment verdict.
   merged slice or duplicate a pending PR. Resume delivery first. Prefer independent work; overlapping advisory scopes do not forbid work on
   separate tickets.
 - Narrow claimed production paths with `agent.py scope --files ...` once the
-  actual edit set is known. Report dependencies and blockers in the issue;
+  actual edit set is known. Narrowing a live claim always succeeds, unless a
+  same-ticket rival holds it: dropped paths are never re-checked for overlap
+  (#3417). Paths outside the current lease are still refused. Test, doc and
+  release-metadata paths are reported and filtered out, so passing the full
+  `git diff --name-only` list works. Report dependencies and blockers in the issue;
   do not change another worker's branch, lease, or integration metadata.
 - Use the live serial integration lane when available; never compete over
   version metadata manually. Finish with SHA, checks and specific remaining
@@ -173,6 +182,16 @@ Work needs no file lease: the worktree holds only an advisory `phase=work` scope
 
 At ship time `ensure_live_task_claim` is given the real diff (`git diff origin/develop...HEAD`) instead of the task's predicted scope: a foreign lease blocks only if it is unexpired (TTL from GitHub timestamps) and its files overlap that diff, so legacy claims with empty or stale scope never refuse a shipment. Foreign leases are never edited or released. Measured with `scripts/ci/ship_report.py` over 23 ships: `ship.total` p50 153 s, p95 430 s (that is now the lease hold, checks included) versus the previous 30-60 minute TTLs held for the whole worktree session.
 
+### Fair bounded wait for overlapping leases (#3513)
+
+On 4 Dec 2026, 55 of 426 ships on one host exited 3. In 49 of those, another ticket's live lease overlapped the real diff, and the worker then had to rerun. Now, before that claim check and again before taking its own ship lease, `ship` waits for other tickets' live exclusive or ship leases on its diff files to clear. Each time the set of leases in its way changes, it prints each holder and its remaining TTL.
+
+Waiters on one host queue in FIFO order per overlapping file in `<git common dir>/sc-ship-queue.json`. That file is lock-protected (flock), and entries whose process is dead, or that are older than 2 h, are pruned. A ship leaves the queue once it holds its own lease or exits for any reason.
+
+The wait is bounded by `SC_SHIP_LEASE_WAIT` seconds (default 600, max 3600; `0` restores the immediate exit). When the budget runs out, ship exits 3 and names every holder and waiter still in the way.
+
+The wait only reads the comment ledger. It never edits, extends or releases another agent's lease, same-ticket rivals still go to `ensure_live_task_claim`, and lease formats are unchanged.
+
 ## Advisory work leases and local lease table (#3269)
 
 `phase=work` claims are advisory with a 10-15 minute TTL (`agent_leases.clamp_work_ttl`; older 30-180 minute work claims are clamped when read). They lapse unless the worker's own `heartbeat` or ship renews them, and a lapsed claim is re-claimed by the normal race arbitration without a human release. On one host `cmd_claim` first takes a flock-serialised entry in `<git common dir>/sc-local-leases/issue-N.json` (`agent_leases.LocalLeaseTable`): a live foreign entry is an immediate conflict with no GitHub round trip, TTL expiry frees it, only the owner releases it, and any I/O trouble falls back to the comment protocol (the comment remains the cross-host record). `SC_LOCAL_LEASES=0` disables the table (tests set it).
@@ -180,3 +199,17 @@ At ship time `ensure_live_task_claim` is given the real diff (`git diff origin/d
 ## Dispatch rules (#3270)
 
 `agent_dispatch.py`: a ticket is not dispatched when the last two handovers by distinct agents were `finish --empty` (marker `<!-- sc-handover v1 agent=A empty=1 -->`); at most one live ticket may edit any single hot file (`hot_blocked`, enforced in `ranked_candidates`); candidates overlapping other live claims' files rank lower (`spread_penalty`); `agent.py next --explain` prints every skipped ticket with its reason.
+
+## Re-handing a rebased queued PR (#3426)
+
+If a PR handed to the serial queue conflicts, its owner rebases its own ticket branch and pushes it with `--force-with-lease`; then reruns `agent.py ship` in the same worktree. Ship re-points the queued receipt (`sha`, `remote_sha`) to the new head and re-hands the PR only when the worktree is clean, the receipt names the PR, local HEAD equals both the remote ticket branch and the open same-repo PR's head to `develop`, and the net change against `develop` is still source-only (no `src/version.py` or `CHANGELOG.md`, not a generated PATCH head). Anything else exits 7 with the receipt untouched. The coordinator always integrates the PR's live head, so it needs no change. If the coordinator merged the rebased PR before ship was rerun, `finish` (or ship) re-points the receipt too (#3461): the PR is merged, the remote ticket branch equals its head, and that head is local HEAD or the coordinator's integration of exactly HEAD (one version-only `[sc-auto-patch]` commit, optionally on its `chore(integration): merge current develop into source` merge); the source-only check runs against the merge's develop parent. Anything else still exits 7 with the receipt untouched.
+
+## Real diff at every ship entry, and host lease rollback (#3417)
+
+Every ship entry point gives `ensure_live_task_claim` the real diff (`branch_diff()`): the fresh ship, the pending-PR resume and the queued-PR resume. A renewal near expiry, or a re-claim after expiry, covers only those files (an empty diff never falls back to paths scraped from the issue body). Scope expansion at ship records the diff's production files instead of re-asserting stale predictions. A failed `cmd_claim` rolls back any host lease it created in `sc-local-leases`. `prune` releases a host lease whose agent id no worktree records and whose creating process (pid recorded at acquire) is dead. Older entries without a pid just expire.
+
+`finish` re-checks the claim against the same real diff (#3438). The work claim that `start` makes covers predicted paths only, so a foreign ship lease on one of them prints an advisory note and does not refuse the claim. A same-ticket rival or a legacy exclusive lock still refuses it. A ship lease on a file in the real diff is refused at ship and at finish.
+
+## Baseline red at the exact base (#3449)
+
+When a selected pytest check fails at ship, every failing node id is judged against the exact base commit (`git merge-base HEAD origin/develop`, never the moving ref) by `regression_attribution.attribute`. Exact-SHA results cached in `<git common dir>/sc-baseline-results.json` answer first; the rest run once in a temporary detached worktree at that SHA, waiting up to 600 s for a host test permit. A test that fails there with the same short-summary failure is **baseline red**: printed, recorded in the receipt and PR body (`baseline red (nonblocking, same failure at the exact base)`), and it does not block. A test that passes, is absent, or fails differently at base (for example a ratchet made worse) blocks as `YOUR failures` with the reason. If the base result cannot be established (no permit, timeout, worktree failure, test not reported) ship blocks under `BASELINE UNPROVEN`, naming each test and why; rerun ship later. Only definitive outcomes are cached.
