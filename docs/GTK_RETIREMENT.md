@@ -143,6 +143,9 @@ Status: SHIPPED = on develop; TARGET = not started.
    it never starts a bus and never blocks. `CanRaise`/`CanQuit` false. The daemon wiring
    shipped (73898eea, `headless_portal.start_mpris`); gate scenario 9 claims the name on a
    private `dbus-daemon` wherever dbus-fast is installed (skipped, UNVERIFIED, elsewhere).
+   It also drives Pause, Seek, SetPosition, Play and Stop through that bus to a loopback
+   fake Cast receiver. The daemon publishes the loaded Cast source's duration so MPRIS
+   exposes seek after LOAD settles and clears it after stop.
    Still TARGET: a real-session check. Wiring as shipped, from the daemon after the owner
    and portal status exist and before serving; `stop()` during shutdown:
 
