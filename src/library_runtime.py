@@ -25,8 +25,10 @@ def library_duration_from_rows(query: tuple, rows: list) -> float | None:
         if kind == "episode":
             ok = (_norm(row.get("show")) == _norm(name) and row.get("season") == a
                   and row.get("episode") == b)
-        else:
+        elif kind == "film":
             ok = _norm(row.get("title")) == _norm(name) and row.get("year") == a
+        else:
+            continue  # programme-only identity needs independent catalogue evidence
         value = row.get("duration")
         if (ok and type(value) in (int, float) and math.isfinite(value)
                 and 0 < value <= 24 * 3600):

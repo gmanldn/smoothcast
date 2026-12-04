@@ -243,10 +243,10 @@ def _display_seconds(value: object) -> float | None:
 
 
 def external_title_query(info: dict | None) -> tuple | None:
-    """Recognise a single named episode or a year-qualified film from receiver metadata.
+    """Recognise an episode, year-qualified film, or candidate programme title.
 
-    Never extract titles from content URLs or paths. A bare title is not enough
-    to disambiguate remakes, programmes with the same name, or unrelated video.
+    Never extract titles from content URLs or paths. Bare programme candidates
+    require independent catalogue evidence before a runtime is accepted.
     """
     if not isinstance(info, dict):
         return None
@@ -286,7 +286,12 @@ def external_title_query(info: dict | None) -> tuple | None:
         if name and (not tail.strip(" )]") or re.match(
                 r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
             return "film", name.casefold(), int(year.group()), 0
-    return None
+    # A bare programme is a search candidate, not an exact episode match.
+    if (re.search(r"(?i)\bS\d{1,2}E\d+|\b\d{1,2}x\d+|\b(?:live|news|stream|unknown)\b", title)
+            or year or len(title) < 3 or not any(ch.isalpha() for ch in title)):
+        return None
+    name = " ".join(re.sub(r"[._]+", " ", title).casefold().split())
+    return ("programme", name, 0, 0) if name else None
 
 
 def external_title_identity(info: dict | None) -> str | None:
@@ -328,8 +333,6 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
     """
     if not isinstance(info, dict):
         return 0.0, "unknown"
-    if str(info.get("stream_type") or "").upper() == "LIVE":
-        return 0.0, "live"
     reported = _display_seconds(info.get("duration"))
     if reported:
         return reported, "receiver"
@@ -346,6 +349,10 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
         total = _external_runtime_hint(info)
         if total and (position is None or position <= total):
             return total, "estimate"
+    # LIVE is a weak transport hint: a finite identity may still resolve.
+    if (str(info.get("stream_type") or "").upper() == "LIVE"
+            and not (external_video_identity(info) or external_title_identity(info))):
+        return 0.0, "live"
     return 0.0, "unknown"
 
 
@@ -375,7 +382,7 @@ def external_length_label(info: dict | None) -> str:
     runtime = external_runtime(info)
     stream = str(info.get("stream_type") or "").upper() if isinstance(info, dict) else ""
     if runtime is None:
-        return "Live" if stream == "LIVE" else "Length unknown"
+        return "Live" if stream == "LIVE" and external_display_duration(info)[1] == "live" else "Length unknown"
     total = int(math.floor(runtime[1] + 0.5))
     hours, remainder = divmod(total, 3600)
     minutes, seconds = divmod(remainder, 60)

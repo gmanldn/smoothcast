@@ -25,7 +25,7 @@ def test_opt_in_and_exact_identity_required():
     observation = Observation(provider, jobs.append)
     assert observation.observe(INFO, "TV", enabled=False)[0] is None
     for info in ({**INFO, "content_id": "http://192.168.0.2/movie.mkv"},
-                 {**INFO, "stream_type": "LIVE"}, {**INFO, "duration": 90}):
+                 {**INFO, "content_id": "", "stream_type": "LIVE"}, {**INFO, "duration": 90}):
         assert observation.observe(info, "TV", enabled=True)[0] is None
     assert not jobs and not provider.calls
     metadata, generation = observation.observe(INFO, "TV", enabled=True)
@@ -99,7 +99,7 @@ def test_title_fallback_is_separately_opted_in_and_generation_fenced():
     assert external_display_duration({**info, "duration": 1250},
                                      metadata, generation=generation) == (1250.0, "receiver")
     assert external_display_duration({**info, "stream_type": "LIVE"},
-                                     metadata, generation=generation) == (0.0, "live")
+                                     metadata, generation=generation) == (1320.0, "provider")
 
 
 def test_youtube_precedes_title_and_local_hints():
@@ -254,3 +254,33 @@ def test_invalid_provider_duration_falls_through_to_next_stage():
     jobs.pop()()
     metadata, generation = observation.observe(info, "TV", enabled=True, title_enabled=True)
     assert external_display_duration(info, metadata, generation=generation) == (1200.0, "provider")
+
+
+def test_programme_runtime_requires_unique_corroborated_catalogue_evidence():
+    from link_acquisition import _title_duration_result
+    query = ("programme", "example programme", 0, 0)
+    show = {"id": 5, "name": "Example Programme", "runtime": 30, "averageRuntime": 29}
+    def resolve(*shows):
+        return _title_duration_result(query, lambda _: [{"show": s} for s in shows], lambda: False)
+    assert resolve(show) == 1740.0
+    assert resolve(show, dict(show, id=6)) is None
+    assert resolve(dict(show, averageRuntime=60)) is None
+    assert resolve(dict(show, type="News")) is None
+    assert resolve(dict(show, name="Other Programme")) is None
+
+
+def test_programme_lookup_recovers_false_live_without_claiming_ownership():
+    class ProgrammeProvider:
+        def title_duration(self, query, cancelled):
+            assert query == ("programme", "example programme", 0, 0)
+            return 1800.0
+
+    info = {"title": "Example Programme", "stream_type": "LIVE", "current_time": 30}
+    jobs = []
+    obs = Observation(ProgrammeProvider(), jobs.append)
+    obs.observe(info, "TV", enabled=True, title_enabled=False)
+    assert not jobs
+    obs.observe(info, "TV", enabled=True, title_enabled=True)
+    jobs.pop()()
+    result, generation = obs.observe(info, "TV", enabled=True, title_enabled=True)
+    assert external_display_duration(info, result, generation=generation) == (1800.0, "provider")
