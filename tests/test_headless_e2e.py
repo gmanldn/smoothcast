@@ -30,8 +30,8 @@ from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
-NO_HOST = "daemon does not host the web portal (#2007 step 3, #1232)"
-NO_OWNER = "daemon has no receiver owner: commands refused no_receiver_owner (#2007 step 3, #1232)"
+LAN_ADVERTISE = ("the engine advertises the LAN address to a loopback receiver, which the fake refuses "
+                 "(streamer.host_ip needs a loopback branch; protected file, #2007 step 3)")
 STEP_ERRORS = (AssertionError, OSError, http.client.HTTPException, KeyError)
 
 
@@ -91,7 +91,6 @@ def test_step_add_three_media_to_queue(service):
     assert len(service.client.queue_ids()) == before + 3
 
 
-@ratchet(NO_OWNER)
 def test_step_play(service):
     first = service.client.queue_ids()[0]
     service.client.action("queue_play", id=first)
@@ -120,9 +119,9 @@ def test_step_read_status(service):
     assert "queue" in service.client.state()
 
 
-@ratchet(NO_OWNER)
+@ratchet(LAN_ADVERTISE)
 def test_step_fake_receiver_saw_the_media_reads(service):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 45  # encoder start and HLS verification are real work
     while time.monotonic() < deadline:
         if service.receiver.media_fetch_results or service.receiver.media_fetch_errors:
             break

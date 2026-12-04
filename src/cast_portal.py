@@ -13,6 +13,7 @@ import portal_status_view
 import portal_commands
 import portal_dispatch
 import portal_host_ops
+import portal_uploads
 import portal_service
 import settings
 import peer_discovery_ui
@@ -109,7 +110,10 @@ class PortalController:
                     owner=w._device)
             commands = portal_commands.CommandDispatcher(w._portal_apply_command, fence=fence)
             pin, w._portal_reuse_pin = getattr(w, "_portal_reuse_pin", None), None
+            uploads = portal_uploads.UploadManager(
+                active_playback_path=lambda: w.now_playing)
             w._portal = portal.Portal(address, w._portal_dispatch, pin=pin,
+                                         uploads=uploads,
                                          status_snapshot=snapshot.read,
                                          status_peek=snapshot.peek,
                                          commands=commands, fence=fence,
@@ -240,8 +244,12 @@ class PortalController:
             w.portal_pin_label.set_text("—")
         if hasattr(w, "portal_activity_label"):
             w.portal_activity_label.set_text("No client activity")
-        peer_discovery_ui.refresh_peer_links(
-            w, [], available=False, status="Peer discovery stopped")
+        sink = getattr(w, "ui", None)  # a headless host reports through its UiSink
+        if sink is not None:
+            sink.peer_links([], available=False, status="Peer discovery stopped")
+        else:
+            peer_discovery_ui.refresh_peer_links(
+                w, [], available=False, status="Peer discovery stopped")
 
 
     def _portal_dispatch(self, operation: str, payload: dict) -> object:
@@ -275,7 +283,8 @@ class PortalController:
             if operation == "settings_read":
                 return portal_host_ops.settings_read(w.cfg)
             return portal_host_ops.settings_update(
-                w.cfg, payload, save=save_config, effects=_WindowSettingsEffects(w))
+                w.cfg, payload, save=save_config,
+                effects=getattr(w, "settings_effects", None) or _WindowSettingsEffects(w))
         if operation == "upload_target":
             return w._portal_upload_target()
         if operation == "music_autogain":

@@ -1,0 +1,85 @@
+"""HeadlessHost satisfies the engine contract and binds PortalController (slice 5, #2007)."""
+from __future__ import annotations
+
+import pathlib
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import cast_host  # noqa: E402
+from test_host_contract import HOST_CONTRACT, HOST_OPTIONAL, missing_host_attrs  # noqa: E402
+
+
+@pytest.fixture()
+def host(monkeypatch, tmp_path):
+    import ui_async
+    monkeypatch.setattr(ui_async, "_dispatcher", None)  # restored after the test
+    monkeypatch.setattr("config_persistence.save_config", lambda cfg: None)
+    cfg = {"device": "Fake", "recents": [], "keep_streaming": False, "subs": "off",
+           "autonext": True, "loop": False, "loop_all": False}
+    return cast_host.HeadlessHost(sink=cast_host.RecordingSink(), cfg=cfg)
+
+
+def test_host_satisfies_contract(host):
+    assert missing_host_attrs(host) == []
+    assert len(HOST_CONTRACT) >= 100
+
+
+def test_optional_probes_are_present_or_absent_by_choice(host):
+    # these are probed with getattr fallbacks; the host must not crash on any of them
+    for name in HOST_OPTIONAL:
+        getattr(host, name, None)
+
+
+def test_view_calls_land_in_the_sink(host):
+    host._refresh_controls()
+    host.toast("hello", error=True)
+    host._console("line")
+    host._notify("finished", "x")
+    snap = host.ui.snapshot()
+    assert snap["counts"]["refresh_controls"] == 1
+    assert snap["last"]["toast"] == {"message": "hello", "error": True}
+    assert host.console_lines == ["line"]
+    assert snap["last"]["notify"]["event"] == "finished"
+
+
+def test_queue_add_and_remove_through_existing_controller(host, tmp_path):
+    media = tmp_path / "a.mp4"
+    media.write_bytes(b"x")
+    host._enqueue([str(media)])
+    assert host.queue == [str(media)]
+    assert host.ui.snapshot()["counts"]["rebuild_queue"] >= 1
+    assert host._remove_queue(0)
+    assert host.queue == []
+
+
+def test_closing_refuses_live_cast_without_consent(host):
+    class Live:
+        mode = "transcode"
+        def active(self): return True
+    host.session = Live()
+    assert host.shutdown(reason="close") is True
+    assert host._shutdown_refused == "live_cast"
+    assert host._closing is False
+
+
+def test_portal_controller_status_document_without_gtk(host):
+    class Server:
+        def session_key_active(self, key): return True
+    state = host._portal_handle("status", {})
+    assert isinstance(state, dict)
+
+
+def test_portal_controller_stop_reports_through_sink(host):
+    host._stop_portal()
+    assert host.ui.snapshot()["last"]["peer_links"]["status"] == "Peer discovery stopped"
+    assert host.portal_status_label.get_text() == "Portal stopped"
+
+
+def test_settings_effects_route_to_sink(host):
+    host.settings_effects.accent("blue")
+    assert host.ui.snapshot()["last"]["setting"] == {"key": "accent", "value": "blue"}
