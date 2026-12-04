@@ -61,19 +61,30 @@ def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: floa
     host-permit queue wait (``wait``) is separate and never spends test budget. Files run in
     small groups so each pass is reported through ``run.on_pass`` the moment it is known."""
     def run_shard(files: list[str]) -> str | None:
-        reason = None
-        for k in range(0, len(files), files_per_run):
-            group = files[k:k + files_per_run]
+        pending = [files[k:k + files_per_run] for k in range(0, len(files), files_per_run)]
+        while pending:
+            group = pending.pop(0)
             cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
             res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout)
             if res.status in ("timeout", "budget-wait"):
                 return f"{res.status}: {res.output[-200:]}"
-            failed = [] if res.returncode == 0 else (failing_ids(res.output, group) or [f"{t}::collection" for t in group])
-            bad = {f.split("::")[0] for f in failed}
+            if res.status == "ok" and res.returncode == 0:
+                if run.on_pass:
+                    run.on_pass(group)
+                continue
+            failed = failing_ids(res.output, group)
+            # Interrupted collection, internal errors, no tests and ambiguous
+            # failures cannot establish a pass or a bisectable test failure.
+            if res.returncode != 1 or not failed:
+                return f"pytest incomplete (exit {res.returncode}): {res.output[-200:]}"
+            if any(f.split("::")[0] not in group for f in failed):
+                return "pytest failure outside selected group"
             run.failures.extend(failed)
-            if run.on_pass:
-                run.on_pass([t for t in group if t not in bad])
-        return reason
+            # A red invocation may have stopped early. Re-run only files
+            # lacking a verdict, individually, and cache confirmed passes.
+            bad = {f.split("::")[0] for f in failed}
+            pending[:0] = [[t] for t in group if t not in bad]
+        return None
 
     def run(tests: list[str]) -> list[str]:
         run.failures = []
@@ -169,7 +180,12 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
         return out
     bad_files = {f.split("::")[0] for f in failing}
     for t in todo:
-        cache.record(t, idx, t not in bad_files)
+        if t in bad_files:
+            cache.record(t, idx, False)
+        elif not getattr(runner, "checkpoint", False):
+            # Injected runners use the complete-result contract. The real
+            # runner checkpoints only independently successful invocations.
+            cache.record(t, idx, True)
     cache.save()
     new = attrib.new_failures(failing, quarantine)
     quarantined = [f for f in failing if f not in new]
@@ -216,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(entry) if entry else "no verdict")
         return 0 if entry and entry["verdict"] == "certified" else 1
     tip = _git("rev-parse", args.tip).strip()
+    if tip != _git("rev-parse", "HEAD").strip() or _git("status", "--porcelain").strip():
+        print("UNVERIFIED: batch requires a clean checkout of the exact requested tip", file=sys.stderr)
+        return 1
     commits = _git("rev-list", "--reverse", "--no-merges", f"{args.base}..{tip}").split()
     changed = {c: _git("diff-tree", "--no-commit-id", "--name-only", "-r", c).split() for c in commits}
     stamps = {c for c in commits if imp.version_stamp_only(_git("show", "-U0", "--format=", c))}
