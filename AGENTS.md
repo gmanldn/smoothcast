@@ -20,16 +20,14 @@ python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
 ```
 
-Work only in private per-ticket worktrees (never `develop` or the owner
-checkout); claim one ticket, advertise only files you edit, prefer 30-minute
-slices; release promptly with SHA, checks and next action. File overlap is
+Use private ticket worktrees; claim one ticket, scope edited files, prefer
+30-minute slices; release promptly with SHA, checks and next action. File overlap is
 advisory; honour legacy locks and leases; stage named files
 and ship only the ticket branch (exit 5/7: rerun). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only on demonstrated acceptance (`finish --defer-close` if only tests
 remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next`
-skips claimed work. `agent.py fleet` is an advisory snapshot; do not race
-other slots. Recover pending PRs; never hold a lease waiting for optional CI.
+skips claimed work. `agent.py fleet` is advisory; 40 slots are capacity, not a process target. Recover pending PRs; never hold a lease waiting for optional CI.
 
 ## Version and journal (P0)
 
@@ -43,8 +41,7 @@ a two-word mnemonic; `smoothcast --version` prints them. Main and MINOR/MAJOR ar
 ## Product and quality (P0)
 
 UX first: users choose media and targets; SmoothCast handles discovery,
-routing, workers, recovery and cleanup. Keep GTK/browser controls responsive: bounded off-thread I/O,
-coalesced updates, no redundant polls. Preserve input,
+routing, workers, recovery and cleanup. Keep controls responsive: bounded off-thread I/O, coalescing, no redundant polls. Preserve input,
 playback, ownership, privacy and consent. Never fake readiness, hide failure or weaken security. See [UX](docs/agents/preferences.md#ux-and-orchestration) and
 [architecture](docs/agents/architecture.md).
 
@@ -56,4 +53,5 @@ regressions block checked shipments; MINOR/MAJOR require full regression. Lease/
 [testing](docs/agents/testing.md). Follow
 [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
-Both skills apply by default; correctness, safety and evidence override brevity.
+Default one agent/ticket, no subagents; escalate only on specific blockers.
+Correctness, safety and evidence override brevity.
