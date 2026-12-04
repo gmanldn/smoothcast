@@ -66,6 +66,8 @@ it. `pip-audit`, CodeQL, Dependabot and `.pre-commit-config.yaml` back this.
 **Fuzzing:** `tests/test_fuzz_parsers.py` (Hypothesis, seeded) holds parsers to
 their documented error; add each find as a regression.
 
+**Conflict markers (#3441):** `agent.py ship` scans the files changed against develop with `scripts/ci/conflict_markers.py`. The scan takes no permit and also runs under `--skip-checks` and on the queue path. It exits 1 naming each file and line for a column-0 `<<<<<<< ` or `>>>>>>> ` line, or for `=======` / `|||||||` inside an open block. The fast CI lane runs the same check over the tracked tree. When a parse failure forces `impact_select` to select the full suite, it prints a `WARNING` naming the file.
+
 **Action integrity (#256):** every remote `uses:` in `.github/workflows/*.yml`
 pins the immutable 40-character commit SHA with the upstream major as a comment
 (`# v4`). `tests/test_actions_sha_pinning.py` scans all workflows.
