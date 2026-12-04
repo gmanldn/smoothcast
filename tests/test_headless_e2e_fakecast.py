@@ -51,6 +51,8 @@ def needs(slice_name: str):
 
 OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
 OWNER_LOCK = needs("7: per-user owner lock shared with the GTK app (agent E, headless_owner)")
+QUEUE_STATE = needs("7: queue is in-memory in the daemon; lifecycle_core.shutdown(reason='signal') "
+                    "state flush/restore is not wired into sc_core_daemon")
 LIFECYCLE = needs("3+7: lifecycle_core shutdown/checkpoint/restart_scope with a live owner")
 MPRIS = needs("8: MPRIS wiring in the daemon (dbus-fast, agent E)")
 
@@ -68,7 +70,9 @@ def until(condition, timeout: float = 4.0, step: float = 0.05):
 class Service:
     """One daemon subprocess, its sandbox and its fake receiver; torn down by ``close``."""
 
-    def __init__(self, extra_env: dict[str, str] | None = None, *, sandbox=None) -> None:
+    def __init__(self, extra_env: dict[str, str] | None = None, *, sandbox=None,
+                 bare: bool = False) -> None:
+        self.bare = bare  # True: no SMOOTHCAST_RECEIVER, so the daemon has no receiver owner
         self.sandbox = sandbox or e2e.Sandbox()
         self.receiver = FakeCastReceiver(port=0).start()
         self.extra_env = extra_env or {}
@@ -84,9 +88,12 @@ class Service:
     def spawn(self) -> subprocess.Popen:
         sandbox = self.sandbox
         err = sandbox.root / f"daemon{time.monotonic_ns()}.err"
+        env = {**sandbox.service_env(self.receiver.port), **self.extra_env}
+        if self.bare:
+            env.pop("SMOOTHCAST_RECEIVER", None)
         self.proc = subprocess.Popen(
             [sys.executable, str(DAEMON)], cwd=sandbox.root,
-            env={**sandbox.service_env(self.receiver.port), **self.extra_env},
+            env=env,
             stdout=subprocess.DEVNULL, stderr=err.open("wb"), start_new_session=True)
         self.proc.err_path = err  # type: ignore[attr-defined]
         return self.proc
@@ -141,7 +148,7 @@ def own_processes(root: Path, name: str) -> list[str]:
 def fleet():
     """Daemons are slow to import, so start them together and share the wait."""
     names = {"main": {}, "term": {}, "idle": {}}
-    services = {name: Service(extra) for name, extra in names.items()}
+    services = {name: Service(extra, bare=name == "idle") for name, extra in names.items()}
     bus = start_private_bus(services)
     for service in services.values():
         service.spawn()
@@ -179,7 +186,10 @@ def main(fleet):
 
 # -- 1: refusal before an owner is attached ------------------------------------------------
 
-def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(main):
+def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
+    """The ``idle`` daemon is started without SMOOTHCAST_RECEIVER: since #3190 a daemon told
+    about a receiver attaches it, so refusal is only owed while none is attached."""
+    main = running(fleet["idle"])
     blocked = subprocess.run([sys.executable, "-c", "import gi"], env=main.sandbox.env(),
                              capture_output=True, text=True, timeout=10)
     assert blocked.returncode != 0 and "gi is blocked" in blocked.stderr
@@ -314,10 +324,40 @@ def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(mai
 # -- 8: shutdown and restart ---------------------------------------------------------------
 
 def test_scenario8_sigterm_while_idle_exits_cleanly_and_removes_the_socket(fleet):
-    service = fleet["idle"]
+    service = running(fleet["idle"])
     os.kill(service.proc.pid, signal.SIGTERM)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
+
+
+def running(service) -> "Service":
+    """Reuse the idle daemon (no extra concurrent daemon), restarting it if a test stopped it."""
+    if service.proc is None or service.proc.poll() is not None:
+        service.spawn()
+        assert service.ready(), service.stderr()
+    return service
+
+
+def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_children(fleet):
+    service = running(fleet["idle"])
+    os.kill(service.proc.pid, signal.SIGINT)
+    assert service.proc.wait(10) == 0, service.stderr()
+    assert not service.socket.exists()
+    assert not own_processes(service.sandbox.root, "ffmpeg")
+
+
+@QUEUE_STATE
+def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
+    service = running(fleet["idle"])
+    assert service.api("queue.add", {"media": str(service.media[0])})["result"]["accepted"] is True
+    assert service.status()["room"]["queue"]["items"]
+    os.kill(service.proc.pid, signal.SIGTERM)
+    assert service.proc.wait(10) == 0, service.stderr()
+    assert not service.socket.exists()
+    service.spawn()
+    assert service.ready(), service.stderr()
+    items = service.status()["room"]["queue"]["items"]
+    assert [Path(row["item"]).name for row in items] == [service.media[0].name]
 
 
 @LIFECYCLE
