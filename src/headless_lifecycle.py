@@ -34,6 +34,7 @@ class CastSession:
     def __init__(self, owner) -> None:
         self.owner = owner
         self.stopped = threading.Event()
+        self.accepted = False
 
     def active(self) -> bool:
         playback = self.owner.room.snapshot()["playback"]
@@ -41,9 +42,9 @@ class CastSession:
 
     def stop(self, _device=None) -> None:
         try:
-            reply = self.owner.handle("stop", {})
-            if not reply.get("accepted"):
-                _log(f"Receiver stop at exit was refused: {reply.get('reason')}")
+            self.accepted = self.owner.stop_for_shutdown(STOP_WAIT)
+            if not self.accepted:
+                _log("Receiver stop at exit was refused or LOAD did not settle")
         finally:
             self.stopped.set()
 
@@ -62,6 +63,7 @@ class ShutdownHost:
         self._cast_starting = False  # play is accepted at once; a LOAD in flight is a live cast
         self._closing = False
         self._shutdown_refused = ""
+        self.complete = False
         self._save_state = save_state
         self._stop_core = stop_core
         self._plan = shutdown_plan.ShutdownPlan(log=_log)
@@ -79,7 +81,8 @@ class ShutdownHost:
         return getattr(getattr(self.owner, "_port", None), "name", "") or ""
 
     # Window-only steps: nothing to do without a window.
-    def _stop_ui_timers(self) -> None: ...
+    def _stop_ui_timers(self) -> None:
+        self.owner.begin_shutdown()
     def _cancel_queue_prewarm(self) -> None: ...
     def _stop_portal(self) -> None: ...  # the daemon closes portal/MPRIS/API after the plan
     def _stop_house_services(self) -> None: ...
@@ -87,14 +90,20 @@ class ShutdownHost:
     def _unload_local_video(self) -> None: ...
 
     def _finish_shutdown(self) -> None:
-        """Record this exit as clean in the ShutdownLedger, as the desktop does (#465)."""
-        import portal_host_core
-        portal_host_core.finish_shutdown(self)
+        # lifecycle_core schedules STOP asynchronously; do not mark clean here.
+        pass
+
+    def record_clean(self) -> None:
+        if self.complete:
+            import portal_host_core
+            portal_host_core.finish_shutdown(self)
 
 
 def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
-             confirm=lifecycle_core.deny_confirm) -> ShutdownHost:
+             confirm=lifecycle_core.deny_confirm, defer_ledger: bool = False) -> ShutdownHost:
     """Run the ordered exit; with ``reason='signal'`` a live cast is stopped and awaited."""
+    if reason == "signal":
+        owner.begin_shutdown()
     host = ShutdownHost(owner, save_state=save_state, stop_core=stop_core)
     session = host.session
     try:
@@ -109,6 +118,17 @@ def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
         if reason == "signal":
             save_state()
         return host
-    if session is not None and host.session is None and not session.stopped.wait(STOP_WAIT):
-        _log("Receiver stop at exit did not finish in time")
+    if host._shutdown_refused or not host._closing:
+        return host
+    if session is not None and host.session is None:
+        if not session.stopped.wait(STOP_WAIT):
+            _log("Receiver stop at exit did not finish in time")
+            return host
+        if not session.accepted:
+            return host
+    if not owner._load_idle.is_set():
+        return host
+    host.complete = not any(step["abandoned"] or step["error"] for step in host._plan.report()["steps"])
+    if not defer_ledger:
+        host.record_clean()
     return host

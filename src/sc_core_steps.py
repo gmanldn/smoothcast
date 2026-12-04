@@ -162,14 +162,21 @@ def shutdown(owner, hosted, server, core, checkpoint) -> None:
     # lifecycle_core's ordered exit with reason='signal' (owner ruling: SIGTERM/SIGINT stop a
     # live cast cleanly without asking). It saves the queue while the portal (its upload
     # pins) is still up.
-    headless_lifecycle.shutdown(owner, save_state=checkpoint.save, stop_core=core.stop)
+    host = headless_lifecycle.shutdown(owner, save_state=checkpoint.save, stop_core=core.stop,
+                                       defer_ledger=True)
     daemon_launch.clear_endpoint()
     mpris_service.stop()
     for portal_host in hosted:
         portal_host.close()
-    port = getattr(owner, "_port", None)  # read before detach() drops it
-    owner.detach()
-    if port is not None and hasattr(port, "close"):
-        port.close()
+    # Do not race a LOAD or an outstanding STOP; an incomplete exit remains
+    # unclean instead of claiming teardown or issuing a second receiver STOP.
+    if host.complete:
+        port = getattr(owner, "_port", None)
+        owner.detach()
+        if port is not None:
+            close_idle = getattr(port, "close_idle", None)
+            if close_idle is not None:
+                close_idle()
     server.close()
     core.stop()
+    host.record_clean()

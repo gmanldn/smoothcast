@@ -70,6 +70,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._queued_load: tuple[ReceiverPort, str, int] | None = None
         self._pending_status = None
         self._detaching = False
+        self._closing = False
+        self._load_dispatched = False
         self._init_status(status, settings)  # receiver status watch (#3369)
 
     @property
@@ -79,7 +81,7 @@ class HeadlessOwner(ReceiverStatusMixin):
     def attach(self, port: ReceiverPort) -> bool:
         """Bind a receiver; refused while another is bound (never two owners)."""
         with self._lock:
-            if self._port is not None or self._detaching or not self._load_idle.is_set():
+            if self._closing or self._port is not None or self._detaching or not self._load_idle.is_set():
                 return False
             self._port = port
             return True
@@ -92,6 +94,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                 return
             self._detaching = True
             port, self._port = self._port, None
+            self._load_dispatched = False
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
@@ -107,10 +110,11 @@ class HeadlessOwner(ReceiverStatusMixin):
         """Reserve the owner during idle receiver replacement, including old-port cleanup."""
         with self._lock:
             state = self.room.snapshot()["playback"]
-            if self._detaching or not self._load_idle.is_set() or state["status"] != "idle":
+            if self._closing or self._detaching or not self._load_idle.is_set() or state["status"] != "idle":
                 return False
             self._detaching = True
             previous, self._port = self._port, None
+            self._load_dispatched = False
             self._load_generation += 1
             generation = self._load_generation
             self._pending_status = None
@@ -130,6 +134,31 @@ class HeadlessOwner(ReceiverStatusMixin):
             with self._lock:
                 self._detaching = False
         return installed
+
+    def begin_shutdown(self) -> None:
+        """Close admission and invalidate undispatched LOADs before saving state."""
+        with self._lock:
+            if self._closing:
+                return
+            self._closing = True
+            self._load_generation += 1
+            self._queued_load = self._pending_status = None
+            self._disarm()
+            if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
+                self._send("release")
+
+    def stop_for_shutdown(self, timeout: float) -> bool:
+        """Stop only after LOAD settles; never issue STOP for an unstarted play."""
+        if not self._load_idle.wait(timeout):
+            return False
+        with self._lock:
+            if self.room.snapshot()["playback"]["owner"] != OWNER_ID:
+                return True
+            if not self._load_dispatched:
+                self._send("release")
+                return True
+            return bool(self._port is not None and
+                        self._receiver_command(self._port, "stop", {})["accepted"])
 
     def snapshot(self) -> dict:
         snap = self.room.snapshot()
@@ -155,8 +184,11 @@ class HeadlessOwner(ReceiverStatusMixin):
 
     # -- commands -----------------------------------------------------------
     def handle(self, command: str, args: dict) -> dict:
+        if self._closing:
+            return _refuse("closing", command)
         if command == "queue.add":
-            return self._queue_add(args["media"])
+            with self._lock:
+                return _refuse("closing", command) if self._closing else self._queue_add(args["media"])
         observed = self._port
         generation = self._load_generation
         if command != "play" and not self._load_idle.wait(60):
@@ -166,6 +198,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         if wait_loaded is not None and not wait_loaded():
             return _refuse("loading", command)
         with self._lock:
+            if self._closing:
+                return _refuse("closing", command)
             port = self._port
             if port is None:
                 return _refuse("no_receiver_owner", command)
@@ -179,6 +213,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         """Play the queue neighbour ``delta`` places from the current item (next/previous)."""
         command = "next" if delta > 0 else "previous"
         with self._lock:
+            if self._closing:
+                return _refuse("closing", command)
             port = self._port
             if port is None:
                 return _refuse("no_receiver_owner", command)
@@ -226,6 +262,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._disarm()  # our own stop is not an outcome to report
             ok = port.stop()
             if ok:
+                self._load_dispatched = False
                 self._load_generation += 1
                 _record("cast_stop")
                 self._send("stop")
@@ -243,6 +280,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _play(self, port: ReceiverPort, media: str) -> dict:
+        if self._closing:
+            return _refuse("closing", "play")
         _record("cast_start")
         if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
             self._send("release")  # switching media: we already own the receiver
@@ -269,6 +308,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             return {"accepted": True, "command": "play"}
         self._arm(media)
         self._start_status(port)
+        self._load_dispatched = True
         if port.load(media):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
@@ -290,7 +330,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._finish_load(*request)
         if event is not None:
             self._apply_status(*event)
-        elif self.on_change is not None:
+        elif self.on_change is not None and not self._closing:
             self.on_change()  # publish media capabilities only after LOAD settles
 
     def _finish_load(self, port: ReceiverPort, media: str, generation: int) -> None:
@@ -303,6 +343,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                     return
                 self._arm(media)
                 getattr(port, "begin_load", lambda: None)()
+                self._load_dispatched = True
             ok = port.load(media)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
