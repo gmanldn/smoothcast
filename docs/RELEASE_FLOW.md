@@ -317,6 +317,21 @@ they do not retroactively gate integration. Agents never push to `develop` or
 ticket branch. `ship` may use `--force-with-lease` only on its own ticket branch
 when rebasing an open PR onto current `develop`.
 
+### Coordinator runtime refresh
+
+An installed Linux coordinator checks for changes to its trusted runtime
+helpers at sweep boundaries. While idle it probes the remote tip every two
+minutes. Product-only changes do not cause a restart. When a runtime helper
+changes, the coordinator exits cleanly, releases its lease, and the existing
+systemd restart policy loads the current develop implementation. It does not
+check out PR code or interrupt an active merge. Transient probe failures defer
+refresh without authorising any unverified merge.
+
+Existing installations must rerun `python3 scripts/ci/install_integration_service.py`
+once from the updated public checkout to enable this behaviour. Changes to the
+installer or unit itself still require reinstalling; manual and dry-run
+coordinators do not self-restart.
+
 ### Automatic queue use (#2313)
 
 `agent.py ship` discovers `refs/sc-integration/lease` once per enrolled clone. A valid observation persists in the shared local Git ref, including after lease expiry or coordinator shutdown. Enrolled clones submit source-only PRs without a per-shipment network probe; a temporary outage leaves work queued, not racing for versions. Only the coordinator may mutate queued branches, under its live lease and exact-head fences. Unenrolled clones retain classic shipping until discovery succeeds. `SC_INTEGRATION_QUEUE=1` explicitly enrols submissions even before discovery; `SC_INTEGRATION_QUEUE=0` is an explicit emergency classic override for **new, unqueued** shipments only. Do not use the override while a coordinator or another classic writer is integrating. Existing queued receipts always resume in the queue. Restart the coordinator to drain pending work; do not redo source work.
