@@ -61,9 +61,12 @@ no code reads `test` for updates). `main` stays owner-only.
 
 Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).
 A cheap classify step checks the cumulative unqualified version history and
-classifies the same range. The full Linux/macOS/Windows suite and Windows
-artifact qualification run whenever that range changes MAJOR or MINOR, even
-if its newest push is a PATCH. Routine PATCH-class pushes qualify after the
+classifies the same range. The full Linux/macOS/Windows suite and Windows artifact qualification
+run only within the scheduled qualification workflow. A per-push gate
+whose cumulative unqualified range changes MAJOR or MINOR records a deferred
+(non-green) deployment verdict, even if the tip is a PATCH. The protected
+`test` tip discharges an earlier fully qualified transition for subsequent
+PATCHes; no unqualified minor is bypassed. Routine PATCH-class pushes qualify after the
 lightweight identity check plus mandatory splash readiness/room recovery contract (`python3 tests/test_portal_refresh_splash.py`, Node required; owner decision #3155), not a full regression.
 An unreadable version history fails closed; an unreadable release class
 requires the full gate. Link the exact SHA, issue,
@@ -91,8 +94,10 @@ gates, delays or reverts a `develop` push:
   snapshot subject to the same cooldown. New commits do not invalidate a pinned
   ancestor: the entire green snapshot is promoted together. The cheap planning
   tick may still run while idle; GitHub scheduling delays are possible.
-  The separate installed-update regression gate keeps its existing release
-  policy and is not weakened by this batching change.
+  The separate installed-update gate keeps lightweight PATCH checks but
+  delegates all full suites to this scheduler. New updaters accept the
+  exact completed batch's required successful jobs; legacy clients can
+  advance on a subsequent green PATCH after the batch is promoted.
 - **Every lane, no free pass.** The cycle forces the regression gate above for
   every release class (three-OS suite, version history, Windows artifact) and
   the full [Verify](../.github/workflows/verify.yml) lane. A skipped, cancelled

@@ -1,8 +1,9 @@
 name: Develop regression gate
 
 # Lazy scheduling: do not block a coherent push; qualify only tested SHAs.
-# Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full cross-platform
-# gate; PATCH-class pushes qualify instantly through the same verdict check.
+# PATCH pushes keep the lightweight deployment verdict. Full qualification
+# runs ONLY through the half-hourly qualify-test caller; an unqualified
+# MINOR/MAJOR push remains red (deferred), never a lightweight green.
 on:
   push:
     branches: [develop]
@@ -63,10 +64,19 @@ jobs:
             anchor=67bb787939004f1151d7da46d6e7e13e4f68cb0b
             git merge-base --is-ancestor "$anchor" "$GITHUB_SHA"
             checked="$anchor"
+            # The protected test ref is the exact fully qualified develop
+            # snapshot. It can discharge an earlier MINOR/MAJOR transition
+            # for subsequent PATCHes without repeating the full matrix.
+            promoted="$(git rev-parse --verify refs/remotes/origin/test 2>/dev/null || true)"
+            if [[ "$promoted" =~ ^[0-9a-f]{40}$ ]] &&
+               git merge-base --is-ancestor "$anchor" "$promoted" &&
+               git merge-base --is-ancestor "$promoted" "$GITHUB_SHA"; then
+              checked="$promoted"
+            fi
             candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
             while IFS= read -r candidate; do
               if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
-                 git merge-base --is-ancestor "$anchor" "$candidate" &&
+                 git merge-base --is-ancestor "$checked" "$candidate" &&
                  git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
                 checked="$candidate"
                 break
@@ -98,7 +108,7 @@ jobs:
   portable:
     name: Regression suite (${{ matrix.os }})
     needs: classify
-    if: needs.classify.outputs.class == 'minor_major'
+    if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
@@ -159,7 +169,7 @@ jobs:
     name: Regression suite (isolated GTK)
     needs: classify
     if: >-
-      needs.classify.outputs.class == 'minor_major' &&
+      inputs.full == true && needs.classify.outputs.class == 'minor_major' &&
       vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
       github.ref == 'refs/heads/develop' &&
       github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
@@ -215,7 +225,7 @@ jobs:
   windows-artifact:
     name: Windows artifact qualification (native and Wine)
     needs: classify
-    if: needs.classify.outputs.class == 'minor_major'
+    if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     uses: ./.github/workflows/package.yml
     with:
       windows_only: true
@@ -231,6 +241,7 @@ jobs:
         env:
           CLASSIFY: ${{ needs.classify.result }}
           CLASS: ${{ needs.classify.outputs.class }}
+          FORCE_FULL: ${{ inputs.full }}
           PORTABLE: ${{ needs.portable.result }}
           SELFHOSTED: ${{ needs.selfhosted.result }}
           WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
@@ -242,6 +253,11 @@ jobs:
           if [ "$CLASS" != "minor_major" ]; then
             echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          if [ "$FORCE_FULL" != true ]; then
+            echo "::notice::MINOR/MAJOR deployment deferred to scheduled exact-SHA qualification."
+            echo "Await the half-hourly full qualification; no deployment approval." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
           echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"

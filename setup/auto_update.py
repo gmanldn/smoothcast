@@ -39,6 +39,15 @@ PRUNE_BUDGET_S = 10.0            # wall-clock bound on one prune
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TRANSFER_GLOBS = ("*.partial", ".*.upload.tmp")
 REGRESSION_WORKFLOW = "develop-regressions.yml"
+BATCH_WORKFLOW = "qualify-test.yml"
+BATCH_JOB_NAMES = frozenset({
+    "Regressions / Regression suite (ubuntu-24.04)",
+    "Regressions / Regression suite (macos-15)",
+    "Regressions / Regression suite (windows-2025)",
+    "Regressions / Exact-SHA regression verdict",
+    "Promote test or record red",
+})
+MAX_JOB_BYTES = 2 * 1024 * 1024
 API_ROOT = "https://api.github.com/repos/gmanldn/smoothcast"
 VERDICT_TIMEOUT = 8.0
 MAX_VERDICT_BYTES = 65536
@@ -383,18 +392,58 @@ def _verdict_payload(url: str) -> object:
     with managed_fetch.default_open(request, VERDICT_TIMEOUT) as response:
         if getattr(response, "status", 200) != 200:
             raise ValueError("verdict endpoint refused the request")
-        raw = response.read(MAX_VERDICT_BYTES + 1)
-    if len(raw) > MAX_VERDICT_BYTES:
+        # Job metadata includes step lists; bound that endpoint separately.
+        limit = MAX_JOB_BYTES if "/jobs?" in url else MAX_VERDICT_BYTES
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("verdict response is too large")
     return json.loads(raw.decode("utf-8"))
 
 
-def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
-    """True only when every run for this exact SHA completed green.
+def _batch_qualified(sha: str, fetch) -> bool:
+    """Exact completed batch, not a green idle/cooldown plan or a red report."""
+    url = (f"{API_ROOT}/actions/workflows/{BATCH_WORKFLOW}/runs"
+           f"?head_sha={sha}&branch=develop&status=success&per_page=5")
+    try:
+        payload = fetch(url)
+        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list) or len(runs) > 5:
+            return False
+        for row in runs:
+            if (not isinstance(row, dict) or row.get("head_sha") != sha
+                    or row.get("head_branch") != "develop"
+                    or row.get("event") not in ("schedule", "workflow_dispatch", "push")
+                    or row.get("status") != "completed" or row.get("conclusion") != "success"
+                    or type(row.get("id")) is not int or row["id"] <= 0):
+                continue
+            jobs_payload = fetch(f"{API_ROOT}/actions/runs/{row['id']}/jobs?per_page=100")
+            jobs = jobs_payload.get("jobs") if isinstance(jobs_payload, dict) else None
+            if (not isinstance(jobs, list) or not 0 < len(jobs) < 100
+                    or jobs_payload.get("total_count") != len(jobs)
+                    or any(not isinstance(job, dict) or not isinstance(job.get("name"), str)
+                           for job in jobs)):
+                continue
+            results = {job["name"]: job.get("conclusion") for job in jobs}
+            if len(results) != len(jobs):
+                continue
+            if not all(results.get(name) == "success" for name in BATCH_JOB_NAMES):
+                continue
+            advisory = {"Close verified tickets (advisory)", "Mark covered tickets tested"}
+            if any(result in ("failure", "cancelled", "timed_out", "action_required")
+                   for name, result in results.items() if name not in advisory):
+                continue
+            return True
+    except Exception:  # noqa: BLE001 - unavailable evidence never qualifies
+        return False
+    return False
 
-    The push-triggered regression gate produces the verdict. Pending, failed,
-    cancelled, missing, offline, rate-limited or malformed results never qualify
-    a build, so automatic activation stays deferred instead of guessing.
+
+def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
+    """Accept a legacy green deployment gate or an exact fully green batch.
+
+    Deferred MINOR/MAJOR pushes are deliberately non-green for old clients.
+    A later full qualification of that identical SHA supplies independent
+    evidence; a green planning-only run cannot authorise activation.
     """
     if not _SHA.fullmatch(sha or ""):
         return False
@@ -405,12 +454,12 @@ def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
     except Exception:  # noqa: BLE001 - an unavailable verdict never qualifies
         return False
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-    if not isinstance(runs, list) or not 0 < len(runs) <= MAX_VERDICT_RUNS:
-        return False
-    exact = [run for run in runs if isinstance(run, dict) and run.get("head_sha") == sha]
-    return bool(exact) and all(
-        run.get("status") == "completed" and run.get("conclusion") == "success"
-        for run in exact)
+    if isinstance(runs, list) and 0 < len(runs) <= MAX_VERDICT_RUNS:
+        exact = [row for row in runs if isinstance(row, dict) and row.get("head_sha") == sha]
+        if exact and all(row.get("status") == "completed" and row.get("conclusion") == "success"
+                         for row in exact):
+            return True
+    return _batch_qualified(sha, fetch)
 
 
 def _first_parent_history(repo: Path, ref: str, run=subprocess.run) -> list[str]:
@@ -448,6 +497,19 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
         green = {item["head_sha"] for item in runs if isinstance(item, dict)
                  and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
                  and item.get("status") == "completed" and item.get("conclusion") == "success"}
+        # Batch runs are discovery hints only; every candidate still needs
+        # its exact job-level verdict and forward develop lineage.
+        try:
+            batch_url = (f"{API_ROOT}/actions/workflows/{BATCH_WORKFLOW}/runs"
+                         f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
+            batch = fetch(batch_url)
+            batch_runs = batch.get("workflow_runs") if isinstance(batch, dict) else None
+            if isinstance(batch_runs, list) and len(batch_runs) <= MAX_RECENT_GREEN_RUNS:
+                green.update(item["head_sha"] for item in batch_runs if isinstance(item, dict)
+                             and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
+                             and item.get("status") == "completed" and item.get("conclusion") == "success")
+        except Exception:  # noqa: BLE001 - legacy hints remain usable if batch lookup fails
+            pass
         if not green:
             return tip
         Path(stage_root).mkdir(parents=True, exist_ok=True)
