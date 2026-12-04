@@ -289,3 +289,47 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
             ann.assert_clean()
     finally:
         room.close()
+
+
+class FailingRefreshProvider(FixtureProvider):
+    """Answers the first search, then fails: a refresh that never measured anything."""
+
+    def search_magnets(self, value, cancelled) -> list[dict]:
+        self.queries.append(value)
+        if len(self.queries) > 1:
+            raise RuntimeError("provider timed out")
+        return [dict(row) for row in FIXTURE]
+
+
+def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it():
+    room = Room([])
+    provider = FailingRefreshProvider()
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
+            ann.open("findPanel")
+            page = ann.page
+            page.locator("#findInput").fill("sherlock homes")
+            _search(ann)
+            page.locator("#magnetSearch").click()
+            status = page.locator("#magnetSearchStatus")
+            status.filter(has_text="Seed counts could not be refreshed").wait_for(timeout=8000)
+            assert "from the previous search" in status.inner_text()
+            assert page.locator("#magnetResults .queue-item").count() == 6, "kept rows stay visible"
+            page.locator("#findChips button[data-kind='film']").click()
+            status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
+            assert "Seed counts could not be refreshed" in status.inner_text(), \
+                "a filter change must not hide that the counts are old"
+            page.locator("#findChips button[data-kind='film']").click()
+            assert "Seed counts could not be refreshed" in status.inner_text()
+            assert provider.queries == ["sherlock homes", "sherlock homes"]
+            # Exactly the injected provider failure, and nothing else, may have failed.
+            assert ann.http_errors == ["POST /api/search/magnets -> 500"]
+            ann.http_errors.clear()
+            ann.assert_clean()
+    finally:
+        room.close()
