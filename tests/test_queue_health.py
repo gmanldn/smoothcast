@@ -1,6 +1,7 @@
 """Serial integration queue health line for fleet/board (#3356)."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -29,7 +30,7 @@ def test_warning_only_past_threshold():
     assert q.lines(q.summarize([row(14)], NOW), None) == ["integration queue: 1 ready PR, oldest 14 min"]
     out = q.lines(q.summarize([row(16)], NOW), "standing down: load 40")
     assert out[0].startswith("integration queue: 1 ready PR, oldest 16 min")
-    assert any(l.startswith("WARNING") and "15 min" in l for l in out)
+    assert any(line.startswith("WARNING") and "15 min" in line for line in out)
     assert out[-1] == "  coordinator: standing down: load 40"
 
 
@@ -50,3 +51,28 @@ def test_coordinator_reason_is_best_effort(monkeypatch):
 
 def test_report_never_raises(monkeypatch):
     assert q.report(lambda path: (_ for _ in ()).throw(RuntimeError("api down")), NOW)[0].startswith("integration queue: unavailable")
+
+
+def test_conflict_memo_lists_prs_waiting_on_an_owner_rebase_oldest_first(tmp_path):
+    memo = tmp_path / "sc-integration-conflicts.json"
+    since = int((NOW - timedelta(minutes=192)).timestamp())
+    memo.write_text(json.dumps({
+        "3387": {"head": "b" * 40, "since": since + 600, "paths": ["docs/GTK_RETIREMENT.md"]},
+        "3379": {"head": "a" * 40, "since": since, "blobs": {"fakecast/receiver.py": "c" * 40}},
+        "junk": {"head": "x"}, "5": "not a dict"}))
+    out = q.conflict_lines(NOW, memo)
+    assert out == [
+        f"  waiting on owner rebase: #3379 since 02:48Z (3h 12m) at {'a' * 12}: fakecast/receiver.py",
+        f"  waiting on owner rebase: #3387 since 02:58Z (3h 02m) at {'b' * 12}: docs/GTK_RETIREMENT.md"]
+    assert q.conflict_lines(NOW, tmp_path / "missing.json") == []
+    memo.write_text("{broken")
+    assert q.conflict_lines(NOW, memo) == []
+
+
+def test_report_appends_the_conflict_memo(monkeypatch, tmp_path):
+    memo = tmp_path / "m.json"
+    memo.write_text(json.dumps({"7": {"head": "a" * 40, "since": int(NOW.timestamp()), "paths": ["a.py"]}}))
+    monkeypatch.setattr(q, "_memo_path", lambda: memo)
+    monkeypatch.setattr(q, "coordinator_reason", lambda: None)
+    out = q.report(lambda path: [], NOW)
+    assert out[0] == "integration queue: empty" and out[1].startswith("  waiting on owner rebase: #7 since 06:00Z")
