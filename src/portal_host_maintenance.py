@@ -393,7 +393,7 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done);if(d.speed_note)mnote.textContent=d.speed_note}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
   const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
   const recents=document.getElementById("hostRecentList");
