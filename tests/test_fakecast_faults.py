@@ -94,6 +94,17 @@ def test_stale_media_session_and_unsupported_seek_faults_are_reported():
     assert status["supportedMediaCommands"] == 11
 
 
+def test_stream_volume_on_the_media_namespace_sets_the_reported_volume():
+    receiver = FakeCastReceiver()
+    client = RecordingClient()
+    receiver._media_command(
+        client, request(NS_MEDIA, "SET_VOLUME"),
+        {"type": "SET_VOLUME", "volume": {"level": 0.25}},
+    )
+    assert receiver._volume == 0.25
+    assert responses(client)[-1]["status"][0]["volume"]["level"] == 0.25
+
+
 def test_app_crash_fault_ends_the_session_and_reboot_reuses_its_loopback_port():
     with FakeCastReceiver() as receiver:
         port = receiver.port
