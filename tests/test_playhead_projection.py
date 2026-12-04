@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+from gui_source import requires_gui_modules
 
 FUNCTION = next(line for line in portal._HTML.splitlines() if line.startswith("function projectPosition("))
 
@@ -100,6 +101,7 @@ def test_room_snapshot_version_fences_delayed_status_messages():
 
  
 
+@requires_gui_modules("cast_portal.py")
 def test_server_snapshot_uses_tracked_source_playback_rate():
     # Extract the GTK method as source, never import gi, start a window or touch a receiver.
     from types import SimpleNamespace
@@ -126,6 +128,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "portal_tracks": __import__("portal_tracks"),
         "portal_track_choices": __import__("portal_track_choices"),
         "recovery_view": __import__("recovery_view"),
+        "portal_status_view": __import__("portal_status_view"),
     }
     exec(compile("class Window:\n" + textwrap.indent(method, "    "),
                  "<isolated-room-status>", "exec"), namespace)
@@ -315,6 +318,7 @@ def test_playhead_sources_never_probe_media():
         assert "ffprobe" not in (root / name).read_text("utf-8"), name
 
 
+@requires_gui_modules("cast_widgets.py")
 def test_unknown_length_external_stream_shows_a_moving_marker_not_a_made_up_length():
     import portal
     text = portal._HTML

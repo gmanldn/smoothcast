@@ -11,11 +11,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 
 import castctl
 import streamer
 import subtitle_restart
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def state(*, subs="", burn=False, embedded=-1):

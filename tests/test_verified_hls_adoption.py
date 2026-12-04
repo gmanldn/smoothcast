@@ -12,7 +12,7 @@ import time
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import castctl
 import idle_slate
 import playback_state
@@ -240,6 +240,7 @@ def test_unavailable_receiver_does_not_discard_saved_session():
     clear.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_external_detector_requires_exact_saved_url_even_when_encoder_alive():
     w, _ = window("_detect_external")
     w.session = PendingSession()
@@ -251,6 +252,7 @@ def test_external_detector_requires_exact_saved_url_even_when_encoder_alive():
         assert w.external is is_external
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_external_native_clock_shows_total_length_not_negative_remaining():
     w, _ = window("_detect_external")
 
@@ -387,6 +389,7 @@ def test_direct_restart_requires_persisted_exact_identity():
             w.tracker.start.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_direct_poll_never_claims_same_title_different_content():
     w, _ = window("_detect_external")
     w.session = PendingSession()

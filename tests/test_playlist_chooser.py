@@ -10,7 +10,7 @@ import textwrap
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import playlist_control
 
 
@@ -85,6 +85,7 @@ def _media(tmp, name):
     return str(path)
 
 
+@requires_gui_modules("playlist_ui.py")
 def test_open_chooser_loads_two_named_playlists_off_thread(tmp_path):
     first = _media(tmp_path, "one.mp4")
     second = _media(tmp_path, "two.mp4")
@@ -103,6 +104,7 @@ def test_open_chooser_loads_two_named_playlists_off_thread(tmp_path):
         assert w.queue == expected
 
 
+@requires_gui_modules("playlist_ui.py")
 def test_cancelled_open_leaves_queue_unchanged():
     w, jobs = window("_playlist_open_chosen")
     w.queue = ["/keep/me.mp4"]
@@ -111,6 +113,7 @@ def test_cancelled_open_leaves_queue_unchanged():
     assert w.queue == ["/keep/me.mp4"]
 
 
+@requires_gui_modules("playlist_ui.py")
 def test_read_failure_leaves_queue_unchanged():
     w, jobs = window("_playlist_open_chosen")
     w.queue = ["/keep/me.mp4"]
@@ -124,6 +127,7 @@ def test_read_failure_leaves_queue_unchanged():
     assert w.toast.called
 
 
+@requires_gui_modules("playlist_ui.py")
 def test_save_chooser_writes_the_named_playlist(tmp_path):
     first = _media(tmp_path, "a.mp4")
     second = _media(tmp_path, "b.mp4")
@@ -139,6 +143,7 @@ def test_save_chooser_writes_the_named_playlist(tmp_path):
     assert skipped == 0
 
 
+@requires_gui_modules("playlist_ui.py")
 def test_save_cancelled_writes_nothing(tmp_path):
     destination = tmp_path / "never.m3u"
     w, jobs = window("_playlist_save_chosen")
@@ -148,6 +153,7 @@ def test_save_cancelled_writes_nothing(tmp_path):
     assert not destination.exists()
 
 
+@requires_gui_modules("playlist_ui.py")
 def test_handlers_use_a_chooser_and_async_io():
     methods = main_window_methods()
     load = methods["_load_playlist"]

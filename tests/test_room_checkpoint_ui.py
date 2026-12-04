@@ -5,7 +5,7 @@ import textwrap
 import json
 from types import SimpleNamespace
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import room_checkpoint
 import room_checkpoint_ui
 import room_events
@@ -80,6 +80,7 @@ def window(checkpoint, *, selftest=False, live_room=True):
     return TestWindow()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_path):
     files = []
     for index in range(10):
@@ -104,6 +105,7 @@ def test_startup_restores_paths_automatically_without_prompt_or_playback(tmp_pat
     assert host.session is owned_session and host.tracker is tracker
 
 
+@requires_gui_modules("cast_queue.py")
 def test_startup_recovers_available_items_and_reports_missing_ones(tmp_path):
     present = tmp_path / "present.mkv"
     present.write_bytes(b"film")
@@ -119,6 +121,7 @@ def test_startup_recovers_available_items_and_reports_missing_ones(tmp_path):
     assert host.toasts == [("Recovered 1 item(s); skipped 1 unavailable item(s)", False)]
 
 
+@requires_gui_modules("cast_queue.py")
 def test_damaged_checkpoint_is_kept_for_inspection_without_a_prompt(tmp_path):
     checkpoint = tmp_path / "room.json"
     checkpoint.write_text("{bad json", encoding="utf-8")
@@ -133,6 +136,7 @@ def test_damaged_checkpoint_is_kept_for_inspection_without_a_prompt(tmp_path):
     assert "kept for inspection" in host.logs[0].lower()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_guest_and_queue_auth_state_are_not_checkpointed(tmp_path):
     checkpoint = tmp_path / "room.json"
     media = tmp_path / "movie.mkv"
@@ -151,6 +155,7 @@ def test_guest_and_queue_auth_state_are_not_checkpointed(tmp_path):
     assert set(stored) == {"schema_version", "items"}
 
 
+@requires_gui_modules("cast_queue.py")
 def test_selftest_mode_never_reads_or_writes_room_state(tmp_path):
     checkpoint = tmp_path / "room.json"
     saved = tmp_path / "film.mkv"
@@ -165,6 +170,7 @@ def test_selftest_mode_never_reads_or_writes_room_state(tmp_path):
     assert room_checkpoint.load_checkpoint(checkpoint).items == (str(saved),)
 
 
+@requires_gui_modules("cast_queue.py")
 def test_empty_or_local_only_queue_does_not_create_a_room_checkpoint(tmp_path):
     checkpoint = tmp_path / "room.json"
     host = window(checkpoint, live_room=False)
@@ -178,6 +184,7 @@ def test_empty_or_local_only_queue_does_not_create_a_room_checkpoint(tmp_path):
     assert not checkpoint.exists()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_name_only_change_is_saved_and_restored_before_queue_rebuild(tmp_path):
     checkpoint = tmp_path / "room.json"
     media = tmp_path / "opaque.mp4"
@@ -199,6 +206,7 @@ def test_name_only_change_is_saved_and_restored_before_queue_rebuild(tmp_path):
     assert restored.rebuilds == 1
 
 
+@requires_gui_modules("cast_queue.py")
 def test_discard_clears_saved_room(tmp_path):
     checkpoint = tmp_path / "room.json"
     media = tmp_path / "movie.mkv"
@@ -211,6 +219,7 @@ def test_discard_clears_saved_room(tmp_path):
     assert room_checkpoint.load_checkpoint(checkpoint).items == ()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
     """All controller operations must use the injected path before a GUI import."""
     import pytest
@@ -230,6 +239,7 @@ def test_injected_checkpoint_path_never_needs_gtk(tmp_path, monkeypatch):
     assert room_checkpoint.load_checkpoint(checkpoint).items == ()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_recovery_survives_a_window_without_a_queue_controller(tmp_path):
     """#1903: recovery must not require a window-level _submit_queue."""
     checkpoint = tmp_path / "room.json"

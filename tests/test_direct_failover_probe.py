@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -24,6 +24,9 @@ import streamer
 import subtitle_delay
 import subtitle_style
 import watch_history
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def test_direct_status_classifier_is_conservative():

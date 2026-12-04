@@ -6,7 +6,7 @@ side effects that have previously broken queue navigation and autoplay.
 import pathlib
 import unittest
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 class PlayerActionSafetyTests(unittest.TestCase):
@@ -43,6 +43,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("def failed(message):", code)
         self.assertIn("done=cleaned, failed=failed", code)
 
+    @requires_gui_modules("cast_ui.py")
     def test_encoder_exit_does_not_release_cast_ownership(self):
         # FFmpeg can finish writing the HLS stream while the Chromecast still
         # consumes buffered segments. UI ownership must follow session state.
@@ -65,6 +66,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
             self.methods["_detect_external"],
         )
 
+    @requires_gui_modules("cast_queue.py")
     def test_explicit_start_and_resume_are_distinct(self):
         gui = self.methods["_cast_path"]
         self.assertIn("offset: float | None = None", gui)
@@ -97,6 +99,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         core_src = (pathlib.Path(__file__).resolve().parents[1] / "src" / "lifecycle_core.py").read_text()
         self.assertIn("host._closing = True", core_src)
 
+    @requires_gui_modules("cast_discovery.py")
     def test_manual_target_does_not_switch_tv_mid_cast(self):
         # Manual IPv4 entry (Return and Add IP) must obey the same ownership
         # rule as the dropdown: remember the target, never retarget mid-cast.
@@ -106,6 +109,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertLess(code.index(guard), code.index('w.cfg["device"] = target'))
         self.assertIn("w.cast_ip_entry.set_text(\"\")", code)
 
+    @requires_gui_modules("cast_ui.py")
     def test_gtk_tick_and_details_never_read_the_filesystem(self):
         # SC-069 #78: progress and segment counts are sampled in the background.
         tick = self.methods["_tick"]
@@ -119,6 +123,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("snapshot.out_time", details)
 
 
+    @requires_gui_modules("cast_ui.py")
     def test_loop_all_and_shuffle_are_wired(self):
         # SC-120 #129: loop-all wraps the queue; shuffle permutes it in place.
         self.assertIn('app.loop-all', self.methods["_build_menu"])
@@ -132,6 +137,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("w._rebuild_queue()", shuffle)
 
 
+    @requires_gui_modules("cast_ui.py")
     def test_custom_speed_is_wired_and_bounded(self):
         # SC-119 #128: a precise rate input within a safe range.
         self.assertIn("app.custom-speed", self.methods["_build_menu"])
@@ -140,6 +146,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("w._set_speed(spin.get_value())", custom)
 
 
+    @requires_gui_modules("cast_ui.py")
     def test_file_favourites_are_wired(self):
         # SC-112 #121: pinned files kept separate from recents/receiver favourites.
         self.assertIn("Favourites", self.methods["_build_menu"])
@@ -152,6 +159,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("open_paths(", open_fav)
 
 
+    @requires_gui_modules("cast_ui.py")
     def test_receiver_favourites_and_last_used_are_wired(self):
         # SC-043 #52: pinned receivers first, sorted by last successful session.
         self.assertIn("app.pin-receiver", self.methods["_build_menu"])
@@ -160,6 +168,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn("cast_targets.record_use(", self.methods["_note_device_used"])
 
 
+    @requires_gui_modules("cast_ui.py")
     def test_watch_history_is_wired(self):
         # SC-114 #123: bounded history with preview/cast distinction and clear.
         self.assertIn("app.clear-history", self.methods["_build_menu"])
@@ -174,6 +183,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         self.assertIn('self._record_watch("stop")', self.methods["stop_stream"])
 
 
+    @requires_gui_modules("cast_ui.py")
     def test_benchmark_wizard_is_wired(self):
         # SC-048 #57: measure encode speed off-thread and recommend a tier.
         self.assertIn("app.benchmark", self.methods["_build_menu"])

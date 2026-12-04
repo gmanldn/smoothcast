@@ -3,7 +3,7 @@ import random
 import pytest
 
 from room_store import ADD, CLEAR, MOVE, REMOVE, Command, Replica, RoomStore, replay
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def add(store, key, item, **kw):
@@ -93,6 +93,9 @@ def test_replica_rejoin_catches_up_and_ignores_duplicates_and_refuses_gaps():
 
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 _cmd = st.tuples(st.sampled_from([ADD, REMOVE, MOVE, CLEAR]), st.sampled_from("abcde"), st.integers(-1, 6),
                  st.one_of(st.none(), st.integers(0, 12)))

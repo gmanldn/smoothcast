@@ -17,7 +17,11 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import inspect
+import lifecycle_core
 import portal
+import portal_host_core
+from gui_source import requires_gui_modules
 
 
 PIN = "234567"
@@ -753,14 +757,17 @@ def test_revocation_cancels_private_guest_upload_without_touching_playback(tmp_p
         manager.close()
 
 
+@requires_gui_modules("cast_ui.py")
 def test_desktop_wires_host_only_revoke_and_confirmed_end_access():
     from gui_source import main_window_methods
     methods = main_window_methods()
     assert "portal_guest_dropdown" in methods["_build_portal_card"]
     assert "portal_end_access_button" in methods["_build_portal_card"]
-    assert "revoke_guest" in methods["_portal_revoke_selected"]
+    assert "portal_host_core.revoke_selected_guest" in methods["_portal_revoke_selected"]
+    assert "current.revoke_guest(" in inspect.getsource(portal_host_core)
     assert "Adw.MessageDialog" in methods["_portal_confirm_end_access"]
-    assert "current.end_guest_access()" in methods["_portal_end_guest_access"]
+    assert "portal_host_core.end_guest_access" in methods["_portal_end_guest_access"]
+    assert "current.end_guest_access()" in inspect.getsource(portal_host_core)
 
 
 def test_host_can_revoke_one_guest_without_stopping_playback_or_others(rig):
@@ -1264,6 +1271,7 @@ def test_copy_room_link_uses_only_the_current_listener_url():
     assert clipboard == ["http://192.168.1.20:8765/", "http://192.168.1.21:8766/"]
 
 
+@requires_gui_modules("cast_ui.py")
 def test_application_wires_portal_into_home_screen_and_closes_it():
     from gui_source import main_window_methods
     methods = main_window_methods()
@@ -1276,13 +1284,16 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "portal_dispatch.dispatch(self.w" in methods["_portal_dispatch"]
     assert "w._refresh_portal()" in methods["_start_window_timers"]
     assert "self._refresh_portal()" not in methods["__init__"]
-    assert 'plan.run("portal", w._stop_portal' in methods["_on_close"]
+    # Close sequencing moved to lifecycle_core; the window delegates to it.
+    assert "lifecycle_core.shutdown(" in methods["_on_close"]
+    assert 'plan.run("portal", host._stop_portal' in inspect.getsource(lifecycle_core)
     assert "_sync_portal_activity_timer" in methods["_refresh_portal"]
     # Room activity is dispatched by ``_refresh_portal_activity`` and rendered
     # by ``_apply_portal_activity``. Assert across both so moving the rendering
     # between the portal-host mixins does not break this wiring check (#1929).
+    # The snapshot-to-summary logic moved to the GTK-free portal_host_core.
     activity = "".join(methods.get(name, "") for name in
-                       ("_refresh_portal_activity", "_apply_portal_activity"))
+                       ("_refresh_portal_activity", "_apply_portal_activity")) + inspect.getsource(portal_host_core)
     assert "room.snapshot()" in activity
     assert "In room:" in activity
     assert "peer_discovery_available" in activity
@@ -1912,6 +1923,7 @@ def test_upload_storage_failure_is_actionable_and_preserves_resume(
         uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     """A synchronous cast failure must not become an accepted upload."""
     from textwrap import dedent
@@ -1944,6 +1956,7 @@ def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     assert cast.call_count == 2
 
 
+@requires_gui_modules("cast_portal.py")
 def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     """A played upload joins the queue under the guest's filename, not the opaque id."""
     from textwrap import dedent
@@ -2366,7 +2379,7 @@ mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestinat
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
-scRenderMeshRoom=noop,scRenderScreens=noop;
+scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop;
 """
     scenario = r"""
 const assert=require("node:assert/strict");

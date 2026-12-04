@@ -14,6 +14,10 @@ import pytest
 import ffmpeg_compat
 import failure_boundary
 import streamer
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @pytest.mark.parametrize("header,expected", [

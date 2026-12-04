@@ -14,7 +14,7 @@ import textwrap
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 import queue_metadata
 import room_events
 import room_service
@@ -93,6 +93,7 @@ def window(*, durations=None, probe=None):
     return Window(), jobs, media_probe
 
 
+@requires_gui_modules("cast_queue.py")
 def test_metadata_is_collected_off_thread_but_published_only_on_main_thread():
     w, jobs, ffprobe = window()
     w._enqueue(["a.mkv", "b.mp4"])
@@ -114,6 +115,7 @@ def test_metadata_is_collected_off_thread_but_published_only_on_main_thread():
     assert failed is None
 
 
+@requires_gui_modules("cast_queue.py")
 def test_removed_items_are_not_resurrected_by_slow_probe():
     w, jobs, _ = window()
     w._enqueue(["deleted.mkv", "retained.mkv"])
@@ -125,6 +127,7 @@ def test_removed_items_are_not_resurrected_by_slow_probe():
     assert "deleted.mkv" not in w.queue
 
 
+@requires_gui_modules("cast_queue.py")
 def test_newer_duration_wins_over_stale_worker():
     w, jobs, _ = window()
     w._enqueue(["film.mkv"])
@@ -135,6 +138,7 @@ def test_newer_duration_wins_over_stale_worker():
     assert w.queue_durations["film.mkv"] == 222.0
 
 
+@requires_gui_modules("cast_queue.py")
 def test_cached_paths_are_not_reprobed_and_missing_film_is_zero_duration():
     def inspect(path):
         if str(path) == "broken.mkv":
@@ -152,6 +156,7 @@ def test_cached_paths_are_not_reprobed_and_missing_film_is_zero_duration():
     }
 
 
+@requires_gui_modules("cast_queue.py")
 def test_close_invalidates_delayed_metadata_callback():
     w, jobs, _ = window()
     w._enqueue(["film.mkv"])
@@ -161,6 +166,7 @@ def test_close_invalidates_delayed_metadata_callback():
     assert opts["valid"]() is False
 
 
+@requires_gui_modules("cast_queue.py")
 def test_no_second_probe_for_duplicate_enqueue():
     w, jobs, ffprobe = window()
     w._enqueue(["a.mkv", "a.mkv"])
@@ -251,6 +257,7 @@ def test_media_publish_only_keeps_queued_current_files_and_respects_bound():
         assert str(paths[2]) not in cache
 
 
+@requires_gui_modules("cast_queue.py")
 def test_background_enqueue_never_auto_selects_during_receiver_preparation():
     w, jobs, _ = window()
     w.now_playing = None
@@ -262,6 +269,7 @@ def test_background_enqueue_never_auto_selects_during_receiver_preparation():
     w.set_selection.assert_not_called()
 
 
+@requires_gui_modules("cast_queue.py")
 def test_idle_empty_queue_still_selects_first_media():
     w, _, _ = window()
     w.now_playing = None

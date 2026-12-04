@@ -13,7 +13,7 @@ import threading
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 import dlna
 import hdr_tonemap
 import idle_slate
@@ -24,6 +24,9 @@ import reliability_metrics
 import streamer
 import subtitle_style
 import watch_history
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def window(*, device="TV", subs="auto", active=True, owner=None, dependencies=None):

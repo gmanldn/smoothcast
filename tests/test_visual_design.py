@@ -13,7 +13,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import GUI_MODULES, combined_source
+from gui_source import combined_source, gui_paths, requires_gui_modules
 
 import ui_theme
 
@@ -25,8 +25,7 @@ class VisualDesignTests(unittest.TestCase):
         cls.theme = ui_theme.CSS.decode("utf-8")
 
     def test_gtk_code_and_theme_are_valid_python(self):
-        for name in (*GUI_MODULES, "ui_theme.py"):
-            path = ROOT / "src" / name
+        for path in (*gui_paths(), ROOT / "src" / "ui_theme.py"):
             ast.parse(path.read_text("utf-8"), filename=str(path))
 
     def test_surfaces_and_primary_actions_use_native_colour_pairs(self):
@@ -57,6 +56,7 @@ class VisualDesignTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.source)
 
+    @requires_gui_modules("doomed")
     def test_icon_only_transport_controls_have_accessible_labels(self):
         for label in (
             "Play or pause", "Mute", "Volume", "Captions",
@@ -78,6 +78,7 @@ class VisualDesignTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.source)
 
+    @requires_gui_modules("doomed")
     def test_primary_action_changes_with_selection(self):
         self.assertIn("self.open_button = open_button", self.source)
         self.assertIn("ready_to_cast = self.now_playing is not None", self.source)
@@ -87,6 +88,7 @@ class VisualDesignTests(unittest.TestCase):
         self.assertIn('self.cast_button.add_css_class("primary-action")', self.source)
         self.assertIn('self.open_button.add_css_class("primary-action")', self.source)
 
+    @requires_gui_modules("doomed")
     def test_completed_encoder_does_not_disable_device_controls(self):
         # Ownership is retained while Chromecast drains the encoded HLS
         # playlist, even when the FFmpeg encoder has exited.
@@ -95,6 +97,7 @@ class VisualDesignTests(unittest.TestCase):
             self.source,
         )
 
+    @requires_gui_modules("doomed")
     def test_responsiveness_is_not_sacrificed_for_styling(self):
         for snippet in (
             'self.page_scroller.set_child(self.page)',
@@ -113,6 +116,7 @@ class VisualDesignTests(unittest.TestCase):
         for light in (7, 12, 18):
             self.assertFalse(ui_theme.is_dark_hour(light), light)
 
+    @requires_gui_modules("doomed")
     def test_manual_scheme_overrides_auto_theme_and_schedule_reruns(self):
         control = (ROOT / "src/cast_control.py").read_text("utf-8")
         # A manual choice must disable the schedule so it actually applies.
