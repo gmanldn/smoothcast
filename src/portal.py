@@ -19,7 +19,6 @@ import json
 import math
 import re
 import secrets
-import socket
 import threading
 import time
 from typing import Callable
@@ -54,6 +53,7 @@ import portal_update_reload
 import portal_room_access
 import activity_feed
 import room_presence
+from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
 import room_activity
 import room_event_replay
 import portal_screen_page
@@ -84,7 +84,6 @@ import version
 
 PIN_DIGITS = "0123456789"
 PIN_LENGTH = 6
-FRIENDLY_NAME_MAX = 32
 MAX_BODY = 2048
 IMPORT_MAX_BODY = 12 * 1024 * 1024  # base64 of a watched-state export (#2094)
 SESSION_SECONDS = 8 * 60 * 60
@@ -150,36 +149,6 @@ class _Session:
 def new_pin(*, choice=secrets.choice) -> str:
     """Return a six-digit PIN using a cryptographically secure chooser."""
     return "".join(choice(PIN_DIGITS) for _ in range(PIN_LENGTH))
-
-
-def _dns_label(value: str) -> str:
-    """Reduce arbitrary text to a short, lowercase DNS label."""
-    label = re.sub(r"[^a-z0-9-]+", "-", value.strip().lower())
-    label = re.sub(r"-{2,}", "-", label).strip("-")
-    return label[:FRIENDLY_NAME_MAX].strip("-")
-
-
-def friendly_name(hostname: str | None = None) -> str:
-    """Return a short, human-friendly mDNS name for this machine.
-
-    The system hostname is sanitised and prefixed with ``smoothcast`` so the
-    name is memorable and unlikely to collide with another device. A caller may
-    pass an explicit hostname to keep the helper deterministic in tests.
-    """
-    raw = hostname if hostname is not None else socket.gethostname()
-    label = _dns_label((raw or "").split(".")[0])
-    if not label:
-        return "smoothcast"
-    if label.startswith("smoothcast"):
-        return label
-    return _dns_label(f"smoothcast-{label}") or "smoothcast"
-
-
-def valid_friendly_name(value: str) -> bool:
-    """Return whether ``value`` is safe as a single mDNS hostname label."""
-    return bool(value) and len(value) <= FRIENDLY_NAME_MAX and bool(
-        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", value)
-    )
 
 
 @lru_cache(maxsize=1)
