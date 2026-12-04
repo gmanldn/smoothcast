@@ -701,8 +701,7 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
         startup_timeline.mark_idle()
         self._start_jank_monitor()
         self._run_interaction_benchmark()
-        import store_notice
-        store_notice.announce(window)  # once, not a silent reset
+        error_banner_ui.announce_store_notice(window)  # once, not a silent reset
         GLib.idle_add(self._guard_glib(self._start_optional_services), window,
                       priority=GLib.PRIORITY_LOW)
         return False
