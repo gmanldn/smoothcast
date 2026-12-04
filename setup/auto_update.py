@@ -1727,9 +1727,16 @@ def reap_stale_launchers(installed: Path, *, log=print, proc_root: Path = Path("
     return cleared
 
 
+def can_relaunch() -> bool:
+    """An explicitly selected headless owner does not need a display."""
+    import daemon_default
+
+    return daemon_default.selected([]) or has_display()
+
+
 def relaunch_after_update(installed: Path, *, log=print) -> bool:
     """Bring an idle node back on its activated generation (#1863)."""
-    if not has_display():
+    if not can_relaunch():
         log("SmoothCast update: activated, but no desktop session is visible to relaunch it; "
             "start SmoothCast to apply it.")
         return False
@@ -1755,7 +1762,7 @@ def resume_pending_launch(installed: Path, tip: str, *, log=print) -> bool:
     import managed_activation
 
     try:
-        if not has_display() or launch.gui_instances(all_installations=True):
+        if not can_relaunch() or launch.gui_instances(all_installations=True):
             return False
         journal = managed_activation.pending_transaction(installed)
         if (journal is None or journal.get("state") != "awaiting_launch"
@@ -1813,7 +1820,14 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
     # updater's service cgroup. It must survive to settle the activation
     # journal even if the helper exits immediately after first paint.
     # An automated relaunch must not raise or focus a window over the user's work (#2100).
-    direct = [sys.executable, str(Path(installed) / "sc.py"), *(["--minimised"] if quiet else [])]
+    import daemon_default
+    # Explicit daemon mode remains a daemon even on a pre-cutover build.
+    # Boot also suppresses browser construction in the successor launcher.
+    daemon_mode = daemon_default.selected([])
+    no_browser = daemon_mode and bool(os.environ.get("SMOOTHCAST_NO_BROWSER"))
+    direct = [sys.executable, str(Path(installed) / "sc.py"),
+              *(["--web-daemon"] if daemon_mode else []),
+              *(["--minimised"] if quiet or no_browser else [])]
     command = launch.desktop_command(direct)
     if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
         raise OSError("cannot isolate successor from the notifying update service")
