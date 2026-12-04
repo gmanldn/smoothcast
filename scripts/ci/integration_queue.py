@@ -319,6 +319,49 @@ def require_lease(holder):
         raise LeaseLost("integration lease unavailable; stop this sweep")
 
 
+def identity_run_state(payload, candidate):
+    """Return pass, fail or pending for the latest exact-head identity workflow."""
+    if not isinstance(payload, dict):
+        return "pending"
+    rows = payload.get("workflow_runs")
+    total = payload.get("total_count")
+    if not isinstance(rows, list) or type(total) is not int or total != len(rows):
+        return "pending"  # incomplete or malformed evidence
+    matches = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return "pending"
+        if (row.get("path") == ".github/workflows/pr-identity.yml"
+                and row.get("event") == "pull_request"
+                and row.get("head_sha") == candidate):
+            if type(row.get("id")) is not int or row["id"] <= 0:
+                return "pending"
+            matches.append(row)
+    if not matches or len({row["id"] for row in matches}) != len(matches):
+        return "pending"
+    latest = max(matches, key=lambda row: row["id"])
+    if latest.get("status") != "completed":
+        return "pending"
+    if latest.get("conclusion") == "success":
+        return "pass"
+    if latest.get("conclusion") in ("failure", "cancelled", "timed_out",
+                                    "action_required", "stale", "startup_failure",
+                                    "neutral", "skipped"):
+        return "fail"
+    return "pending"
+
+
+def hosted_identity_state(candidate):
+    """The PR ruleset may be misconfigured; independently fence hosted identity."""
+    identity(candidate)
+    try:
+        payload = _json(run("gh", "api", f"repos/{REPO}/actions/runs?"
+                            f"head_sha={candidate}&event=pull_request&per_page=100"))
+        return identity_run_state(payload, candidate)
+    except (Refused, OSError, subprocess.SubprocessError):
+        return "pending"
+
+
 def terminal_check_failures(rows):
     """Return failures only for a nonempty, entirely terminal required-check set."""
     if not isinstance(rows, list) or not rows:
@@ -428,6 +471,12 @@ def integrate(number, apply, holder=None):
         return False
     if visible_head != candidate:
         raise Refused("PR head changed before merge; preserve branch")
+    verdict = hosted_identity_state(candidate)
+    if verdict == "fail":
+        raise Refused("terminal hosted identity check failed; repair or rerun")
+    if verdict != "pass":
+        print(f"PR #{number}: waiting for exact-head hosted identity; retained {candidate[:12]}", flush=True)
+        return False
     if remote_base() != base:
         raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
