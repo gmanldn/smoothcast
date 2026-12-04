@@ -637,9 +637,8 @@ class _DeferredInterrupt:
         signal.signal(signal.SIGINT, self.previous)
 
 
-INSTALL_STATE_INIT = (
-    "import sys; sys.path.insert(0, sys.argv[1]); import install_store; "
-    "install_store.initialize(record_start=False)")
+# The child finds src through PYTHONPATH, never by editing sys.path (#690).
+INSTALL_STATE_INIT = "import install_store; install_store.initialize(record_start=False)"
 
 
 def initialize_install_state(python: Path | str, env: dict[str, str] | None = None) -> bool:
@@ -649,8 +648,10 @@ def initialize_install_state(python: Path | str, env: dict[str, str] | None = No
     root) only warns: first application launch initializes the store anyway.
     """
     try:
-        result = subprocess.run([str(python), "-c", INSTALL_STATE_INIT, str(ROOT / "src")],
-                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        child_env = dict(os.environ if env is None else env)
+        child_env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run([str(python), "-c", INSTALL_STATE_INIT],
+                                env=child_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 text=True, encoding="utf-8", errors="replace",
                                 timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
