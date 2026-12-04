@@ -209,6 +209,12 @@ permit, so a cap kill is never a pass. Evidence (4-CPU/8 GiB host, peak process-
 4-ship simulation with one of two heavy slots held, UNVERIFIED checks fell from 3/12 to
 0/12; with both held, from 18/18 to 4/18 (the remaining ones were pytest waits).
 
+Bare `pytest` runs use the same lane (#3472): a serial run naming only 1-3 test files
+(`tests/test_x.py[::node]`) takes a micro permit in its own queue (`micro/sessions`, never
+slot 0, which stays free for ship checks) and is held to the same cap: exceeding it stops the
+run with exit 3 and an UNVERIFIED message (rerun with `SMOOTHCAST_PYTEST_LANE=heavy`).
+Directories, `-n`, 4+ files, testpaths and `SMOOTHCAST_BROWSER_SMOKE` runs stay heavy.
+
 ## Conflict-marker guard (#3441)
 
 `agent.py ship` scans the files changed against develop with `scripts/ci/conflict_markers.py`. The scan takes no permit and also runs under `--skip-checks` and on the queue path. It exits 1 naming each file and line for a column-0 `<<<<<<< ` or `>>>>>>> ` line, or for `=======` / `|||||||` inside an open block. The fast CI lane runs the same check over the tracked tree. When a parse failure forces `impact_select` to select the full suite, it prints a `WARNING` naming the file.
