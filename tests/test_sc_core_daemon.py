@@ -20,8 +20,8 @@ def test_long_runtime_dir_falls_back_to_a_short_private_path():
     assert path.startswith("/tmp/smoothcast-") and len(path) < 100
 
 
-def test_daemon_serves_status_refuses_playback_and_stops_cleanly(tmp_path):
-    path = tmp_path / "d" / "core.sock"
+def test_daemon_serves_status_refuses_playback_and_stops_cleanly(short_ipc_path):
+    path = short_ipc_path / "d" / "core.sock"
     stop = threading.Event()
     done = []
     t = threading.Thread(target=lambda: done.append(daemon.run(path, stop)))

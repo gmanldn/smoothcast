@@ -123,8 +123,15 @@ class Sandbox:
     """
 
     def __init__(self, *, mesh: bool = False) -> None:
-        # Short path: AF_UNIX socket paths are limited to ~108 bytes.
+        # Prefer the configured disk-backed scratch space, but a long
+        # AF_UNIX address would resolve to the real per-user daemon fallback.
         self.root = Path(tempfile.mkdtemp(prefix="sc-e2e-", dir=temp_base.configured_temp()))
+        if os.name != "nt" and len(os.fsencode(self.socket_path)) > 100:
+            shutil.rmtree(self.root)
+            self.root = Path(tempfile.mkdtemp(prefix="sc-e2e-", dir="/tmp"))
+            if len(os.fsencode(self.socket_path)) > 100:
+                shutil.rmtree(self.root)
+                raise RuntimeError("headless sandbox cannot allocate a short private IPC path")
         self.home = self.root / "home"
         self.block = self.root / "block"
         self.media = self.root / "media"
@@ -228,7 +235,7 @@ def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
     if err and Path(err).exists():
         parts.append("--- daemon stderr (tail) ---\n"
                      + Path(err).read_text("utf-8", "replace")[-3000:])
-    for log in sorted(sandbox.root.glob("home/.cache/**/server.log"))[:3]:
+    for log in sorted(sandbox.root.glob("cache/**/server.log"))[:3]:
         parts.append(f"--- {log.name} (tail) ---\n" + log.read_text("utf-8", "replace")[-1500:])
     calls = [(ns, payload.get("type"), (payload.get("media") or {}).get("contentId"))
              for ns, payload in getattr(receiver, "calls", [])]

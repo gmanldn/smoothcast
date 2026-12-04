@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Unix domain soc
 
 
 @pytest.fixture
-def server(tmp_path):
+def server(short_ipc_path):
     calls = []
 
     def handler(command, args):
@@ -22,7 +22,7 @@ def server(tmp_path):
             raise RuntimeError("boom")
         return {"echo": command, **args}
 
-    path = tmp_path / "run" / "core.sock"
+    path = short_ipc_path / "run" / "core.sock"
     srv = transport.LocalApiServer(path, handler).start()
     yield srv, calls
     srv.close()
@@ -62,12 +62,12 @@ def test_malformed_and_oversized_lines(server):
     assert reply["error"]["code"] == "bad_request" and calls == []
 
 
-def test_foreign_uid_is_dropped_without_reply(tmp_path):
-    srv = transport.LocalApiServer(tmp_path / "s" / "c.sock", lambda c, a: "x",
+def test_foreign_uid_is_dropped_without_reply(short_ipc_path):
+    srv = transport.LocalApiServer(short_ipc_path / "s" / "c.sock", lambda c, a: "x",
                                    allowed_uid=os.getuid() + 1)
     with pytest.raises(PermissionError):
         srv.start()  # directory owned by us, not by the allowed uid
-    srv2 = transport.LocalApiServer(tmp_path / "t" / "c.sock", lambda c, a: "x").start()
+    srv2 = transport.LocalApiServer(short_ipc_path / "t" / "c.sock", lambda c, a: "x").start()
     srv2._uid = os.getuid() + 1  # simulate a peer with another uid
     try:
         with pytest.raises((ConnectionError, OSError)):
@@ -76,16 +76,16 @@ def test_foreign_uid_is_dropped_without_reply(tmp_path):
         srv2.close()
 
 
-def test_loose_directory_is_refused(tmp_path):
-    loose = tmp_path / "loose"
+def test_loose_directory_is_refused(short_ipc_path):
+    loose = short_ipc_path / "loose"
     loose.mkdir()
     loose.chmod(0o755)
     with pytest.raises(PermissionError):
         transport.LocalApiServer(loose / "c.sock", lambda c, a: None).start()
 
 
-def test_close_removes_socket_and_allows_restart(tmp_path):
-    path = tmp_path / "d" / "c.sock"
+def test_close_removes_socket_and_allows_restart(short_ipc_path):
+    path = short_ipc_path / "d" / "c.sock"
     first = transport.LocalApiServer(path, lambda c, a: 1).start()
     first.close()
     assert not path.exists()
@@ -101,8 +101,8 @@ def test_deeply_nested_json_is_bad_request_not_a_crash():
     assert transport.handle_line(raw, lambda c, a: None)["error"]["code"] == "bad_request"
 
 
-def test_unencodable_result_gets_internal_error_reply(tmp_path):
-    path = tmp_path / "run" / "core.sock"
+def test_unencodable_result_gets_internal_error_reply(short_ipc_path):
+    path = short_ipc_path / "run" / "core.sock"
     srv = transport.LocalApiServer(path, lambda c, a: {"bad": {1, 2}}).start()
     try:
         reply = transport.request(path, "status", request_id=9)
@@ -141,8 +141,8 @@ def test_second_server_on_live_socket_is_refused_and_leaves_owner_serving(server
     assert transport.request(srv.path, "play", {"media": "a.mp4"})["result"]["echo"] == "play"
 
 
-def test_stale_socket_left_by_dead_owner_is_replaced(tmp_path):
-    path = tmp_path / "run" / "core.sock"
+def test_stale_socket_left_by_dead_owner_is_replaced(short_ipc_path):
+    path = short_ipc_path / "run" / "core.sock"
     path.parent.mkdir(mode=0o700)
     dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     dead.bind(str(path))
@@ -155,8 +155,8 @@ def test_stale_socket_left_by_dead_owner_is_replaced(tmp_path):
     assert not path.exists()
 
 
-def test_non_socket_file_at_path_is_never_deleted(tmp_path):
-    path = tmp_path / "run" / "core.sock"
+def test_non_socket_file_at_path_is_never_deleted(short_ipc_path):
+    path = short_ipc_path / "run" / "core.sock"
     path.parent.mkdir(mode=0o700)
     path.write_text("user data")
     srv = transport.LocalApiServer(path, lambda c, a: None)

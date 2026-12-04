@@ -85,8 +85,8 @@ def _run_daemon(path, stop, db):
     return thread, done
 
 
-def test_daemon_records_start_stop_and_control_api_timing(enrolled, tmp_path):
-    path = tmp_path / "d" / "core.sock"
+def test_daemon_records_start_stop_and_control_api_timing(enrolled, short_ipc_path):
+    path = short_ipc_path / "d" / "core.sock"
     stop = threading.Event()
     original_hook = sys.excepthook
     thread, done = _run_daemon(path, stop, enrolled)
@@ -111,8 +111,8 @@ def test_daemon_records_start_stop_and_control_api_timing(enrolled, tmp_path):
     assert not any(t["action"] == "status" for t in traces)  # status polls never flood the ring
 
 
-def test_refused_duplicate_daemon_counts_no_start(enrolled, tmp_path):
-    path = tmp_path / "d" / "core.sock"
+def test_refused_duplicate_daemon_counts_no_start(enrolled, short_ipc_path):
+    path = short_ipc_path / "d" / "core.sock"
     stop = threading.Event()
     thread, done = _run_daemon(path, stop, enrolled)
     try:
