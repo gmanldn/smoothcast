@@ -11,8 +11,13 @@ never fails this test: stale mappings are ignored so GTK retirement is not block
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
+
+import pytest
 
 import portal
 import shortcut_map
@@ -32,13 +37,11 @@ SHORTCUT_WEB = {
     "s": 'data-action="stop"',
     "<Control>f": 'id="findInput"',
     "<Alt>N": "Jump to room section",
+    "k": 'key==="k")click(\'[data-action="play_pause"]\')',
+    "comma": 'key===",")seekBy(-1)', "period": 'key===".")seekBy(1)',
+    "digit": "/^[1-9]$/.test(key))seekBy(0,undefined,Number(key)/10)",
 }
-SHORTCUT_GAPS = {
-    "k": "#3186 (recorded 2026-12-04)",
-    "comma": "#3186 (recorded 2026-12-04)",
-    "period": "#3186 (recorded 2026-12-04)",
-    "digit": "#3186 (recorded 2026-12-04)",
-}
+SHORTCUT_GAPS: dict[str, str] = {}
 
 INFO_WEB = {
     "State": 'id="state"', "Position": 'id="elapsed"', "File": 'id="title"',
@@ -152,3 +155,37 @@ def test_parity_doc_lists_info_tab_rows():
     doc = (ROOT / "docs" / "WEB_DESKTOP_PARITY.md").read_text(encoding="utf-8")
     for label in ("Info tab: stream diagnostics", "Info tab: Python threads", "Keyboard shortcuts"):
         assert label in doc, label
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_web_desktop_keys_seek_like_the_desktop(tmp_path):
+    """k, comma, period and digits 1-9 drive the room page as on the desktop (#3186)."""
+    html = portal._HTML
+    start = html.index("function addDesktopShortcuts(){")
+    end = html.index("addDesktopShortcuts();", start)
+    harness = """
+const sent=[],clicked=[];let handler;
+const window={addEventListener:(t,f)=>{handler=f}};
+class Element{}
+const document={querySelector:s=>s==="dialog[open]"?null:{disabled:false,click:()=>clicked.push(s)},
+  getElementById:()=>({value:"100"})};
+let busy=false,stalePage=false,csrf="t",extraTransportClient="c",extraTransportSequence=0;
+let shortcutState={active:true,can_seek:true,duration:1000,session_id:"s",revision:3};
+const act=(a,v,e)=>sent.push(e.payload.value);
+""" + html[start:end] + """
+addDesktopShortcuts();
+for(const key of ["5","1","9","0",",",".","k"]){
+  const ev={key,defaultPrevented:false,repeat:false,isComposing:false,ctrlKey:false,metaKey:false,altKey:false,shiftKey:false,
+    target:null,preventDefault(){},stopImmediatePropagation(){}};
+  handler(ev);
+}
+shortcutState={...shortcutState,can_seek:false};
+handler({key:"5",target:null,preventDefault(){},stopImmediatePropagation(){}});
+console.log(JSON.stringify({sent,clicked}));
+"""
+    path = tmp_path / "keys.js"
+    path.write_text(harness, encoding="utf-8")
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30,
+                            stdin=subprocess.DEVNULL, check=True)
+    assert json.loads(result.stdout) == {"sent": [500, 100, 900, 99, 101],
+                                         "clicked": ['[data-action="play_pause"]']}
