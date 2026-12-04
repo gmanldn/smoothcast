@@ -145,10 +145,51 @@ def _passed_ids(output: str) -> set[str]:
             and (m := _NODE_TOKEN.search(line))}
 
 
+_FLAT_DICT = re.compile(r"\{([^{}]*)\}")
+
+
+def _entries(body: str) -> list[str]:
+    """Top-level ``, ``-separated entries of a dict/set repr body (commas in (), [] kept)."""
+    out, depth, start = [], 0, 0
+    for i, ch in enumerate(body):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(body[start:i].strip())
+            start = i + 1
+    out.append(body[start:].strip())
+    return [e for e in out if e]
+
+
+def _dicts_match(a: str, b: str) -> bool:
+    """Same text apart from the iteration order of flat ``{...}`` reprs (#3492).
+
+    Ratchet messages print dicts built from ``glob()``, whose order differs between
+    checkouts. Full reprs must hold the same entries; a repr pytest elided with
+    ``...`` may show a different subset, so only keys visible on both sides must agree.
+    """
+    da, db = _FLAT_DICT.findall(a), _FLAT_DICT.findall(b)
+    if len(da) != len(db) or _FLAT_DICT.sub("{}", a) != _FLAT_DICT.sub("{}", b):
+        return False
+    for x, y in zip(da, db):
+        ex, ey = _entries(x), _entries(y)
+        if "..." not in ex and "..." not in ey:
+            if sorted(ex) != sorted(ey):
+                return False
+            continue
+        kx = {e.split(": ", 1)[0]: e for e in ex if e != "..."}
+        ky = {e.split(": ", 1)[0]: e for e in ey if e != "..."}
+        if len(ex) != len(ey) or any(kx[k] != ky[k] for k in kx.keys() & ky.keys()):
+            return False
+    return True
+
+
 def _line_matches(head: str, base: str) -> bool:
     # pytest trims the summary to the terminal width with "..."; compare what both kept.
     a, b = head.removesuffix("...").rstrip(), base.removesuffix("...").rstrip()
-    if a == b:
+    if a == b or _dicts_match(head, base):
         return True
     cut = min(len(a), len(b))
     return (head.endswith("...") or base.endswith("...")) and a[:cut] == b[:cut]
