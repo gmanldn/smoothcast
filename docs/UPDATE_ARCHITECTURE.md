@@ -83,8 +83,13 @@ A new trusted stage rejects incomplete or invalid committer date/time before
 exporting files. Automatic activation requires the candidate's exact SHA to have
 a successful Linux/macOS/Windows regression verdict alongside trust, health and
 rollback checks. `setup/auto_update.py:qualified_regression` reads the
-push-triggered `develop-regressions.yml` verdict from the public Actions API and
-fails closed when it is pending, failed, missing, rate-limited or unreadable.
+push-triggered `develop-regressions.yml` verdict or the exact completed
+`qualify-test.yml` batch from the public Actions API. A batch must contain
+successful required portable regression, verdict and promotion jobs; green
+idle plans do not qualify. Pending, failed, missing, rate-limited or
+unreadable evidence fails closed. Legacy clients still use the per-push
+verdict; a green PATCH after full qualification provides their migration
+path.
 The installed runner (`src/update_installed.py`) applies the same verdict before
 it advertises a staged build as ready, and the detached `--apply` helper checks
 it again before touching the install. Before any switch the updater also runs

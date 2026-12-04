@@ -185,9 +185,16 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     idx = imp.build_index(repo, imp.default_cache_path(repo) if repo == ROOT else None)
     cache = cache if cache is not None else rc.ResultCache(None)
     per: dict[str, list[str]] = {}
+    # A batch typically contains many generated version stamps and repeat
+    # edits to the same modules. Selection is a pure function of the
+    # changed path set and stamp flag at this fixed index/snapshot.
+    selections: dict[tuple[tuple[str, ...], bool], imp.Selection] = {}
     for sha in commits:
-        sel = imp.select(changed.get(sha, []), repo, stamp_only=sha in stamp_only, idx=idx)
-        per[sha] = sel.tests
+        paths = tuple(sorted(set(changed.get(sha, []))))
+        key = (paths, sha in stamp_only)
+        if key not in selections:
+            selections[key] = imp.select(list(paths), repo, stamp_only=key[1], idx=idx)
+        per[sha] = selections[key].tests
     union = sorted({t for ts in per.values() for t in ts})
     todo = [t for t in union if not cache.hit(t, idx)]
     runner = runner or pytest_runner(repo)
@@ -201,7 +208,8 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
                 cache.save()
         runner.on_pass = save_pass
     now = int(time.time())
-    base = {"tip": tip, "ts": now, "ran": len(todo), "cached": len(union) - len(todo)}
+    base = {"tip": tip, "ts": now, "ran": len(todo), "cached": len(union) - len(todo),
+            "selection_groups": len(selections)}
     try:
         failing = runner(todo) if todo else []
     except Incomplete as exc:

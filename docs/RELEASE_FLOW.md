@@ -61,10 +61,13 @@ no code reads `test` for updates). `main` stays owner-only.
 
 Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).
 A cheap classify step checks the cumulative unqualified version history and
-classifies the same range. The full Linux/macOS/Windows suite and Windows
-artifact qualification run whenever that range changes MAJOR or MINOR, even
-if its newest push is a PATCH. Routine PATCH-class pushes qualify after the
-lightweight identity check (owner policy, 29 Nov 2026), not a full regression.
+classifies the same range. The full Linux/macOS/Windows suite and Windows artifact qualification
+run only within the scheduled qualification workflow. A per-push gate
+whose cumulative unqualified range changes MAJOR or MINOR records a deferred
+(non-green) deployment verdict, even if the tip is a PATCH. The protected
+`test` tip discharges an earlier fully qualified transition for subsequent
+PATCHes; no unqualified minor is bypassed. Routine PATCH-class pushes qualify after the
+lightweight identity check plus mandatory splash readiness/room recovery contract (`python3 tests/test_portal_refresh_splash.py`, Node required; owner decision #3155), not a full regression.
 An unreadable version history fails closed; an unreadable release class
 requires the full gate. Link the exact SHA, issue,
 tests, commands and actual results in the handover. New failures are defects, not
@@ -83,10 +86,18 @@ only by CI, `main` is moved only by the owner.
 [Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
 gates, delays or reverts a `develop` push:
 
-- **Lazy cycles.** One qualification runs at a time and always finishes. GitHub
-  keeps only the newest pending run, so a burst of pushes costs one more cycle,
-  on the latest head. Heads already in `test`, or superseded before their turn,
-  are skipped without testing.
+- **Half-hour batch cycles.** The default branch is develop; the scheduled
+  workflow ticks at minutes 07 and 37 UTC, not on each push. One qualification
+  runs at a time and always finishes. A prior actual start within 30 minutes
+  defers admission; already-promoted or already-attempted unchanged snapshots
+  skip the expensive lanes. Manual dispatch permits retry of an unchanged red
+  snapshot subject to the same cooldown. New commits do not invalidate a pinned
+  ancestor: the entire green snapshot is promoted together. The cheap planning
+  tick may still run while idle; GitHub scheduling delays are possible.
+  The separate installed-update gate keeps lightweight PATCH checks but
+  delegates all full suites to this scheduler. New updaters accept the
+  exact completed batch's required successful jobs; legacy clients can
+  advance on a subsequent green PATCH after the batch is promoted.
 - **Every lane, no free pass.** The cycle forces the regression gate above for
   every release class (three-OS suite, version history, Windows artifact) and
   the full [Verify](../.github/workflows/verify.yml) lane. A skipped, cancelled
@@ -248,4 +259,4 @@ when rebasing an open PR onto current `develop`.
 
 ### Automatic queue use (#2313)
 
-`agent.py ship` checks `refs/sc-integration/lease` and, while some machine holds an unexpired lease, hands the source-only PR to the coordinator automatically (no agent-side PATCH). With no live coordinator it ships the classic way, so a stopped coordinator never stalls work. `SC_INTEGRATION_QUEUE=0` forces classic shipping and `=1` forces the queue.
+`agent.py ship` discovers `refs/sc-integration/lease` once per enrolled clone. A valid observation persists in the shared local Git ref, including after lease expiry or coordinator shutdown. Enrolled clones submit source-only PRs without a per-shipment network probe; a temporary outage leaves work queued, not racing for versions. Only the coordinator may mutate queued branches, under its live lease and exact-head fences. Unenrolled clones retain classic shipping until discovery succeeds. `SC_INTEGRATION_QUEUE=1` explicitly enrols submissions even before discovery; `SC_INTEGRATION_QUEUE=0` is an explicit emergency classic override for **new, unqueued** shipments only. Do not use the override while a coordinator or another classic writer is integrating. Existing queued receipts always resume in the queue. Restart the coordinator to drain pending work; do not redo source work.

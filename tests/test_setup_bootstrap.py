@@ -419,6 +419,18 @@ class SetupContractTests(unittest.TestCase):
                                return_value=subprocess.CompletedProcess([], 1)):
             self.assertFalse(bootstrap.venv_supported(Path(sys.executable)))
 
+    def test_debian_repair_reuses_existing_venv_without_provisioning(self):
+        with mock.patch.object(bootstrap, "venv_python", return_value=Path(sys.executable)), \
+             mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
+             mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+             mock.patch.object(bootstrap, "gtk_required", return_value=False), \
+             mock.patch.object(bootstrap, "venv_supported", return_value=False) as probe, \
+             mock.patch.object(bootstrap, "privileged", side_effect=lambda command: command), \
+             mock.patch.object(bootstrap, "checked_run") as run:
+            bootstrap.install_linux()
+        probe.assert_not_called()
+        run.assert_not_called()
+
     def test_debian_missing_python3_venv_is_detected_by_check_and_setup(self):
         patches = [
             mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"),

@@ -49,7 +49,8 @@ def test_lifecycle_retries_then_releases_once_even_on_repeat_end():
     lease = L.ShipLease(lambda f, r: calls.append((f, r)) or next(results), lambda: rel.append(1),
                         sleep=lambda s: None, beat=0)
     assert lease.begin(["src/a.py"]) and lease.held
-    lease.end(); lease.end()
+    lease.end()
+    lease.end()
     assert rel == [1] and len(calls) == 2
 
 
@@ -85,7 +86,8 @@ def test_ship_hook_claims_only_diff_lease_paths_with_short_ttl_and_releases(monk
     monkeypatch.setattr(agent_leases, "SHIP_BEAT", 0)
     assert agent.begin_ship_lease({"issue": 7}, ["src/a.py", "tests/t.py", "docs/x.md"])
     assert seen[0].phase == "ship" and seen[0].files == "src/a.py" and seen[0].ttl == 8
-    agent.end_ship_lease(); agent.end_ship_lease()
+    agent.end_ship_lease()
+    agent.end_ship_lease()
     assert rel == [(7, "me")]
     assert not (tmp_path / "sc-ship-pids" / "me.json").exists()
     # docs/tests-only diff needs no lease at all

@@ -136,11 +136,13 @@ def test_recovery_offer_renders_one_click_button_that_sends_the_token(room):
     with chromium() as browser:
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
-        button = g.page.get_by_role("button", name="Try again")
+        button = g.page.locator("#recoverCast")
         button.wait_for(state="visible", timeout=8000)
+        assert button.inner_text() == "Try again"
+        assert g.page.locator("#castRecoverBtn").count() == 0, "exactly one recovery button"
         button.click()
         wait_until(lambda: room.app.recovered == [TOKEN], "recovery token on host", pump=g.page)
-        button.wait_for(state="detached", timeout=8000)
+        button.wait_for(state="hidden", timeout=8000)
         g.assert_clean()
 
 

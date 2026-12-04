@@ -16,7 +16,7 @@ dependencies = [
     "psutil>=5.9,<8",  # Verified process identity and native LAN discovery
     "segno>=1.6,<2",
     "zeroconf>=0.132,<1",  # Friendly LAN dashboard hostname advertisement
-    "dbus-fast>=2,<6",  # GLib-free MPRIS2 for the headless daemon
+    "dbus-fast>=2,<6; sys_platform == 'linux'",  # GLib-free MPRIS2 for the headless daemon
 ]
 
 [project.optional-dependencies]
@@ -41,7 +41,7 @@ gtk = [
 mpris = [
     # Linux desktop media keys and now-playing for the headless daemon; pure Python,
     # imported lazily, and the daemon runs without it.
-    "dbus-fast>=2,<6",
+    "dbus-fast>=2,<6; sys_platform == 'linux'",
 ]
 
 packaging = [
@@ -217,6 +217,7 @@ py-modules = [
     "hdr_tonemap",
     "headless_cast_helper",
     "headless_owner",
+    "headless_playback_ops",
     "headless_portal",
     "headless_state",
     "hls_cache_migration",
@@ -323,6 +324,7 @@ py-modules = [
     "movie_poll",
     "mp4_index",
     "mpris",
+    "mpris_host_adapter",
     "mpris_service",
     "music_autogain",
     "music_catalog",
@@ -444,6 +446,7 @@ py-modules = [
     "queue_component",
     "queue_core",
     "queue_metadata",
+    "queue_preview",
     "queue_prewarm_ui",
     "queue_row_accessibility",
     "queue_row_ui",
@@ -485,6 +488,7 @@ py-modules = [
     "sandbox_port",
     "sc_core",
     "sc_core_daemon",
+    "sc_core_steps",
     "screenshot",
     "search_engine",
     "search_query",
@@ -545,6 +549,7 @@ py-modules = [
     "ui_tokens",
     "update_action",
     "update_button",
+    "update_button_state",
     "update_control",
     "update_facts",
     "update_installed",
@@ -564,6 +569,7 @@ py-modules = [
     "warm_observations",
     "warm_registry",
     "watch_history",
+    "watch_recorder",
     "web_launch",
     "web_recovery",
     "web_scrub_preview",

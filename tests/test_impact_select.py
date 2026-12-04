@@ -160,3 +160,24 @@ def test_select_reuses_a_prebuilt_index_instead_of_reparsing(tmp_path, monkeypat
     idx = imp.build_index(repo)
     monkeypatch.setattr(imp, "build_index", lambda *a, **k: (_ for _ in ()).throw(AssertionError("reparsed")))
     assert imp.select(["src/lonely.py"], repo, idx=idx).tests
+
+
+def test_reverse_graph_built_once_per_index(tmp_path):
+    idx = imp.build_index(_repo(tmp_path, BASE))
+    # Selection must not iterate the forward adjacency after construction.
+    class NoIteration(dict):
+        def items(self):
+            raise AssertionError("reverse graph rebuilt")
+    idx._deps = NoIteration(idx._deps)
+    for _ in range(100):
+        assert imp.select(["src/leaf.py"], idx.root, idx=idx).tests == [
+            "tests/test_named.py", "tests/test_top.py"]
+
+
+def test_deleted_python_path_fails_closed_and_nested_tests_are_included(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "tests/nested/test_leaf.py": "import leaf\n"})
+    idx = imp.build_index(repo)
+    assert "tests/nested/test_leaf.py" in imp.select(["src/leaf.py"], repo, idx=idx).tests
+    result = imp.select(["src/deleted.py"], repo, idx=idx)
+    assert result.full
+    assert result.tests == idx.tests

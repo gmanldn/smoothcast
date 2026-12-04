@@ -248,3 +248,23 @@ def test_status_requires_unambiguous_sha_and_prints_identity(tmp_path, monkeypat
     assert json.loads(capsys.readouterr().out)["sha"] == "abc123"
     assert bc.main(["status", "abc4"]) == 1
     assert json.loads(capsys.readouterr().out)["verdict"] == "unverified"
+
+
+def test_batch_reuses_selection_for_identical_path_sets_and_stamp_flag(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    select = imp.select
+    calls = []
+
+    def counted(paths, *args, **kwargs):
+        calls.append((tuple(paths), kwargs["stamp_only"]))
+        return select(paths, *args, **kwargs)
+
+    monkeypatch.setattr(imp, "select", counted)
+    commits = [f"commit-{i}" for i in range(200)]
+    changed = {sha: ["src/a.py", "src/b.py"] if i % 2 else ["src/b.py", "src/a.py"]
+               for i, sha in enumerate(commits)}
+    results = bc.certify(commits, changed, tip="tip", repo=repo, runner=lambda tests: [],
+                         cache=rc.ResultCache(None))
+    assert len(calls) == 1
+    assert len(results) == 200
+    assert all(row["selection_groups"] == 1 for row in results.values())
