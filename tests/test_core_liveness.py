@@ -221,6 +221,8 @@ def test_sc_core_retains_the_beat_while_a_generation_cannot_stop(monkeypatch):
 def test_the_module_is_gtk_and_transport_free_and_declared_core():
     from import_purity import modules_loaded_by_import
     banned = {"gi", "socket", "subprocess", "http", "urllib", "ssl", "asyncio"}
-    loaded = modules_loaded_by_import("core_liveness")
+    # Python <= 3.11's pathlib itself imports urllib.parse (string helpers, no transport), so
+    # judge only what core_liveness adds above pathlib's own floor in the same interpreter.
+    loaded = modules_loaded_by_import("core_liveness") - modules_loaded_by_import("pathlib")
     assert not loaded & banned, sorted(loaded & banned)
     assert "core_liveness" in CORE, "declare the new core module in the purity ratchet"
