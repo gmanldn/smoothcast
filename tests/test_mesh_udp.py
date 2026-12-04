@@ -572,3 +572,30 @@ def test_immediate_admission_reports_full_and_closed_timer_heap(monkeypatch):
     finally:
         loop.stop()
     assert loop.call_soon_threadsafe(lambda: pytest.fail("closed loop ran")) is False
+
+
+def test_reserved_completion_lane_survives_full_timers_and_yields(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 1)
+    loop = mesh_udp.MeshLoop("smoothcast-completion-overflow")
+    seen = []
+    finished = threading.Event()
+
+    def completion(i):
+        seen.append(i)
+        if i == mesh_udp.MAX_COMPLETION_PENDING - 1:
+            finished.set()
+
+    try:
+        assert loop.call_soon_threadsafe(lambda: seen.append("timer"))
+        for i in range(mesh_udp.MAX_COMPLETION_PENDING):
+            assert loop.call_soon_completion(lambda i=i: completion(i))
+        assert not loop.call_soon_completion(lambda: pytest.fail("overflow admitted"))
+        assert loop.call_soon_urgent(lambda: seen.append("urgent"))
+        loop.start()
+        assert finished.wait(3)
+        assert seen[0] == "urgent"
+        assert seen.index("timer") <= mesh_udp.MAX_COMPLETIONS_PER_TURN + 1
+        assert [v for v in seen if isinstance(v, int)] == list(range(mesh_udp.MAX_COMPLETION_PENDING))
+    finally:
+        loop.stop()
+    assert not loop.call_soon_completion(lambda: pytest.fail("closed loop ran"))

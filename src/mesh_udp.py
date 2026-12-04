@@ -42,6 +42,9 @@ MAX_READ_PER_TURN = 64
 # dropped so a flooding peer cannot monopolise the loop or starve other peers (#1230).
 MAX_READ_PER_PEER = MAX_READ_PER_TURN // 4
 MAX_URGENT_PENDING = 16
+# Reserved overflow for charged RPC completions, not unadmitted requests.
+MAX_COMPLETION_PENDING = 16
+MAX_COMPLETIONS_PER_TURN = 4
 # Pending-timer ceiling (#1230). At the cap, cancelled entries are compacted away first;
 # if the heap is still full the new timer is refused (returned already cancelled) and counted.
 MAX_PENDING_TIMERS = 8192
@@ -105,6 +108,7 @@ class MeshLoop:
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
         self._urgent: deque[tuple[float, Callable[[], None]]] = deque()
+        self._completions: deque[tuple[float, Callable[[], None]]] = deque()
         # Fixed-size, process-generation counters; no dynamic callback identities.
         # Separate lock keeps diagnostic reads independent.
         self._slow_callbacks: dict[str, dict[str, int]] = {}
@@ -166,6 +170,16 @@ class MeshLoop:
         self._wake()
         return True
 
+    def call_soon_completion(self, callback: Callable[[], None]) -> bool:
+        """Reserved overflow for already-admitted RPCs; execute on the loop only."""
+        with self._lock:
+            if (self._closed or (self._thread is not None and not self._running)
+                    or len(self._completions) >= MAX_COMPLETION_PENDING):
+                return False
+            self._completions.append((time.monotonic(), callback))
+        self._wake()
+        return True
+
     # -- readers ---------------------------------------------------------------
     def add_reader(self, sock: socket.socket, callback: Callable[[], None]) -> None:
         sock.setblocking(False)
@@ -212,6 +226,7 @@ class MeshLoop:
                 timer.cancel()
             self._heap.clear()
             self._urgent.clear()
+            self._completions.clear()
         if self._scope is not None:
             self._scope.cancel()
         if thread is not None:
@@ -241,7 +256,7 @@ class MeshLoop:
                 with self._lock:
                     while self._heap and self._heap[0][2].cancelled:
                         heapq.heappop(self._heap)
-                    timeout = (0.0 if self._urgent else
+                    timeout = (0.0 if self._urgent or self._completions else
                                max(0.0, self._heap[0][0] - time.monotonic())
                                if self._heap else 1.0)
                 try:
@@ -264,6 +279,17 @@ class MeshLoop:
                         enqueued, callback = self._urgent.popleft()
                     if self._running:
                         self._guard(callback, lane="urgent", due=enqueued)
+                # Receipts must not depend on a free routine timer slot.
+                # Still give readers and ordinary timers a turn every batch.
+                for _ in range(MAX_COMPLETIONS_PER_TURN):
+                    with self._lock:
+                        if not self._running:
+                            return
+                        if not self._completions:
+                            break
+                        enqueued, callback = self._completions.popleft()
+                    if self._running:
+                        self._guard(callback, lane="normal", due=enqueued)
                 for key, _mask in events:
                     if not self._running:
                         return
