@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-import tomllib
 
 import pytest
+
+# tomllib is 3.11+; the declared markers do not depend on the interpreter, and the
+# 3.11+ jobs on every OS still evaluate them (same convention as test_gen_sbom).
+tomllib = pytest.importorskip("tomllib", reason="tomllib is 3.11+")
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
