@@ -193,6 +193,9 @@ def test_red_group_retries_only_unproven_files(monkeypatch):
             return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x - AssertionError")
         return bc.process_budget.Result("ok", 0, "1 passed")
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    # Never queue on the real host pool: inside a batch that already holds a slot this
+    # waited the full 600 s for a second permit and timed the whole batch out (#3458).
+    _fake_permit(monkeypatch)
     passed = []
     run = bc.pytest_runner(shards=1, files_per_run=8)
     run.on_pass = passed.extend
@@ -314,3 +317,24 @@ def test_batch_reuses_selection_for_identical_path_sets_and_stamp_flag(tmp_path,
     assert len(calls) == 1
     assert len(results) == 200
     assert all(row["selection_groups"] == 1 for row in results.values())
+
+
+def test_cli_run_narrows_a_config_only_pyproject_commit(monkeypatch):
+    import pytest
+    if sys.version_info < (3, 11):
+        pytest.skip("tomllib is 3.11+")
+    replies = {("rev-parse", "target"): "tip", ("rev-parse", "HEAD"): "tip", ("status", "--porcelain"): "",
+               ("rev-list", "--reverse", "--no-merges", "base..tip"): "c1 c2",
+               ("diff-tree", "--no-commit-id", "--name-only", "-r", "c1"): "pyproject.toml src/a.py",
+               ("diff-tree", "--no-commit-id", "--name-only", "-r", "c2"): "pyproject.toml",
+               ("show", "-U0", "--format=", "c1"): "x", ("show", "-U0", "--format=", "c2"): "x"}
+    monkeypatch.setattr(bc, "_git", lambda *args: replies[args])
+    old = '[tool.setuptools]\npy-modules = ["a"]\n[project]\nname = "x"\n'
+    texts = {"c1^": old, "c1": old.replace('["a"]', '["a", "b"]'),         # py-modules addition
+             "c2^": old, "c2": old.replace('name = "x"', 'name = "y"')}     # [project]: fail-closed
+    monkeypatch.setattr(bc, "_show", lambda spec: texts[spec.split(":")[0]])
+    seen = {}
+    monkeypatch.setattr(bc, "certify", lambda commits, changed, **kw: seen.update(changed) or {})
+    monkeypatch.setattr(bc, "worktree_fails_at", lambda: None)
+    bc.main(["run", "--base", "base", "--tip", "target"])
+    assert seen == {"c1": ["src/a.py", "pyproject.toml#config", "src/b.py"], "c2": ["pyproject.toml"]}
