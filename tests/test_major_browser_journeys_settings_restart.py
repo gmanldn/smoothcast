@@ -145,3 +145,89 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
         e2e.stop_process(proc)
         receiver.stop()
         sandbox.close()
+
+
+def _restart(sandbox, receiver, proc):
+    e2e.stop_process(proc, timeout=15)
+    deadline = time.monotonic() + 30
+    while e2e._portal_answers(sandbox.portal_port) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not e2e._portal_answers(sandbox.portal_port), "daemon still serving after SIGTERM"
+    return _start(sandbox, receiver)
+
+
+def _refused_login(client, name):
+    try:
+        client.login(name)
+    except AssertionError as exc:  # the harness asserts a 200 login and quotes the reply
+        return str(exc)
+    return ""
+
+
+def test_room_lock_and_removed_guests_stay_in_force_across_a_daemon_restart():
+    """Room lock and Room access (#3587): set in the page, still in force after SIGTERM and restart."""
+    sandbox = e2e.Sandbox()
+    receiver = FakeCastReceiver(port=0)
+    receiver.start()
+    origin = f"http://127.0.0.1:{sandbox.portal_port}"
+    proc = _start(sandbox, receiver)
+    try:
+        ann = _GuestClient(sandbox.portal_port)
+        ann.login("Ann")
+        with chromium() as browser:
+            context, page = _host_page(browser, origin)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.locator("#roomLockToggle[aria-pressed='false']:enabled").wait_for(timeout=20000)
+            page.locator("#roomLockToggle").click()
+            page.locator("#roomLockToggle[aria-pressed='true']").wait_for(timeout=8000)
+            page.locator("#roomAccessList").get_by_role("button", name="Remove guest Ann").click()
+            page.locator("#roomAccessStatus").filter(has_text="was removed").wait_for(timeout=8000)
+            context.close()
+            assert ann.request("GET", "/api/status")[0] == 401, "a removed guest kept their session"
+            assert "room.locked" in _refused_login(_GuestClient(sandbox.portal_port), "Bob")
+
+            proc = _restart(sandbox, receiver, proc)
+
+            context, page = _host_page(browser, origin)
+            page.locator("#roomLockToggle[aria-pressed='true']:enabled").wait_for(timeout=20000)
+            assert "locked" in page.locator("#roomLockState").text_content()
+            context.close()
+            assert ann.request("GET", "/api/status")[0] == 401, "a removed guest is back after restart"
+            assert "room.locked" in _refused_login(_GuestClient(sandbox.portal_port), "Cy"), \
+                "the room lock was lost across the restart"
+    finally:
+        e2e.stop_process(proc)
+        receiver.stop()
+        sandbox.close()
+
+
+def test_sign_everyone_out_stays_in_force_across_a_daemon_restart():
+    """Sign everyone out (#3587): every old session stays signed out after a restart.
+
+    The sandbox pins the House PIN through SMOOTHCAST_PIN, so a restart deliberately
+    restores that PIN; only sessions are checked here. Without the variable every
+    start draws a new PIN.
+    """
+    sandbox = e2e.Sandbox()
+    receiver = FakeCastReceiver(port=0)
+    receiver.start()
+    origin = f"http://127.0.0.1:{sandbox.portal_port}"
+    proc = _start(sandbox, receiver)
+    try:
+        ann = _GuestClient(sandbox.portal_port)
+        ann.login("Ann")
+        with chromium() as browser:
+            context, page = _host_page(browser, origin)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.locator("#roomAccessSignOutAll").click()
+            page.locator("#roomAccessStatus").filter(has_text="Everyone was signed out").wait_for(timeout=8000)
+            context.close()
+        assert ann.request("GET", "/api/status")[0] == 401
+        assert "Incorrect PIN" in _refused_login(_GuestClient(sandbox.portal_port), "Bob"), \
+            "the old House PIN still works after Sign everyone out"
+        proc = _restart(sandbox, receiver, proc)
+        assert ann.request("GET", "/api/status")[0] == 401, "a signed-out session is back after restart"
+    finally:
+        e2e.stop_process(proc)
+        receiver.stop()
+        sandbox.close()
