@@ -21,6 +21,7 @@ Only git and the ``gh`` CLI are needed; no third-party packages.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
 import re
@@ -37,6 +38,7 @@ ISSUE_TITLE = "develop is not promotable to test"
 NOTHING = 10
 JOURNAL_LIMIT = 40
 MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
+QUALIFICATION_INTERVAL = 1800
 MARK_LOOKBACK_DAYS = 7  # a rerun of the same qualification finds its own markers
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 # Same boundary rule as agent.py ticket_commits: #12 never matches #123 or 1#2.
@@ -60,10 +62,12 @@ def plan(sha: str, develop: str, test: Optional[str], is_ancestor: Ancestor) -> 
         return False, "already promoted: test contains this commit"
     if not is_ancestor(test, sha):
         raise PromoteError("test is not an ancestor of this commit; refusing a non-fast-forward")
+    if not is_ancestor(sha, develop):
+        raise PromoteError("snapshot is no longer on develop")
     if sha != develop:
-        # Every develop push starts a run and only the newest pending run is
-        # kept, so a newer head is always queued behind this one.
-        return False, "superseded: a newer develop head is queued"
+        # High commit velocity must not starve qualification: the scheduled
+        # event pins a valid ancestor even if develop advanced during checkout.
+        return True, "pinned develop snapshot, newer changes wait for next cycle"
     return True, "newest develop head, not yet promoted"
 
 
@@ -222,9 +226,10 @@ def remote_tip(branch: str) -> Optional[str]:
         return None
     tip = listed.split()[0]
     git("fetch", "--no-tags", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    if git("rev-parse", f"origin/{branch}") != tip:
-        raise PromoteError(f"{branch} moved while fetching; retry")
-    return tip
+    fetched = _check_sha(git("rev-parse", f"origin/{branch}"))
+    if fetched != tip and not is_ancestor(tip, fetched):
+        raise PromoteError(f"{branch} was rewritten while fetching; retry")
+    return fetched
 
 
 def api(path: str, method: str = "GET", payload: Optional[dict] = None, ok_missing: bool = False):
@@ -253,12 +258,84 @@ def _tracking_issues(repo: str) -> list[int]:
 
 # ---------------------------------------------------------------- commands
 
+def _timestamp(value) -> float:
+    try:
+        if not isinstance(value, str):
+            raise ValueError("missing timestamp")
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("timezone required")
+        return parsed.timestamp()
+    except (ValueError, OverflowError) as exc:
+        raise PromoteError("invalid qualification timestamp") from exc
+
+
+def _run_rows(payload) -> list[dict]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("workflow_runs"), list):
+        raise PromoteError("qualification history unavailable")
+    rows = payload["workflow_runs"]
+    if len(rows) > 100 or any(not isinstance(row, dict) or type(row.get("id")) is not int
+                              for row in rows):
+        raise PromoteError("invalid qualification history")
+    return rows
+
+
+def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
+                      get=api) -> tuple[bool, str]:
+    """One expensive admission per half hour; no automatic retry of unchanged work.
+
+    Read completed runs and their actual first lane jobs, not workflow success
+    (a no-op plan also succeeds). Never use a skipped run as test evidence.
+    This runs inside the existing singleton workflow concurrency group.
+    """
+    endpoint = f"repos/{repo}/actions/workflows/qualify-test.yml/runs"
+    recent = _run_rows(get(endpoint + "?branch=develop&status=completed&per_page=100"))
+    exact = _run_rows(get(endpoint + f"?branch=develop&head_sha={sha}&status=completed&per_page=100"))
+    candidates = {}
+    for row in recent:
+        if row["id"] != run_id and _timestamp(row.get("updated_at")) >= now - QUALIFICATION_INTERVAL:
+            candidates[row["id"]] = row
+    if event == "schedule":
+        for row in exact:
+            if row["id"] != run_id:
+                candidates[row["id"]] = row
+    for number, row in candidates.items():
+        payload = get(f"repos/{repo}/actions/runs/{number}/jobs?per_page=100")
+        jobs = payload.get("jobs") if isinstance(payload, dict) else None
+        if not isinstance(jobs, list) or len(jobs) >= 100:
+            raise PromoteError("qualification job history unavailable or truncated")
+        # These are the entry jobs of the two expensive reusable workflows.
+        # Missing jobs on skipped/no-op plans do not count as admissions.
+        starts = [_timestamp(job.get("started_at")) for job in jobs
+                  if isinstance(job, dict) and job.get("name") in
+                  ("Regressions / Classify release bump", "Verify / Test lane")
+                  and job.get("conclusion") != "skipped" and job.get("started_at")]
+        if not starts:
+            continue
+        if now - max(starts) < QUALIFICATION_INTERVAL:
+            return False, "half-hour cooldown: previous qualification started less than 30 minutes ago"
+        if event == "schedule" and row.get("head_sha") == sha:
+            return False, "unchanged snapshot already attempted; await new develop or manual retry"
+    if event == "schedule" and len(exact) == 100:
+        # An old attempt may precede the bounded history of idle ticks.
+        return False, "unchanged snapshot history saturated; manual review required"
+    return True, "half-hour budget available"
+
+
 def cmd_plan(args) -> int:
     sha = _check_sha(args.sha)
     develop, test = remote_tip(DEVELOP), remote_tip(TEST)
     if develop is None:
         raise PromoteError("develop does not exist")
     qualify, reason = plan(sha, develop, test, is_ancestor)
+    if qualify and args.cadence:
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        event = os.environ.get("GITHUB_EVENT_NAME", "")
+        if not run_id.isdecimal() or event not in ("schedule", "workflow_dispatch"):
+            raise PromoteError("missing scheduled qualification identity")
+        due, why = qualification_due(args.repo, sha, int(run_id), event, time.time(), get=api)
+        if not due:
+            qualify, reason = False, why
     print(f"qualify={'true' if qualify else 'false'}")
     print(f"reason={reason}")
     # The range this run will test; promotion moves test, so record it first.
@@ -399,7 +476,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         command = sub.add_parser(name)
         command.add_argument("--sha", required=True)
         command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
-        if name != "plan":
+        if name == "plan":
+            command.add_argument("--cadence", action="store_true",
+                                 help="enforce the automatic half-hour admission budget")
+        else:
             command.add_argument("--run-url", required=True)
         if name in ("promote", "red"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")

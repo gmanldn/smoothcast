@@ -48,7 +48,8 @@ def test_desktop_rename_uses_existing_config_and_status(monkeypatch):
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
                   and n.name == "_rename_portal_room")
     calls = []
-    namespace = {"save_config": lambda cfg: calls.append(("save", dict(cfg)))}
+    import portal_room_core
+    namespace = {"portal_room_core": portal_room_core}
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
     owner = SimpleNamespace(cfg={"room_name": "Your room"},
                             _publish_portal_status=lambda: calls.append("publish"),
@@ -73,7 +74,9 @@ def test_guest_roster_rename_preserves_selection_and_avoids_unchanged_rebuild():
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
                   and n.name == "_sync_portal_guest_roster")
     invalid = 2**32 - 1
-    ns = {"Gtk": SimpleNamespace(StringList=SimpleNamespace(new=list),
+    import portal_host_core
+    ns = {"portal_host_core": portal_host_core,
+          "Gtk": SimpleNamespace(StringList=SimpleNamespace(new=list),
                                  INVALID_LIST_POSITION=invalid)}
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), ns)
     class Dropdown:

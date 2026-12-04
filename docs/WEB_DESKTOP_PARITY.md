@@ -26,6 +26,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | present |
 | Music folder import and order review | `src/music_import_ui.py::_show_music_import_preview` | `#musicFolderPick` `#musicOrderReview` `#musicOrderList` `#musicOrderAdd` | present |
 | Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | present |
+| One-click failure recovery (retry, convert, try other receiver) | `src/cast_retry_ui.py::RetryController` | `#recoverCast` `#recoveryBanner` | present |
 | A–B loop | `src/cast_ab_repeat_ui.py::_mark_ab_start` | `#abMarkA` `#abMarkB` `#abClear` | present |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
@@ -38,7 +39,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Info tab: stream diagnostics | `src/cast_ui.py::_build_details_card` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` `#state` `#elapsed` | partial (Mode, Encoder, Buffer health, Encoder segments, Video, Audio, Subtitles and Stream URL tracked by #3058) |
 | Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | `#hostThreads` `#hostThreadsList` `#hostThreadsRefresh` (host-only, `POST /api/update {action:"threads"}`, `src/portal_host_threads.py`) | present |
 | Info tab: mesh heartbeat | `src/cast_ui.py::_build_mesh_heartbeat_card` | `#meshPanel` | present |
-| Keyboard shortcuts | `src/cast_ui.py::_install_shortcuts` | shared map in `src/shortcut_map.py`, `#shortcutsHelp`, `#findInput` | partial (k, comma, period and digit seek-to-percent tracked by #3186) |
+| Keyboard shortcuts | `src/cast_ui.py::_install_shortcuts` | shared map in `src/shortcut_map.py`, `#shortcutsHelp`, `#findInput` | present |
 
 See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal steps (#2007).
 
@@ -109,7 +110,7 @@ control. The gap list is empty when the web UI can replace the native window.
 - Playlists (load an .m3u from the host browser, save the queue without overwriting) and receiver pinning are host-only controls in the Settings pane; loaded entries must lie inside the browsable roots.
 - Open recent (casts a recent file as the desktop menu does) and a prepared Report-a-problem link are host-only controls in the Settings pane.
 - Screenshot (saved on the host only) and the playback-quality benchmark (one at a time, off the UI thread) are host-only controls; the menu ratchet has no known gaps left.
-- Desktop-only player keys (K, J, L, comma, period, Home, Shift+arrows, G/H subtitle delay, Shift+G/H lip-sync, S stop) work in the room page through the Settings-pane script; `/` focuses house search in place of Ctrl+F. A ratchet in `tests/test_menu_item_inventory.py` keeps them in step.
+- Desktop-only player keys (K, J, L, comma, period, Home, digits 1–9 seek to that tenth of the film, Shift+arrows, G/H subtitle delay, Shift+G/H lip-sync, S stop) work in the room page through the Settings-pane script; `/` focuses house search in place of Ctrl+F. A ratchet in `tests/test_menu_item_inventory.py` keeps them in step.
 - Room access: **Remove guest** and **Sign everyone out** are host-only controls in the Settings pane (`#roomAccessList`, `#roomAccessSignOutAll`, `POST /api/room/access`, `src/portal_room_access.py`). They call the portal server's own revocation methods, so they need no native window (#2156).
 - `tests/test_native_button_inventory.py` ratchets every labelled native button outside menus: a web control, a reasoned exemption or a known gap. It only fails when a native button that still exists has no web counterpart; deleting native code never trips it. `KNOWN_GAPS` is empty: every native button has a web control or a reasoned exemption (#2156).
 - Receivers: **Add receiver** (a Google Cast receiver by private IPv4) and **Scan again** are host-only controls in the Settings pane (`#hostReceiverAdd`, `#hostReceiverScan`, `POST /api/receivers`, `src/portal_host_receivers.py`). A receiver is never switched while SmoothCast owns a cast, as on the desktop (#2175).
