@@ -1,0 +1,99 @@
+"""Single-owner arbitration between the daemon and the GTK app (#2007). No GUI, no bus."""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import local_api_transport  # noqa: E402
+import owner_arbitration as oa  # noqa: E402
+import sc_core_daemon  # noqa: E402
+
+
+
+@pytest.fixture(autouse=True)
+def _release_held():
+    yield
+    while oa._held:
+        os.close(oa._held.pop())
+
+
+@pytest.fixture
+def sock(tmp_path):
+    return tmp_path / "smoothcast" / "core.sock"
+
+
+def test_paths_are_siblings_of_the_socket(sock):
+    assert oa.core_lock_path(sock).name == "core.sock.lock"
+    assert oa.gtk_lock_path(sock) == sock.with_name("gtk.lock")
+
+
+def test_nothing_running_means_both_may_start(sock):
+    assert not oa.gtk_owns(sock) and not oa.core_owns(sock)
+    assert oa.claim_gtk(sock) is True
+
+
+def test_gtk_refuses_while_core_is_live_and_holds_nothing(sock):
+    server = local_api_transport.LocalApiServer(sock, lambda c, a: None)
+    server.start()
+    try:
+        assert oa.core_owns(sock)
+        assert oa.claim_gtk(sock) is False
+        assert oa._held == []
+        assert not oa.gtk_owns(sock)  # the refused GTK left no lock behind
+    finally:
+        server.close()
+    assert oa.claim_gtk(sock) is True  # core gone: lock is not stale
+
+
+def test_core_sees_a_live_gtk_owner(sock):
+    assert oa.claim_gtk(sock) is True
+    assert oa.gtk_owns(sock)
+
+
+def test_second_gtk_is_not_refused_by_the_first(sock):
+    assert oa.claim_gtk(sock) is True
+    # A forwarded instance sees a busy GTK lock; only a live core may refuse it.
+    assert oa.claim_gtk(sock) is True
+
+
+def test_daemon_run_refuses_when_gtk_owns_and_never_starts_core(sock, monkeypatch, capsys):
+    assert oa.claim_gtk(sock) is True
+    started: list[int] = []
+    monkeypatch.setattr(sc_core_daemon.sc_core.ScCore, "start", lambda self: started.append(1))
+    assert sc_core_daemon.run(sock) == sc_core_daemon.ALREADY_RUNNING
+    assert started == []
+    assert "app is already running" in capsys.readouterr().err
+    assert not sock.exists()  # the refused daemon released its socket and lock
+    assert not oa.core_owns(sock)
+
+
+def test_daemon_runs_when_no_gtk_and_blocks_a_later_gtk(sock, monkeypatch):
+    import threading
+    stop = threading.Event()
+    seen: list[bool] = []
+
+    def start(self):
+        seen.append(oa.claim_gtk(sock))
+        stop.set()
+
+    monkeypatch.setattr(sc_core_daemon.sc_core.ScCore, "start", start)
+    monkeypatch.delenv("SMOOTHCAST_PORTAL_BIND", raising=False)
+    assert sc_core_daemon.run(sock, stop) == 0
+    assert seen == [False]
+
+
+def test_socket_path_unchanged_by_the_move():
+    assert sc_core_daemon.socket_path is oa.socket_path
+    assert oa.socket_path({"XDG_RUNTIME_DIR": "/run/user/7"}) == Path("/run/user/7/smoothcast/core.sock")
+    long = oa.socket_path({"XDG_RUNTIME_DIR": "/x" * 80})
+    assert str(long).startswith("/tmp/smoothcast-")
+
+
+def test_gtk_start_path_calls_arbitration_before_the_app():
+    text = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text("utf-8")
+    assert text.index("owner_arbitration.claim_gtk()") < text.index("app = CastControlApp(")

@@ -12,7 +12,6 @@ import signal
 import sys
 import threading
 from pathlib import Path
-from collections.abc import Mapping
 from typing import Any
 
 import local_api
@@ -20,20 +19,14 @@ import portal
 import headless_owner
 import headless_portal
 import local_api_transport
+import owner_arbitration
 import sc_core
 
-MAX_SOCKET_PATH = 100
+MAX_SOCKET_PATH = owner_arbitration.MAX_SOCKET_PATH
 ALREADY_RUNNING = 3  # exit status when another live core owns this user's socket
 
 
-def socket_path(env: Mapping[str, str] | None = None) -> Path:
-    source: Mapping[str, str] = os.environ if env is None else env
-    fallback = Path(f"/tmp/smoothcast-{os.getuid()}") / "smoothcast" / "core.sock"
-    runtime = source.get("XDG_RUNTIME_DIR")
-    path = Path(runtime) / "smoothcast" / "core.sock" if runtime else fallback
-    # AF_UNIX paths are limited (~104 bytes on macOS, 108 on Linux): a long
-    # XDG_RUNTIME_DIR made bind() raise, so fall back to the private /tmp dir.
-    return path if len(os.fsencode(path)) <= MAX_SOCKET_PATH else fallback
+socket_path = owner_arbitration.socket_path
 
 
 def make_ports(stop: threading.Event) -> sc_core.CorePorts:
@@ -71,14 +64,21 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
         for portal_host in hosted:
             portal_host.publish()
 
+    path = path or socket_path()
     server = local_api_transport.LocalApiServer(
-        path or socket_path(), make_handler(core, owner, publish))
+        path, make_handler(core, owner, publish))
     try:
         # Take the per-user singleton lock before the coordinator (and its
         # liveness beat) starts, so a refused duplicate never runs one.
         server.start()
     except local_api_transport.AlreadyRunning:
         print("smoothcast core is already running for this user", file=sys.stderr)
+        return ALREADY_RUNNING
+    # The core lock is held, so a GTK app that starts now sees it and refuses;
+    # one already running keeps the receivers and this daemon steps aside.
+    if owner_arbitration.gtk_owns(path):
+        server.close()
+        print(f"smoothcast: {owner_arbitration.REFUSE_CORE}", file=sys.stderr)
         return ALREADY_RUNNING
     try:
         try:
