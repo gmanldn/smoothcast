@@ -1187,7 +1187,7 @@ def _leave_probe(identity: tuple, shared: _SharedProbe) -> None:
     """Drop the shared entry once the last consumer of this identity is done."""
     with _PROBE_LOCK:
         shared._users -= 1
-        if shared._users == 0:
+        if shared._users == 0 and _PROBE_PENDING.get(identity) is shared:
             _PROBE_PENDING.pop(identity, None)
 
 
@@ -1204,9 +1204,13 @@ def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> Med
     if identity is None:
         return _probe_media(media, str(path), cancel=cancel)
     while True:
+        if cancel is not None and cancel.is_set():
+            raise StreamError("Media probe cancelled")
         with _PROBE_LOCK:
             shared = _PROBE_PENDING.get(identity)
-            if shared is None:
+            if shared is None or (shared.event.is_set() and shared.data is None):
+                # A failed generation must not trap its waiters in a retry
+                # loop. Old consumers retain their object, not the new slot.
                 shared = _SharedProbe()
                 _PROBE_PENDING[identity] = shared
                 owner = True
@@ -1215,9 +1219,17 @@ def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> Med
                 owner = False
         if owner:
             break
-        shared.event.wait()
-        data = shared.data
-        _leave_probe(identity, shared)
+        try:
+            if cancel is None:
+                shared.event.wait()
+            else:
+                while not cancel.is_set() and not shared.event.wait(0.05):
+                    pass
+                if cancel.is_set():
+                    raise StreamError("Media probe cancelled")
+            data = shared.data
+        finally:
+            _leave_probe(identity, shared)
         if data is not None:
             _read_probe_into(media, data)
             return media
