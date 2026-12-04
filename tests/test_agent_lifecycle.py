@@ -2116,3 +2116,38 @@ def test_qualification_workflow_sweeps_prior_completed_run_only():
     assert "name: Close verified tickets (advisory)" in workflow
     assert "PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}" in workflow
     assert 'reconcile --close-tested --limit 30 --tested-sha "$PREVIOUS_TEST"' in workflow
+
+
+def test_unrun_ship_pytest_files_are_deferred_and_still_reported_unverified(monkeypatch, tmp_path, capsys):
+    """#3539: a permit wait leaves owed work in the ledger, never a pass; a real failure still blocks."""
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    github_pr(monkeypatch, worker, remote)
+    deferred = []
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified",
+                        lambda files, changed, issue=None: deferred.append((files, issue)) or "0123456789ab")
+    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [
+        ("pytest (2 files)", ["pytest", "tests/test_a.py", "tests/test_b.py"])])
+    outcome = {"res": None}
+    monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout=180: (
+        outcome["res"], "" if outcome["res"] else "shared process budget unavailable"))
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.txt", "waits for a permit\n")
+    assert agent.cmd_ship(args) == 0
+    out = capsys.readouterr().out
+    assert ("pytest (2 files): UNVERIFIED (shared process budget unavailable); "
+            "deferred to batch_certify (ledger id 0123456789ab)") in out
+    assert deferred == [(["tests/test_a.py", "tests/test_b.py"], task["issue"])]
+
+    outcome["res"] = subprocess.CompletedProcess(["pytest"], 1, stdout="FAILED tests/test_a.py::t\n", stderr="")
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    commit(worker, "more.txt", "now it ran and failed\n")
+    assert agent.cmd_ship(args) == 1  # a file that ran and failed still blocks
+    assert len(deferred) == 1
