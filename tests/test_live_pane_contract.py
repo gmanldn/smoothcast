@@ -174,6 +174,25 @@ def _elapsed_s(c):
     return secs
 
 
+def _settle(c, position):
+    """Wait on conditions, not sleeps: the scrub burst (fast then exact still) has completed.
+
+    Returns the burst. Every request in it must be for the scrubbed position.
+    """
+    _wait(c, "window.scLivePoster._debug().kind === 'frame' && !window.scLivePoster._debug().frame", 10000)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        count = len(c.room.frames.requests)
+        c.page.wait_for_timeout(450)  # longer than the poster's settle/retry delays
+        if count and len(c.room.frames.requests) == count and any(e for _, e in c.room.frames.requests) \
+                and not c.page.evaluate("window.scLivePoster._debug().frame"):
+            break
+    burst = list(c.room.frames.requests)
+    assert burst and any(e for _, e in burst), burst
+    assert all(abs(p - position) < DUR * 0.06 for p, _ in burst), burst
+    return burst
+
+
 def _click_seek(c, fraction):
     c.page.locator("#seek").click(position={"x": 10 + fraction * (c.page.locator("#seek").bounding_box()["width"] - 20),
                                             "y": 6})
@@ -262,27 +281,24 @@ def test_R5_scrub_click_shows_a_real_still_without_border(pane):
     _wait(pane, "document.getElementById('livePoster').dataset.kind === 'frame'")
     assert _near(_pixel(pane), FRAME_RGB)
     assert _border(pane) == 0
-    pos, exact = pane.room.frames.requests[-1]
-    assert abs(pos - DUR * 0.5) < DUR * 0.06
-    assert exact is True or any(e for _, e in pane.room.frames.requests)  # exact still settles
+    _settle(pane, DUR * 0.5)  # the exact still follows the fast one
 
 
 def test_R5a_scrub_while_playing_seeks_keeps_playing_and_still_stays(pane):
     """R5a "If it's playing it plays from there with just the still staying"."""
     _click_seek(pane, 0.25)
     _wait(pane, "document.getElementById('livePoster').dataset.kind === 'frame'")
-    _wait(pane, "document.getElementById('livePoster').dataset.exact === '1'")  # settled exact still
+    burst = _settle(pane, DUR * 0.25)
     seeks = [a for a in pane.room.actions if a[0] == "seek"]
     assert len(seeks) == 1 and abs(seeks[0][1]["value"] - DUR * 0.25) < DUR * 0.06
     assert pane.room.state == "PLAYING" and not [a for a in pane.room.actions if a[0] != "seek"]
-    settled = len(pane.room.frames.requests)
     before = _elapsed_s(pane)
     for _ in range(3):
         _refresh(pane)
         pane.page.wait_for_timeout(600)
     assert _elapsed_s(pane) > before  # it plays on from the new point
     assert _kind(pane) == "frame" and _border(pane) == 0 and _near(_pixel(pane), FRAME_RGB)
-    assert len(pane.room.frames.requests) == settled  # the still does not keep updating
+    assert pane.room.frames.requests == burst  # after settling, no refresh while it plays
 
 
 def test_R5b_scrub_while_paused_stays_paused_and_shows_the_still(pane):
@@ -294,7 +310,7 @@ def test_R5b_scrub_while_paused_stays_paused_and_shows_the_still(pane):
     _click_seek(pane, 0.75)
     _wait(pane, "document.getElementById('livePoster').dataset.kind === 'frame'")
     assert _near(_pixel(pane), FRAME_RGB) and _border(pane) == 0
-    pane.page.wait_for_timeout(500)
+    _settle(pane, DUR * 0.75)
     acts = [a[0] for a in pane.room.actions]
     assert acts == ["seek"], acts  # no play_pause, no queue_play
     assert pane.room.state == "PAUSED"
