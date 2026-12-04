@@ -445,3 +445,33 @@ def test_batched_fetch_against_local_origin(clones, monkeypatch):
     assert q.refresh_ticket(branch, head) == base
     assert q.remote_base() == base
     assert q.git("rev-parse", "refs/sc-integration/candidate") == head
+
+
+
+def test_memoised_conflict_prefix_does_not_starve_ready_work(monkeypatch):
+    import json
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(
+        [{"number": n} for n in range(1, 26)]))
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    seen = []
+
+    def integrate(number, apply, holder):
+        seen.append(number)
+        if number <= 22:
+            raise q.Unchanged("same conflicting paths")
+        return True
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    assert q.sweep(True, 2, "host")
+    assert seen == list(range(1, 25))
+
+
+def test_only_memoised_conflicts_allow_idle_backoff(monkeypatch):
+    monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 1}, {"number": 2}]')
+    monkeypatch.setattr(q, "pressure", lambda: "")
+
+    def integrate(*args):
+        raise q.Unchanged("same conflicting paths")
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    assert not q.sweep(True, 20, "host")
