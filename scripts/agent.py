@@ -37,6 +37,7 @@ import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
+from ci import regression_attribution  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -2230,22 +2231,40 @@ def unquarantined(ids: list[str]) -> list[str]:
     return [i for i in ids if not live(entries.get(i))]
 
 
-def failing_on_develop(ids: list[str]) -> set[str]:
-    """Which of these tests also fail on a pristine origin/develop (not your regression)."""
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="sc-base-") as tmp:
-        tree = Path(tmp) / "tree"
-        if subprocess.run(["git", "worktree", "add", "--detach", "-q", str(tree), "origin/develop"],
-                          cwd=ROOT, capture_output=True).returncode:
-            return set()  # cannot prove it: treat every failure as yours
-        try:
-            res, _ = _budgeted_check(
-                [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *ids],
-                180, tree)
-            # A failed or unavailable baseline probe must never excuse a regression.
-            return set(failing_ids(res.stdout)) if res is not None and res.returncode == 1 else set()
-        finally:
-            subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, capture_output=True)
+def attribute_failures(ids: list[str], head_output: str) -> dict[str, dict]:
+    """Per failing id: baseline / new / unknown against the exact base commit (#3449).
+
+    Baseline means it fails the same way at ``merge-base HEAD origin/develop``
+    (exact-SHA cache first, else one run at that SHA under a host test permit).
+    Passing or absent at base is new; an unestablished base result is unknown.
+    """
+    base = git("merge-base", "HEAD", "origin/develop", check=False).strip()
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    cache = (ROOT / common).resolve() / "sc-baseline-results.json" if common else None
+    return regression_attribution.attribute(ids, head_output, base, ROOT, cache=cache,
+                                            head_root=str(ROOT))
+
+
+def blocking_red(label: str, res: subprocess.CompletedProcess, verdicts: dict[str, dict]) -> bool:
+    """Print each failing test's verdict; True when anything is new or unproven."""
+    by = {kind: sorted((i, v["reason"]) for i, v in verdicts.items() if v["verdict"] == kind)
+          for kind in ("baseline", "new", "unknown")}
+    for test, why in by["baseline"][:20]:
+        print(f"  baseline red (nonblocking, recorded): {test}: {why}")
+    if not by["new"] and not by["unknown"]:
+        return False
+    log = private_log_path("check-" + re.sub(r"\W+", "-", label), res.stdout + res.stderr)
+    print(summarize_output(res.stdout, res.stderr, res.returncode, label=label, log_path=log))
+    if by["new"]:
+        print(f"  YOUR failures ({len(by['new'])}, new at this head; they block):")
+        for test, why in by["new"][:20]:
+            print(f"    {test}: {why}")
+    if by["unknown"]:
+        print(f"  BASELINE UNPROVEN ({len(by['unknown'])}; blocks, nothing is excused without proof):")
+        for test, why in by["unknown"][:20]:
+            print(f"    {test}: {why}")
+        print("  Rerun ship when a test permit is free; exact-base results are cached once known.")
+    return True
 
 
 def commit_private_slice(a: argparse.Namespace) -> int:
@@ -2334,12 +2353,15 @@ def persist_private_task(task: dict) -> bool:
 
 
 def shipment_verification(skip_checks: bool, checks_run: list[str],
-                          unverified_checks: list[str]) -> str:
+                          unverified_checks: list[str], baseline_red=()) -> str:
     """Stable evidence for a pushed SHA, including an uncertain push result."""
     detail = ("not run (unverified)" if skip_checks else
               (", ".join(sorted(set(checks_run))) or "no affected tests selected"))
     if unverified_checks:
         detail += "; unresolved checks: " + ", ".join(sorted(set(unverified_checks)))
+    if baseline_red:
+        detail += ("; baseline red (nonblocking, same failure at the exact base): "
+                   + ", ".join(sorted(set(baseline_red)))[:1500])
     return detail
 
 
@@ -3000,6 +3022,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
     checked_base = ""  # origin/develop at the moment our checks last passed
     checks_run: list[str] = []
     unverified_checks: list[str] = []
+    baseline_red: set[str] = set()  # proven at the exact base; recorded, nonblocking (#3449)
     for attempt in range(1, 6):
         try:
             git("fetch", "-q", "origin", "develop")
@@ -3158,26 +3181,23 @@ def cmd_ship(a: argparse.Namespace) -> int:
                       f"({time.time() - started:.1f}s)")
                 if res.returncode:
                     ids = failing_ids(res.stdout)
-                    mine = (set(ids) - failing_on_develop(ids)
-                            if ids and label.startswith("pytest") else set(ids or ["?"]))
-                    if mine:
-                        log = private_log_path("check-" + re.sub(r"\W+", "-", label),
-                                               res.stdout + res.stderr)
-                        print(summarize_output(res.stdout, res.stderr, res.returncode,
-                                               label=label, log_path=log))
-                        print(f"  YOUR failures: {', '.join(sorted(mine))[:400]}")
+                    verdicts = (attribute_failures(ids, res.stdout)
+                                if ids and label.startswith("pytest") else
+                                {i: {"verdict": "new", "reason": "failed (not attributable to a base test)"}
+                                 for i in ids or ["?"]})
+                    if blocking_red(label, res, verdicts):
                         return abandon_generated(remote_before, 1)
                     orphan = unquarantined(ids)
                     if orphan:
-                        print(f"  NOT yours, but UNOWNED: {len(orphan)} test(s) already fail on "
-                              f"origin/develop: {', '.join(orphan)[:300]}")
+                        print(f"  NOT yours, but UNOWNED: {len(orphan)} test(s) fail identically at "
+                              f"the exact base: {', '.join(orphan)[:300]}")
                         print("  Integrating unrelated work; record baseline red for triage. "
                               "No deployment or acceptance qualification is implied.")
                     else:
-                        print(f"  NOT yours: {len(ids)} quarantined test(s) fail on "
-                              f"origin/develop; integrating: {', '.join(ids)[:300]}")
-                    unverified_checks.append(
-                        label + " (baseline red: " + ", ".join(sorted(set(ids)))[:400] + ")")
+                        print(f"  NOT yours: {len(ids)} quarantined test(s) fail identically "
+                              f"at the exact base; integrating: {', '.join(ids)[:300]}")
+                    unverified_checks.append(label + " (red: baseline only)")
+                    baseline_red.update(f"{i} [{v['reason']}]" for i, v in verdicts.items())
                 else:
                     checks_run.append(label)
             checked_base = git("rev-parse", "origin/develop").strip()
@@ -3195,7 +3215,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if queue_mode:
             receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
                        "remote_sha": remote_branch_sha, "files": changed,
-                       "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
+                       "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red),
                        "next": a.next}
             if not queue_journal(task, receipt):
                 return 7
@@ -3208,7 +3228,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
             except ship_patch.PatchAllocationError as exc:
                 print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
                 return 6
-        verification = shipment_verification(a.skip_checks, checks_run, unverified_checks)
+        verification = shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red)
         receipt = {"sha": sha, "files": changed,
                    "verification": verification, "next": a.next}
         if task is not None:
