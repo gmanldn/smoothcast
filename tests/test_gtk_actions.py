@@ -4,7 +4,7 @@ Source-level tests intentionally run without a display, GTK or PyGObject.
 """
 import unittest
 
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 SOURCE = combined_source()
 
@@ -23,6 +23,7 @@ class Gtk4ActionTests(unittest.TestCase):
         self.assertNotIn("get_keep_above(", source)
         self.assertNotIn('app.always-on-top', source)
 
+    @requires_gui_modules("doomed")
     def test_clear_recents_menu_action_registered(self):
         source = SOURCE
         self.assertIn('recents.append("Clear recent files", "app.clear-recents")', source)

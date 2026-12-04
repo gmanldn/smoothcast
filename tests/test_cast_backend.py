@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 import textwrap
@@ -11,7 +12,8 @@ from unittest import mock
 sys.path.insert(0, "src")
 
 import castctl
-from gui_source import main_window_methods
+import lifecycle_core
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def test_catt_adapter_satisfies_the_transitional_protocol():
@@ -125,6 +127,7 @@ def test_status_watch_switches_receivers_and_releases_subscriptions():
         stops[1].assert_called_once_with()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_queue_status_uses_push_events_without_receiver_polling():
     backend = SimpleNamespace(supports_push_status=True)
     backend.subscribe = mock.Mock()
@@ -167,7 +170,9 @@ def test_queue_status_uses_push_events_without_receiver_polling():
         stopped.assert_called_once_with()
         assert listener["device"] == "Receiver B"
         window._cast_status_watch.close()
-        assert "_cast_status_watch" in main_window_methods()["_on_close"]
+        # The close sequence moved to the GTK-free lifecycle_core; the window delegates to it.
+    assert "lifecycle_core.shutdown(" in main_window_methods()["_on_close"]
+    assert "_cast_status_watch" in inspect.getsource(lifecycle_core)
 
 
 def test_passive_scan_never_waits_for_an_unresponsive_receiver():
@@ -216,6 +221,7 @@ def test_named_cast_and_status_share_verified_private_ip_route():
         check.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_missing_dlna_receiver_does_not_fall_through_to_google_cast():
     namespace = {
         "castctl": castctl, "owner_loop": SimpleNamespace(idle_add=mock.Mock()),
