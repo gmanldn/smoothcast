@@ -51,12 +51,22 @@ class HeadlessOwner:
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
 
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
-                 spawn: Callable[[Callable[[], None]], None] | None = None) -> None:
+                 spawn: Callable[[Callable[[], None]], None] | None = None, *,
+                 status: Callable[[Callable[[object], None]], object] | None = None,
+                 settings: Callable[[], dict] | None = None) -> None:
+        """``status(on_event)`` builds the receiver status watcher (``receiver_watch.
+        ReceiverStatus`` in the daemon): armed per item, started once the port connects.
+        ``settings()`` is the user's live config (autonext, loop) for the finish plan."""
         self.room = room if room is not None else RoomService()
         self._port = port
         self._spawn = spawn
         self.last_error = ""
         self._lock = threading.Lock()
+        self._status = status(self._on_status_event) if status is not None else None
+        self.settings: Callable[[], dict] = settings or dict
+        # Called after a receiver-status outcome changed the room, as the local API's
+        # on_change is after a command: the portal republishes, the queue is saved.
+        self.on_change: Callable[[], None] | None = None
 
     @property
     def has_receiver(self) -> bool:
@@ -74,6 +84,8 @@ class HeadlessOwner:
         """Drop the receiver and release ownership; the queue is kept."""
         with self._lock:
             port, self._port = self._port, None
+        if self._status is not None:
+            self._status.close()
         if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
             self._send("release")
 
@@ -122,6 +134,8 @@ class HeadlessOwner:
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
             _record("cast_start")
+            self._arm(items[index])
+            self._start_status(port)
             if not port.load(items[index]):
                 _record("cast_failed")
                 return _refuse("receiver_rejected", command)
@@ -155,6 +169,7 @@ class HeadlessOwner:
         if command == "resume" and state["status"] == "playing":
             return {"accepted": True, "command": command}
         if command == "stop":
+            self._disarm()  # our own stop is not an outcome to report
             ok = port.stop()
             if ok:
                 _record("cast_stop")
@@ -181,11 +196,13 @@ class HeadlessOwner:
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
+        self._arm(media)  # before the LOAD: a short item can finish before load() returns
         if self._spawn is not None:
             self._send("play", item=media)  # accepted now; a failed LOAD releases below
             getattr(port, "begin_load", lambda: None)()
             self._spawn(lambda: self._finish_load(port, media))
             return {"accepted": True, "command": "play"}
+        self._start_status(port)
         if port.load(media):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
@@ -194,6 +211,7 @@ class HeadlessOwner:
         return _refuse("receiver_rejected", "play")
 
     def _finish_load(self, port: ReceiverPort, media: str) -> None:
+        self._start_status(port)
         try:
             ok = port.load(media)
         except Exception:  # noqa: BLE001 - a port failure is a refused LOAD, never a crashed worker
@@ -204,3 +222,58 @@ class HeadlessOwner:
         if not ok and state["owner"] == OWNER_ID and state["item"] == media:
             self.last_error = "The receiver did not accept the media."
             self._send("release")
+
+    # -- receiver status (#3369) -----------------------------------------------
+    def _arm(self, item: str) -> None:
+        if self._status is not None:
+            self._status.arm(item)
+
+    def _disarm(self) -> None:
+        if self._status is not None:
+            self._status.disarm()
+
+    def _start_status(self, port: ReceiverPort) -> None:
+        """Subscribe once the receiver is connected, before the LOAD goes out."""
+        connect = getattr(port, "connect", None)
+        if self._status is None or connect is None:
+            return
+        try:
+            device = connect()
+        except Exception:  # noqa: BLE001 - the LOAD that follows reports the failure
+            return
+        self._status.start(device)
+
+    def _on_status_event(self, event) -> None:
+        """Called on the status feed's thread: act on the owner's worker, never there."""
+        (self._spawn or (lambda work: work()))(lambda: self._apply_status(event))
+
+    def _apply_status(self, event) -> None:
+        """finished: the desktop's finish plan (next item, repeat) or idle with the
+        receiver kept; failed / lost: report, release, retire the stream."""
+        import receiver_watch  # deferred: engine imports stay out of a receiver-less daemon
+        with self._lock:
+            port = self._port
+            snap = self.room.snapshot()
+            state = snap["playback"]
+            if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
+                    or state["status"] == "idle"):
+                return  # superseded: the user stopped, switched or the receiver went away
+            if event.kind == receiver_watch.FINISHED:
+                items = [entry["item"] for entry in snap["queue"]["items"]]
+                following = receiver_watch.next_item(event.item, items, self.settings())
+                if following:
+                    self._play(port, following)
+                    port = None  # the next item owns the stream now: nothing to retire
+                else:
+                    self._send("stop")  # nothing plays now; the receiver stays ours
+            else:
+                self.last_error = event.detail or "The receiver stopped playing."
+                if event.kind == receiver_watch.FAILED:
+                    _record("cast_failed")
+                self._send("stop")
+                self._send("release")
+        retire = getattr(port, "retire", None)
+        if retire is not None:
+            retire()
+        if self.on_change is not None:
+            self.on_change()

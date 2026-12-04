@@ -141,6 +141,19 @@ class CastReceiverPort:
             return False
         return self._command("volume", str(max(0, min(100, round(level * 100)))))
 
+    def connect(self) -> str:
+        """Connect (once) and return the device name, for status subscription before a LOAD."""
+        return self._connect()
+
+    def retire(self) -> None:
+        """Retire the local stream after the receiver reported the item over (finished,
+        failed, gone). Sends nothing to the receiver: after a confirmed IDLE another app
+        may already be playing, so the desktop never stops then either."""
+        with self._lock:
+            session, self._session = self._session, None
+        if session is not None:
+            self._stop_session(session, send_stop=False)
+
     def stop(self) -> bool:
         with self._lock:
             session, self._session = self._session, None
