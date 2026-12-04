@@ -133,3 +133,28 @@ def test_portal_answers_to_numbered_entry_names_and_lists_nodes_safely():
         assert "&lt;script&gt;" in text
     finally:
         harness.close()
+
+
+def test_portless_url_only_while_redirect_is_active():
+    closed = []
+    redirect = SimpleNamespace(active=True, close=lambda: closed.append(True))
+    entry = entry_name.EntryName("192.168.1.5", 8080,
+                                 zeroconf_factory=FakeZeroconf, info_factory=Info,
+                                 redirect_factory=lambda *args: redirect)
+    entry.apply(True)
+    assert entry.url == "http://smoothcast.local/"
+    redirect.active = False
+    assert entry.url == "http://smoothcast.local:8080/"
+    entry.close()
+    assert closed == [True]
+
+
+def test_failed_port_80_binding_keeps_explicit_port():
+    def refused(*args):
+        raise PermissionError("port 80")
+    entry = entry_name.EntryName("192.168.1.5", 8080,
+                                 zeroconf_factory=FakeZeroconf, info_factory=Info,
+                                 redirect_factory=refused)
+    entry.apply(True)
+    assert entry.url == "http://smoothcast.local:8080/"
+    entry.close()

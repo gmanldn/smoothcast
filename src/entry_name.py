@@ -28,10 +28,13 @@ def candidate_names(base: str = lan_guard.ENTRY_NAME) -> list[str]:
 class EntryName:
     def __init__(self, bind_ip: str, port: int, *,
                  zeroconf_factory: Callable[[str], object] | None = None,
-                 info_factory: Callable[..., object] | None = None) -> None:
+                 info_factory: Callable[..., object] | None = None,
+                 redirect_factory: Callable[..., object] | None = None) -> None:
         self.bind_ip, self.port = bind_ip, port
         self._zc_factory = zeroconf_factory
         self._info_factory = info_factory
+        self._redirect_factory = redirect_factory
+        self._redirect = None
         self._zc: object | None = None
         self._info: object | None = None
         self._lock = threading.Lock()
@@ -52,7 +55,11 @@ class EntryName:
 
     @property
     def url(self) -> str | None:
-        return f"http://{self.name}:{self.port}/" if self.name else None
+        if not self.name:
+            return None
+        if self.port == 80 or getattr(self._redirect, "active", False):
+            return f"http://{self.name}/"
+        return f"http://{self.name}:{self.port}/"
 
     # -- internals --------------------------------------------------------
     def _factories(self) -> tuple[Callable[[str], object], Callable[..., object]] | None:
@@ -83,6 +90,15 @@ class EntryName:
             except Exception:  # noqa: BLE001 - name taken or refused: try the next candidate
                 continue                                    # taken or refused: try the next name
             self._zc, self._info, self.name = zeroconf, info, name
+            factory = self._redirect_factory
+            if factory is None and self._zc_factory is None and self._info_factory is None:
+                import entry_redirect
+                factory = entry_redirect.start
+            if factory is not None:
+                try:
+                    self._redirect = factory(self.bind_ip, name, self.port)
+                except (OSError, RuntimeError, ValueError):
+                    self._redirect = None  # the existing explicit port remains available
             return
         try:
             zeroconf.close()                                # type: ignore[attr-defined]
@@ -91,6 +107,13 @@ class EntryName:
                           code="discovery.cleanup_failed")
 
     def _release(self) -> None:
+        redirect, self._redirect = self._redirect, None
+        if redirect is not None:
+            try:
+                redirect.close()
+            except (OSError, RuntimeError):
+                error_log.log("Entry redirect close failed", exc_info=True,
+                              code="discovery.cleanup_failed")
         zeroconf, info = self._zc, self._info
         self._zc = self._info = None
         self.name = None
