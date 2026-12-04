@@ -16,6 +16,7 @@ dependencies = [
     "psutil>=5.9,<8",  # Verified process identity and native LAN discovery
     "segno>=1.6,<2",
     "zeroconf>=0.132,<1",  # Friendly LAN dashboard hostname advertisement
+    "dbus-fast>=2,<6",  # GLib-free MPRIS2 for the headless daemon
 ]
 
 [project.optional-dependencies]
@@ -61,6 +62,7 @@ py-modules = [
     "a11y_audit",
     "a11y_prefs",
     "ab_repeat",
+    "ab_repeat_marks",
     "accent",
     "action_state",
     "actions",
@@ -207,6 +209,7 @@ py-modules = [
     "handoff_prewarm",
     "hdr_tonemap",
     "headless_owner",
+    "headless_portal",
     "hls_cache_migration",
     "hls_copy_plan",
     "hls_pause_recovery",
