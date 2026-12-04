@@ -6,6 +6,8 @@ to ``minor_major`` so the gate still runs. Offline: no git, network or GUI.
 """
 from __future__ import annotations
 
+import re
+
 import importlib.util
 from pathlib import Path
 
@@ -121,6 +123,7 @@ def test_only_batch_caller_runs_expensive_lanes_and_deferred_push_is_not_green()
     workflow = (ROOT / ".github/workflows/develop-regressions.yml").read_text("utf-8")
     assert workflow.count("inputs.full == true && needs.classify.outputs.class == 'minor_major'") == 3
     assert 'if [ "$FORCE_FULL" != true ]; then' in workflow
-    deferred = workflow.split('if [ "$FORCE_FULL" != true ]; then', 1)[1].split("fi", 1)[0]
+    # The branch ends at the shell `fi` line, not at "fi" inside "qualification".
+    deferred = re.split(r"\n\s*fi\n", workflow.split('if [ "$FORCE_FULL" != true ]; then', 1)[1], maxsplit=1)[0]
     assert "exit 1" in deferred
     assert 'git merge-base --is-ancestor "$promoted" "$GITHUB_SHA"' in workflow
