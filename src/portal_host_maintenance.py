@@ -195,7 +195,14 @@ ACTIONS = {
     "folders": "folders_response",
     "console": "console_response",
     "music_order": "music_order_response",
+    "threads": "threads_response",
 }
+
+
+def threads_response(handler) -> None:
+    """``POST /api/update {action: threads}``: host-only thread liveness (#3187)."""
+    import portal_host_threads
+    portal_host_threads.threads_response(handler)
 
 
 def music_order_response(handler) -> None:
@@ -290,7 +297,7 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <ol id="hostConsoleLog" aria-label="Casting console" aria-live="off" tabindex="0" style="list-style:none;margin:6px 0;padding:6px 10px;max-height:12em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace"></ol>
 <button id="hostConsoleRefresh" type="button" class="secondary">Refresh</button>
 <span class="field-hint">Paths, links, addresses and tokens are hidden. Use Clear activity to empty it.</span></details>
-<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+__THREADS_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
@@ -578,4 +585,13 @@ save.addEventListener("click",async()=>{
   finally{save.disabled=false}
 });
 })();
-</script></section>"""
+__THREADS_SCRIPT__</script></section>"""
+
+
+def _with_threads(html: str) -> str:
+    import portal_host_threads
+    return (html.replace("__THREADS_PANEL__", portal_host_threads.PANEL)
+                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
+
+
+_PANEL = _with_threads(_PANEL)

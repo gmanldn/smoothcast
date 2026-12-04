@@ -36,7 +36,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 | Stream health | `src/cast_ui.py::stream_health_view.rows(` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` | present |
 | Info tab: stream diagnostics | `src/cast_ui.py::_build_details_card` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` `#state` `#elapsed` | partial (Mode, Encoder, Buffer health, Encoder segments, Video, Audio, Subtitles and Stream URL tracked by #3058) |
-| Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | none | gap (#3187) |
+| Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | `#hostThreads` `#hostThreadsList` `#hostThreadsRefresh` (host-only, `POST /api/update {action:"threads"}`, `src/portal_host_threads.py`) | present |
 | Info tab: mesh heartbeat | `src/cast_ui.py::_build_mesh_heartbeat_card` | `#meshPanel` | present |
 | Keyboard shortcuts | `src/cast_ui.py::_install_shortcuts` | shared map in `src/shortcut_map.py`, `#shortcutsHelp`, `#findInput` | partial (k, comma, period and digit seek-to-percent tracked by #3186) |
 
