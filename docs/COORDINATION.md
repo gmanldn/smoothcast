@@ -180,3 +180,7 @@ At ship time `ensure_live_task_claim` is given the real diff (`git diff origin/d
 ## Dispatch rules (#3270)
 
 `agent_dispatch.py`: a ticket is not dispatched when the last two handovers by distinct agents were `finish --empty` (marker `<!-- sc-handover v1 agent=A empty=1 -->`); at most one live ticket may edit any single hot file (`hot_blocked`, enforced in `ranked_candidates`); candidates overlapping other live claims' files rank lower (`spread_penalty`); `agent.py next --explain` prints every skipped ticket with its reason.
+
+## Re-handing a rebased queued PR (#3426)
+
+If a PR handed to the serial queue conflicts, its owner rebases its own ticket branch and pushes it with `--force-with-lease`; then reruns `agent.py ship` in the same worktree. Ship re-points the queued receipt (`sha`, `remote_sha`) to the new head and re-hands the PR only when the worktree is clean, the receipt names the PR, local HEAD equals both the remote ticket branch and the open same-repo PR's head to `develop`, and the net change against `develop` is still source-only (no `src/version.py` or `CHANGELOG.md`, not a generated PATCH head). Anything else exits 7 with the receipt untouched. The coordinator always integrates the PR's live head, so it needs no change.
