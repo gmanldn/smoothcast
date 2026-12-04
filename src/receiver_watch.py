@@ -26,7 +26,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import castctl
-import config_defaults
 import playback_state
 import settings
 
@@ -48,7 +47,7 @@ def next_item(item: str, queue: Sequence[str], cfg: dict) -> str | None:
     loops = settings.PlaybackSettings.from_config(cfg)
     return playback_state.next_media(
         item, list(queue), repeat_current=loops.loop,
-        auto_next=bool(cfg.get("autonext", config_defaults.DEFAULTS["autonext"])),
+        auto_next=loops.auto_next,
         repeat_all=loops.loop_all)
 
 

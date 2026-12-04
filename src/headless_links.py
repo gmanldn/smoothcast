@@ -25,13 +25,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 import link_acquisition
+import settings
 
 KINDS = ("youtube", "magnet")
 
 
 def link_kinds(cfg: dict) -> tuple[str, ...]:
     """The link kinds the owner allows guests to acquire (explicit ``True`` only)."""
-    return tuple(kind for kind in KINDS if cfg.get("portal_link_" + kind) is True)
+    return settings.explicit_link_kinds(cfg, KINDS)
 
 
 def _start_thread(name: str, target: Callable[[], None]) -> None:
