@@ -207,3 +207,44 @@ def test_cli_refuses_wrong_or_dirty_checkout(monkeypatch):
             raise AssertionError(args)
         monkeypatch.setattr(bc, "_git", fake)
         assert bc.main(["run", "--base", "base", "--tip", "target"]) == 1
+
+
+def test_concurrent_deferrals_preserve_all_records(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ledger = tmp_path / "ledger.json"
+
+    def write(i):
+        bc.record_deferral(f"sha{i}", [f"tests/test_{i}.py"], ledger)
+        bc.record_deferral("shared", [f"tests/test_{i}.py"], ledger)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(24)))
+    records = json.loads(ledger.read_text())
+    assert len(records) == 25
+    assert records["shared"]["tests"] == sorted(f"tests/test_{i}.py" for i in range(24))
+    for i in range(24):
+        assert records[f"sha{i}"]["tests"] == [f"tests/test_{i}.py"]
+
+
+def test_corrupt_ledger_is_not_overwritten(tmp_path):
+    import pytest
+
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text("{broken")
+    with pytest.raises(ValueError):
+        bc.record_deferral("sha", ["tests/test_a.py"], ledger)
+    assert ledger.read_text() == "{broken"
+
+
+def test_status_requires_unambiguous_sha_and_prints_identity(tmp_path, monkeypatch, capsys):
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"abc123": {"verdict": "certified"},
+                                  "abc456": {"verdict": "unverified"}}))
+    monkeypatch.setattr(bc, "ledger_path", lambda: ledger)
+    assert bc.main(["status", "abc"]) == 1
+    assert "ambiguous" in capsys.readouterr().out
+    assert bc.main(["status", "abc123"]) == 0
+    assert json.loads(capsys.readouterr().out)["sha"] == "abc123"
+    assert bc.main(["status", "abc4"]) == 1
+    assert json.loads(capsys.readouterr().out)["verdict"] == "unverified"
