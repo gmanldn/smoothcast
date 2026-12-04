@@ -1225,7 +1225,7 @@ function renderGlanceQueue(items,total){
   if(link.getAttribute("aria-label")!==label)link.setAttribute("aria-label",label);
 }
 __SC_MAGNET_SCRIPT__
-let hostSettingsLoaded=false,hostSettingsLoading=false;
+let hostSettingsLoaded=false,hostSettingsLoading=false,hostSettingsRetryAt=0;
 function renderHostSettings(values){
   for(const [key,value] of Object.entries(values||{})){
     const input=$("hostSetting-"+key);if(!input)continue;
@@ -1236,7 +1236,7 @@ function renderHostSettings(values){
   }
 }
 async function loadHostSettings(){
-  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage)return;
+  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
   hostSettingsLoading=true;
   try{
     const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
@@ -1250,8 +1250,14 @@ async function loadHostSettings(){
     if(storage&&path&&typeof data.settings.storage_folder==="string"){
       path.textContent=data.settings.storage_folder;storage.hidden=false;
     }
-  }catch(_){const controls=$("hostSettingsControls");if(controls)controls.hidden=true}
-  finally{hostSettingsLoaded=true;hostSettingsLoading=false}
+    hostSettingsLoaded=true;
+  }catch(error){
+    // The host must see why its settings are missing (#3148); controls stay disabled until a retry loads them.
+    const controls=$("hostSettingsControls"),status=$("hostSettingsStatus"),host=lastRoom?.can_rename===true;
+    if(controls)controls.hidden=!host;
+    if(host&&status)status.textContent=(error.message||"Host settings are unavailable")+". Retrying shortly…";
+    hostSettingsRetryAt=Date.now()+10000;
+  }finally{hostSettingsLoading=false}
 }
 async function saveHostSetting(key,input){
   if(stalePage||!csrf)return;

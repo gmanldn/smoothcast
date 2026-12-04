@@ -238,7 +238,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  commands: portal_commands.CommandDispatcher | None = None,
                  fence: portal_commands.CommandFence | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
-                 room: portal_room.PortalRoom | None = None) -> None:
+                 room: portal_room.PortalRoom | None = None, room_name: object = None) -> None:
         # Bound accepted sockets before ThreadingHTTPServer allocates a worker,
         # including clients that stall while sending request headers.
         self._connection_slots = threading.BoundedSemaphore(MAX_HTTP_CONNECTIONS)
@@ -249,6 +249,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.link_jobs = None
         self.mesh_acquisition_activity = None
         self.room = room or portal_room.PortalRoom(clock=clock)
+        if room_name is not None:  # the saved name; a host without a status publish relies on it (#3148)
+            self.room.set_name(room_name)
         # Re-read per guest join so a host lock takes effect at once (#2840).
         self.guest_policy_path = paths.config_dir() / "room_policy.json"
         self.capability_policy_path = paths.config_dir() / room_policy.FILE_NAME
@@ -1493,8 +1495,10 @@ class _Handler(BaseHTTPRequestHandler):
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
         # The route declaration is the policy source for local POST handlers.
-        # Delegated modules retain their own guard until they accept this boundary.
-        delegated_guards = {"update_apply", "screen_create", "screen_command"}
+        # Delegated modules retain their own guard until they accept this boundary. /api/update
+        # re-checks itself but is authorized here too, so a request without the session's CSRF
+        # token is refused (403) before it can spend the host's mutation budget (#3148).
+        delegated_guards = {"screen_create", "screen_command"}
         if route.auth and handler_name not in delegated_guards:
             if not self._authorized(path, "POST", csrf=route.csrf):
                 return
@@ -1661,9 +1665,11 @@ class _Handler(BaseHTTPRequestHandler):
             if participant_id is None:
                 return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
             try:
-                self.server.dispatch("room_rename", {
+                renamed = self.server.dispatch("room_rename", {
                     "name": name, "_portal_auth_key": self.server._session_key(token or ""),
                 })
+                if isinstance(renamed, dict):  # live at once, whichever host saved it (#3148)
+                    self.server.room.set_name(renamed.get("name"))
             except (PortalRequestError, portal_room.RoomError) as exc:
                 return self._exception_error(exc)
             except OSError:
