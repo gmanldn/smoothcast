@@ -22,6 +22,7 @@ import error_log
 import guest_messages
 import headless_library
 import headless_links
+import headless_mesh
 import portal
 import portal_cast_upload
 import portal_commands
@@ -284,6 +285,10 @@ class HostedPortal:
         self.presence = room_presence.RoomPresence(self.server, self.server.server_address[0], self.port)
         self.presence.start()
         host._entry_name = self.presence.entry  # one house-name claim: the mesh reuses it (cast_mesh)
+        # The house mesh, as cast_portal starts it beside the desktop room (#3477).
+        self.mesh = headless_mesh.DaemonMesh(host, self.server, name=portal.friendly_name(),
+                                             port=self.port, bind_ip=self.server.server_address[0])
+        self.mesh.start()
 
     def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:
         """Publish ``core.json`` for launchers: the URL, plus the PIN only when one is required."""
@@ -309,6 +314,7 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
+        self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
         self.presence.close()
         self.host._entry_name = None
         self.server.stopping.set()
