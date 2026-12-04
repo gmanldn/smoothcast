@@ -12,12 +12,7 @@ CONTROLLERS = {  # module -> (class, methods tuple)
     "cast_av": ("AvController", "AV_CONTROLLER_METHODS"),
     "cast_queue": ("QueueController", "QUEUE_CONTROLLER_METHODS"),
     "cast_lifecycle": ("LifecycleController", "LIFECYCLE_METHODS"),
-    "cast_lifecycle_actions": ("LifecycleActionsController", "LIFECYCLE_ACTIONS_METHODS"),
-    "cast_discovery": ("DeviceDiscoveryController", "DEVICE_DISCOVERY_CONTROLLER_METHODS"),
     "cast_portal_queue": ("PortalQueueController", "PORTAL_QUEUE_METHODS"),
-    "playlist_ui": ("PlaylistController", "PLAYLIST_CONTROLLER_METHODS"),
-    "music_import_ui": ("MusicImportController", "MUSIC_IMPORT_CONTROLLER_METHODS"),
-    "queue_row_ui": ("QueueRowController", "QUEUE_ROW_CONTROLLER_METHODS"),
     "queue_prewarm_ui": ("QueuePrewarmController", "QUEUE_PREWARM_CONTROLLER_METHODS"),
 }
 
