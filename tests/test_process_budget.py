@@ -293,3 +293,10 @@ def test_run_bounded_with_a_held_permit_does_not_requeue_or_release_it(tmp_path)
     assert res.status == "ok"  # would be budget-wait if it queued behind its own permit
     assert permit._handles  # still held: the caller releases it
     permit.release()
+
+
+def test_children_see_permit_held(tmp_path):
+    """run_bounded exports SMOOTHCAST_PERMIT_HELD so a child pytest never re-queues (idea: slot 3)."""
+    code = "import os;print(os.environ.get('SMOOTHCAST_PERMIT_HELD'))"
+    own = pb.run_bounded([sys.executable, "-c", code], timeout=10, wait=2, slots=1, root=tmp_path)
+    assert own.output.strip() == "1"

@@ -36,6 +36,7 @@ except ImportError:  # Windows
     import msvcrt
 
 MAX_SLOTS = 8
+PERMIT_HELD_ENV = "SMOOTHCAST_PERMIT_HELD"  # set in every run_bounded child: a permit is already held
 WORKER_MIB = 600       # memory budgeted per concurrent heavy process
 POLL_SECONDS = 0.1
 MAX_POLL_SECONDS = 0.5
@@ -293,7 +294,7 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         flags = {"start_new_session": True} if os.name == "posix" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, **flags)
+                                text=True, env={**os.environ, PERMIT_HELD_ENV: "1"}, **flags)
         try:
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
