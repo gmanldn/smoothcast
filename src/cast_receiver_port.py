@@ -95,7 +95,18 @@ class CastReceiverPort:
     def _load(self, media: str) -> bool:
         try:
             device = self._connect()
-            info = streamer.ffprobe(pathlib.Path(media))
+            info = streamer.ffprobe(pathlib.Path(media))  # unreadable media keeps the current stream
+        except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+            error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            return False
+        # Retire the previous stream *before* starting the next, as cast_session does:
+        # Session.stop clears shared HLS state (server, segments, playlist, session
+        # record), so stopping it after the new start reset the new stream (#3369).
+        with self._lock:
+            previous, self._session = self._session, None
+        if previous is not None:
+            self._stop_session(previous, send_stop=False)
+        try:
             session = self._session_factory()
             cfg = self._cfg
             session.start_transcode(
@@ -106,9 +117,7 @@ class CastReceiverPort:
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             return False
         with self._lock:
-            previous, self._session = self._session, session
-        if previous is not None:
-            self._stop_session(previous, send_stop=False)
+            self._session = session
         return True
 
     def _command(self, *args: str) -> bool:
