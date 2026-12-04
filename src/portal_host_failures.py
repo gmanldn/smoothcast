@@ -85,8 +85,8 @@ def install(notices: FailureNotices | None = None):
 
 def failures_response(handler) -> None:
     """Answer ``POST /api/update {action: failures, since: N}`` for the host session only."""
-    import portal_host_maintenance as hm
-    if not hm._is_host(handler):
+    import portal_host_session
+    if not portal_host_session.is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
     body = getattr(handler, "_body_cache", None) or {}
