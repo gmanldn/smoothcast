@@ -171,6 +171,15 @@ class ReplicaStore:
             f"INSERT OR REPLACE INTO rentries(origin_id,{','.join(FIELDS)}) "
             f"VALUES(?,{','.join('?' * len(FIELDS))})", [origin_id, *values])
 
+    def _put_if_room(self, origin_id: str, entry: dict) -> None:
+        """Apply updates at capacity while refusing new rows past the origin cap."""
+        key = _text(entry.get("content_key"))
+        exists = self.conn.execute(
+            "SELECT 1 FROM rentries WHERE origin_id=? AND content_key=? LIMIT 1",
+            (origin_id, key)).fetchone()
+        if exists is not None or self._count(origin_id) < MAX_ENTRIES_PER_ORIGIN:
+            self._put(origin_id, entry)
+
     def apply_snapshot_page(self, origin_id: str, epoch: str, entries: list[dict],
                             cursor: str | None, at_seq: int, now: float) -> None:
         """Apply one snapshot page atomically; ``cursor`` None marks the end."""
@@ -179,9 +188,7 @@ class ReplicaStore:
             if row.get("snapshot_active") and row.get("snapshot_epoch") != epoch:
                 self.conn.execute("DELETE FROM rentries WHERE origin_id=?", (origin_id,))
             for entry in entries:
-                if self._count(origin_id) >= MAX_ENTRIES_PER_ORIGIN:
-                    break
-                self._put(origin_id, entry)
+                self._put_if_room(origin_id, entry)
             if cursor is None:
                 self.conn.execute(
                     "UPDATE origins SET epoch=?, seq=?, snapshot_active=0, snapshot_cursor=NULL, "
@@ -202,8 +209,7 @@ class ReplicaStore:
         try:
             for change in changes:
                 if change["op"] == "upsert":
-                    if self._count(origin_id) < MAX_ENTRIES_PER_ORIGIN:
-                        self._put(origin_id, change["entry"])
+                    self._put_if_room(origin_id, change["entry"])
                 else:
                     self.conn.execute("DELETE FROM rentries WHERE origin_id=? AND content_key=?",
                                       (origin_id, _text(change["content_key"])))

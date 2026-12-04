@@ -1,0 +1,77 @@
+"""The windowless core hosts the real portal over the shared room queue (#2007 step 3)."""
+import http.client
+import json
+
+import pytest
+
+import headless_owner
+import headless_portal as hp
+import portal
+from portal_errors import PortalRequestError
+
+
+def host(**kw):
+    return hp.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={}, save=lambda cfg: None, **kw)
+
+
+def test_bind_address_is_opt_in_and_never_public():
+    assert hp.bind_address({}) is None
+    assert hp.bind_address({"SMOOTHCAST_PORTAL_BIND": "127.0.0.1", "SMOOTHCAST_PORTAL_PORT": "5"}) == ("127.0.0.1", 5)
+    assert hp.bind_address({"SMOOTHCAST_PORTAL_BIND": "192.168.1.5"}) == ("192.168.1.5", 0)
+    with pytest.raises(portal.PortalError):
+        hp.bind_address({"SMOOTHCAST_PORTAL_BIND": "8.8.8.8"})
+
+
+def test_queue_is_the_owner_room_queue_with_revision_fencing():
+    h = host()
+    h.owner.handle("queue.add", {"media": "/m/a.wav"})
+    h._enqueue(["/m/b.wav", "/m/a.wav"])  # duplicates are ignored by the room
+    assert h.queue == ["/m/a.wav", "/m/b.wav"]
+    stale = h._portal_observe_queue() - 1
+    assert h._remove_queue(0, expected_revision=stale) is False
+    assert h._remove_queue(0, expected_revision=h._portal_observe_queue()) is True
+    assert h.queue == ["/m/b.wav"]
+    assert h._remove_queue(5) is False
+    assert h.clear_queue() is True and h.queue == []
+
+
+def test_play_is_refused_honestly_until_a_receiver_is_attached():
+    h = host()
+    h._enqueue(["/m/a.wav"])
+    row = h._portal_queue_status()[0]
+    with pytest.raises(PortalRequestError) as err:
+        h._portal_queue_action("queue_play", {"id": row["id"]})
+    assert err.value.status == 409
+    assert h.status()["active"] is False
+
+
+def test_settings_require_the_host_session():
+    h = host()
+    with pytest.raises(PortalRequestError) as err:
+        h._portal_handle("settings_update", {"key": "density", "value": "compact"})
+    assert err.value.status == 403
+
+
+def test_served_portal_logs_in_and_publishes_status_after_a_local_command():
+    owner = headless_owner.HeadlessOwner()
+    served = hp.HostedPortal(hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None),
+                             ("127.0.0.1", 0), "246810")
+    try:
+        def call(method, path, body=None, cookie=""):
+            conn = http.client.HTTPConnection("127.0.0.1", served.port, timeout=10)
+            head = {"Host": f"127.0.0.1:{served.port}", "Origin": f"http://127.0.0.1:{served.port}",
+                    "Content-Type": "application/json", **({"Cookie": cookie} if cookie else {})}
+            conn.request(method, path, json.dumps(body) if body is not None else None, head)
+            reply = conn.getresponse()
+            data = json.loads(reply.read() or b"{}")
+            return reply.status, data, reply.getheader("Set-Cookie", "")
+        status, data, cookie = call("POST", "/api/login", {"pin": "246810", "name": "Host"})
+        assert status == 200
+        cookie = cookie.split(";", 1)[0]
+        owner.handle("queue.add", {"media": "/m/a.wav"})
+        served.publish()
+        status, data, _ = call("GET", "/api/status", cookie=cookie)
+        assert status == 200 and data["state"]["queue_total"] == 1
+    finally:
+        served.close()
+    assert served.host._closing is True

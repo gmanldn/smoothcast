@@ -236,7 +236,7 @@ class VirginEntrypointTests(unittest.TestCase):
         section = project.split("dependencies = [", 1)[1].split("]", 1)[0]
         dependencies = re.findall('"([A-Za-z][^"]+)"', section)
         self.assertEqual(set(dependencies), set(bootstrap.PIP_PACKAGES))
-        for name in ("psutil", "zeroconf", "segno", "smoothcast"):
+        for name in ("psutil", "zeroconf", "segno", "dbus_fast", "smoothcast"):
             self.assertIn(name, bootstrap.PROJECT_DEPENDENCIES_CHECK)
 
     def test_project_runtime_version_ranges(self):
@@ -250,7 +250,7 @@ class VirginEntrypointTests(unittest.TestCase):
             ("8.0.0", "0.132.0", False),
             ("6.1.0", "1.0.0", False),
         ]
-        modules = {name: types.ModuleType(name) for name in ('psutil', 'zeroconf', 'segno')}
+        modules = {name: types.ModuleType(name) for name in ('psutil', 'zeroconf', 'segno', 'dbus_fast')}
         for psutil, zeroconf, accepted in cases:
             versions = {'smoothcast': '3.2.0', 'psutil': psutil, 'zeroconf': zeroconf, 'segno': '1.6.1'}
             with self.subTest(psutil=psutil, zeroconf=zeroconf), \
