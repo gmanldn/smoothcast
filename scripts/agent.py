@@ -3023,6 +3023,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
             sha = git("rev-parse", "HEAD").strip()  # adopted pushed PATCH commit: reuse it
         else:
             try:
+                if ship_patch.drop_stale_generated_tail(ROOT, remote_before):
+                    print("dropped this ticket's stale generated PATCH tail; reallocating")
                 sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
             except ship_patch.PatchAllocationError as exc:
                 print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")

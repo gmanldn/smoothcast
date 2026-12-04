@@ -282,5 +282,30 @@ class PatchShipTests(unittest.TestCase):
         with self.assertRaisesRegex(integration_queue.Refused, "already integrated"):
             integration_queue.prepare(candidate, head, branch)
 
+    def test_own_stale_generated_tail_is_dropped_not_refused(self):
+        self.pending_code(self.worker2, "second")
+        base = self.fetch(self.worker2)
+        ship_patch.assign_private_patch(self.worker2, base, 584)   # stale tail: PATCH 52
+        self.pending_code(self.worker2, "rework")                   # more work on top of it
+        with self.assertRaisesRegex(ship_patch.PatchAllocationError, "canonical version source"):
+            ship_patch.assign_shipment_patch(self.worker2, base)
+        self.assertTrue(ship_patch.drop_stale_generated_tail(self.worker2, base))
+        sha = ship_patch.assign_shipment_patch(self.worker2, base)
+        self.assertEqual(self.git(self.worker2, "rev-parse", "HEAD"), sha)
+        self.assertEqual(ship_patch.parsed((self.worker2 / "src/version.py").read_text()), (1, 2, 52))
+        self.assertTrue((self.worker2 / "rework.txt").exists())
+        self.assertEqual(ship_patch.drop_stale_generated_tail(self.worker2, base), False)  # generated head: no-op
+
+    def test_foreign_or_hand_edited_version_change_still_fails_closed(self):
+        base = self.fetch(self.worker2)
+        (self.worker2 / "src/version.py").write_text("MAJOR = 1\nMINOR = 2\nPATCH = 99\n", encoding="utf-8")
+        self.git(self.worker2, "commit", "-am", "fix: hand edited version")
+        self.pending_code(self.worker2, "x")
+        with self.assertRaisesRegex(ship_patch.PatchAllocationError, "not a generated"):
+            ship_patch.drop_stale_generated_tail(self.worker2, base)
+        with self.assertRaisesRegex(ship_patch.PatchAllocationError, "canonical version source"):
+            ship_patch.assign_shipment_patch(self.worker2, base)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -93,6 +93,42 @@ def commit_version_only(root: Path, subject: str) -> None:
             f"git commit failed: {(proc.stderr or proc.stdout).strip()[:240]}")
 
 
+def drop_stale_generated_tail(root: Path, base: str) -> bool:
+    """Neutralise this ticket's own stale generated PATCH commits before reallocating.
+
+    After a race or rework the branch can still carry earlier ``[sc-auto-patch]``
+    commits, so ``src/version.py`` differs from *base* and allocation refuses.
+    When EVERY commit in ``base..HEAD`` that touches the version file is a
+    single-parent, version-only, exact one-step generated commit, restore the
+    file to *base* in a new version-only commit (no history rewrite) so a fresh
+    PATCH can be allocated. Anything else fails closed. Returns True if it acted.
+    """
+    if is_generated_head(root):
+        return False
+    if run(root, "status", "--porcelain", "--untracked-files=no"):
+        raise PatchAllocationError("tracked changes prevent dropping a stale PATCH tail")
+    if (root / VERSION_PATH).read_text(encoding="utf-8").strip() == run(root, "show", base + ":" + VERSION_PATH):
+        return False
+    touching = run(root, "log", "--format=%H", f"{base}..HEAD", "--", VERSION_PATH).split()
+    if not touching:
+        raise PatchAllocationError("ticket edited canonical version source")
+    for sha in touching:
+        if not run(root, "log", "-1", "--format=%s", sha).endswith(MARKER):
+            raise PatchAllocationError("version change is not a generated PATCH commit")
+        parents = run(root, "rev-list", "--parents", "-n", "1", sha).split()
+        if len(parents) != 2 or run(root, "diff-tree", "--no-commit-id", "--name-only", "-r", sha) != VERSION_PATH:
+            raise PatchAllocationError("version change is not a generated version-only commit")
+        before = run(root, "show", parents[1] + ":" + VERSION_PATH)
+        after = run(root, "show", sha + ":" + VERSION_PATH)
+        expected = shipment_source(before, parents[1]) if _ALLOCATION.search(after) else patch_source(before)
+        if after != expected:
+            raise PatchAllocationError("version change is not an exact one-step generated patch")
+    (root / VERSION_PATH).write_text(run(root, "show", base + ":" + VERSION_PATH) + "\n", encoding="utf-8")
+    run(root, "add", "--", VERSION_PATH)
+    commit_version_only(root, "chore(version): drop stale generated PATCH tail")
+    return True
+
+
 def assign_shipment_patch(root: Path, base: str) -> str:
     """Allocate once per shipment, not once per issue."""
     if run(root, "status", "--porcelain", "--untracked-files=no"):
