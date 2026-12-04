@@ -12,9 +12,12 @@ import daemon_launch as dl
 
 
 @pytest.fixture
-def endpoint(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    return dl.endpoint_path()
+def endpoint(short_ipc_path, monkeypatch):
+    runtime_var = "LOCALAPPDATA" if os.name == "nt" else "XDG_RUNTIME_DIR"
+    monkeypatch.setenv(runtime_var, str(short_ipc_path))
+    path = dl.endpoint_path()
+    assert path.is_relative_to(short_ipc_path)
+    return path
 
 
 def test_endpoint_round_trip_and_private(endpoint):
