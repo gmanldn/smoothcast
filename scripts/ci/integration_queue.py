@@ -55,6 +55,89 @@ class LeaseLost(Refused):
     """Stop the entire sweep when coordinator ownership is uncertain."""
 
 
+class Conflict(Refused):
+    """develop and the ticket source change the same lines; the owner must rebase."""
+
+    def __init__(self, paths):
+        self.paths = sorted(set(paths))
+        super().__init__("source conflicts with develop in: " + ", ".join(self.paths)[:200])
+
+
+class Unchanged(Refused):
+    """A remembered conflict whose PR head and develop paths are both unchanged."""
+
+
+# A real conflict is remembered per (PR head, develop blob of each conflicted path) in the
+# coordinator's own state, so it is not retried every sweep (#3544: one PR was retried 190
+# times in a day) and the owner is told once. A new head or a develop change to any of
+# those paths invalidates it, so the next sweep after the owner pushes tries again.
+CONFLICTS_NAME = "sc-integration-conflicts.json"
+
+
+def _conflicts_path():
+    """The coordinator's own state file in the git common dir; None when it cannot be found."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True,
+                                text=True, timeout=15, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    common = result.stdout.strip()
+    return Path(common).resolve() / CONFLICTS_NAME if result.returncode == 0 and common else None
+
+
+def conflicts_load(path=None):
+    path = path or _conflicts_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def conflicts_store(data, path=None):
+    path = path or _conflicts_path()
+    if path is None:
+        return  # no state: every sweep simply retries, as before
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def path_blobs(base, paths):
+    """develop's blob id of each path at *base*; None where the path does not exist."""
+    out = {}
+    for path in paths:
+        result = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{base}:{path}"],
+                                capture_output=True, text=True, timeout=15, check=False)
+        out[path] = result.stdout.strip() if result.returncode == 0 else None
+    return out
+
+
+def merge_tree(base, source):
+    """Object-only merge; a conflict names its paths instead of an opaque git failure."""
+    result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge-tree", "--write-tree",
+                             "--no-messages", "--name-only", base, source],
+                            capture_output=True, text=True, timeout=45, check=False)
+    lines = result.stdout.split()
+    if result.returncode == 1 and lines and SHA.fullmatch(lines[0]):
+        raise Conflict(lines[1:] or ["(unnamed path)"])
+    if result.returncode or not lines:
+        raise Refused(f"git merge-tree failed ({result.returncode}): "
+                      + (result.stderr or result.stdout).strip()[:240])
+    return identity(lines[0])
+
+
+def rebase_comment(number, branch, head, paths):
+    files = "\n".join(f"- `{p}`" for p in paths)
+    return (f"Integration conflict for PR #{number} at head `{head[:12]}`: develop changed the "
+            f"same lines in\n{files}\n\nThe coordinator will not retry this head. In the ticket "
+            "worktree:\n```\ngit fetch origin && git rebase origin/develop\n"
+            f"git push --force-with-lease={branch}:{head} origin HEAD:{branch}\n"
+            "python3 scripts/agent.py ship\n```\nThe next sweep picks up the new head. "
+            "(GitHub's own CONFLICTING badge on a queued PR is expected noise; only this comment "
+            "asks for a rebase.)")
+
+
 def run(*args, env=None, data=None):
     result = subprocess.run(args, input=data, text=True, capture_output=True,
                             env=env, timeout=45, check=False)
@@ -126,7 +209,7 @@ def prepare(base, head, branch):
     else:
         # Object-only merge preserves source ancestry and never checks out
         # candidate files. Git refuses real conflicts, including add/add.
-        tree = identity(git("merge-tree", "--write-tree", "--no-messages", base, source))
+        tree = merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
     old = git("show", f"{base}:{VERSION_PATH}")
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
@@ -267,13 +350,51 @@ def required_check_failures(number, candidate):
     return []
 
 
+def remembered_conflict(number, head, memo=None):
+    """True while PR *number* at *head* still meets the same develop blobs that conflicted."""
+    memo = conflicts_load() if memo is None else memo
+    entry = memo.get(str(number))
+    if not isinstance(entry, dict) or entry.get("head") != head or not isinstance(entry.get("blobs"), dict):
+        return False
+    try:
+        base = remote_base()  # cheap ls-remote: develop moving on other paths does not retry
+        if git("rev-parse", "--verify", "-q", "origin/develop") != base:
+            base = refresh()
+    except Refused:
+        return False
+    return path_blobs(base, list(entry["blobs"])) == entry["blobs"]
+
+
+def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
+    memo = conflicts_load(memo_path)
+    key = str(number)
+    old = memo.get(key) if isinstance(memo.get(key), dict) else {}
+    commented = old.get("commented", []) if old.get("head") == head else []
+    entry = {"head": head, "blobs": path_blobs(base, paths), "commented": commented}
+    signature = ",".join(sorted(paths))
+    if apply and signature not in commented:
+        try:
+            gh("pr", "comment", str(number), "--body", rebase_comment(number, branch, head, paths))
+            entry["commented"] = sorted(set(commented) | {signature})
+        except Refused as exc:
+            print(f"PR #{number}: conflict comment not posted ({exc})", flush=True)
+    memo[key] = entry
+    conflicts_store(memo, memo_path)
+
+
 def integrate(number, apply, holder=None):
     if apply:
         require_lease(holder)
     row = inspect(number)
     branch, head = row["headRefName"], row["headRefOid"]
+    if remembered_conflict(number, head):
+        raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
-    candidate = prepare(base, head, branch)
+    try:
+        candidate = prepare(base, head, branch)
+    except Conflict as exc:
+        remember_conflict(number, branch, head, base, exc.paths, apply)
+        raise
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
@@ -457,6 +578,9 @@ def sweep(apply, limit, holder=None):
                                   "--label", LABEL, "--limit", "100", "--json", "number")))
     if not rows:
         _cpu_since[0] = None  # nothing queued: re-arm the CPU starvation cap
+    memo = conflicts_load()
+    if any(key not in {str(n) for n in rows} for key in memo):
+        conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
     for number in rows[:limit]:
         reason = pressure()
         if reason:
@@ -467,6 +591,8 @@ def sweep(apply, limit, holder=None):
                 break  # keep the allocated head stable while required checks run
         except LeaseLost:
             raise  # do not continue publishing other PRs after losing ownership
+        except Unchanged:
+            continue  # already reported once and commented; silent until head or develop paths change
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
     return bool(rows)
