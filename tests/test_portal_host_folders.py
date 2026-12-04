@@ -127,6 +127,46 @@ def test_storage_folder_set_and_reset(home, monkeypatch):
     assert storage_folder.CONFIG_KEY not in w.cfg
 
 
+def test_screenshot_folder_set_and_reset_are_confined_and_report_default(home, monkeypatch):
+    import config_persistence
+    import storage_folder
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    monkeypatch.setattr(storage_folder, "configured", lambda root, **kw: None)
+    monkeypatch.setattr(hf.Path, "home", classmethod(lambda cls: home))
+    w, _, _ = _window(home)
+    initial = _call(w, op="state")
+    assert initial["screenshot"] == {"custom": False, "path": str(home / "Pictures")}
+    saved = _call(w, op="screenshot_set", path=str(home / "Music"))
+    assert w.cfg["screenshot_dir"] == str(home / "Music")
+    assert saved["screenshot"] == {"custom": True, "path": str(home / "Music")}
+    with pytest.raises(PortalRequestError) as refused:
+        _call(w, op="screenshot_set", path="/etc")
+    assert refused.value.status == 400
+    reset = _call(w, op="screenshot_reset")
+    assert "screenshot_dir" not in w.cfg
+    assert reset["screenshot"] == {"custom": False, "path": str(home / "Pictures")}
+
+
+def test_guest_cannot_read_or_change_screenshot_folder(home):
+    guest, _, _ = _window(home, host=False)
+    with pytest.raises(PortalRequestError) as hidden:
+        _call(guest, op="state")
+    assert hidden.value.status == 403
+    with pytest.raises(PortalRequestError) as refused:
+        _call(guest, op="screenshot_set", path=str(home / "Music"))
+    assert refused.value.status == 403
+    assert guest.cfg == {}
+
+
+def test_screenshot_destination_controls_are_in_the_host_folders_panel():
+    from portal_host_folders_panel import panel_html
+    html = panel_html()
+    for ident in ("hostScreenshotFolderCurrent", "hostScreenshotFolderChoose",
+                  "hostScreenshotFolderReset"):
+        assert ident in html
+    assert 'op:"screenshot_set"' in html and 'op:"screenshot_reset"' in html
+
+
 def test_guest_and_unknown_operations_are_refused_without_mutation(home):
     guest, _, _ = _window(home, host=False)
     with pytest.raises(PortalRequestError) as denied:
