@@ -2354,3 +2354,31 @@ def test_green_idle_batch_is_not_deployment_evidence():
             return _runs(id=123, head_branch="develop", event="schedule")
         return _runs(conclusion="failure")
     assert not A.qualified_regression(TIP, fetch=fetch)
+
+
+
+def test_explicit_daemon_can_relaunch_without_display(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", "daemon")
+    monkeypatch.setenv("SMOOTHCAST_NO_BROWSER", "1")
+    monkeypatch.setattr(A, "has_display", lambda: False)
+    calls = []
+    monkeypatch.setattr(A, "reap_stale_launchers", lambda *a, **k: [])
+    monkeypatch.setattr(A, "relaunch", calls.append)
+    assert A.relaunch_after_update(tmp_path, log=lambda _: None)
+    assert calls == [tmp_path]
+
+
+def test_unattended_update_successor_remains_daemon_and_quiet(tmp_path, monkeypatch):
+    import launch
+
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", "daemon")
+    monkeypatch.setenv("SMOOTHCAST_NO_BROWSER", "1")
+    monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
+    monkeypatch.setattr(launch, "systemd_service_cgroup", lambda pid: None)
+    calls = []
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **kw: calls.append((args, kw)))
+    A.relaunch(tmp_path, quiet=False)
+    args, kw = calls[0]
+    assert args == [sys.executable, str(tmp_path / "sc.py"), "--web-daemon", "--minimised"]
+    assert kw["env"]["SMOOTHCAST_LAUNCH"] == "daemon"
+    assert kw["env"]["SMOOTHCAST_NO_BROWSER"] == "1"

@@ -221,7 +221,12 @@ serves the configured web room and prints its URL without opening a browser
 or starting a GTK window. Use this command for an unattended startup entry.
 It preserves the normal installed-copy/freshness route and refuses older
 handoff targets that lack boot support rather than starting their native UI.
-No automatic OS startup registration is performed by this flag. Do not use
+No automatic OS startup registration is performed by this flag.
+Boot-launched children inherit `SMOOTHCAST_LAUNCH=daemon` and
+`SMOOTHCAST_NO_BROWSER=1` so an inherited updater can relaunch without a
+display or a local window. Set both variables explicitly in independently
+scheduled update services for a headless installation. Quiet starts report
+the room URL, but never print the PIN to an unattended log. Do not use
 the destructive clean/fresh flags with it. The global default flip and GTK
 deletion remain gated on the headless acceptance suite.
 

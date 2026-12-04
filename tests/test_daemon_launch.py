@@ -118,8 +118,9 @@ def test_start_opens_browser_at_published_url(endpoint, tmp_path):
 
 def test_start_quiet_prints_but_never_opens(endpoint, tmp_path):
     code, out, opened = _start(FakeProc(), endpoint, tmp_path / "l", quiet=True,
-                               publish=("http://127.0.0.1:50000/", None))
+                               publish=("http://127.0.0.1:50000/", "246810"))
     assert code == 0 and opened == [] and "50000" in out
+    assert "246810" not in out
 
 
 def test_start_reports_early_exit_with_log_path(endpoint, tmp_path):

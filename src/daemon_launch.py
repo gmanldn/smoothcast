@@ -161,9 +161,12 @@ def announce(endpoint: Mapping[str, object], *, out: TextIO | None = None,
     """Print the URL (and PIN when required) and open the browser unless told not to."""
     stream = out or sys.stderr
     url = str(endpoint["url"])
-    if endpoint.get("pin"):
+    interactive = open_browser and not os.environ.get(BROWSER_FREE_ENV)
+    # Quiet launch output may be retained in a service journal. Keep the PIN
+    # in its existing private endpoint rather than emitting it to that log.
+    if interactive and endpoint.get("pin"):
         print(f"SmoothCast room PIN: {endpoint['pin']}", file=stream, flush=True)
-    if open_browser and not os.environ.get(BROWSER_FREE_ENV):
+    if interactive:
         web_launch.open_web_ui(url, out=stream, **({"opener": opener} if opener else {}))
     else:
         print(f"SmoothCast web UI: {url}", file=stream, flush=True)

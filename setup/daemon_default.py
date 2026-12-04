@@ -40,10 +40,16 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     import start_minimised
     # The updater's quiet restart (--minimised) must not raise a browser over the user's
     # work (#2100): the URL is still printed and the daemon serves as usual.
-    quiet = BOOT_FLAG in args or start_minimised.requested(args)
+    quiet = (BOOT_FLAG in args or start_minimised.requested(args)
+             or bool((os.environ if env is None else env).get(daemon_launch.BROWSER_FREE_ENV)))
     opener = None if quiet else browser_open.make_opener()
     if running():
         return attach(opener=opener, quiet=quiet)
     environment = dict(os.environ if env is None else env)
+    # Preserve the actual owner mode across updater children, even before the
+    # global GTK cutover. Boot must not turn back into a local window on restart.
+    environment[MODE_ENV] = "daemon"
+    if BOOT_FLAG in args:
+        environment[daemon_launch.BROWSER_FREE_ENV] = "1"
     command = [str(python or sys.executable), str(root / "src" / "sc_core_daemon.py")]
     return start(command, cwd=root, env=environment, opener=opener, quiet=quiet)
