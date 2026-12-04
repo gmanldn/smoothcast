@@ -429,6 +429,46 @@ def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expect
     assert merges == [("pr", "merge", "42", "--merge", "--match-head-commit", candidate)]
 
 
+@pytest.mark.parametrize("visible_head, expected_prepared", [
+    ("b" * 40, [1]),
+    ("d" * 40, [1, 2]),
+])
+def test_publication_readback_keeps_queue_order_only_during_lag(
+        monkeypatch, visible_head, expected_prepared):
+    base, head, candidate = "a" * 40, "b" * 40, "c" * 40
+    first = {"headRefName": "sc/issue-1-work", "headRefOid": head}
+    reads = iter([first, first, {**first, "headRefOid": visible_head}])
+    prepared, pushes = [], []
+
+    def inspect(number):
+        if number == 1:
+            return next(reads)
+        return {"headRefName": "sc/issue-2-work", "headRefOid": head}
+
+    def prepare(base, source, branch):
+        prepared.append(int(branch.split("-")[1]))
+        if branch == "sc/issue-2-work":
+            raise q.Refused("second ticket is blocked")
+        return candidate
+
+    def gh(*args):
+        assert args[:2] == ("pr", "list"), "merge attempted before exact-head readback"
+        return '[{"number": 1}, {"number": 2}]'
+
+    monkeypatch.setattr(q, "gh", gh)
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "inspect", inspect)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "prepare", prepare)
+    monkeypatch.setattr(q, "git", lambda *args: pushes.append(args))
+    assert q.sweep(True, 20, "holder")
+    assert prepared == expected_prepared
+    assert pushes == [("push", f"--force-with-lease=refs/heads/sc/issue-1-work:{head}",
+                       "origin", f"{candidate}:refs/heads/sc/issue-1-work")]
+
+
 def test_batched_fetch_against_local_origin(clones, monkeypatch):
     a, b = clones
     monkeypatch.chdir(a)

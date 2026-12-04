@@ -420,8 +420,14 @@ def integrate(number, apply, holder=None):
         require_lease(holder)
         git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
             "origin", f"{candidate}:refs/heads/{branch}")
-    if inspect(number)["headRefOid"] != candidate:
-        raise Refused("PR head changed or publication not yet visible; preserve branch")
+    visible_head = inspect(number)["headRefOid"]
+    if candidate != head and visible_head == head:
+        # The push succeeded, but the PR API still shows the old head. Keep
+        # this allocation at the front, just as when required checks are pending.
+        print(f"PR #{number}: waiting for publication readback; retained {candidate[:12]}", flush=True)
+        return False
+    if visible_head != candidate:
+        raise Refused("PR head changed before merge; preserve branch")
     if remote_base() != base:
         raise StaleBase("develop advanced before merge")
     # No --auto or --admin: only this lane requests the immediate merge.
@@ -620,7 +626,7 @@ def sweep(apply, limit, holder=None):
         else:
             attempted += 1
             if pending:
-                break  # keep the allocated head stable while required checks run
+                break  # keep the allocated head stable until readback and checks complete
     return attempted > 0
 
 
