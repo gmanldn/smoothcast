@@ -404,7 +404,7 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-sm)}
 #homePanel #playback .np-transport button{min-width:0;padding:var(--sc-space-sm) var(--sc-space-xs);min-height:44px;border-radius:var(--sc-radius-sm);font-size:.85rem;white-space:normal}
 #homePanel #playback .np-transport button[data-action="play_pause"]{min-height:44px;font-size:.95rem;border-radius:var(--sc-radius-sm)}
-#playback .np-secondary{margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}
+#playback .np-secondary{margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}#playback #abRepeatRow:not([hidden]){margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}
 #playback .np-secondary button{min-width:0;font-size:.8rem;padding:var(--sc-space-sm) var(--sc-space-xs)}
 #playback .np-audio{margin-top:var(--sc-space-lg);padding-top:var(--sc-space-md);border-top:1px solid var(--line)}
 #playback .np-audio label{margin:0;font-size:.85rem;color:var(--muted)}
