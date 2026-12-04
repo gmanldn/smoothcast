@@ -521,6 +521,8 @@ class HeadlessHost(SessionMixin):
     def _console(self, text: str) -> None:
         self.console_lines.append(str(text))
         del self.console_lines[:-500]
+        import console_log
+        console_log.shared().add(text)  # redacted feed behind the web casting console (#3059)
         self.ui.console(str(text))
 
     def _notify(self, event: str, detail: str = "") -> None:
