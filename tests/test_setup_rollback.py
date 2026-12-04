@@ -63,7 +63,7 @@ def test_failed_pip_rebuild_restores_exact_previous_install():
                                    check_works(root, python, code, env=env)), \
              mock.patch.object(bootstrap, "checked_run", side_effect=replacements):
             with pytest.raises(bootstrap.SetupError, match="simulated pip outage"):
-                bootstrap.ensure_venv(Path(sys.executable), {}, check=False)
+                bootstrap.ensure_venv(Path(sys.executable), {"SMOOTHCAST_REQUIRE_GTK": "1"}, check=False)
         assert old_python.read_bytes() == b"old runtime"
         assert (root / "do-not-lose.txt").read_text() == "precious prior install"
         assert not (root / "new.txt").exists()
@@ -88,7 +88,7 @@ def test_failed_native_venv_creation_restores_previous_install():
              mock.patch.object(bootstrap, "works", return_value=False), \
              mock.patch.object(bootstrap, "checked_run", side_effect=fail_create):
             with pytest.raises(bootstrap.SetupError, match="venv creation failed"):
-                bootstrap.ensure_venv(Path(sys.executable), {}, check=False)
+                bootstrap.ensure_venv(Path(sys.executable), {"SMOOTHCAST_REQUIRE_GTK": "1"}, check=False)
         assert old_python.read_bytes() == b"old runtime"
         assert (root / "do-not-lose.txt").exists()
         assert not (root / "partial").exists()
@@ -121,7 +121,7 @@ def test_failed_media_verification_rolls_back_after_successful_pip():
              mock.patch.object(bootstrap, "checked_run", side_effect=good_create), \
              mock.patch.object(bootstrap, "check_tools", return_value=["ffmpeg (missing)"]):
             with pytest.raises(bootstrap.SetupError, match="Media dependencies are missing"):
-                bootstrap.ensure_venv(Path(sys.executable), {}, check=False)
+                bootstrap.ensure_venv(Path(sys.executable), {"SMOOTHCAST_REQUIRE_GTK": "1"}, check=False)
         assert (root / "do-not-lose.txt").exists()
         assert not (root / "new.txt").exists()
 
@@ -141,7 +141,7 @@ def test_brand_new_failed_setup_cleans_only_its_own_partial_environment():
                                side_effect=lambda: fake_python(root)), \
              mock.patch.object(bootstrap, "checked_run", side_effect=fail):
             with pytest.raises(bootstrap.SetupError, match="no venv module"):
-                bootstrap.ensure_venv(Path(sys.executable), {}, check=False)
+                bootstrap.ensure_venv(Path(sys.executable), {"SMOOTHCAST_REQUIRE_GTK": "1"}, check=False)
         assert not root.exists()
 
 
@@ -161,7 +161,7 @@ def test_preexisting_directory_with_no_python_is_preserved_on_failure():
                                side_effect=lambda: fake_python(root)), \
              mock.patch.object(bootstrap, "checked_run", side_effect=fail):
             with pytest.raises(bootstrap.SetupError, match="failure"):
-                bootstrap.ensure_venv(Path(sys.executable), {}, check=False)
+                bootstrap.ensure_venv(Path(sys.executable), {"SMOOTHCAST_REQUIRE_GTK": "1"}, check=False)
         assert (root / "unknown-data.txt").read_text() == "keep me"
         assert not (root / "partial").exists()
 
@@ -186,7 +186,7 @@ def test_successful_rebuild_keeps_prior_environment_as_inspectable_backup():
                                    (root / "new.txt").exists()), \
              mock.patch.object(bootstrap, "checked_run", side_effect=create), \
              mock.patch.object(bootstrap, "check_tools", return_value=[]):
-            result = bootstrap.ensure_venv(Path(sys.executable), {}, check=False)
+            result = bootstrap.ensure_venv(Path(sys.executable), {"SMOOTHCAST_REQUIRE_GTK": "1"}, check=False)
         assert result == fake_python(root)
         assert (root / "new.txt").exists()
         backups = list(root.parent.glob(".venv-incompatible-*"))

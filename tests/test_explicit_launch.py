@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import auto_update
 import explicit_launch
-import install_location
 import managed_fetch
 import portable_cache
 

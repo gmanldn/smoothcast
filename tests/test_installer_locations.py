@@ -263,6 +263,28 @@ class VirginEntrypointTests(unittest.TestCase):
                     exec(compile(bootstrap.PROJECT_DEPENDENCIES_CHECK,
                                  '<runtime-check>', 'exec'), {})
                 self.assertEqual(result.exception.code == 0, accepted)
+    def test_mpris_dependency_is_linux_only_and_probe_matches(self):
+        import importlib.metadata
+        import types
+
+        versions = {'smoothcast': '3.2.0', 'psutil': '5.9.0',
+                    'zeroconf': '0.132.0', 'segno': '1.6.1'}
+        modules = {name: types.ModuleType(name) for name in ('psutil', 'zeroconf', 'segno')}
+        modules['dbus_fast'] = None
+        self.assertIn("dbus-fast>=2,<6; sys_platform == 'linux'", bootstrap.PIP_PACKAGES)
+        for platform_name in ("win32", "darwin", "linux"):
+            with self.subTest(platform=platform_name), \
+                 mock.patch.object(sys, 'platform', platform_name), \
+                 mock.patch.dict(sys.modules, modules), \
+                 mock.patch.object(importlib.metadata, 'version', side_effect=versions.__getitem__):
+                if platform_name == "linux":
+                    with self.assertRaises(ModuleNotFoundError):
+                        exec(bootstrap.PROJECT_DEPENDENCIES_CHECK, {})
+                else:
+                    with self.assertRaises(SystemExit) as result:
+                        exec(bootstrap.PROJECT_DEPENDENCIES_CHECK, {})
+                    self.assertEqual(result.exception.code, 0)
+
     def test_windows_icon_is_actual_ico_container(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

@@ -99,7 +99,6 @@ def test_shared_archive_cache_reuses_only_digest_verified_evidence(tmp_path, mon
     import hashlib
     import io
     import json
-    import sys
     import zipfile
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))

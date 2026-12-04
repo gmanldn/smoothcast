@@ -16,7 +16,7 @@ dependencies = [
     "psutil>=5.9,<8",  # Verified process identity and native LAN discovery
     "segno>=1.6,<2",
     "zeroconf>=0.132,<1",  # Friendly LAN dashboard hostname advertisement
-    "dbus-fast>=2,<6",  # GLib-free MPRIS2 for the headless daemon
+    "dbus-fast>=2,<6; sys_platform == 'linux'",  # GLib-free MPRIS2 for the headless daemon
 ]
 
 [project.optional-dependencies]
@@ -41,7 +41,7 @@ gtk = [
 mpris = [
     # Linux desktop media keys and now-playing for the headless daemon; pure Python,
     # imported lazily, and the daemon runs without it.
-    "dbus-fast>=2,<6",
+    "dbus-fast>=2,<6; sys_platform == 'linux'",
 ]
 
 packaging = [
