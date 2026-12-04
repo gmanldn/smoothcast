@@ -63,7 +63,7 @@ def test_original_title_is_available_before_queue_row_creation():
         host.queue.extend(paths)
     host._enqueue = enqueue
     host._portal_queue_action("queue_add", {"name": "Original film.mp4"})
-    assert host._portal_queue_status()[0]["title"] == "Original film.mp4"
+    assert host._portal_queue_status()[0]["title"] == "Original film"  # cleaned, never the temp name (#3568)
 
 
 def test_verified_media_tags_and_original_name_share_title_projection(tmp_path):
@@ -122,7 +122,7 @@ def test_completed_guest_upload_joins_queue_during_cast_preparation():
     assert host.queue == ["/private/priority.mkv", str(pathlib.Path("/private/background.mp4"))]
     assert host.busy and host.selected_index == 0 and host.session is active_session
     row = host._portal_queue_status()[1]
-    assert row["title"] == "Background film.mp4" and row["contributor"] == "Sam"
+    assert row["title"] == "Background film" and row["contributor"] == "Sam"
 
 
 def test_queue_acceptance_does_not_acknowledge_missing_item():
@@ -158,7 +158,7 @@ def test_installed_queue_projection_returns_immediately_without_file_stat(tmp_pa
     monkeypatch.setattr(queue_metadata, "file_fingerprint",
                         lambda _path: (_ for _ in ()).throw(AssertionError("GTK file stat")))
     for _ in range(30):
-        assert controller._portal_queue_status()[0]["title"] == "film.mp4"
+        assert controller._portal_queue_status()[0]["title"] == "film"
     assert len(jobs) == 1
     monkeypatch.setattr(queue_metadata, "file_fingerprint", real)
     work, cb = jobs.pop()

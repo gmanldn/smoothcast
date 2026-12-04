@@ -20,6 +20,7 @@ from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
 import queue_metadata
+import media_names
 from room_events import store_for
 import media_source
 
@@ -47,6 +48,12 @@ def _fetch_message(error: object, title: str) -> str:
     text = error.args[0] if getattr(error, "args", None) and isinstance(error.args[0], str) else ""
     return f"Couldn't copy “{title}”: {text}" if text else f"Couldn't copy “{title}”."
 
+
+
+def up_next_title(path, media: object | None, name: str | None) -> str:
+    """Tags win; otherwise the title Media and Now Playing show, never a raw file name (#3568)."""
+    raw = name.strip() if isinstance(name, str) and name.strip() else pathlib.Path(path).name
+    return queue_metadata.media_title(path, media, fallback=media_names.clean_title(raw))
 
 class PortalQueueController:
     """Composition replacement for PortalQueueMixin (#691); all state stays on the window."""
@@ -183,7 +190,7 @@ class PortalQueueController:
                 kind = ""
             rows.append({
                 "id": portal_queue_id(path),
-                "title": queue_metadata.media_title(path, media, name),
+                "title": up_next_title(path, media, name),
                 "duration": getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0),
                 "media_kind": kind,
                 **provenance.get(path, {}),
@@ -337,8 +344,8 @@ class PortalQueueController:
             raise PortalRequestError(404, "That media is no longer available")
         display_names = getattr(w, "_portal_queue_display_names", {})
         return {"path": str(path),
-                "title": queue_metadata.display_title(path, getattr(w, "_media_cache", {}),
-                                                      display_names.get(str(path))),
+                "title": up_next_title(path, queue_metadata.cached_media(getattr(w, "_media_cache", {}), path),
+                                       display_names.get(str(path))),
                 "duration": w.queue_durations.get(str(path), 0.0)}
 
     def _portal_queue_action(self, operation: str, payload: dict) -> str | dict | None:

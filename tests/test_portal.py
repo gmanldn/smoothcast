@@ -1601,8 +1601,8 @@ def test_three_phone_audio_uploads_join_shared_queue_once_each(tmp_path):
         assert len(queue) == 3
         rows = cast_portal_queue.PortalQueueMixin._portal_queue_status(host)
         assert {row["title"] for row in rows} == {
-            f"guest-track-{index}.mp3" for index in range(1, 4)
-        }
+            f"guest-track-{index}" for index in range(1, 4)
+        }  # Up Next shows the cleaned name, as Media does (#3568)
         assert len({upload_id for upload_id, _payload in finalized}) == 3
         assert all(Path(payload["path"]).is_file() for _upload_id, payload in finalized)
         assert all(action != "cast_upload" for action, _payload in rig.calls)
