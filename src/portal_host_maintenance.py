@@ -438,6 +438,29 @@ function addAudioSync(){
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAudioSync);else addAudioSync();
+function addAbRepeat(){
+  const row=document.getElementById("audioTrackRow");
+  if(!row||document.getElementById("abRepeatRow"))return;
+  const box=document.createElement("div");box.id="abRepeatRow";box.setAttribute("role","group");box.setAttribute("aria-label","A–B loop");
+  box.innerHTML='<button id="abMarkA" type="button" class="secondary" disabled title="Set the loop start at the current position">Mark A</button>'
+    +'<button id="abMarkB" type="button" class="secondary" disabled title="Set the loop end at the current position">Mark B</button>'
+    +'<button id="abClear" type="button" class="secondary" disabled title="Stop looping and forget both marks">Clear A–B</button>';
+  const markA=box.querySelector("#abMarkA"),markB=box.querySelector("#abMarkB"),clear=box.querySelector("#abClear");
+  const send=op=>{
+    const state=shortcutState;
+    if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    void act("ab_repeat",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{op}});
+  };
+  markA.addEventListener("click",()=>send("mark_a"));markB.addEventListener("click",()=>send("mark_b"));clear.addEventListener("click",()=>send("clear"));
+  row.after(box);
+  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active)&&!busy;
+    box.hidden=!shortcutState||!shortcutState.active;
+    markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
+    markA.disabled=markB.disabled=!ok;clear.disabled=!ok||!ab||(ab.a===null&&ab.b===null)};
+  setInterval(sync,1000);sync();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();
 function addSettingsSearch(){
   const heading=document.getElementById("hostSettingsHeading");
   if(!heading||document.getElementById("hostSettingsSearch"))return;

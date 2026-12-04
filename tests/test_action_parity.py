@@ -51,6 +51,9 @@ KNOWN_GAPS = {
     ("audio_delay", "desktop"): "dedicated lip-sync menu items and Shift+G/Shift+H keyboard actions",
     ("audio_delay", "mpris"): "MPRIS has no lip-sync timing control",
     ("audio_delay", "cli"): "CLI has no lip-sync timing control",
+    ("ab_repeat", "desktop"): "dedicated Mark A, Mark B and Clear A–B buttons, not named actions",
+    ("ab_repeat", "mpris"): "MPRIS has no loop-marking method",
+    ("ab_repeat", "cli"): "CLI has no A–B loop command",
     **{("recover", surface): "desktop offers it as the failure toast button; not a named action"
        for surface in ("desktop", "mpris", "cli")},
     ("music_autogain", "desktop"): "a Preferences switch, not a named action",
