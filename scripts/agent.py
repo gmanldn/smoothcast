@@ -2986,6 +2986,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 3
         if task is not None and not begin_ship_lease(task, changed):
             print("files in this diff are leased by another shipment; worktree preserved, rerun ship shortly")
+            try:
+                held = agent_leases.ship_conflicts(
+                    changed, active_claims(parse_events(recent_comments()), utcnow()),
+                    agent_id(), task["issue"], lease_paths, now=utcnow())
+            except (OSError, subprocess.SubprocessError, SystemExit):
+                held = []
+            for line in held[:3]:
+                print(f"  wait for: {line}")
             return 3
         # Source work must not edit release metadata; the final allocator owns it.
         # Legacy generated tail commits were recovered above; refuse anything
