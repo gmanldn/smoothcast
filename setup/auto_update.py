@@ -335,7 +335,10 @@ def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subproc
         with tempfile.TemporaryDirectory(prefix="smoothcast-git-") as isolated:
             return _git(*args, cwd=Path(isolated), timeout=timeout, run=run)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
+    # Ignore user/system Git config so url.insteadOf cannot redirect origin (#3057).
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1")
     cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
     try:
         done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
