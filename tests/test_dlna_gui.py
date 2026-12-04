@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import lifecycle_core
+import url_control
 
 from gui_source import main_window_methods_legacy as main_window_methods, requires_gui_modules
 
@@ -97,7 +98,11 @@ class DlnaGuiContracts(unittest.TestCase):
         self.assertIn("if self._dlna_renderer() is not None:", remote)
         self.assertLess(remote.index("if self._dlna_renderer() is not None:"),
                         remote.index("self.session = None"))
-        self.assertIn("castctl.command(device", remote)
+        # The catt send moved into the GTK-free url_control layer (#3400).
+        self.assertIn("url_control.send_remote_url(device, url)", remote)
+        self.assertLess(remote.index("if self._dlna_renderer() is not None:"),
+                        remote.index("url_control.send_remote_url(device, url)"))
+        self.assertIn('castctl.command(device, "cast"', inspect.getsource(url_control.send_remote_url))
 
     @requires_gui_modules("doomed")
     def test_polling_uses_same_device_state_model(self):
