@@ -42,6 +42,11 @@ FILES = {
 }
 
 
+# Linux-only path: installed_update.refresh runs the updater only where /proc exists.
+LINUX_PROC = pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
+                                reason="Linux-only /proc update path")
+
+
 # ---- booby trap -------------------------------------------------------------------------------
 
 class _Trap:
@@ -321,6 +326,7 @@ def test_6_full_cycle_check_to_activate(world):
     assert_decoy_untouched()
 
 
+@LINUX_PROC
 def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monkeypatch):
     """The cold-start dispatcher spawns only the installed updater, with no decoy in argv/env/cwd."""
     seen = {}
