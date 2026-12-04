@@ -227,6 +227,7 @@ verify by running each file after PR 1 of section E).
 | `tests/test_keyboard_journey.py` | DELETE | keyboard-only GTK journey (cast_lifecycle_actions) |
 | `tests/test_library_index.py` | KEEP-EDIT | cli stays |
 | `tests/test_link_acquisition.py` | KEEP-EDIT | cli stays |
+| `tests/test_lifecycle_core.py` | KEEP-EDIT | lifecycle_core is GTK-free and stays; `gi` appears only in a blocked-import subprocess probe (line 212) |
 | `tests/test_mesh_security.py` | KEEP-EDIT | no change: 'gi' appears only in a forbidden-import blocklist (line 230) |
 | `tests/test_mesh_ui_acquisition.py` | DELETE | network popover opt-ins (mesh_ui) |
 | `tests/test_mesh_ui_refresh.py` | DELETE | GTK event-loop non-blocking read in mesh_ui |
