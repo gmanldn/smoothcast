@@ -45,6 +45,9 @@ BATCH_JOB_NAMES = frozenset({
     "Regressions / Regression suite (macos-15)",
     "Regressions / Regression suite (windows-2025)",
     "Regressions / Exact-SHA regression verdict",
+    "Regressions / Classify release bump",
+    "Verify / Test lane",
+    "Verify / Fast syntax",
     "Promote test or record red",
 })
 MAX_JOB_BYTES = 2 * 1024 * 1024
