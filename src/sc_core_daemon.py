@@ -71,6 +71,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
 
 
 def main() -> int:
+    import portal_host_failures
+    portal_host_failures.install()  # escaped failures reach the host's page, not only the log (#3413)
     stop = threading.Event()
     # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
     for name in ("SIGINT", "SIGTERM", "SIGBREAK"):

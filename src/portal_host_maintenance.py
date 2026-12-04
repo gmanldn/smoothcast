@@ -197,6 +197,7 @@ ACTIONS = {
     "signal": "signal_response",
     "music_order": "music_order_response",
     "threads": "threads_response",
+    "failures": "failures_response",
     "store_notice": "store_notice_response",
 }
 
@@ -205,6 +206,12 @@ def store_notice_response(handler) -> None:
     """``POST /api/update {action: store_notice}``: host-only set-aside banner (#2094)."""
     import portal_host_store_notice
     portal_host_store_notice.store_notice_response(handler)
+
+
+def failures_response(handler) -> None:
+    """``POST /api/update {action: failures}``: host-only unexpected-failure notices (#3413)."""
+    import portal_host_failures
+    portal_host_failures.failures_response(handler)
 
 
 def threads_response(handler) -> None:
@@ -643,3 +650,11 @@ def _with_store_notice(html: str) -> str:
 
 
 _PANEL = _with_store_notice(_PANEL)
+
+
+def _with_failure_notice(html: str) -> str:
+    import portal_host_failures
+    return html + portal_host_failures.PANEL
+
+
+_PANEL = _with_failure_notice(_PANEL)
