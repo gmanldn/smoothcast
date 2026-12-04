@@ -2028,3 +2028,34 @@ def test_invalid_coordinator_observation_is_not_enrolment(monkeypatch, payload):
     monkeypatch.setattr(agent.subprocess, "run", lambda *a, **kw:
                         subprocess.CompletedProcess(a, 0, payload, ""))
     assert agent.coordinator_lease() is None
+
+
+def test_optional_skipped_gtk_and_advisory_sweep_do_not_hide_portable_green(monkeypatch):
+    sha = "a" * 40
+    jobs = dict(GREEN_QUALIFY_JOBS, **{
+        "Regressions / Regression suite (isolated GTK)": "skipped",
+        "Close verified tickets (advisory)": "failure"})
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+    assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    jobs["Regressions / Regression suite (windows-2025)"] = "skipped"
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+    assert agent.qualification_run(sha) is None
+
+
+def test_automatic_closure_prefers_full_test_tip_over_identity_only_head(monkeypatch):
+    head, promoted, source = "d" * 40, "c" * 40, "a" * 40
+    calls = _sweep(monkeypatch, head=head, promoted=promoted,
+                   ready_for={584: (source, "Required tests: tests/test_core.py")})
+    monkeypatch.setattr(agent, "regression_run", lambda s:
+                        f"https://github.com/{agent.REPO}/actions/runs/{77 if s == promoted else 88}")
+    assert agent.cmd_reconcile(agent.build_parser().parse_args(
+        ["reconcile", "584", "--close-tested"])) == 0
+    assert ("reports", promoted, 77) in calls
+    assert ("close", 584) in calls
+
+
+def test_qualification_workflow_sweeps_prior_completed_run_only():
+    workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
+    assert "name: Close verified tickets (advisory)" in workflow
+    assert "PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}" in workflow
+    assert 'reconcile --close-tested --limit 30 --tested-sha "$PREVIOUS_TEST"' in workflow
