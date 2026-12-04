@@ -1052,6 +1052,13 @@ def qualified_handoff(installed: Path) -> bool:
         return False
 
 
+def _daemon_primary(launch) -> bool:
+    try:
+        return bool(launch.gui_instances(all_installations=True, daemon_only=True))
+    except Exception:  # noqa: BLE001 - unknown must not authorize a handoff
+        return True
+
+
 def gather_facts(installed: Path) -> dict:
     out = {"running_commit": None, "primaries": 1, "playback": True,
            "handoff_ok": False, "transfers": None,
@@ -1080,6 +1087,9 @@ def gather_facts(installed: Path) -> dict:
             out["primaries"] = max(2, len(pids))
         out["playback"] = (paths.cache_dir() / "session.json").exists()
         out["handoff_ok"] = out["playback"] and qualified_handoff(installed)
+        if out["handoff_ok"] and _daemon_primary(launch):
+            # The daemon stops a live cast on SIGTERM (headless_lifecycle, #3284): never a handoff.
+            out["handoff_ok"] = False
         import portal_uploads
         out["transfers"] = transfers_busy([portal_uploads.default_upload_root()])
     except Exception:  # noqa: BLE001 - unreadable facts stay conservative (busy)
