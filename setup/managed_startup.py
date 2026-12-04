@@ -237,7 +237,7 @@ def retire_in_background(root: Path) -> None:
 
 def await_acknowledgement(root: Path, txn: str, commit: str, ready: Path, *,
                           timeout: float = ACK_TIMEOUT, clock=time.time,
-                          sleep=time.sleep) -> bool:
+                          sleep=time.sleep, alive=lambda: True) -> bool:
     """Acknowledge *txn* once the primary publishes its exact *commit*.
 
     Returns False on timeout or when the switch is no longer awaiting this
@@ -246,7 +246,9 @@ def await_acknowledgement(root: Path, txn: str, commit: str, ready: Path, *,
     root = Path(root)
     deadline = clock() + timeout
     while True:
-        if read_ready(ready) == commit:
+        if not alive():
+            return False
+        if read_ready(ready) == commit and alive():
             try:
                 ma.acknowledge(root, txn, commit, clock=clock)
             except ma.ActivationError:
