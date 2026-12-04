@@ -97,3 +97,102 @@ def test_socket_path_unchanged_by_the_move():
 def test_gtk_start_path_calls_arbitration_before_the_app():
     text = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text("utf-8")
     assert text.index("owner_arbitration.claim_gtk()") < text.index("app = CastControlApp(")
+
+
+# -- per-profile owner lock: an owner in another runtime dir, same profile ------------------
+
+@pytest.fixture
+def profile(tmp_path):
+    return tmp_path / "config" / "cast-control"
+
+
+def test_owner_lock_lives_in_the_profile_not_the_runtime_dir(profile, monkeypatch, tmp_path):
+    assert oa.owner_lock_path(profile) == profile / "owner.lock"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    assert oa.owner_lock_path() == tmp_path / "cfg" / "cast-control" / "owner.lock"
+
+
+def test_owner_lock_is_exclusive_and_released_on_close(profile):
+    fd = oa.claim_owner(profile)
+    assert fd is not None
+    try:
+        with pytest.raises(oa.AlreadyRunning):
+            oa.claim_owner(profile)
+    finally:
+        oa.release(fd)
+    oa.release(oa.claim_owner(profile))  # not stale once released
+
+
+def test_gtk_in_another_runtime_dir_refuses_while_the_profile_is_owned(tmp_path, profile):
+    fd = oa.claim_owner(profile)  # e.g. a daemon started from another session
+    try:
+        assert oa.claim_gtk(tmp_path / "other" / "smoothcast" / "core.sock", profile) is False
+        assert oa._held == []
+        assert not oa.gtk_owns(tmp_path / "other" / "smoothcast" / "core.sock")
+    finally:
+        oa.release(fd)
+    assert oa.claim_gtk(tmp_path / "other" / "smoothcast" / "core.sock", profile) is True
+
+
+def test_gtk_owner_holds_the_profile_and_a_forwarded_gtk_is_not_refused(sock, profile):
+    assert oa.claim_gtk(sock, profile) is True
+    with pytest.raises(oa.AlreadyRunning):
+        oa.claim_owner(profile)
+    assert oa.claim_gtk(sock, profile) is True  # secondary instance: GApplication forwards
+
+
+def _run_daemon_until_started(sock, monkeypatch, receiver="127.0.0.1:9"):
+    import threading
+    stop = threading.Event()
+    attached: list[bool] = []
+    owner_seen: list = []
+
+    def start(self):
+        attached.append(owner_seen[0].has_receiver)
+        stop.set()
+
+    import headless_owner
+    real_owner = headless_owner.HeadlessOwner
+
+    def make_owner(*args, **kwargs):
+        owner_seen.append(real_owner(*args, **kwargs))
+        return owner_seen[0]
+
+    monkeypatch.setattr(headless_owner, "HeadlessOwner", make_owner)
+    monkeypatch.setattr(sc_core_daemon.sc_core.ScCore, "start", start)
+    monkeypatch.delenv("SMOOTHCAST_PORTAL_BIND", raising=False)
+    monkeypatch.setenv("SMOOTHCAST_RECEIVER", receiver)
+    assert sc_core_daemon.run(sock, stop) == 0
+    return attached
+
+
+def test_daemon_attaches_and_releases_the_profile_owner_lock(sock, monkeypatch):
+    assert _run_daemon_until_started(sock, monkeypatch) == [True]
+    oa.release(oa.claim_owner())  # released when the daemon stopped
+
+
+def _record_checkpoint(monkeypatch) -> list[str]:
+    touched: list[str] = []
+    cls = sc_core_daemon.headless_state.QueueCheckpoint
+    monkeypatch.setattr(cls, "restore", lambda self: touched.append("restore"))
+    monkeypatch.setattr(cls, "save", lambda self: touched.append("save"))
+    return touched
+
+
+def test_daemon_with_another_runtime_dir_owner_stays_up_without_a_receiver(
+        sock, monkeypatch, capsys):
+    touched = _record_checkpoint(monkeypatch)
+    fd = oa.claim_owner()  # the profile's receivers and queue are already owned elsewhere
+    try:
+        assert _run_daemon_until_started(sock, monkeypatch) == [False]
+    finally:
+        oa.release(fd)
+    assert touched == [], "a non-owner must never read or overwrite the profile checkpoint"
+    assert "owns this profile's receivers" in capsys.readouterr().err
+
+
+def test_profile_owner_daemon_restores_and_saves_the_checkpoint(sock, monkeypatch):
+    touched = _record_checkpoint(monkeypatch)
+    assert _run_daemon_until_started(sock, monkeypatch) == [True]
+    assert touched[0] == "restore" and "save" in touched

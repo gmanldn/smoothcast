@@ -50,7 +50,6 @@ def needs(slice_name: str):
 
 
 OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
-OWNER_LOCK = needs("7: per-user owner lock shared with the GTK app (agent E, headless_owner)")
 LIFECYCLE = needs("3+7: lifecycle_core shutdown/checkpoint/restart_scope with a live owner")
 MPRIS = needs("8: MPRIS wiring in the daemon (dbus-fast, agent E)")
 
@@ -303,9 +302,11 @@ def test_scenario7_second_daemon_gets_already_running(main):
     assert main.proc.poll() is None and main.status()["room"]["queue"] is not None
 
 
-@OWNER_LOCK
 def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(main):
-    """The stand-in for a GTK app: another runtime dir, same HOME/config, same fake receiver."""
+    """The stand-in for a GTK app: another runtime dir, same HOME/config, same fake receiver.
+
+    The runtime-dir locks cannot see it, so the profile's ``owner.lock`` must: the rival
+    comes up but attaches no receiver, and its play is refused (#3260)."""
     rival_box = e2e.Sandbox()
     rival = Service({"HOME": str(main.sandbox.home),
                      "XDG_CONFIG_HOME": str(main.sandbox.root / "config"),
