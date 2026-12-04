@@ -171,6 +171,7 @@ def test_integration_fences_each_mutation(monkeypatch, loss_at, expected_pushes)
     monkeypatch.setattr(q, "remote_base", lambda: base)
     monkeypatch.setattr(q, "git", git)
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: "pass")
     monkeypatch.setattr(q, "gh", lambda *args: merges.append(args))
     with pytest.raises(q.LeaseLost):
         q.integrate(42, True, "host-a:1")
@@ -263,6 +264,7 @@ def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed,
     monkeypatch.setattr(q, "git", lambda *args: candidate)
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
     monkeypatch.setattr(q, "ancestor", lambda *args: False)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: "pass")
     monkeypatch.setattr(q, "required_check_failures", lambda *args: failed)
     def gh(*args):
         if args[:2] == ("pr", "list"):
@@ -553,3 +555,40 @@ def test_supplied_queue_snapshot_is_not_refetched(monkeypatch):
     monkeypatch.setattr(q, "integrate", lambda n, apply, holder: seen.append(n) or True)
     assert q.sweep(True, 20, "holder", rows=[1, 2])
     assert seen == [1, 2]
+
+
+
+def test_hosted_identity_requires_latest_exact_head():
+    head = "a" * 40
+    def row(**kw):
+        return dict({"id": 1, "head_sha": head, "event": "pull_request",
+                     "path": ".github/workflows/pr-identity.yml",
+                     "status": "completed", "conclusion": "success"}, **kw)
+    def state(*rows):
+        return q.identity_run_state({"total_count": len(rows), "workflow_runs": list(rows)}, head)
+    assert state(row()) == "pass"
+    assert state() == "pending"
+    assert state(row(head_sha="b" * 40)) == "pending"
+    assert state(row(event="push")) == "pending"
+    assert state(row(path=".github/workflows/other.yml")) == "pending"
+    assert state(row(), row(id=2, status="in_progress", conclusion=None)) == "pending"
+    assert state(row(), row(id=2, conclusion="failure")) == "fail"
+    assert state(row(conclusion="skipped")) == "fail"
+    assert q.identity_run_state({"total_count": 2, "workflow_runs": [row()]}, head) == "pending"
+
+
+@pytest.mark.parametrize("verdict", ["pending", "fail"])
+def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, verdict):
+    base, head = "a" * 40, "b" * 40
+    monkeypatch.setattr(q, "require_lease", lambda h: None)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-x", "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "prepare", lambda *args: head)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: verdict)
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
+    if verdict == "fail":
+        with pytest.raises(q.Refused, match="hosted identity"):
+            q.integrate(1, True, "holder")
+    else:
+        assert not q.integrate(1, True, "holder")
