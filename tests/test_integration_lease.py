@@ -592,3 +592,52 @@ def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, verdict
             q.integrate(1, True, "holder")
     else:
         assert not q.integrate(1, True, "holder")
+
+
+
+@pytest.mark.parametrize("changes,expected", [("", False), ("scripts/ci/integration_queue.py", True)])
+def test_runtime_refresh_observes_only_trusted_helper_changes(monkeypatch, changes, expected):
+    loaded, target = "a" * 40, "b" * 40
+    calls = []
+    def git(*args):
+        calls.append(args)
+        if args == ("rev-parse", "HEAD"):
+            return loaded
+        if args == ("rev-parse", "origin/develop"):
+            return target
+        assert args == ("diff", "--name-only", loaded, target, "--", *q.RUNTIME_HELPERS)
+        return changes
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "ancestor", lambda a, b: (a, b) == (loaded, target))
+    runtime = q.RuntimeRefresh()
+    assert runtime.needed(clock=lambda: 0) is expected
+    assert not runtime.needed(clock=lambda: 0)  # do not recheck the same tip
+    assert sum(c[0] == "diff" for c in calls) == 1
+
+
+def test_runtime_refresh_polls_remote_on_interval_and_defers_failure(monkeypatch):
+    loaded, target = "a" * 40, "b" * 40
+    local = [loaded]
+    def git(*args):
+        if args == ("rev-parse", "HEAD"):
+            return loaded
+        if args == ("rev-parse", "origin/develop"):
+            return local[0]
+        return "scripts/ci/ship_patch.py"
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "ancestor", lambda *a: True)
+    runtime = q.RuntimeRefresh()
+    runtime.next_probe = 10
+    monkeypatch.setattr(q, "remote_base", lambda: (_ for _ in ()).throw(q.Refused("offline")))
+    assert not runtime.needed(clock=lambda: 10)
+    monkeypatch.setattr(q, "remote_base", lambda: target)
+    monkeypatch.setattr(q, "refresh", lambda: local.__setitem__(0, target))
+    assert not runtime.needed(clock=lambda: 11)
+    assert runtime.needed(clock=lambda: 10 + q.REFRESH_INTERVAL)
+
+
+def test_runtime_refresh_rejects_non_descendant_tip(monkeypatch):
+    loaded, target = "a" * 40, "b" * 40
+    monkeypatch.setattr(q, "git", lambda *a: loaded if a[-1] == "HEAD" else target)
+    monkeypatch.setattr(q, "ancestor", lambda *a: False)
+    assert not q.RuntimeRefresh().needed(clock=lambda: 0)
