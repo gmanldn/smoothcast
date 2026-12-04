@@ -10,6 +10,7 @@ portal reads (host, state, has_info, active).
 """
 from __future__ import annotations
 
+import math
 import pathlib
 import sys
 import threading
@@ -120,7 +121,10 @@ class CastReceiverPort:
         return self._command("seek", str(position))
 
     def set_volume(self, level: float) -> bool:
-        return self._command("volume", str(level))
+        """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
+        if not math.isfinite(level):  # never send a guessed level
+            return False
+        return self._command("volume", str(max(0, min(100, round(level * 100)))))
 
     def stop(self) -> bool:
         with self._lock:
