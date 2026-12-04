@@ -47,6 +47,7 @@ class CastReceiverPort:
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
+        self._load_cancel = threading.Event()
 
     # -- connection -------------------------------------------------------
     def _connect(self) -> str:
@@ -79,7 +80,12 @@ class CastReceiverPort:
     def begin_load(self) -> None:
         """The owner accepted a play whose LOAD runs on a worker: hold transport commands
         until it settles, so an immediate pause is ordered after the LOAD, not refused."""
+        self._load_cancel.clear()
         self._loaded.clear()
+
+    def cancel_load(self) -> None:
+        """Signal the current preparation without blocking the owner."""
+        self._load_cancel.set()
 
     def wait_loaded(self, timeout: float = LOAD_SETTLE_TIMEOUT) -> bool:
         """Block until a pending LOAD settles (bounded). The owner calls this *before*
@@ -93,9 +99,19 @@ class CastReceiverPort:
             self._loaded.set()
 
     def _load(self, media: str) -> bool:
+        # The owner arms cancellation before handing the LOAD to the worker.
+        # Standalone synchronous callers retain the original probe contract.
+        cancel = self._load_cancel if not self._loaded.is_set() else None
+        cancel_kw = {"cancel": cancel} if cancel is not None else {}
+        if cancel is not None and cancel.is_set():
+            return False
         try:
             device = self._connect()
-            info = streamer.ffprobe(pathlib.Path(media))  # unreadable media keeps the current stream
+            if cancel is not None and cancel.is_set():
+                return False
+            info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
+            if cancel is not None and cancel.is_set():
+                return False  # preserve any previous stream for ordered shutdown
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             return False
@@ -106,6 +122,8 @@ class CastReceiverPort:
             previous, self._session = self._session, None
         if previous is not None:
             self._stop_session(previous, send_stop=False)
+        if cancel is not None and cancel.is_set():
+            return False
         session = None
         try:
             session = self._session_factory()
@@ -113,7 +131,7 @@ class CastReceiverPort:
             session.start_transcode(
                 info, 0.0, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False, title=pathlib.Path(media).stem,
-                device_ip=self.host)
+                device_ip=self.host, **cancel_kw)
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             # Startup may have created an encoder, HLS server or helper before
@@ -169,6 +187,12 @@ class CastReceiverPort:
             # Session.stop already sends STOP and returns its actual verdict.
             # Never issue a second STOP after the receiver may have changed apps.
             return self._stop_session(session, send_stop=True)
+        if self._load_cancel.is_set():
+            # A cancelled LOAD may have reached the receiver before its
+            # confirmation failed. The engine attempts exact-URL cleanup.
+            # Without a confirmed session, never send an additional blind STOP
+            # or claim shutdown succeeded.
+            return False
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:

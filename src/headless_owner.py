@@ -144,6 +144,10 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
+            if not self._load_idle.is_set():
+                cancel = getattr(self._port, "cancel_load", None)
+                if cancel is not None:
+                    cancel()
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
                 self._send("release")
 
