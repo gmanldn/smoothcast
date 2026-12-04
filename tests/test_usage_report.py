@@ -263,6 +263,7 @@ def test_baseline_comparison_reports_deltas_sample_and_missing(tmp_path, capsys)
     assert comparison["delta"] == {
         "attempts": 1, "issues": 0, "completed_tickets": 0, "billed_tokens": 0,
         "tokens_per_completed_ticket": 0, "tokens_per_completed_ticket_ratio": 1,
+        "tokens_per_verified_ticket": None, "tokens_per_verified_ticket_ratio": None,
         "completed_tickets_per_million_tokens": 0.0,
     }
 
@@ -358,3 +359,42 @@ def test_work_status_splits_accepted_awaiting_blocked_open():
                                      "awaiting_verification": 1, "blocked": 1, "open": 1}
     assert report["outcomes"]["by_state"]["blocked"]["attempts"] == 2
     assert "work status: 2 source-integrated (1 accepted, 1 awaiting verification); 1 blocked; 1 open" in u._human(report)
+
+
+def test_verified_throughput_counts_only_qualified_completed_attempts():
+    records = [
+        _record(issue=1, attempt_id="a", qualified_date="2026-12-03", date="2026-12-02"),
+        _record(issue=1, attempt_id="b", acceptance_state="failed"),
+        _record(issue=2, attempt_id="c"),
+        _record(issue=2, attempt_id="d", acceptance_state="failed", qualified_date="2026-12-03"),
+        _record(issue=3, attempt_id="e", date="2026-12-03", qualified_date="2026-12-02"),
+    ]
+    report = usage.aggregate(records, "qualified")
+    outcomes = report["outcomes"]
+    assert outcomes["completed_tickets"] == 3
+    assert outcomes["verified_tickets"] == 1
+    assert outcomes["tokens_per_verified_ticket"] == 750
+    assert outcomes["verified_tickets_per_million_tokens"] == pytest.approx(1_000_000 / 750)
+    assert report["work_status"]["accepted"] == 1
+    assert report["work_status"]["awaiting_verification"] == 2
+    assert report["by_model"][0]["outcomes"]["verified_tickets"] == 1
+
+
+def test_comparison_with_no_candidate_completion_does_not_divide_none():
+    base = usage.aggregate([_record(qualified_date="2026-12-03")], "before")
+    candidate = usage.aggregate([_record(acceptance_state="failed")], "after")
+    delta = usage.compare(base, candidate)["delta"]
+    assert delta["tokens_per_completed_ticket_ratio"] is None
+    assert delta["tokens_per_verified_ticket_ratio"] is None
+    assert delta["tokens_per_verified_ticket"] is None
+
+
+def test_verified_comparison_uses_total_attempt_cost():
+    base = usage.aggregate([_record(input_tokens=300, output_tokens=0,
+                                    qualified_date="2026-12-03")], "before")
+    candidate = usage.aggregate([_record(input_tokens=150, output_tokens=0,
+                                         qualified_date="2026-12-04")], "after")
+    result = usage.compare(base, candidate)
+    assert result["delta"]["tokens_per_verified_ticket"] == -150
+    assert result["delta"]["tokens_per_verified_ticket_ratio"] == .5
+    assert result["candidate"]["verified_tickets"] == 1
