@@ -304,7 +304,11 @@ using a durable PR queue avoids losing work when transient pending runs coalesce
 The PR identity check requires current develop ancestry, an exact source-bound
 PATCH and a non-regressing committer timestamp; the owner enables
 **Fresh develop and release identity** as a strict required check with no
-ordinary bypass. Full SHA is immutable identity, and ties within one UTC second
+ordinary bypass. Independently, the coordinator waits for a successful exact-head
+`pr-identity.yml` pull-request workflow run before requesting a merge. Missing,
+pending or unreadable evidence retains the allocated candidate; terminal red
+preserves the branch. This client-side fence is defence in depth, not a substitute
+for server-side enforcement against other writers. Full SHA is immutable identity, and ties within one UTC second
 are ordered by the strictly increasing PATCH.
 
 MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
