@@ -105,7 +105,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
         code = self.methods["_add_cast_target"]
         guard = "w.session is not None or w.busy"
         self.assertIn(guard, code)
-        self.assertLess(code.index(guard), code.index('w.cfg["device"] = target'))
+        self.assertLess(code.index(guard), code.index("add_manual_target("))
         self.assertIn("w.cast_ip_entry.set_text(\"\")", code)
 
     def test_gtk_tick_and_details_never_read_the_filesystem(self):

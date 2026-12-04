@@ -119,14 +119,15 @@ def shutdown(host, ports: ShutdownPorts, view: Optional[ShutdownView] = None, *,
     if signalled:
         host._stop_consent = True
     session = host.session
+    bounce_pending = bool(ports.bounce_pending()) if not signalled else False
     stops_if_live = session is not None and (session.mode == "dlna" or not (
         host.cfg["keep_streaming"]
-        or (session.mode in ("direct", "transcode") and ports.bounce_pending())))
+        or (session.mode in ("direct", "transcode") and bounce_pending)))
     # A cast still starting may turn live before the stop decision is made, so
     # consent is gathered before ANY teardown (a refusal leaves the host intact).
     could_stop = (session_is_live(session) and stops_if_live) or (
         host._cast_starting and session is None
-        and not (host.cfg["keep_streaming"] or ports.bounce_pending()))
+        and not (host.cfg["keep_streaming"] or bounce_pending))
     consent = bool(getattr(host, "_stop_consent", False))
     if could_stop and not consent:
         consent = bool(ports.confirm(STOP_LIVE_CAST))
@@ -147,6 +148,15 @@ def shutdown(host, ports: ShutdownPorts, view: Optional[ShutdownView] = None, *,
     # deadline and would wedge the loop (#1849).
     plan.run("portal", host._stop_portal, deadline=1.5, threaded=True)
     plan.run("house_services", host._stop_house_services, deadline=0.4, threaded=True)
+    # A retained HLS session outlives this UI process. Detach its encoder
+    # before the app supervisor shuts down, or closing the window would cut
+    # off playback that keep_streaming / a pending update bounce preserves.
+    preserve_encoder = (
+        session is not None and session.mode == "transcode"
+        and not signalled and (bool(host.cfg["keep_streaming"]) or bounce_pending)
+    )
+    if preserve_encoder:
+        app_supervisor.release(host, "encoder")
     plan.run("supervisor", lambda: app_supervisor.shutdown(host), deadline=0.5, threaded=True)
 
     def receiver_watch() -> None:
