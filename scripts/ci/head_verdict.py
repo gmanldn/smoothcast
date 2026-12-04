@@ -19,6 +19,8 @@ from typing import Any, Callable
 REPOSITORY = "gmanldn/smoothcast"
 GATE = "Develop regression gate"
 VERDICT_JOB = "Exact-SHA regression verdict"
+# A PATCH-class push gate passes by policy with every suite skipped (#3555).
+PATCH_VERDICT_JOB = "PATCH: not qualified (no suites run)"
 PATCH_WORKFLOW = "Automatic develop PATCH"
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
@@ -97,7 +99,7 @@ def inspect(
     result: dict[str, Any] = {
         "repository": repository, "head": current, "run": None, "url": None,
         "software": "unknown", "release": "not_applicable", "verdict": "unknown",
-        "software_qualified": False,
+        "software_qualified": False, "suites": "unknown",
         "checks": {}, "blockers": [],
     }
     if expected_sha is not None and expected_sha != current:
@@ -161,6 +163,10 @@ def inspect(
     problems = []
     pending = []
     verdict_job = by_name.get(VERDICT_JOB)
+    untested = verdict_job is None and PATCH_VERDICT_JOB in by_name
+    if untested:  # policy pass, not test evidence: never software-qualified
+        verdict_job = by_name[PATCH_VERDICT_JOB]
+    result["suites"] = "not_run" if untested else "ran"
     if verdict_job is None:
         pending.append(f"missing required job: {VERDICT_JOB}")
     elif _pending(verdict_job.get("conclusion"), verdict_job.get("status")):
@@ -210,7 +216,8 @@ def inspect(
         # A protected-main policy refusal is not a failure of the validated
         # software. Never infer success from a partial run or missing checks.
         result["software_qualified"] = bool(
-            result["software"] == "passed"
+            not untested
+            and result["software"] == "passed"
             and result["verdict"] == "green"
             and gate.get("status") == "completed"
             and gate.get("conclusion") == "success"
@@ -243,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if result["url"]:
             print(result["url"])
+        if result["suites"] == "not_run":
+            print(f"  note: {PATCH_VERDICT_JOB}; untested, not exact-SHA test evidence")
         for blocker in result["blockers"]:
             print(f"  - {blocker}")
     if args.software_only:
