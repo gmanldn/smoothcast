@@ -139,13 +139,13 @@ def record_deferral(sha: str, tests: list[str], ledger: Path | None = None) -> N
 def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo: Path = ROOT,
             runner: Callable[[list[str]], list[str]] | None = None, ledger: Path | None = None,
             cache: rc.ResultCache | None = None, fails_at: Callable[[str, list[str]], bool] | None = None,
-            quarantine: Path = attrib.QUARANTINE) -> dict[str, dict]:
+            quarantine: Path = attrib.QUARANTINE, stamp_only: set[str] = frozenset()) -> dict[str, dict]:
     """Oldest-first *commits*; returns and records ``sha -> verdict`` entries."""
     idx = imp.build_index(repo, imp.default_cache_path(repo) if repo == ROOT else None)
     cache = cache if cache is not None else rc.ResultCache(None)
     per: dict[str, list[str]] = {}
     for sha in commits:
-        sel = imp.select(changed.get(sha, []), repo)
+        sel = imp.select(changed.get(sha, []), repo, stamp_only=sha in stamp_only, idx=idx)
         per[sha] = sel.tests
     union = sorted({t for ts in per.values() for t in ts})
     todo = [t for t in union if not cache.hit(t, idx)]
@@ -218,10 +218,11 @@ def main(argv: list[str] | None = None) -> int:
     tip = _git("rev-parse", args.tip).strip()
     commits = _git("rev-list", "--reverse", "--no-merges", f"{args.base}..{tip}").split()
     changed = {c: _git("diff-tree", "--no-commit-id", "--name-only", "-r", c).split() for c in commits}
+    stamps = {c for c in commits if imp.version_stamp_only(_git("show", "-U0", "--format=", c))}
     cache_path = imp.default_cache_path()
     cache = rc.ResultCache(cache_path.with_name("sc-result-cache.json") if cache_path else None)
     out = certify(commits, changed, tip=tip, runner=pytest_runner(ROOT, args.shards, args.timeout, args.wait), ledger=ledger_path(),
-                  cache=cache, fails_at=worktree_fails_at())
+                  cache=cache, fails_at=worktree_fails_at(), stamp_only=stamps)
     for sha, v in out.items():
         print(f"{sha[:12]} {v['verdict']}")
     return 0 if all(v["verdict"] == "certified" for v in out.values()) else 1
