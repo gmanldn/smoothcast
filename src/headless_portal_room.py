@@ -1,0 +1,41 @@
+"""Side services around the windowless core's bound portal server (#3488, split as in #3094).
+
+``start`` brings up what ``portal.Portal`` and ``cast_portal`` give the desktop
+room, in the same order: YouTube/magnet links, shared library folders, the
+serving thread (owned by ``task_runtime``, #696), mDNS presence with the house
+entry name, then the house mesh that reuses that name. ``HostedPortal.close``
+stops them in reverse.
+"""
+from __future__ import annotations
+
+import headless_library
+import headless_links
+import headless_mesh
+import portal
+import room_presence
+import task_runtime
+
+
+def start(hosted, uploads_root) -> None:
+    """Attach links, library, serve thread, presence and mesh to *hosted* (a ``HostedPortal``)."""
+    host, server = hosted.host, hosted.server
+    hosted.links = headless_links.DaemonLinks(server, uploads_root, host.cfg)
+    hosted.links.attach()
+    hosted.library = headless_library.DaemonLibrary(host)
+    hosted.library.attach()
+    runtime = task_runtime.shared()
+    hosted.thread = runtime.spawn_daemon(
+        "core-portal", runtime.scope(), lambda _scope: server.serve_forever(poll_interval=0.1),
+        thread_name="sc-core-portal")
+    if hosted.thread is None:  # runtime already shut down: never leave a bound, unserved socket
+        hosted.links.close()
+        hosted.library.close()
+        server.server_close()
+        raise RuntimeError("task runtime is shut down; portal not started")
+    bind_ip = server.server_address[0]
+    hosted.presence = room_presence.RoomPresence(server, bind_ip, hosted.port)
+    hosted.presence.start()
+    host._entry_name = hosted.presence.entry  # one house-name claim: the mesh reuses it (cast_mesh)
+    hosted.mesh = headless_mesh.DaemonMesh(host, server, name=portal.friendly_name(),
+                                           port=hosted.port, bind_ip=bind_ip, presence=hosted.presence)
+    hosted.mesh.start()

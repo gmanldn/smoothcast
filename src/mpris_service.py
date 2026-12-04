@@ -18,13 +18,14 @@ import hashlib
 import os
 import pathlib
 import platform
+import queue
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
 import error_log
 import state_labels
+import task_runtime
 from smoothcast_assets import APP_ID, APP_NAME
 
 BUS_NAME = "org.mpris.MediaPlayer2.smoothcast"
@@ -560,7 +561,9 @@ class DbusFastBus:
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop: asyncio.Event | None = None
-        self._executor: ThreadPoolExecutor | None = None
+        # Commands run in order on one runtime-owned worker (#696), never on the bus loop.
+        self._commands: queue.SimpleQueue | None = None
+        self._scope: task_runtime.Scope | None = None
         self._interfaces: dict[str, Any] = {}
         self._plain: Callable[[str, Any], Any] | None = None
         self.connected = threading.Event()
@@ -568,28 +571,36 @@ class DbusFastBus:
 
     def submit(self, command: Callable[[], None]) -> None:
         """Run a command off the bus loop, in order, so a slow one never stalls D-Bus."""
-        executor = self._executor
-        if executor is None:
-            return
+        commands = self._commands
+        if commands is not None:
+            commands.put(command)
 
-        def guarded() -> None:
+    def _drain(self, scope: task_runtime.Scope) -> None:
+        commands = self._commands
+        while commands is not None and not scope.cancelled:
+            try:
+                command = commands.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if command is None or scope.cancelled:
+                return
             try:
                 command()
             except Exception:  # noqa: BLE001 - a refused command is not a bus failure
                 error_log.log_throttled("mpris.command", "MPRIS command failed",
                                         code="runtime.mpris_command_failed")
-        try:
-            executor.submit(guarded)
-        except RuntimeError:  # shut down
-            pass
 
     def publish(self, service: MprisService) -> None:
         if self._thread is not None:
             return
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mpris-cmd")
-        self._thread = threading.Thread(
-            target=self._run, args=(service,), name="mpris-bus", daemon=True)
-        self._thread.start()
+        runtime = task_runtime.shared()
+        self._scope = scope = runtime.scope()
+        self._commands = queue.SimpleQueue()
+        runtime.spawn_daemon("mpris-cmd", scope, self._drain, thread_name="mpris-cmd")
+        self._thread = runtime.spawn_daemon("mpris-bus", scope, lambda _scope: self._run(service),
+                                            thread_name="mpris-bus")
+        if self._thread is None:  # runtime already shut down: nothing to publish on
+            self.failed.set()
 
     def emit_properties_changed(self, interface: str, changed: dict) -> None:
         loop, iface, plain = self._loop, self._interfaces.get(interface), self._plain
@@ -613,8 +624,10 @@ class DbusFastBus:
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(2.0)
-        if self._executor is not None:
-            self._executor.shutdown(wait=False, cancel_futures=True)
+        if self._commands is not None:
+            self._commands.put(None)  # pending commands are dropped, as on shutdown before
+        if self._scope is not None:
+            self._scope.cancel()
         self._thread = None
 
     def _run(self, service: MprisService) -> None:

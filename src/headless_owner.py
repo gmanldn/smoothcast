@@ -16,6 +16,7 @@ from typing import Protocol
 
 from headless_owner_status import ReceiverStatusMixin
 from room_service import RoomService
+import task_runtime
 
 OWNER_ID = "core"
 
@@ -44,7 +45,9 @@ def _record(event_type: str) -> None:
 
 
 def run_in_thread(work: Callable[[], None]) -> None:
-    threading.Thread(target=work, name="sc-owner-load", daemon=True).start()
+    """One runtime-owned daemon per LOAD (#696): named, its errors recorded, joined at shutdown."""
+    runtime = task_runtime.shared()
+    runtime.spawn_daemon("owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load")
 
 
 class HeadlessOwner(ReceiverStatusMixin):

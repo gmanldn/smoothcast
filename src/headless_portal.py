@@ -20,9 +20,7 @@ from typing import TYPE_CHECKING
 
 import error_log
 import guest_messages
-import headless_library
-import headless_links
-import headless_mesh
+import headless_portal_room
 import portal
 import portal_cast_upload
 import portal_commands
@@ -30,7 +28,6 @@ import portal_dispatch
 import portal_host_ops
 import portal_status
 import portal_uploads
-import room_presence
 from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id
 import config_defaults
 import settings
@@ -274,23 +271,8 @@ class HostedPortal:
         host._portal = SimpleNamespace(server=self.server)
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
-        # YouTube and magnet links, as portal.Portal and PortalService give the desktop room.
-        self.links = headless_links.DaemonLinks(self.server, uploads.root, host.cfg)
-        self.links.attach()
-        # The host's shared library folders, as cast_portal starts them for the desktop room.
-        self.library = headless_library.DaemonLibrary(host)
-        self.library.attach()
-        self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
-                                       kwargs={"poll_interval": 0.1}, daemon=True)
-        self.thread.start()
-        # mDNS, peer directory and entry name, as portal.Portal and cast_portal give the desktop room.
-        self.presence = room_presence.RoomPresence(self.server, self.server.server_address[0], self.port)
-        self.presence.start()
-        host._entry_name = self.presence.entry  # one house-name claim: the mesh reuses it (cast_mesh)
-        # The house mesh, as cast_portal starts it beside the desktop room (#3477).
-        self.mesh = headless_mesh.DaemonMesh(host, self.server, name=portal.friendly_name(), port=self.port,
-                                             bind_ip=self.server.server_address[0], presence=self.presence)
-        self.mesh.start()
+        # Links, library, serve thread, presence and mesh, in the desktop room's order.
+        headless_portal_room.start(self, uploads.root)
 
     def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:
         """Publish ``core.json`` for launchers: the URL, plus the PIN only when one is required."""

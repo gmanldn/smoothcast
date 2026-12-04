@@ -25,6 +25,7 @@ import config_defaults
 import dlna
 import error_log
 import streamer
+import task_runtime
 
 POLL_INTERVAL_S = 1.5
 NO_FORMAT = "The receiver advertises no supported MP4 or MPEG-TS format. Choose another receiver."
@@ -183,15 +184,24 @@ class DlnaStatusPoller:
         self._port, self._observe, self._publish = port, observe, publish
         self._interval = interval
         self._done = threading.Event()
-        self._thread = threading.Thread(target=self._run, name="sc-dlna-poll", daemon=True)
+        self._scope: task_runtime.Scope | None = None
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
-        self._thread.start()
+        if self._thread is not None:
+            return
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope()
+        self._thread = runtime.spawn_daemon("dlna-poll", self._scope, lambda _scope: self._run(),
+                                            thread_name="sc-dlna-poll")
 
     def stop(self) -> None:
         self._done.set()
-        if self._thread.is_alive() and self._thread is not threading.current_thread():
-            self._thread.join(timeout=self._interval + dlna.SOAP_TIMEOUT_S + 1)
+        if self._scope is not None:
+            self._scope.cancel()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=self._interval + dlna.SOAP_TIMEOUT_S + 1)
 
     def tick(self) -> bool:
         """Observe once while a session is live (the loop stops reading a TV nothing plays on)."""

@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 import link_acquisition
 import settings
+import task_runtime
 
 KINDS = ("youtube", "magnet")
 
@@ -36,7 +37,9 @@ def link_kinds(cfg: dict) -> tuple[str, ...]:
 
 
 def _start_thread(name: str, target: Callable[[], None]) -> None:
-    threading.Thread(target=target, name=name, daemon=True).start()
+    """A runtime-owned daemon (#696): named, its errors recorded, joined at shutdown."""
+    runtime = task_runtime.shared()
+    runtime.spawn_daemon(name, runtime.scope(), lambda _scope: target(), thread_name=name)
 
 
 class DaemonLinks:
