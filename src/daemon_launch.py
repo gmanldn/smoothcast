@@ -222,6 +222,9 @@ def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = F
           on_started: Callable[[subprocess.Popen], None] | None = None) -> int:
     """Start the daemon, wait for its endpoint, announce it. 0 on success, else an error code."""
     stream = out or sys.stderr
+    # Every launcher (daemon_default, the cutover entries) relies on this: without the
+    # profile's portal parameters the daemon serves nothing and is killed below (#3334).
+    env = launch_environment(env)
     try:
         process, log = popen(command, cwd=cwd, env=env)
     except OSError as exc:

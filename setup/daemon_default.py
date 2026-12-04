@@ -39,7 +39,6 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     opener = browser_open.make_opener()
     if running():
         return attach(opener=opener)
-    # The profile's portal bind/port/PIN: without them the daemon serves nothing (#3334).
-    environment = daemon_launch.launch_environment(os.environ if env is None else env)
+    environment = dict(os.environ if env is None else env)
     command = [str(python or sys.executable), str(root / "src" / "sc_core_daemon.py")]
     return start(command, cwd=root, env=environment, opener=opener)
