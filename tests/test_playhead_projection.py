@@ -134,8 +134,8 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
                  "<isolated-room-status>", "exec"), namespace)
     window = namespace["Window"]()
     window.w = window
-    import cast_portal_host
-    window._portal_timing = cast_portal_host.PortalHostController(window)._portal_timing
+    import portal_host_core
+    window._portal_timing = lambda: portal_host_core.portal_timing(window)
     window._closing = False
     window._portal = None
     window.tracker = SimpleNamespace(value=lambda: 18.0, duration=120.0,
