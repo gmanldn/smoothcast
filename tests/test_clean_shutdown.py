@@ -193,7 +193,15 @@ def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
     timers = (Path(__file__).resolve().parents[1] / "src" / "cast_ui_timers.py").read_text(encoding="utf-8")
     stop_timers = timers.split("def _stop_ui_timers", 1)[1].split("def ", 1)[0]
     assert "_portal_activity_timer" in stop_timers and "owner_loop.source_remove" in stop_timers
-    host = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(encoding="utf-8")
-    assert "ShutdownLedger().end(report)" in host
+    # The clean-exit record moved into the GTK-free portal_host_core (#2007 slice 4);
+    # both the desktop and the headless host must finish through it.
+    src = Path(__file__).resolve().parents[1] / "src"
+    core = (src / "portal_host_core.py").read_text(encoding="utf-8")
+    finish = core.split("def finish_shutdown", 1)[1].split("\ndef ", 1)[0]
+    assert "ShutdownLedger().end(report)" in finish
+    for name, owner in (("cast_portal_host.py", "self.w"), ("cast_host.py", "self")):
+        host = (src / name).read_text(encoding="utf-8")
+        method = host.split("def _finish_shutdown(", 1)[1].split("\n    def ", 1)[0]
+        assert f"portal_host_core.finish_shutdown({owner})" in method, name
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text(encoding="utf-8")
     assert "shutdown_plan.begin_ledger()" in control
