@@ -38,12 +38,37 @@ def test_label_marks_missing_revision_unknown_instead_of_inventing_identity():
     ) == "v2.3.470 - Unknown - Unknown"
 
 
+def _local_imports(name: str, seen: set[str] | None = None) -> set[str]:
+    """``name`` plus every ``src`` module it imports at top level, transitively.
+
+    An installed copy carries all of ``src``; this fixture carries only the identity
+    modules, so it follows their real import closure instead of a hand list that goes
+    stale when a module is split (as ``version_parse`` was, #2995)."""
+    import ast
+    seen = set() if seen is None else seen
+    if name in seen:
+        return seen
+    seen.add(name)
+    tree = ast.parse((ROOT / "src" / f"{name}.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        modules = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+            [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
+        for module in modules:
+            if (ROOT / "src" / f"{module}.py").is_file():
+                _local_imports(module, seen)
+    return seen
+
+
 def _install(tmp_path, *, date="2026-11-28 1950", sha=SHA):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / ".smoothcast-build").write_text(sha + "\n" + (date + "\n" if date else ""))
-    for name in ("version.py", "commit_identity.py"):
-        shutil.copyfile(ROOT / "src" / name, tmp_path / "src" / name)
+    for name in _local_imports("version"):
+        shutil.copyfile(ROOT / "src" / f"{name}.py", tmp_path / "src" / f"{name}.py")
     return tmp_path
+
+
+def test_install_fixture_follows_the_identity_import_closure():
+    assert {"version", "commit_identity", "version_parse"} <= _local_imports("version")
 
 
 def test_installed_copy_marker_gives_full_label_in_a_fresh_process(tmp_path):
