@@ -193,7 +193,26 @@ ACTIONS = {
     "diagnostics": "diagnostics_response",
     "browse": "browse_response",
     "folders": "folders_response",
+    "console": "console_response",
 }
+
+
+def console_response(handler) -> None:
+    """Answer ``POST /api/update {action: console}``: the redacted live casting console.
+
+    Host session only. Read-only, bounded to the newest 60 lines, no new polling:
+    the page asks when the panel opens, on Refresh and when the activity log changes.
+    """
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import console_log
+    since = handler._body_cache.get("since")
+    since = since if isinstance(since, int) and not isinstance(since, bool) and since >= 0 else 0
+    snap = console_log.shared().snapshot(since)
+    handler._send(200, {"ok": True, "revision": snap["revision"],
+                        "lines": [{"seq": r["seq"], "at": r["at"], "count": r["count"],
+                                   "text": console_log.format_line(r)} for r in snap["lines"]]})
 
 
 def diagnostics_response(handler) -> None:
@@ -259,6 +278,11 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
 <button id="hostDiagnosticsSave" type="button" class="secondary">Save</button>
 <span class="field-hint">Writes recent cast attempts and timings to the home folder on the SmoothCast computer with media paths and tokens removed. Nothing is sent anywhere.</span></div>
+<details id="hostConsole" class="host-setting"><summary><strong>Casting console</strong> <span class="field-hint">Recent casting events, newest last</span></summary>
+<p id="hostConsoleEmpty" class="field-hint" role="status">No casting activity yet.</p>
+<ol id="hostConsoleLog" aria-label="Casting console" aria-live="off" tabindex="0" style="list-style:none;margin:6px 0;padding:6px 10px;max-height:12em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace"></ol>
+<button id="hostConsoleRefresh" type="button" class="secondary">Refresh</button>
+<span class="field-hint">Paths, links, addresses and tokens are hidden. Use Clear activity to empty it.</span></details>
 <details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
@@ -461,6 +485,28 @@ function addAbRepeat(){
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();
+function addRecoveryOffer(){
+  // One click runs the single recovery the host offered for the latest failed cast (#3062).
+  const banner=document.getElementById("recoveryBanner");
+  if(!banner||document.getElementById("castRecoverBtn"))return;
+  const btn=document.createElement("button");btn.id="castRecoverBtn";btn.type="button";btn.hidden=true;
+  btn.addEventListener("click",()=>{
+    const state=shortcutState,offer=state&&state.cast_recovery;
+    if(busy||stalePage||!csrf||!offer||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    btn.disabled=true;
+    void act("recover",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{token:offer.token}});
+  });
+  banner.after(btn);
+  const sync=()=>{const offer=shortcutState&&shortcutState.cast_recovery;
+    btn.hidden=!offer;
+    if(offer){const label=typeof offer.label==="string"&&offer.label?offer.label:"Try again";
+      if(btn.textContent!==label)btn.textContent=label;
+      const why=typeof offer.reason==="string"?offer.reason:"";if(btn.title!==why)btn.title=why;
+      btn.disabled=busy||stalePage}};
+  setInterval(sync,500);sync();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addRecoveryOffer);else addRecoveryOffer();
 function addSettingsSearch(){
   const heading=document.getElementById("hostSettingsHeading");
   if(!heading||document.getElementById("hostSettingsSearch"))return;
@@ -491,6 +537,30 @@ linkButton.addEventListener("click",async()=>{
   }catch(error){linkStatus.textContent=error.message||"Could not start link isolation setup."}
   finally{loadUpdate()}
 });
+(()=>{
+  const box=document.getElementById("hostConsole"),log=document.getElementById("hostConsoleLog"),empty=document.getElementById("hostConsoleEmpty");
+  const refresh=document.getElementById("hostConsoleRefresh");
+  if(!box||!log||!empty||!refresh)return;
+  let revision=-1,timer=0,busy=false;
+  async function load(){
+    if(busy||!box.open)return;busy=true;
+    try{
+      const d=await post("/api/update",{action:"console"});
+      if(d.revision!==revision){
+        revision=d.revision;const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-4;
+        log.replaceChildren(...d.lines.map(l=>{const li=document.createElement("li");li.textContent=l.text;return li}));
+        empty.textContent="No casting activity yet.";empty.hidden=d.lines.length>0;if(stick)log.scrollTop=log.scrollHeight;
+      }
+    }catch(error){empty.hidden=false;empty.textContent=error.message||"The casting console is unavailable."}
+    finally{busy=false}
+  }
+  const soon=()=>{clearTimeout(timer);timer=setTimeout(load,1000)};
+  box.addEventListener("toggle",()=>{if(box.open)void load()});
+  refresh.addEventListener("click",()=>void load());
+  const feed=document.getElementById("activityLog");
+  if(feed)new MutationObserver(()=>{if(box.open)soon()}).observe(feed,{childList:true});
+  document.getElementById("hostActivityClear")?.addEventListener("click",()=>{revision=-1;setTimeout(load,300)});
+})();
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";

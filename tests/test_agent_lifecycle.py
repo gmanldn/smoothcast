@@ -34,6 +34,7 @@ def _scope_expansion_never_reaches_github(monkeypatch):
     """Lifecycle tests model pushes and handovers; the live-lease scope check is covered in
     test_agent_coordination.py and would otherwise call load_issue() on a half-faked payload."""
     monkeypatch.setattr(agent, "ensure_task_scope", lambda task, changed: True)
+    monkeypatch.setattr(agent, "begin_ship_lease", lambda task, changed: True)
 
 
 @pytest.fixture(autouse=True)
