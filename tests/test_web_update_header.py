@@ -33,13 +33,17 @@ def test_header_state_and_check_click_in_isolated_javascript():
 const assert=require("node:assert/strict");
 const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){this.click=fn}};
 const line={hidden:true,dataset:{}};
-const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line};
-const window={},csrf="paired",clientHeaders={};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
+const window={addEventListener(){}},clientHeaders={};
+let csrf="paired",stalePage=false,builds=[];
+const reloadForChangedBuild=d=>{if(d?.build==="new"){builds.push(d.build);return true}return false};
 let sent=[];
 let payload=PAYLOAD;
-const fetch=async()=>({ok:true,json:async()=>payload});
+let paths=[],config={build:"old"};
+const fetch=async path=>{paths.push(path);return {ok:true,json:async()=>path==="/api/config"?config:payload}};
 const post=async(path,body)=>{sent.push([path,body]);return {ok:true}};
-const setInterval=()=>1,clearInterval=()=>{};
+let ticks=[];
+const setInterval=(fn,ms)=>{ticks.push([fn,ms]);return ticks.length},clearInterval=()=>{};
 const showError=()=>{};
 let now=100000;
 Date.now=()=>now;
@@ -59,6 +63,19 @@ BLOCK
   payload={ok:false}; now+=60001; window.updateTick(); await new Promise(setImmediate);
   assert.equal(line.hidden,false);
   assert.match(line.textContent,/Update status unavailable/);
+  const idleTick=ticks.find(([,ms])=>ms===15000)[0];
+  payload={ok:true,state:"available",can_start:true,home:{headline:"Update ready",restarts:true}};
+  now+=15001; idleTick(); await new Promise(setImmediate);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.textContent,"Update and restart page");
+  csrf="";config={build:"new"};
+  now+=15001; idleTick(); await new Promise(setImmediate);
+  assert.equal(paths.at(-1),"/api/config");
+  assert.deepEqual(builds,["new"]);
+  document.hidden=true;
+  const before=paths.length;
+  now+=15001; idleTick(); await new Promise(setImmediate);
+  assert.equal(paths.length,before);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("PAYLOAD", json.dumps(payload)).replace("BLOCK", block)
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
