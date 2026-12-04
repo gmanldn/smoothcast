@@ -9,10 +9,12 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from gui_source import combined_source
+from gui_source import combined_source, read_native_source, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
-PANEL = (ROOT / "src" / "panel_ui.py").read_text(encoding="utf-8")
+# Every assertion here is about the native side panel: skip the whole file once it is deleted.
+pytestmark = requires_gui_modules("panel_ui.py", "cast_ui.py", "cast_portal.py")
+PANEL = read_native_source("panel_ui.py")
 
 
 def tabs() -> tuple[tuple[str, str, str], ...]:
@@ -44,6 +46,7 @@ def test_every_card_is_placed_in_exactly_one_tab():
         assert f'"{key}": ' in PANEL
 
 
+@requires_gui_modules("doomed")
 def test_tab_switching_is_keyboard_reachable_and_documented():
     source = combined_source()
     assert 'add(f"<Alt>{position}"' in source

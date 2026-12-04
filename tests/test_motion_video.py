@@ -19,7 +19,7 @@ import streamer
 import screenshot
 import dlna
 import preflight
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 class StreamSelectionTests(unittest.TestCase):
@@ -133,6 +133,7 @@ class StreamSelectionTests(unittest.TestCase):
             command = start.call_args.args[0]
             self.assertEqual(command[command.index("-map") + 1], "0:1")
 
+    @requires_gui_modules("cast_av.py")
     def test_selected_absolute_index_is_used_in_cast_and_dlna(self):
         import inspect
         body = inspect.getsource(streamer.Session.start_transcode)

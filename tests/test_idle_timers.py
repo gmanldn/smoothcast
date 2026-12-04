@@ -7,6 +7,10 @@ from pathlib import Path
 import pytest
 
 from idle_timers import active_deadline, timer_plan
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @pytest.mark.parametrize("bad", [None, 0, -5, True, "bad", float("inf"), float("nan")])
@@ -55,6 +59,7 @@ def test_sleep_fader_restores_after_cancellation():
     assert disabled.sleep_ms == 5000 and disabled.fade_ms is None
 
 
+@requires_gui_modules("cast_control.py")
 def test_no_unconditional_visual_timers_and_close_cleans_sources():
     src = Path(__file__).parents[1] / "src"
     control = (src / "cast_control.py").read_text()

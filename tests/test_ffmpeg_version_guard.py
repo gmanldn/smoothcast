@@ -14,6 +14,10 @@ import pytest
 import ffmpeg_compat
 import failure_boundary
 import streamer
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @pytest.mark.parametrize("header,expected", [
@@ -121,7 +125,7 @@ def test_ui_checks_runtime_before_stopping_existing_cast_for_new_or_restart():
     restart = actions["_restart_at"].split("def work():", 1)[1]
     # The check runs in the parallel preflight; its result is collected (and any
     # failure raised) before the previous cast is stopped.
-    assert "guarded(streamer.require_compatible_ffmpeg)" in cast
+    assert 'streamer.require_compatible_ffmpeg, "encoder_ready")' in cast
     assert cast.index("collect(ffmpeg_future)") < cast.index("previous.stop(device")
     assert restart.index("streamer.require_compatible_ffmpeg()") < (
         restart.index("session.stop(device, send_stop=False)")
