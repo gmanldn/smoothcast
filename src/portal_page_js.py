@@ -288,6 +288,8 @@ function trackPlayhead(s){
 }
 function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
+// #324: the Up Next row that is playing now, from status; kept here because Show more and deferred renders reuse queueState.
+let queuePlayingId=null;
 const selectedQueueIds=new Set();
 let queueBulkRemoving=false;
 let pendingQueueAnnouncement=null;
@@ -480,7 +482,8 @@ function renderQueue(items,revision=queueRevision){
     if(position>=0&&position!==pendingQueueAnnouncement.position)
       pendingQueueAnnouncement.updated=true;
   }
-  const key=queueLimit+JSON.stringify(rows.map(item=>[
+  const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
+  const key=queueLimit+"|"+playingIndex+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
@@ -537,7 +540,9 @@ function renderQueue(items,revision=queueRevision){
       +(item.duration?" · "+clock(item.duration):"")
       +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
       +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
-    set(li.children[0].children[2],"textContent",index===0?"Up next":"Queued");
+    const playing=index===playingIndex;
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
+    attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
     selector.dataset.queueSelect=id;
     attr(selector,"aria-label","Select "+itemTitle+" for queue management");
@@ -559,7 +564,9 @@ function renderQueue(items,revision=queueRevision){
       set(button,"title",labels[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
         +([2,3,4,5].includes(i)?" secondary":""));
-      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===0));
+      set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===upNextIndex));
+      // Play now would restart the playing item and the host refuses Play next on it.
+      set(button,"hidden",playing&&(i===1||i===4));
     });
     nodes.push(li);
   });
@@ -1064,6 +1071,7 @@ function renderNetworkActivity(entries){
 }
 function renderSharedQueue(s){
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
+  queuePlayingId=typeof s.queue_playing_id==="string"?s.queue_playing_id:null;
   renderQueue(s.queue,revision);
   const rows=Array.isArray(s.queue)?s.queue:[];
   const total=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;

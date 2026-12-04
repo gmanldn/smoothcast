@@ -26,7 +26,7 @@ import portal_commands
 import portal_host_folders
 import portal_host_playback
 import portal_uploads
-from cast_portal_queue import PortalQueueMixin
+from cast_portal_queue import PortalQueueMixin, playing_queue_id
 from portal_errors import PortalRequestError
 from test_portal import PortalRig
 
@@ -153,6 +153,7 @@ class RoomHost(PortalQueueMixin):
             "position": self.position, "can_seek": active, "volume": self.volume,
             "queue": self._portal_queue_status(), "queue_total": len(self.queue),
             "queue_revision": self._portal_observe_queue(),
+            "queue_playing_id": playing_queue_id(self.queue, self.now_playing),
         }
 
     def _changed(self) -> None:

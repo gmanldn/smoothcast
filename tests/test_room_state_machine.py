@@ -13,7 +13,7 @@ from hypothesis import HealthCheck, settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from cast_portal_queue import PortalQueueMixin, portal_queue_id
+from cast_portal_queue import ALREADY_PLAYING, PortalQueueMixin, portal_queue_id
 from portal_commands import (
     CommandDispatcher, CommandError, CommandFence, CommandReceipt, MutationEnvelope,
 )
@@ -130,10 +130,14 @@ class SharedRoomMachine(RuleBasedStateMachine):
     @rule(index=st.integers(0, 1000))
     def play_now(self, index):
         item = self.model_queue[index % len(self.model_queue)]
-        assert self.host._portal_queue_action("queue_play", {
-            "id": portal_queue_id(item),
-        }) == "Playback requested; waiting for the room receiver."
-        assert self.host.played[-1] == (item, 0.0)
+        before = list(self.host.played)
+        current = self.host.now_playing
+        reply = self.host._portal_queue_action("queue_play", {"id": portal_queue_id(item)})
+        if item == current:  # #324: Play now on the current item never restarts it
+            assert reply == ALREADY_PLAYING and self.host.played == before
+        else:
+            assert reply == "Playback requested; waiting for the room receiver."
+            assert self.host.played[-1] == (item, 0.0)
 
     @precondition(lambda self: bool(self.participants) and bool(self.model_queue))
     @rule(person=st.integers(0, 1000), item=st.integers(0, 1000),
