@@ -60,8 +60,9 @@ Supersedes any earlier opt-in or soak wording:
 Status: SHIPPED = on develop; TARGET = not started.
 
 1. SHIPPED: docs and ratchets (this file, `tests/test_gtk_retirement.py`,
-   `tests/test_headless_gi_static_ratchet.py`). Later: ratchet that fails if this file
-   names a module that no longer exists.
+   `tests/test_headless_gi_static_ratchet.py`). The exact deletion inventory (modules,
+   tests, scripts, CI, packaging, PR order, risks) is `docs/GTK_DELETION_MANIFEST.md`,
+   kept truthful by `tests/test_gtk_deletion_manifest.py`.
 2. TARGET: daemon receiver owner, as a re-hosting of the same engine, not a new one.
    Already shipped: `HeadlessOwner` (ReceiverPort), `RoomService`, per-user flock
    singleton for sc-core (duplicate launch refused). Still stubs: `make_ports`; no port
