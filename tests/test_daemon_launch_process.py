@@ -1,8 +1,8 @@
 """Process-level launch of the headless daemon through the real launcher (#2007 cutover prep).
 
-A child process runs ``launch.main(["--web-daemon"])`` (the opt-in route; the default is
-unchanged) with isolated HOME/XDG, ``gi`` blocked and a recording browser opener. The
-daemon is the real ``src/sc_core_daemon.py``. Linux only: Windows/macOS are UNVERIFIED.
+A child process runs ``sc.py --portable --web-daemon`` with isolated HOME/XDG,
+no display or desktop runtime, ``gi`` blocked and a recording browser opener.
+The daemon is the real ``src/sc_core_daemon.py``. Linux only.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from urllib.request import urlopen
 
 import pytest
 
@@ -23,14 +24,29 @@ pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux process test")]
 
 DRIVER = textwrap.dedent('''
-    import os, sys
+    import os, runpy, sys
+    from pathlib import Path
+
     sys.path[:0] = [{setup!r}, {src!r}]
     import browser_open
-    browser_open.make_opener = lambda **_k: (lambda url: print("OPENED " + url, flush=True) or True)
-    os.environ.pop("SMOOTHCAST_TEST_CONTEXT", None)  # the launcher refuses GUI starts under test
     import launch
-    raise SystemExit(launch.main(sys.argv[1:]))
-''').format(setup=str(ROOT / "setup"), src=str(ROOT / "src"))
+
+    browser_open.make_opener = lambda **_k: (lambda url: print("OPENED " + url, flush=True) or True)
+    launch.VENV = Path(os.environ["HOME"]) / "missing-venv"
+
+    def no_desktop(*args, **kwargs):
+        raise AssertionError("sc.py attempted native GTK startup")
+
+    launch.ensure_single_instance = no_desktop
+    launch.runtime_ready = no_desktop
+    # Clear the launcher guard only for the outer command. The daemon still
+    # needs the sandbox flag to skip real receiver discovery.
+    os.environ.pop("SMOOTHCAST_TEST_CONTEXT")
+    runtime_environment = launch.runtime_environment
+    launch.runtime_environment = lambda: dict(runtime_environment(), SMOOTHCAST_TEST_CONTEXT="1")
+    sys.argv[1:1] = ["--portable"]
+    runpy.run_path({launcher!r}, run_name="__main__")
+''').format(setup=str(ROOT / "setup"), src=str(ROOT / "src"), launcher=str(ROOT / "sc.py"))
 
 
 @pytest.fixture
@@ -42,7 +58,7 @@ def sandbox():
 
 
 def launch_once(box, *, bind: str = "127.0.0.1", port: int | None = None, args=("--web-daemon",), timeout=90):
-    env = {**box.env(), "SMOOTHCAST_PORTAL_BIND": bind,
+    env = {**box.env(), "SMOOTHCAST_PORTABLE_LATEST": "0", "SMOOTHCAST_PORTAL_BIND": bind,
            "SMOOTHCAST_PORTAL_PORT": str(port or box.portal_port), "SMOOTHCAST_PIN": e2e.PIN}
     return subprocess.run([sys.executable, "-c", DRIVER, *args], cwd=box.root, env=env,
                           capture_output=True, text=True, timeout=timeout)
@@ -82,6 +98,9 @@ def test_launch_prints_url_opens_browser_and_second_launch_attaches(sandbox):
     assert "room PIN" in first.stderr
     pid = endpoint(sandbox)["pid"]
     try:
+        with urlopen(url, timeout=5) as page:
+            assert page.status == 200
+            assert b"SmoothCast" in page.read()
         second = launch_once(sandbox)
         assert second.returncode == 0, second.stderr[-1500:]
         assert f"OPENED {url}" in second.stdout            # attached: same URL, browser opened
