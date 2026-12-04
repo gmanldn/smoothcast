@@ -275,3 +275,16 @@ def test_pending_load_refuses_receiver_switch_without_persisting():
     assert cfg["device"] == "Living Room" and len(saved) == 1
     assert not ports[0].closed and len(work) == 1
     work.pop()()
+
+
+def test_detach_during_receiver_cleanup_cancels_replacement():
+    d, owner, cfg, saved, ports = make()
+    d.refresh()
+    d.select("cast:192.168.1.20:8009")
+    d._cast.append(cast_contract.Device("Den", "192.168.1.21", 8009))
+    ports[0].close = owner.detach
+    with pytest.raises(PortalRequestError) as err:
+        d.select("cast:192.168.1.21:8009")
+    assert err.value.status == 409
+    assert not owner.has_receiver
+    assert cfg["device"] == "Living Room" and len(saved) == 1
