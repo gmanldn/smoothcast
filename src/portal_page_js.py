@@ -3089,7 +3089,7 @@ function syncMediaSession(s){
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
   const rows=new Map(),groupItems=new Map();let shownQuery="";
-  function forget(){rows.clear();groupItems.clear();shownQuery="";out.replaceChildren()}
+  function forget(){rows.clear();groupItems.clear();shownQuery="";staleNote="";out.replaceChildren()}
   function invalidate(){
     generation++;pending=null;lastAutomatic=null;lastRequested=null;panel.hidden=true;forget();consent.checked=false;
   }
@@ -3112,7 +3112,7 @@ function syncMediaSession(s){
     void drain();
   }
   const groupOpen={};
-  let kindFilter="",lastStatus="";
+  let kindFilter="",lastStatus="",staleNote="";
   function applyKind(){
     let shown=0;
     for(const group of out.querySelectorAll(".find-group")){
@@ -3120,8 +3120,8 @@ function syncMediaSession(s){
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
     const total=out.querySelectorAll(".queue-item").length;
-    if(total&&kindFilter)status.textContent=shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".";
-    else if(total&&lastStatus)status.textContent=lastStatus;
+    if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
+    else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind()});
   function metaText(result){
@@ -3214,10 +3214,17 @@ function syncMediaSession(s){
       const placed=out.children;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
+      staleNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
       applyKind();
-    }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
+    }catch(err){
+      if(!current())return;
+      const message=err.message||"Magnet search unavailable.";
+      // Kept rows from the last good search must not pass for fresh counts (#2070).
+      if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
+      else status.textContent=message;
+    }
     finally{busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
