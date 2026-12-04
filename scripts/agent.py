@@ -2011,8 +2011,9 @@ def _budgeted_check(cmd: list[str], timeout: int, cwd: Path
             return None, "PYTEST_ADDOPTS overrides the budgeted test command; unset it"
     wait = min(10.0, timeout / 4)
     try:
-        result = process_budget.run_bounded(polite(cmd), cwd=cwd, wait=wait,
-                                            timeout=timeout - wait)
+        # compile/ruff/1-3 file pytest take the memory-capped micro lane (#3444)
+        result = process_budget.run_micro(polite(cmd), cwd=cwd, wait=wait,
+                                          timeout=timeout - wait)
     except OSError as exc:
         return None, f"{cmd[0]} unavailable: {exc}"
     if result.status == "budget-wait":
