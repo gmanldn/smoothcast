@@ -215,3 +215,11 @@ advertises the LAN address to a loopback receiver (`streamer.host_ip`), which th
 needs a loopback branch in that protected file. MPRIS is published by the daemon (`headless_portal.start_mpris`, a logged no-op without
 dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is in flight
 separately (`owner_arbitration`). The daemon contract it expects is `Sandbox.service_env`.
+
+## Daemon queue persistence (#3261)
+
+`src/headless_state.py` saves the daemon's queue to the desktop's `room-checkpoint.json`
+through `queue_core.save_checkpoint` (same private atomic writer) after every local-API or
+portal queue change and at exit, and restores it once the singleton is held (never resuming
+playback, as the desktop's recovery does). `status.room.checkpoint` reports what was
+recovered; an unreadable checkpoint is kept for inspection, not replaced by an empty queue.
