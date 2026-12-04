@@ -172,17 +172,22 @@ def test_bounce_pending_but_not_granted_does_not_stop_live_cast():
 
 
 def test_every_cast_lifecycle_action_has_a_headless_answer():
-    import ast
-    tree = ast.parse((SRC / "cast_lifecycle_actions.py").read_text(encoding="utf-8"))
-    actions = {n.name for c in tree.body if isinstance(c, ast.ClassDef)
-               for n in c.body if isinstance(n, ast.FunctionDef) and n.name.startswith("action_")}
-    assert actions <= set(core.HEADLESS_PROMPTS), actions - set(core.HEADLESS_PROMPTS)
+    import inspect
+
+    import cast_lifecycle_actions  # GTK is lazy there: importing builds no dialog
     import local_api
-    page = "".join(p.read_text(encoding="utf-8") for p in SRC.glob("portal_page*.py"))
+    import portal
+    actions = {name for _, cls in inspect.getmembers(cast_lifecycle_actions, inspect.isclass)
+               if cls.__module__ == cast_lifecycle_actions.__name__
+               for name, member in vars(cls).items()
+               if name.startswith("action_") and callable(member)}
+    assert actions, "no lifecycle actions found: the module's actions moved"
+    assert actions <= set(core.HEADLESS_PROMPTS), actions - set(core.HEADLESS_PROMPTS)
+    page = portal._page().decode("utf-8")  # the room page browsers are served
     for name, entry in core.HEADLESS_PROMPTS.items():
         assert entry["kind"] in ("web", "auto")
         if entry["kind"] == "web":
-            assert entry["ref"] in local_api.COMMANDS or entry["ref"] in page, name
+            assert entry["ref"] in local_api.COMMANDS or f'id="{entry["ref"]}"' in page, name
         else:
             assert entry["choice"] and "signoff" in entry, name
 
