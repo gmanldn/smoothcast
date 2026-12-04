@@ -561,3 +561,51 @@ def test_network_pane_shows_the_measured_link_and_found_computers_and_drops_one_
             ann.assert_clean()
     finally:
         room.close()
+
+
+
+_DROP_FILE = """(target) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["test"], "dropped.mp4", {type: "video/mp4"}));
+    const el = target === "window" ? window : document.getElementById(target);
+    for (const type of ["dragover", "drop"]) {
+        const ev = new DragEvent(type, {dataTransfer: data, bubbles: true, cancelable: true});
+        el.dispatchEvent(ev);
+        if (!ev.defaultPrevented) return type + " not prevented";
+    }
+    return "prevented";
+}"""
+
+
+def test_a_file_dropped_outside_the_upload_panels_keeps_the_room_and_opens_upload_review():
+    room = Room(TRACKS[:1])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("homePanel")
+            # Unhandled, Chromium would open the file and leave the room (#3367).
+            assert ann.page.evaluate(_DROP_FILE, "homePanel") == "prevented"
+            ann.page.locator("#uploadCard").wait_for(state="visible")
+            assert ann.page.evaluate("location.hash") == "#uploadCard"
+            assert ann.page.locator("#videoFile").evaluate("i => i.files[0].name") == "dropped.mp4"
+            assert ann.page.locator("#uploadQueue").is_checked()
+            assert "Review and choose Upload and add" in ann.page.locator("#uploadStatus").inner_text()
+            assert ann.page.url.startswith(room.origin + "/")
+            # A native file input elsewhere (host import picker) keeps its own drop.
+            assert ann.page.evaluate(_DROP_FILE, "hostImportFile") == "dragover not prevented"
+            assert room.app.queue == TRACKS[:1], "a drop selects files for review; it never uploads"
+            assert not {"queue_add", "cast_upload"} & set(room.app.actions)
+            ann.assert_clean()
+
+            # Before joining, the drop is swallowed: no navigation, no file selected.
+            fresh = browser.new_context(service_workers="block")
+            page = fresh.new_page()
+            page.route(lambda url: not url.startswith(room.origin + "/"), lambda route: route.abort())
+            page.goto(room.origin + "/", wait_until="domcontentloaded")
+            page.locator("#loginForm").wait_for(state="visible")
+            assert page.evaluate(_DROP_FILE, "loginForm") == "prevented"
+            assert page.locator("#videoFile").evaluate("i => i.files.length") == 0
+            assert page.locator("#loginForm").is_visible()
+            fresh.close()
+    finally:
+        room.close()
