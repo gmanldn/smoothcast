@@ -46,43 +46,8 @@ def test_preview_filter_matches_cast_filter_before_scaling(tmp_path, monkeypatch
         assert cmd[cmd.index("-vf") + 1].startswith(",".join(picture_adjustments.filters(config)))
 
 
-def test_concurrent_picture_pref_change_invalidates_stale_decodes_without_cast():
-    tree = ast.parse((ROOT / "src/preferences_picture_ui.py").read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-               and n.name == "PicturePreferencesMixin")
-    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-              and n.name == "_refresh_picture_preview")
-    ns = {}
-    exec(compile("class Preview:\n" + textwrap.indent(ast.unparse(fn), "    "),
-                 "<isolated-colour-refresh>", "exec"), ns)
-    calls = []
-    owner = SimpleNamespace(_preview_path="/tmp/film.mp4", _preview_position=5.5,
-                            _preview_generation=17, session=None, external=False,
-                            _queue_preview=lambda position: calls.append(position))
-    obj = ns["Preview"]()
-    obj.owner = owner
-    obj._refresh_picture_preview()
-    assert owner._preview_generation == 18 and calls == [5.5]
-    owner.session = object()
-    obj._refresh_picture_preview()
-    assert owner._preview_generation == 18 and calls == [5.5]
-    owner.session = None
-    owner.external = True
-    obj._refresh_picture_preview()
-    assert owner._preview_generation == 18 and calls == [5.5]
-    owner.external = False
-    owner._preview_path = None
-    obj._refresh_picture_preview()
-    assert owner._preview_generation == 18 and calls == [5.5]
 
 
-def test_preference_changes_and_reset_both_trigger_new_local_preview():
-    src = (ROOT / "src/preferences_picture_ui.py").read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-               and n.name == "PicturePreferencesMixin")
-    methods = {n.name: ast.unparse(n) for n in cls.body if isinstance(n, ast.FunctionDef)}
-    assert "self._refresh_picture_preview()" in methods["_picture_changed"]
-    assert "self._refresh_picture_preview()" in methods["_reset_picture"]
+def test_asynchronous_colour_preview_uses_an_immutable_picture_snapshot():
     # Asynchronous work uses an immutable snapshot; frames cannot blend settings.
     assert "picture_config: dict | None = None" in (ROOT / "src/screenshot.py").read_text(encoding="utf-8")

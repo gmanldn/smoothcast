@@ -230,7 +230,7 @@ class PlaylistTests(unittest.TestCase):
     @requires_gui_modules("cast_queue.py")
     def test_filtered_row_commands_use_stable_paths_not_visual_indexes(self):
         methods = main_window_methods()
-        self.assertIn("playlist_control.selection_after_move(", methods["_move_queue"])
+        # The GTK drag-and-drop ``_move_queue`` (its only selection_after_move caller) went with the window.
         # Removal goes through the room event store and the shared selection rule.
         removal = inspect.getsource(queue_core.remove)  # logic moved out of the window (#2007)
         self.assertIn("queue_core.remove(", methods["_remove_queue"])
