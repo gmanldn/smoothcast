@@ -3419,6 +3419,44 @@ def ticket_commits(number: int, revision: str = "origin/develop") -> list[str]:
                "--format=%H", revision).splitlines()
 
 
+_LANE_FROM = re.compile(r"\bfrom \S+/sc/issue-(\d+)-")
+_LANE_LINE = re.compile(r"^(?:Refs #(\d+)[ \t]*$|Ticket branch: `sc/issue-(\d+)-)", re.M)
+
+
+def foreign_lane_commits(number: int, rng: str) -> set[str]:
+    """Commits in *rng* that another ticket's lane shipped (#3519).
+
+    A shipment merge names its own ticket on a line of its own: the PR body's
+    ``Refs #M`` or ``Ticket branch: `sc/issue-M-…```, or GitHub's ``from
+    owner/sc/issue-M-…``. Such a merge, and the side commits it brought in, belong
+    to M even when their messages also mention #N (shared tracking issues).
+    Commits no lane claims are never treated as foreign.
+    """
+    raw = git("log", "--merges", "--format=%H%x1f%P%x1f%B%x1e", rng, check=False)
+    out: set[str] = set()
+    for record in raw.split("\x1e"):
+        parts = record.strip("\n").split("\x1f")
+        if len(parts) != 3:
+            continue
+        sha, parents, body = parts
+        subject = body.split("\n", 1)[0]
+        lanes = {int(m) for m in _LANE_FROM.findall(subject)}
+        lanes |= {int(a or b) for a, b in _LANE_LINE.findall(body)}
+        parents = parents.split()
+        if not lanes or number in lanes or len(parents) != 2:
+            continue
+        out.add(sha)
+        out.update(git("rev-list", f"{parents[0]}..{parents[1]}", check=False).split())
+    return out
+
+
+def closing_commits(number: int, rng: str) -> set[str]:
+    """Commits in *rng* whose message closes #N (Closes/Fixes/Resolves): always the ticket's own."""
+    expression = f"(close[sd]?|fix(e[sd])?|resolve[sd]?):? *#{number}([^0-9]|$)"
+    return set(git("log", "-i", "--extended-regexp", f"--grep={expression}",
+                   "--format=%H", rng, check=False).split())
+
+
 def latest_ticket_commits(numbers: list[int], revision: str) -> dict[int, str]:
     """Resolve a review batch with one history walk, retaining Git's log order.
 
@@ -3595,12 +3633,18 @@ def cmd_finish(a: argparse.Namespace) -> int:
         # GitHub repeats the issue reference in its merge message. Accept that
         # integration wrapper only when it merged this exact head and is the
         # sole ticket-referencing commit outside the reviewed worktree.
-        parents = git("show", "-s", "--format=%P", latest).split()
-        if (len(parents) != 2 or parents[1] != head
-                or ticket_commits(number, f"{head}..{remote}") != [latest]):
+        # Shared tracking issues (#3519): other tickets' shipments that only say
+        # "Refs #N" are not this ticket advancing; their own lane owns them.
+        span = f"{head}..{remote}"
+        foreign = foreign_lane_commits(number, span) - closing_commits(number, span)
+        own = [c for c in ticket_commits(number, span) if c not in foreign]
+        wrappers = [c for c in own if git("show", "-s", "--format=%P", c).split()[1:] == [head]]
+        if own != wrappers or len(wrappers) > 1:
+            latest = next(c for c in own if c not in wrappers) if own != wrappers else latest
             print(f"issue #{number} advanced at {latest[:12]} since this worktree; "
                   "update/review the ticket before finishing")
             return 3
+        latest = own[0] if own else next(iter(ticket_commits(number, head)), latest)
     marker = f"<!-- sc-finish v1 issue={number} sha={latest} -->"
     # A partial handover at the same SHA is not final acceptance evidence.
     close_marker = f"<!-- sc-close v1 issue={number} sha={latest} -->"
