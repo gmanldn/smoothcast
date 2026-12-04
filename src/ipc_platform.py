@@ -97,6 +97,16 @@ def check_private_dir(parent: Path, user: int | str) -> None:
     info = parent.stat()
     if info.st_uid != user or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise PermissionError("socket directory must be private to the daemon user")
+    # The /tmp/smoothcast-<uid> fallback (always used on macOS) has an intermediate directory
+    # that anyone could have pre-created: its owner could rename our private leaf away.
+    # Walk up to the first root-owned directory (/tmp, /run/user, /home); every directory
+    # below it must be ours and closed to others (group bits are tolerated: umask 002 installs).
+    for ancestor in parent.parents:
+        above = ancestor.stat()
+        if above.st_uid == 0:
+            break
+        if above.st_uid != user or above.st_mode & stat.S_IWOTH:
+            raise PermissionError("a parent of the socket directory belongs to another user or is open to all")
 
 
 def acquire_lock(path: Path) -> int | None:
