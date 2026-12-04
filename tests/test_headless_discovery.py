@@ -1,0 +1,240 @@
+"""Headless receiver discovery and selection: injected scan source, no LAN (#2007, #3239)."""
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+import cast_contract
+import headless_discovery as hd
+import headless_owner
+import headless_portal as hp
+import portal_host_receivers as phr
+from portal_errors import PortalRequestError
+
+TV = cast_contract.Device("Living Room", "192.168.1.20", 8009, "Chromecast", "Google", "u-1")
+KEY = "k" * 64
+
+
+class FakePort:
+    def __init__(self, address, load_ok=True):
+        self.name, self.closed, self.load_ok = address, False, load_ok
+
+    def load(self, media):
+        return self.load_ok
+
+    def pause(self): return True
+    def resume(self): return True
+    def stop(self): return True
+    def seek(self, position): return True
+    def set_volume(self, level): return True
+    def close(self): self.closed = True
+
+    def view(self):
+        return {"host": self.name.rpartition(":")[0], "state": "UNKNOWN", "has_info": False,
+                "active": False}
+
+
+def sync_run(work, done, failed, domain=""):
+    try:
+        result = work()
+    except Exception as exc:  # noqa: BLE001
+        failed(str(exc))
+        return
+    done(result)
+
+
+def make(devices=((TV,), ()), cfg=None, **kw):
+    cfg = {"device": "", "device_uuid": ""} if cfg is None else cfg
+    saved = []
+    owner = headless_owner.HeadlessOwner()
+    ports = []
+
+    def factory(address):
+        ports.append(FakePort(address))
+        return ports[-1]
+
+    d = hd.ReceiverDirectory(owner, cfg, lambda c: saved.append(dict(c)),
+                             scan_source=lambda: (list(devices[0]), list(devices[1])),
+                             port_factory=factory, run=sync_run, **kw)
+    return d, owner, cfg, saved, ports
+
+
+def test_scan_publishes_rows_and_dlna_is_listed_but_not_selectable():
+    import dlna
+    renderer = dlna.Renderer("Bedroom TV", "192.168.1.30", "", "", "")
+    d, *_ = make(devices=((TV,), (renderer,)))
+    d.refresh()
+    rows = d.rows()
+    assert [r["kind"] for r in rows] == ["cast", "dlna"]
+    assert rows[0]["selectable"] and not rows[1]["selectable"]
+    with pytest.raises(PortalRequestError) as err:
+        d.select(rows[1]["id"])
+    assert err.value.status == 409
+
+
+def test_select_switches_owner_and_persists_choice():
+    d, owner, cfg, saved, ports = make()
+    d.refresh()
+    assert d.select("cast:192.168.1.20:8009") == {"selected": "Living Room"}
+    assert owner.snapshot()["receiver"] == "192.168.1.20:8009"
+    assert saved[-1]["device"] == "Living Room" and saved[-1]["device_uuid"] == "u-1"
+    assert d.rows()[0]["selected"] is True
+    other = cast_contract.Device("Den", "192.168.1.21", 8009, uuid="u-2")
+    d._cast.append(other)
+    d.select("cast:192.168.1.21:8009")
+    assert ports[0].closed and not ports[1].closed
+
+
+def test_unknown_receiver_is_404_and_switch_refused_while_casting():
+    d, owner, *_ = make()
+    d.refresh()
+    with pytest.raises(PortalRequestError) as err:
+        d.select("cast:1.2.3.4:8009")
+    assert err.value.status == 404
+    d.select("cast:192.168.1.20:8009")
+    assert owner.handle("play", {"media": "/m/a.wav"})["accepted"]
+    d._cast.append(cast_contract.Device("Den", "192.168.1.21", 8009))
+    with pytest.raises(PortalRequestError) as err:
+        d.select("cast:192.168.1.21:8009")
+    assert err.value.status == 409
+    assert owner.snapshot()["receiver"] == "192.168.1.20:8009"
+
+
+def test_failed_scan_keeps_last_rows_and_never_raises():
+    calls = []
+
+    def source():
+        calls.append(1)
+        if len(calls) > 1:
+            raise OSError("no network")
+        return [TV], []
+
+    d, *_ = make()
+    d._source = source
+    d.refresh()
+    d.refresh()
+    assert len(d.rows()) == 1 and d.scan_busy is False
+
+
+def test_restore_by_uuid_after_scan_and_by_saved_ipv4_without_scan():
+    d, owner, *_ = make(cfg={"device": "Renamed", "device_uuid": "u-1"})
+    d.restore()
+    assert owner.snapshot()["receiver"] == "192.168.1.20:8009"
+    d, owner, *_ = make(devices=((), ()), cfg={"device": "192.168.1.40", "device_uuid": ""})
+    d.restore()
+    assert owner.snapshot()["receiver"] == "192.168.1.40:8009"
+    d, owner, *_ = make(cfg={"device": "Nope", "device_uuid": ""})
+    d.restore()
+    assert not owner.has_receiver
+
+
+def test_refresh_queues_one_scan_and_runs_off_thread():
+    gate, started = threading.Event(), threading.Event()
+    seen = []
+
+    def source():
+        started.set()
+        gate.wait(5)
+        seen.append(1)
+        return [TV], []
+
+    d, *_ = make()
+    d._source, d._run = source, hd._background
+    for _ in range(3):
+        d.refresh()  # returns immediately while blocked
+    assert started.wait(5) and d.scan_busy
+    gate.set()
+    for _ in range(200):
+        if len(seen) == 2 and not d.scan_busy:
+            break
+        threading.Event().wait(0.02)
+    assert len(seen) == 2
+
+
+def test_env_source_is_hermetic_under_test_context(tmp_path):
+    assert hd.scan_source_from_env({"SMOOTHCAST_TEST_CONTEXT": "1"})() == ([], [])
+    fixture = tmp_path / "f.json"
+    fixture.write_text('{"cast":[{"name":"TV","host":"127.0.0.1","port":9}]}')
+    cast, dlna_rows = hd.scan_source_from_env(
+        {"SMOOTHCAST_TEST_CONTEXT": "1", "SMOOTHCAST_DISCOVERY_FIXTURE": str(fixture)})()
+    assert cast[0].port == 9 and dlna_rows == []
+
+
+def host(**kw):
+    return hp.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={"device": "", "device_uuid": ""},
+                                 save=lambda c: None, **kw)
+
+
+def test_status_publishes_receivers_and_host_ops_select_through_apply():
+    h = host(scan_source=lambda: ([TV], []), port_factory=lambda a: FakePort(a))
+    h._portal = SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True))
+    assert h.status()["receivers"] == []
+    out = h._portal_handle("host_receivers", {"op": "scan", "_portal_auth_key": KEY})
+    assert out == {"scanning": True}
+    for _ in range(200):
+        if h.status()["receivers"]:
+            break
+        threading.Event().wait(0.02)
+    assert h.status()["receivers"][0]["name"] == "Living Room"
+    h._portal_handle("host_receivers", {"op": "select", "id": "cast:192.168.1.20:8009",
+                                        "_portal_auth_key": KEY})
+    assert h.status()["receiver"] == "192.168.1.20:8009"
+    with pytest.raises(PortalRequestError) as err:
+        h._portal_handle("host_receivers", {"op": "select", "id": "x", "_portal_auth_key": "g" * 64})
+    assert err.value.status == 403
+
+
+def test_add_receiver_by_ip_switches_the_owner_and_refuses_during_a_cast(monkeypatch):
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    h = host(port_factory=lambda a: FakePort(a))
+    h._portal = SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True))
+    h._portal_handle("host_receivers", {"op": "add", "address": "192.168.1.40", "_portal_auth_key": KEY})
+    assert h.status()["receiver"] == "192.168.1.40:8009"
+    h.owner.handle("play", {"media": "/m/a.wav"})
+    with pytest.raises(PortalRequestError) as err:
+        h._portal_handle("host_receivers", {"op": "add", "address": "192.168.1.41", "_portal_auth_key": KEY})
+    assert err.value.status == 409
+
+
+def test_gtk_window_without_directory_rejects_list(monkeypatch):
+    w = SimpleNamespace(_portal=SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: True)))
+    with pytest.raises(PortalRequestError) as err:
+        phr.apply(w, {"op": "list", "_portal_auth_key": KEY})
+    assert err.value.status == 400
+
+
+def test_discovered_returns_raw_rows_as_copies():
+    import dlna
+    renderer = dlna.Renderer("Bedroom TV", "192.168.1.30", "", "", "")
+    d, *_ = make(devices=((TV,), (renderer,)))
+    assert d.discovered() == ([], [])
+    d.refresh()
+    cast, dlna_rows = d.discovered()
+    assert cast == [TV] and dlna_rows == [renderer]
+    cast.clear()
+    assert d.discovered()[0] == [TV]
+
+
+def test_every_host_receivers_op_is_handled_under_the_daemon(monkeypatch):
+    """add, scan, check, check_film and clear_activity used to answer 400 Unsupported action."""
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    h = host(port_factory=lambda a: FakePort(a))
+    server = SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True,
+                             activity_feed=None)
+    h._portal = SimpleNamespace(server=server)
+
+    def op(name, **fields):
+        return h._portal_handle("host_receivers", {"op": name, "_portal_auth_key": KEY, **fields})
+
+    assert op("scan") == {"scanning": True}
+    assert op("add", address="192.168.1.40") == {"added": "192.168.1.40"}
+    assert op("check") == {"check_host": "192.168.1.40"}
+    assert op("clear_activity") == {"cleared": True}
+    with pytest.raises(PortalRequestError) as err:
+        op("check_film")
+    assert err.value.status == 400 and "film" in str(err.value)
+    with pytest.raises(PortalRequestError) as err:
+        op("bogus")
+    assert err.value.status == 400

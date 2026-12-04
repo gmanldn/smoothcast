@@ -27,6 +27,7 @@ import portal_cast_upload
 import portal_commands
 import portal_dispatch
 import portal_host_ops
+import portal_host_receivers
 import portal_status
 import portal_uploads
 from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id
@@ -34,6 +35,7 @@ import config_defaults
 import settings
 import paths
 from config_persistence import configure, flush_config, load_config, save_config
+import headless_discovery
 from headless_owner import HeadlessOwner
 from portal_errors import PortalRequestError
 
@@ -55,7 +57,9 @@ class HeadlessPortalHost(PortalQueueMixin):
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
-                 save: Callable[[dict], object] = save_config) -> None:
+                 save: Callable[[dict], object] = save_config,
+                 scan_source: headless_discovery.ScanSource | None = None,
+                 port_factory: headless_discovery.PortFactory | None = None) -> None:
         self.owner = owner
         if cfg is None:  # production: the same profile file the desktop window uses
             configure(paths.config_dir() / "config.json", config_defaults.DEFAULTS,
@@ -71,6 +75,39 @@ class HeadlessPortalHost(PortalQueueMixin):
         self._portal_status = portal_status.PublishedStatus()
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
+        # No scan source (tests, embedders) means no discovery: never the real LAN by default.
+        self.receivers = headless_discovery.ReceiverDirectory(
+            owner, cfg, save, scan_source=scan_source, port_factory=port_factory,
+            on_change=self._publish_portal_status)
+
+    # -- the window attribute contract portal_host_receivers.apply expects ----------
+    devices: list = []
+    session = None
+
+    @property
+    def external(self) -> str | None:
+        """Truthy while a cast runs, so Add receiver refuses to switch under it."""
+        return self.now_playing
+
+    def scan_devices(self) -> None:
+        self.receivers.refresh()
+
+    def _scan_done(self, _devices) -> None:
+        self._publish_portal_status()
+
+    def _poll_device(self) -> None:
+        self.receivers.sync_manual_target()
+
+    media = None  # no desktop selection: "Check this film" answers "Select a film first."
+
+    def _device(self) -> str:
+        return str(self.cfg.get("device") or "")
+
+    def _dlna_renderer(self, _device: str | None = None) -> None:
+        return None  # DLNA rows are listed but not selectable yet
+
+    def _device_host(self, _device: str) -> str:
+        return str(self.owner.receiver_view()["host"] or "")
 
     # -- queue, backed by the shared RoomService ----------------------------
     @property
@@ -149,7 +186,7 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
-                "queue_revision": self._portal_observe_queue(),
+                "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None}
 
     def _transport(self, operation: str, payload: dict) -> str:
@@ -220,6 +257,8 @@ class HeadlessPortalHost(PortalQueueMixin):
             if operation == "room_rename":
                 return portal_host_ops.room_rename(self.cfg, payload, save=self._save)
             return portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+        if operation == "host_receivers":
+            return portal_host_receivers.apply(self, payload)
         if operation == "music_autogain":
             return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
         if operation == "upload_target":
@@ -307,6 +346,7 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
+        self.host.receivers.close()
         self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
         self.presence.close()
         self.host._entry_name = None
@@ -326,8 +366,11 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
         return None
     # Unset keeps the harness contract (PIN required); the launcher sets "0" for no house PIN.
     required = env.get("SMOOTHCAST_PORTAL_PIN_REQUIRED", "1") != "0"
-    return HostedPortal(HeadlessPortalHost(owner), address,
-                        env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
+    host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env))
+    hosted = HostedPortal(host, address,
+                          env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
+    host.receivers.restore()  # a no-op while SMOOTHCAST_RECEIVER already attached a receiver
+    return hosted
 
 
 def start_mpris(hosted: HostedPortal, *, bus=None):
