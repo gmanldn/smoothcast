@@ -60,7 +60,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             return 1
         core.start()
         daemon_launch.publish_build_identity()
-        stop.wait()
+        while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
+            pass
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
     return 0
@@ -68,8 +69,11 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
 
 def main() -> int:
     stop = threading.Event()
-    for name in ("SIGINT", "SIGTERM"):
-        signal.signal(getattr(signal, name), lambda *_: stop.set())
+    # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            signal.signal(number, lambda *_: stop.set())
     return run(stop=stop)
 
 
