@@ -30,8 +30,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin +refs/heads/develop:refs/remotes/origin/develop
-          test "$BASE" = "$(git rev-parse origin/develop)" || {
+          # The full checkout already contains both event parents. A ref
+          # observation is enough to reject a stale base; don't fetch objects
+          # for a candidate we must refuse anyway.
+          remote_base="$(git ls-remote --exit-code --refs origin refs/heads/develop)"
+          test "$remote_base" = "$(printf '%s\trefs/heads/develop' "$BASE")" || {
             echo "Develop advanced; refresh this PR and rerun the check" >&2
             exit 1
           }
