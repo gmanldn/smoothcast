@@ -61,6 +61,12 @@ class Sandbox:
             (self.root / name).mkdir()
         (self.block / "gi.py").write_text(BLOCKED_GI, encoding="utf-8")
         self.portal_port = free_port()
+        # A private HLS port: concurrent daemons (other checkouts, agents) all
+        # prefer the default 8767 and race for the fallback range otherwise.
+        self.hls_port = free_port()
+        config = self.root / "config" / "cast-control"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({"hls_port": self.hls_port}), encoding="utf-8")
 
     def env(self) -> dict[str, str]:
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
@@ -100,7 +106,35 @@ class Sandbox:
         proc.err_path = err  # type: ignore[attr-defined]
         return proc
 
+    def reap_strays(self) -> list[int]:
+        """Kill processes still running out of this sandbox and return their pids.
+
+        The daemon deliberately leaves its HLS server (and encoder) alive in
+        their own sessions ("keep streaming"), so signalling the daemon's
+        group is not enough: without this they outlive the sandbox and keep
+        its ports serving a deleted cache.
+        """
+        import signal
+        marker = str(self.root).encode()
+        killed: list[int] = []
+        for entry in Path("/proc").glob("[0-9]*"):
+            pid = int(entry.name)
+            if pid == os.getpid():
+                continue
+            try:
+                cmdline = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if marker in cmdline:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    killed.append(pid)
+                except OSError:
+                    pass
+        return killed
+
     def close(self) -> None:
+        self.reap_strays()
         shutil.rmtree(self.root, ignore_errors=True)
 
 
@@ -119,6 +153,23 @@ def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
             continue
     path = getattr(proc, "err_path", None)
     return Path(path).read_text("utf-8", "replace") if path else ""
+
+
+def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
+    """Daemon log tail, HLS server log and the fake receiver's traffic, for a red run."""
+    parts = []
+    err = getattr(proc, "err_path", None)
+    if err and Path(err).exists():
+        parts.append("--- daemon stderr (tail) ---\n"
+                     + Path(err).read_text("utf-8", "replace")[-3000:])
+    for log in sorted(sandbox.root.glob("home/.cache/**/server.log"))[:3]:
+        parts.append(f"--- {log.name} (tail) ---\n" + log.read_text("utf-8", "replace")[-1500:])
+    calls = [(ns, payload.get("type"), (payload.get("media") or {}).get("contentId"))
+             for ns, payload in getattr(receiver, "calls", [])]
+    parts.append(f"--- fakecast calls ---\n{calls}")
+    parts.append(f"--- fakecast media_fetch_results ---\n{getattr(receiver, 'media_fetch_results', [])}")
+    parts.append(f"--- fakecast media_fetch_errors ---\n{getattr(receiver, 'media_fetch_errors', [])}")
+    return "\n".join(parts)
 
 
 def _portal_answers(port: int) -> bool:

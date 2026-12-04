@@ -118,17 +118,18 @@ def test_step_read_status(service):
 
 
 def test_step_fake_receiver_saw_the_media_reads(service):
-    deadline = time.monotonic() + 45  # encoder start and HLS verification are real work
+    deadline = time.monotonic() + 120  # encoder start and HLS verification are real work; slow under fleet load (45 s was missed at load ~50)
     while time.monotonic() < deadline:
         if service.receiver.media_fetch_results or service.receiver.media_fetch_errors:
             break
         time.sleep(0.05)
+    diagnosis = e2e.describe_failure(service.sandbox, service.proc, service.receiver)
     assert any(payload.get("type") == "LOAD" for _, payload in service.receiver.calls), (
-        "receiver never received a CASTV2 LOAD"
+        f"receiver never received a CASTV2 LOAD\n{diagnosis}"
     )
-    assert not service.receiver.media_fetch_errors
+    assert not service.receiver.media_fetch_errors, diagnosis
     assert any(result.bytes_received > 0 for result in service.receiver.media_fetch_results), (
-        "receiver never read any media bytes"
+        f"receiver never read any media bytes\n{diagnosis}"
     )
 
 
