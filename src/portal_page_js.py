@@ -64,7 +64,7 @@ async function post(path,body){
     const d=await r.json();
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||"Reload required")}
     if(r.status===429){const retryAfter=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error("Too many controls at once. Try again shortly."),{status:429,retryAfter})}
-    if(!r.ok)throw Error(d.error||"Request failed");
+    if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||"Request failed");
     return d;
   }catch(error){
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
@@ -3189,7 +3189,7 @@ function syncMediaSession(s){
     if(line&&inst&&inst.available&&inst.restart_needed){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     btn.title=d.message||"";
-    delete btn.dataset.action;
+    delete btn.dataset.updateAction;
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
     if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
@@ -3199,7 +3199,7 @@ function syncMediaSession(s){
       btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="checking"?"Checking updates…":"Checking update safety…";
     }
     else if(d.can_start&&h?.action==="check"){
-      btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.action="check";
+      btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.updateAction="check";
     }
     else btn.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
@@ -3217,7 +3217,7 @@ function syncMediaSession(s){
     if(busy||btn.disabled||btn.hidden)return;
     busy=true;btn.disabled=true;
     try{
-      if(btn.dataset.action==="check"){
+      if(btn.dataset.updateAction==="check"){
         btn.textContent="Checking updates…";
         await post("/api/update",{action:"check"});
         checkUntil=Date.now()+15000;
