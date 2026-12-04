@@ -210,7 +210,7 @@ singleton is `msvcrt.locking`; pid liveness is `OpenProcess` (never `os.kill(pid
 terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fake `msvcrt`,
 `kernel32` and delete `getuid`; the loopback transport is real). Known gaps: the profile ACL
 (not an explicit DACL) is the privacy boundary; the daemon is spawned `DETACHED_PROCESS`, so
-`terminate()` is a hard kill with no state save (no graceful stop yet); macOS peer credentials
+`terminate()` is a hard kill with no state save (the supervisor uses the stop file instead); macOS peer credentials
 and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
 
 ### Unattended boot (before the default cutover)
@@ -220,9 +220,22 @@ managed generation, pairing its source root with the verified interpreter.
 An unacknowledged switch requires the matching generation and a fresh
 private receipt from the child it spawns; attaching to an existing daemon
 does not acknowledge an activation. An unconfirmed newly started child is
-stopped and normal journal recovery remains authoritative. The standalone
-boot command still detaches: persistent foreground OS-service supervision
-is a separate remaining step.
+stopped and normal journal recovery remains authoritative. Plain `--boot`
+still detaches; an OS service uses the foreground mode below.
+
+**Foreground (service) mode.** `SMOOTHCAST_BOOT_FOREGROUND=1 python3 sc.py --boot`
+(or `launch.py --boot --foreground`; `sc.py` accepts only `--boot`, hence the
+variable, which the child never inherits) runs the same verified-generation
+launch and receipt, then stays attached: the child keeps the service's process
+group and journal output, SIGTERM/SIGINT/SIGBREAK is forwarded once (the
+daemon's `lifecycle_core` exit saves state and stops a live cast, #3284) with a
+30 s grace before a kill. Exit status: 0 after a requested stop; 75 when the
+daemon left unasked (the updater's SIGTERM), so `Restart=on-failure` brings the
+new build up; 3 when another daemon owns the profile (never restart-loop on it);
+else the daemon's code. Windows graceful stop: a pid-bound private `core.stop`
+file in the endpoint directory, polled by the daemon loop (`request_stop`);
+`terminate()` callers in `setup/launch.py` and the updater still hard-kill there.
+UNVERIFIED on a real service manager or Windows host (fakes only).
 
 `python3 sc.py --boot` explicitly selects the headless daemon even if the
 legacy launch preference is native. It starts or attaches to the singleton,

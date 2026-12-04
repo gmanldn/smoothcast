@@ -71,7 +71,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
         core.start()
         daemon_launch.publish_build_identity()
         while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
-            pass
+            if daemon_launch.consume_stop_request():  # graceful stop where no signal can arrive
+                stop.set()
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
         daemon_telemetry.stop()

@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -33,6 +35,10 @@ ATTACH_TIMEOUT_S = 10.0
 ALREADY_RUNNING = 3  # mirrors sc_core_daemon.ALREADY_RUNNING (kept here to stay import-light)
 MAX_ENDPOINT_BYTES = 4096
 BROWSER_FREE_ENV = "SMOOTHCAST_NO_BROWSER"
+FOREGROUND_ENV = "SMOOTHCAST_BOOT_FOREGROUND"  # an OS service manager owns the daemon (#3720)
+STOP_REQUEST_NAME = "core.stop"
+STOP_GRACE_S = 30.0  # the daemon's ordered exit (cast stop, queue save) before a hard kill
+RESTART_STATUS = 75  # EX_TEMPFAIL: the daemon left without being asked, so restart it
 
 
 # -- endpoint file (written by the daemon, read by launchers) --------------------------
@@ -199,19 +205,36 @@ def attach(*, quiet: bool = False, out: TextIO | None = None,
     return 0
 
 
+def _windows() -> bool:
+    return os.name == "nt"
+
+
+_attached: list | None = None  # set by run_foreground: spawn keeps the child instead of detaching
+
+
 def spawn(command: list[str], *, cwd: Path, env: dict[str, str]) -> tuple[subprocess.Popen, Path]:
-    """Start the daemon detached from this launcher, its output going to the log file."""
+    """Start the daemon, its output going to the log file.
+
+    Detached from this launcher, except under ``run_foreground``: there the child stays in
+    the service's process group with inherited output (the journal), so the supervisor can
+    stop it and a Windows ``CTRL_BREAK`` or stop request reaches it.
+    """
     log = log_path()
     paths.ensure_private(log.parent)
-    detach: dict = {}
-    if os.name == "nt":
-        detach["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
-                                   | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    else:
-        detach["start_new_session"] = True
+    attached = _attached is not None
+    options: dict = {}
+    if _windows():
+        options["creationflags"] = ((0 if attached else getattr(subprocess, "DETACHED_PROCESS", 0))
+                                    | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    elif not attached:
+        options["start_new_session"] = True
+    if attached:
+        process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, **options)
+        _attached.append(process)
+        return process, log
     with open(log, "ab") as sink:
         process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                   stdout=sink, stderr=sink, **detach)
+                                   stdout=sink, stderr=sink, **options)
     return process, log
 
 
@@ -252,3 +275,131 @@ def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = F
     print(f"SmoothCast could not start its web service: {reason}. Details: {log}",
           file=stream, flush=True)
     return code if isinstance(code, int) and code > 0 else 1
+
+
+# -- graceful stop without a console or signal (Windows #3249) -------------------------
+def stop_request_path() -> Path:
+    return endpoint_path().with_name(STOP_REQUEST_NAME)
+
+
+def request_stop(pid: int, *, path: Path | None = None) -> None:
+    """Ask the daemon *pid* to run its ordered exit: a private file its loop polls.
+
+    ``terminate()`` on Windows is a hard kill and a detached child has no console for
+    ``CTRL_BREAK``. The file lives in the same private directory as the endpoint.
+    """
+    target = path or stop_request_path()
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.replace_bytes(target, json.dumps({"pid": pid}).encode("utf-8"), mode=0o600)
+
+
+def consume_stop_request(path: Path | None = None, *, pid: int | None = None) -> bool:
+    """True once (and the file is removed) when a stop was requested for this process."""
+    try:
+        target = path or stop_request_path()
+        data = json.loads(target.read_bytes()[:MAX_ENDPOINT_BYTES])
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or data.get("pid") != (os.getpid() if pid is None else pid):
+        return False  # someone else's request; never act on it
+    try:
+        target.unlink()
+    except OSError:
+        pass
+    return True
+
+
+def stop_process(process: subprocess.Popen) -> None:
+    """Graceful stop of a daemon child: SIGTERM, or the stop request file on Windows."""
+    if _windows():
+        try:
+            request_stop(process.pid)
+            return
+        except OSError:
+            pass  # fall through: a hard stop is better than leaving it behind
+        process.terminate()
+        return
+    process.send_signal(signal.SIGTERM)
+
+
+# -- foreground supervision (an OS service manager owns this process) -------------------
+def _install_stop_handlers(callback: Callable[[], None]) -> Callable[[], None]:
+    """Route SIGINT/SIGTERM (and Windows SIGBREAK) to *callback*; return the restorer."""
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    previous = {}
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            previous[number] = signal.signal(number, lambda *_: callback())
+
+    def restore() -> None:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    return restore
+
+
+def supervise(process: subprocess.Popen, requested: threading.Event, *, grace: float = STOP_GRACE_S,
+              clock: Callable[[], float] = time.monotonic,
+              stop: Callable[[subprocess.Popen], None] = stop_process,
+              err: TextIO | None = None) -> int:
+    """Stay attached to *process* until it exits; map its exit to a service status.
+
+    A requested stop is forwarded once, then a hard kill after *grace*. A child that
+    leaves without being asked (for example the updater's SIGTERM) returns
+    ``RESTART_STATUS`` so ``Restart=on-failure`` brings the new build up. A lost singleton
+    race keeps ``ALREADY_RUNNING`` (the unit must not restart-loop on it).
+    """
+    stream = err or sys.stderr
+    sent_at: float | None = None
+    killed = False
+    while True:
+        try:
+            code = process.wait(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if not requested.is_set():
+            continue
+        if sent_at is None:
+            sent_at = clock()
+            stop(process)
+        elif not killed and clock() - sent_at >= grace:
+            print("SmoothCast: daemon did not stop in time; killing it.", file=stream, flush=True)
+            process.kill()
+            killed = True
+    if killed:
+        return 1
+    if requested.is_set():
+        return 0 if code in (0, -signal.SIGTERM, -signal.SIGINT) else (code if code > 0 else 1)
+    if code == 0:
+        print("SmoothCast: daemon stopped without a service stop request; restarting.",
+              file=stream, flush=True)
+        return RESTART_STATUS
+    return code if code > 0 else 1
+
+
+def run_foreground(start: Callable[..., int], command: list[str], *, cwd: Path, env: dict[str, str],
+                   opener: Callable[[str], bool] | None, quiet: bool,
+                   install: Callable[[Callable[[], None]], Callable[[], None]] = _install_stop_handlers,
+                   **supervise_options) -> int:
+    """Run *start* (the normal launch, including any exact activation receipt) with an
+    attached child, then stay alive supervising it. Returns the service exit status."""
+    global _attached
+    requested = threading.Event()
+    children: list[subprocess.Popen] = []
+    restore = install(requested.set)
+    _attached = children
+    try:
+        result = start(command, cwd=cwd, env=env, opener=opener, quiet=quiet)
+    finally:
+        _attached = None
+    try:
+        if result:
+            return result
+        if not children:
+            print("SmoothCast: no daemon process to supervise.", file=sys.stderr, flush=True)
+            return 1
+        return supervise(children[0], requested, **supervise_options)
+    finally:
+        restore()
