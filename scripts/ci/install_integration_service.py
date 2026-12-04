@@ -29,7 +29,9 @@ After=network-online.target
 Type=simple
 ExecStart=/usr/bin/python3 "%h/.local/share/smoothcast-integration/launch.py" --run
 Restart=always
-RestartSec=10
+RestartSec=60
+Environment=GH_PROMPT_DISABLED=1
+Environment=GIT_TERMINAL_PROMPT=0
 TimeoutStopSec=60
 
 [Install]
@@ -53,7 +55,26 @@ def check_tools() -> None:
     version = re.search(r"(\d+)\.(\d+)", run("git", "--version"))
     if not version or tuple(map(int, version.groups())) < (2, 38):
         raise RuntimeError("Git 2.38 or newer is required")
-    run("gh", "auth", "status", "--hostname", "github.com")
+    check_github_access()
+
+
+def check_github_access() -> None:
+    """Check the active credential, not stale secondary gh accounts."""
+    try:
+        login = run("gh", "api", "--hostname", "github.com", "user", "--jq", ".login")
+    except RuntimeError:
+        raise RuntimeError("GitHub API authentication unavailable; check gh login in the "
+                           "systemd user environment (desktop keyring may be locked)") from None
+    if not login or login == "null":
+        raise RuntimeError("GitHub API returned no authenticated identity")
+    try:
+        push = run("gh", "api", "--hostname", "github.com", f"repos/{REPO}",
+                   "--jq", ".permissions.push")
+    except RuntimeError:
+        raise RuntimeError("GitHub repository access unavailable; check network and "
+                           "active account permissions") from None
+    if push != "true":
+        raise RuntimeError("Active GitHub account lacks repository push permission")
 
 
 def ensure_label() -> None:
@@ -113,10 +134,14 @@ def install() -> None:
     run("systemctl", "--user", "enable", "--now", SERVICE)
     print("Coordinator enabled. Inspect: journalctl --user -u " + SERVICE + " -f")
     print("For service continuity after logout, an authorised administrator can enable user lingering.")
+    print("If authentication fails at boot, check GitHub access via systemd-run --user; "
+          "an interactive shell may use different credentials.")
     print("To refresh the trusted coordinator after updates: systemctl --user restart " + SERVICE)
 
 
 def launch() -> None:
+    os.environ["GH_PROMPT_DISABLED"] = "1"
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
     check_tools()
     check_clone()
     run("git", "fetch", "--no-tags", "origin",
@@ -125,8 +150,6 @@ def launch() -> None:
         "origin/develop", cwd=CLONE)
     check_clone()
     os.chdir(CLONE)
-    os.environ["GH_PROMPT_DISABLED"] = "1"
-    os.environ["GIT_TERMINAL_PROMPT"] = "0"
     os.execv(sys.executable, [sys.executable, "-B", "scripts/ci/integration_queue.py",
                              "--apply", "--watch"])
 
