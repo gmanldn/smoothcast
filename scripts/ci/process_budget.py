@@ -121,6 +121,50 @@ class Permit:
         self.release()
 
 
+class _Ticket:
+    """A FIFO queue position: a ``q-<ns>-...`` file whose kernel lock is held while waiting.
+
+    A crashed waiter's lock disappears with its process, so its stale ticket is skipped and
+    removed by whoever finds it; no waiter can be blocked behind a dead one.
+    """
+
+    def __init__(self, root: Path):
+        self.path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
+        self.handle = open(self.path, "a+b")
+        if not _try_lock(self.handle):  # a fresh unique name; cannot happen, but never queue unfairly
+            self.handle.close()
+            raise OSError(f"cannot lock ticket {self.path}")
+
+    def is_head(self, root: Path) -> bool:
+        for other in sorted(root.glob("q-*")):
+            if other == self.path:
+                return True
+            try:
+                probe = open(other, "a+b")
+            except OSError:
+                continue
+            if _try_lock(probe):  # owner is gone: reap it
+                try:
+                    other.unlink()
+                except OSError:
+                    pass
+                _unlock(probe)
+            else:
+                probe.close()
+                return False
+        return True
+
+    def drop(self) -> None:
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+        try:
+            _unlock(self.handle)
+        except OSError:
+            pass
+
+
 def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None,
             *, weight: int = 1) -> Permit:
     """Reserve *weight* slots together; never wait while holding a partial reservation."""
@@ -136,8 +180,22 @@ def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = No
     root = Path(root) if root else default_root()
     root.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + wait
+    ticket = _Ticket(root)
+    try:
+        return _acquire_in_order(ticket, slots, weight, deadline, root)
+    finally:
+        ticket.drop()
+
+
+def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float, root: Path) -> Permit:
     delay = POLL_SECONDS
     while True:
+        if not ticket.is_head(root):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait (queued)")
+            time.sleep(min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
+            continue
         reservation = None
         complete = False
         try:
@@ -163,7 +221,7 @@ def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = No
                 reservation.release()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within {wait:g}s")
+            raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait")
         # Desynchronise dozens of agents and avoid a constant open/flock storm.
         time.sleep(min(remaining, random.uniform(delay / 2, delay)))
         delay = min(MAX_POLL_SECONDS, delay * 1.5)
