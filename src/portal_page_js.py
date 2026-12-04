@@ -116,6 +116,7 @@ keepScreenOn.addEventListener("change",()=>{
   return syncRemoteWakeLock();
 });
 const PIN_REQUIRED="__PIN_REQUIRED__"!=="0";
+const HOST_CLIENT="__HOST_CLIENT__"==="1";  // copy only; login() still checks the address and PIN (#3421)
 const loginButton=$("loginForm").querySelector("button");
 function showJoinedName(value){
   const name=typeof value==="string"&&value.trim()?value.trim():"Guest";
@@ -126,8 +127,9 @@ function configureOpenJoin(){
   $("pinRow").hidden=true;
   $("pin").required=false;
   $("pin").value="";
-  $("loginHint").textContent="Enter your name to join the house.";
-  loginButton.textContent="Join";
+  const owner=typeof HOST_CLIENT!=="undefined"&&HOST_CLIENT;  // lifted-helper harnesses model guests
+  $("loginHint").textContent=owner?"You are on the computer that runs SmoothCast. You can change this name later.":"Enter your name to join the house.";
+  loginButton.textContent=owner?"Open SmoothCast":"Join";
 }
 if(!PIN_REQUIRED)configureOpenJoin();
 function enterRoom(d){
@@ -1273,7 +1275,8 @@ function renderRoomIdentity(room){
   if(renameForm)renameForm.hidden=!canRename;
   if(typeof room?.name!=="string"||!room.name.trim())return;
   const name=room.name;
-  const title=name==="Your room"?"Join the house":"Join "+name;
+  const owner=typeof HOST_CLIENT!=="undefined"&&HOST_CLIENT;  // lifted-helper harnesses model guests
+  const title=owner?"Open SmoothCast on this computer":name==="Your room"?"Join the house":"Join "+name;
   const heading=$("homeHeading");
   if(heading&&heading.textContent!==name)heading.textContent=name;
   const join=$("joinTitle");
