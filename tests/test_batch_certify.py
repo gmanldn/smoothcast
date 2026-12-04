@@ -1,0 +1,121 @@
+"""Result cache and batch certifier (#2314): run the union once, exact-SHA verdicts, bisect."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import batch_certify as bc  # noqa: E402
+import impact_select as imp  # noqa: E402
+import result_cache as rc  # noqa: E402
+
+FILES = {
+    "src/a.py": "A = 1\n",
+    "src/b.py": "import a\n",
+    "tests/conftest.py": "",
+    "tests/test_a.py": "import a\n",
+    "tests/test_b.py": "import b\n",
+}
+
+
+def _repo(tmp_path: Path, files=FILES) -> Path:
+    for rel, text in files.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    return tmp_path
+
+
+def test_cache_key_changes_with_test_or_any_dependency(tmp_path):
+    repo = _repo(tmp_path)
+    k1 = rc.key_for("tests/test_b.py", imp.build_index(repo))
+    (repo / "src/a.py").write_text("A = 2\n")  # transitive dependency
+    k2 = rc.key_for("tests/test_b.py", imp.build_index(repo))
+    assert k1 != k2
+    assert rc.key_for("tests/test_a.py", imp.build_index(repo)) != k1
+
+
+def test_only_passes_are_cached_and_hit_skips(tmp_path):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(tmp_path / "rc.json")
+    idx = imp.build_index(repo)
+    cache.record("tests/test_a.py", idx, passed=True)
+    cache.record("tests/test_b.py", idx, passed=False)
+    cache.save()
+    again = rc.ResultCache(tmp_path / "rc.json")
+    assert again.hit("tests/test_a.py", idx) and not again.hit("tests/test_b.py", idx)
+    (repo / "src/a.py").write_text("A = 9\n")
+    assert not again.hit("tests/test_a.py", imp.build_index(repo))
+
+
+def test_shards_are_balanced_and_bounded():
+    shards = bc.shard([f"t{i}" for i in range(10)], 3)
+    assert len(shards) == 3 and sorted(sum(shards, [])) == sorted(f"t{i}" for i in range(10))
+    assert bc.shard(["t"], 4) == [["t"]]
+    assert bc.shard([], 4) == []
+
+
+def test_green_batch_certifies_every_commit_once_with_exact_sha(tmp_path):
+    repo = _repo(tmp_path)
+    calls = []
+
+    def runner(tests):
+        calls.append(list(tests))
+        return []  # no failures
+
+    ledger = tmp_path / "ledger.json"
+    out = bc.certify(["c1", "c2"], {"c1": ["src/a.py"], "c2": ["src/b.py"]}, tip="tip",
+                     repo=repo, runner=runner, ledger=ledger, cache=rc.ResultCache(None))
+    assert len(calls) == 1 and sorted(calls[0]) == ["tests/test_a.py", "tests/test_b.py"]
+    assert {v["verdict"] for v in out.values()} == {"certified"}
+    stored = json.loads(ledger.read_text())
+    assert stored["c1"]["tip"] == "tip" and stored["c2"]["verdict"] == "certified"
+
+
+def test_cache_hit_means_no_rerun(tmp_path):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(tmp_path / "rc.json")
+    seen = []
+    kw = dict(tip="t", repo=repo, ledger=tmp_path / "l.json", cache=cache)
+    bc.certify(["c1"], {"c1": ["src/a.py"]}, runner=lambda t: seen.append(t) or [], **kw)
+    bc.certify(["c1"], {"c1": ["src/a.py"]}, runner=lambda t: seen.append(t) or [], **kw)
+    assert len(seen) == 1  # second batch: everything cached, runner never called
+
+
+def test_failure_is_bisected_to_the_first_bad_commit(tmp_path):
+    repo = _repo(tmp_path)
+    shas = ["c1", "c2", "c3", "c4"]
+    changed = {s: ["src/a.py"] for s in shas}
+    bad_from = "c3"
+
+    def runner(tests):
+        return ["tests/test_a.py::test_x"]
+
+    def fails_at(sha, failing):
+        return shas.index(sha) >= shas.index(bad_from)
+
+    out = bc.certify(shas, changed, tip="c4", repo=repo, runner=runner, ledger=tmp_path / "l.json",
+                     cache=rc.ResultCache(None), fails_at=fails_at, quarantine=tmp_path / "none.json")
+    assert out["c3"]["verdict"] == "failed" and out["c3"]["tests"] == ["tests/test_a.py::test_x"]
+    assert out["c1"]["verdict"] == out["c2"]["verdict"] == "certified"
+    assert out["c4"]["verdict"] == "blocked-by-c3"
+
+
+def test_quarantined_failure_is_not_new(tmp_path):
+    repo = _repo(tmp_path)
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps({"entries": {"tests/test_a.py::test_x": {"owner": "o", "ticket": 1, "expires": "2999-01-01"}}}))
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="c1", repo=repo, ledger=tmp_path / "l.json",
+                     runner=lambda t: ["tests/test_a.py::test_x"], cache=rc.ResultCache(None), quarantine=q)
+    assert out["c1"]["verdict"] == "certified" and out["c1"]["quarantined"] == ["tests/test_a.py::test_x"]
+
+
+def test_deferral_is_recorded_durably_and_replaced_by_verdict(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("abc", ["tests/test_a.py"], ledger)
+    assert json.loads(ledger.read_text())["abc"]["verdict"] == "deferred"
+    repo = _repo(tmp_path)
+    bc.certify(["abc"], {"abc": ["src/a.py"]}, tip="abc", repo=repo, ledger=ledger,
+               runner=lambda t: [], cache=rc.ResultCache(None))
+    assert json.loads(ledger.read_text())["abc"]["verdict"] == "certified"
