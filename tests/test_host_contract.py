@@ -1,7 +1,7 @@
 """Host contract of the session engine (daemon owner plan, slice 1; Refs #2007).
 
 SessionMixin and the mixins it composes (cast_path, cast_session_controls,
-cast_ab_repeat_ui, cast_remote_url) are GTK-free but read and write about a
+cast_ab_repeat_ui, remote_url_handoff) are GTK-free but read and write about a
 hundred attributes that only MainWindow supplies today (``self._refresh_controls``
 alone is called from 39 places).  A GTK-free ``HeadlessHost`` must provide the
 same surface.  This test pins that surface:
@@ -27,7 +27,7 @@ ENGINE_MODULES = (
     "cast_path",
     "cast_session_controls",
     "cast_ab_repeat_ui",
-    "cast_remote_url",
+    "remote_url_handoff",
 )
 
 HOST_CONTRACT = frozenset({

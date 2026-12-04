@@ -52,6 +52,7 @@ GUI_MODULES = (
     "cast_path.py",
     "cast_session_controls.py",
     "cast_remote_url.py",
+    "remote_url_handoff.py",
     "cast_retry_ui.py",
     "cast_av.py",
     "cast_subtitle_files.py",
@@ -72,7 +73,7 @@ GUI_MODULES = (
 )
 
 # Mixin classes that contribute MainWindow methods.
-MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "QueuePreviewController", "QueueSelectionController", "WatchRecorder", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "CastPathMixin", "SessionMixin", "SessionControlsMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin")
+MIXIN_CLASSES = ("UiMixin", "PanelMixin", "BookmarkUiMixin", "SettingsCardMixin", "SettingsCardController", "PortalHostController", "PortalController", "UiTimerController", "PortalQueueController", "LifecycleController", "AvController", "QueueController", "QueuePreviewController", "QueueSelectionController", "WatchRecorder", "PlaylistController", "QueueRowController", "QueuePrewarmController", "MusicImportController", "DeviceDiscoveryController", "LifecycleActionsController", "QueueMixin", "QueueRowMixin", "PlaylistMixin", "AbRepeatUiMixin", "CastPathMixin", "SessionMixin", "SessionControlsMixin", "AvMixin", "SubtitleFileMixin", "LifecycleMixin", "LifecycleActionsMixin", "UiTimerMixin", "FindMixin", "RoomCheckpointUiMixin", "PortalUploadRecoveryMixin", "PortalMixin", "PortalRoomMixin", "PortalHostMixin", "PortalQueueMixin", "SubtitleMixin", "AudioSyncMixin", "RetryMixin", "DeviceDiscoveryMixin", "RemoteUrlCastMixin", "RemoteUrlHandoffMixin")
 
 
 # GUI_MODULES the retirement manifest (docs/GTK_DELETION_MANIFEST.md, A1/A2) deletes or
@@ -81,7 +82,7 @@ SURVIVING_GUI_MODULES = frozenset({
     "cast_session.py", "cast_path.py", "cast_session_controls.py", "cast_lifecycle.py",
     "cast_subtitle_files.py", "cast_subtitles.py", "cast_audio_sync.py", "cast_ui_timers.py",
     "queue_visibility.py", "room_checkpoint_ui.py", "portal_upload_recovery.py",
-    "cast_portal_queue.py", "portal_dispatch.py",
+    "cast_portal_queue.py", "portal_dispatch.py", "remote_url_handoff.py",
 })
 DOOMED_GUI_MODULES = frozenset(GUI_MODULES) - SURVIVING_GUI_MODULES
 # Native modules (manifest A1) that tests read directly rather than through GUI_MODULES.
