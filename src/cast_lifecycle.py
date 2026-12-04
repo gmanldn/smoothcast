@@ -13,7 +13,6 @@ import playback_state
 import restart_intent
 import screenshot
 import settings
-from cast_lifecycle_actions import LifecycleActionsController
 from castctl import fmt_time
 from config_persistence import flush_config, save_config
 from ui_async import Async
@@ -25,8 +24,15 @@ def _record_activity_shutdown() -> None:
     install_store.note_shutdown()
 
 
-class LifecycleController(LifecycleActionsController):
-    """Composition replacement for LifecycleMixin (#691); all state stays on the window."""
+class LifecycleController:
+    """Composition replacement for LifecycleMixin (#691); all state stays on the window.
+
+    GTK-free: the desktop menu actions live in ``cast_lifecycle_actions`` and are
+    installed separately by the native window, so this module survives GTK (#2007).
+    """
+
+    def __init__(self, window) -> None:
+        self.w = window
 
     def _cast_preflight_failed(self, message: str) -> None:
         """A rejected new cast must not tear down its still-owned predecessor."""
@@ -263,11 +269,11 @@ class LifecycleController(LifecycleActionsController):
 
     @classmethod
     def install(cls, window) -> "LifecycleController":
-        """Bind every lifecycle/action method onto ``window`` and return the controller."""
+        """Bind every lifecycle method onto ``window`` and return the controller."""
         controller = cls(window)
         for name in LIFECYCLE_METHODS:
             setattr(window, name, getattr(controller, name))
         return controller
 
 
-LIFECYCLE_METHODS = ('action_open', 'action_add_files', 'action_stop', 'action_shortcuts', 'action_custom_speed', 'action_about', 'perform_action', '_cast_preflight_failed', '_stop_sc_core', '_on_close', '_finish_delayed_close', '_on_hover', '_flush_stale_state', '_screenshot', '_toggle_loop_all', '_shuffle_queue', '_theme_tick', '_frame_step', 'action_save_diagnostics')
+LIFECYCLE_METHODS = ('_cast_preflight_failed', '_stop_sc_core', '_on_close', '_finish_delayed_close', '_on_hover', '_flush_stale_state', '_screenshot', '_toggle_loop_all', '_shuffle_queue', '_theme_tick', '_frame_step', 'action_save_diagnostics')
