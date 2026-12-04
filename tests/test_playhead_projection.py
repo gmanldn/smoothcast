@@ -422,7 +422,7 @@ assert.equal(delays.at(-1),250,"unknown duration never runs the fast tick");
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
-def test_now_playing_title_only_formats_release_style_episode_names():
+def test_now_playing_title_only_formats_release_style_names():
     script = _js_function("nowPlayingTitle") + """
 const assert=require("node:assert/strict");
 assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARBG"),
@@ -430,6 +430,18 @@ assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARB
 assert.equal(nowPlayingTitle("Mr. Robot"),"Mr. Robot");
 assert.equal(nowPlayingTitle("A.B.S01E02.Documentary"),"A.B.S01E02.Documentary");
 assert.equal(nowPlayingTitle("Nothing playing"),"Nothing playing");
+// Episode titles between the episode number and the quality tag are kept, not dropped.
+assert.equal(nowPlayingTitle("The.Expanse.S02E05.Home.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb[eztv].mkv"),
+             "The Expanse · S02 E05 · Home");
+assert.equal(nowPlayingTitle("Doctor.Who.S01E10.The.Doctor.Dances.REPACK.720p.HDTV.x264.mkv"),
+             "Doctor Who · S01 E10 · The Doctor Dances");
+// Films: dotted name, year, then a quality tag.
+assert.equal(nowPlayingTitle("Big.Buck.Bunny.2008.1080p.BluRay.x264-GRP.mkv"),"Big Buck Bunny (2008)");
+assert.equal(nowPlayingTitle("2001.A.Space.Odyssey.1968.2160p.BluRay.mkv"),"2001 A Space Odyssey (1968)");
+// No quality tag, no rewrite: a plain dotted name or a year alone stays as given.
+assert.equal(nowPlayingTitle("Holiday.2019.Family.Video.mp4"),"Holiday.2019.Family.Video.mp4");
+assert.equal(nowPlayingTitle("The.Show.S01E02.Seven.Words.Is.Too.Many.For.A.Title.1080p.WEBRip"),
+             "The.Show.S01E02.Seven.Words.Is.Too.Many.For.A.Title.1080p.WEBRip");
 """
     subprocess.run(["node", "-"], input=script, check=True, text=True, timeout=30)
 
