@@ -1674,24 +1674,58 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     return 1
 
 
-def coordinator_live(now: float | None = None) -> bool:
-    """True while some machine holds an unexpired integration lease (#2313).
-
-    Ship then hands the source-only PR to the serial coordinator automatically, so agents
-    stop racing on src/version.py. With no live coordinator, ordinary shipping continues;
-    SC_INTEGRATION_QUEUE=0 forces the classic path and =1 forces the queue.
-    """
+def coordinator_lease() -> dict | None:
+    """Read a validated local observation of the coordinator lease."""
     try:
-        probe = agent_network.remote_command(
-            ["fetch", "--no-tags", "origin", "+refs/sc-integration/lease:refs/sc-integration/seen"], cwd=ROOT)
-        if probe.returncode:
-            return False
-        body = subprocess.run(["git", "show", "-s", "--format=%B", "refs/sc-integration/seen"], cwd=ROOT,
-                              capture_output=True, text=True, timeout=15).stdout
-        expires = int(json.loads(body)["expires"])
+        result = subprocess.run(
+            ["git", "show", "-s", "--format=%B", "refs/sc-integration/seen"],
+            cwd=ROOT, capture_output=True, text=True, timeout=15)
+        if result.returncode:
+            return None
+        data = json.loads(result.stdout)
+        if (isinstance(data, dict) and isinstance(data.get("holder"), str)
+                and data["holder"].strip() and type(data.get("expires")) is int
+                and data["expires"] >= 0):
+            return data
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def refresh_coordinator_lease() -> bool:
+    try:
+        return agent_network.remote_command(
+            ["fetch", "--no-tags", "origin", "+refs/sc-integration/lease:refs/sc-integration/seen"],
+            cwd=ROOT).returncode == 0
+    except (OSError, subprocess.SubprocessError):
         return False
-    return expires > (time.time() if now is None else now)
+
+
+def coordinator_live(now: float | None = None) -> bool:
+    """Live observation for diagnostics, never a permission to allocate."""
+    data = coordinator_lease() if refresh_coordinator_lease() else None
+    return bool(data and data["expires"] > (time.time() if now is None else now))
+
+
+def coordinator_configured() -> bool:
+    """Once observed, retain queue mode across outages and lease expiry.
+
+    The shared local ref survives worktree/session changes. This is only
+    a routing decision, NOT a lease or permission to mutate a remote ref.
+    The coordinator must still acquire and fence every actual integration.
+    """
+    if coordinator_lease() is not None:
+        return True  # no network probe for an already enrolled clone
+    return refresh_coordinator_lease() and coordinator_lease() is not None
+
+
+def use_integration_queue(explicit: bool = False) -> bool:
+    policy = os.environ.get("SC_INTEGRATION_QUEUE")
+    if explicit or policy == "1":
+        return True
+    if policy == "0":
+        return False
+    return coordinator_configured()
 
 
 def local_agent_ids() -> set[str]:
@@ -2916,10 +2950,30 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
                 return 6
         before = git("rev-parse", "HEAD").strip()
-        merged_ok, conflicted = merge_origin_develop(task["issue"])
-        if not merged_ok:
-            print(merge_conflict_help(conflicted))
-            return 4
+        # Source-only submissions are intentionally allowed to diverge from
+        # develop. The serial coordinator performs the one authoritative merge.
+        # A previously published PATCH needs the existing legacy recovery path;
+        # its allocation SHA is not a valid source-only receipt.
+        queue_mode = (use_integration_queue(getattr(a, "queue", False))
+                      and not ship_patch.is_generated_head(ROOT))
+        if queue_mode:
+            guard_base = git("merge-base", remote_before, before).strip()
+            if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
+                print("cannot establish source ancestry; preserving worktree")
+                return 6
+            for path in ("src/version.py", "CHANGELOG.md"):
+                if git("log", "--full-history", "--no-merges", "--format=%H",
+                       f"{remote_before}..{before}", "--", path).strip():
+                    print(f"RELEASE METADATA REFUSED: source history edits {path}")
+                    return 6
+            if guard_base != remote_before:
+                print("  source-only submission: coordinator will merge current develop")
+        else:
+            merged_ok, conflicted = merge_origin_develop(task["issue"])
+            if not merged_ok:
+                print(merge_conflict_help(conflicted))
+                return 4
+            guard_base = remote_before
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
         if not changed:
             print("nothing to ship: HEAD equals origin/develop")
@@ -2935,7 +2989,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
-        if "src/version.py" in changed and not published_head:
+        if "src/version.py" in changed and (queue_mode or not published_head):
             print("RELEASE METADATA REFUSED: final PATCH is allocated by ship, not source edits.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
@@ -2944,7 +2998,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         # Inspect *every* unpublished commit after rebasing, not only HEAD.
         version_guard = subprocess.run(
             [sys.executable, "scripts/ci/check_version_history.py",
-             "--before", git("rev-parse", "origin/develop").strip(),
+             "--before", guard_base,
              "--after", git("rev-parse", "HEAD").strip()],
             cwd=ROOT, capture_output=True, text=True,
         )
@@ -3010,8 +3064,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        if (getattr(a, "queue", False) or os.environ.get("SC_INTEGRATION_QUEUE") == "1"
-                or (os.environ.get("SC_INTEGRATION_QUEUE") != "0" and coordinator_live())):
+        if queue_mode:
             receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
                        "remote_sha": remote_branch_sha, "files": changed,
                        "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
