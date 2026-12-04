@@ -235,9 +235,14 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     main.client.login()
     for path in main.media[:2]:
         main.client.upload(path)
-    first, second = main.client.queue_ids()[:2]
+    first, _second = main.client.queue_ids()[:2]
+    queued = [entry["item"] for entry in main.status()["room"]["queue"]["items"]]
+    assert len(queued) >= 2, queued
     main.client.action("queue_play", id=first)
-    assert until(lambda: len(main.calls("LOAD")) >= 2, 10), "finish did not advance to item 2"
+    # Count of LOADs alone passed spuriously (a re-LOAD of item 1 satisfies ``>= 2``):
+    # require the core to report item 2 as the playing item (#3238).
+    assert until(lambda: main.status()["room"]["playback"]["item"] == queued[1]
+                 and len(main.calls("LOAD")) >= 2, 10), "finish did not advance to item 2"
     assert main.client.state()["active"] is True
     assert main.api("stop")["result"]["accepted"] is True
     playback = main.status()["room"]["playback"]
