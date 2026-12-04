@@ -483,6 +483,7 @@ py-modules = [
     "sandbox_port",
     "sc_core",
     "sc_core_daemon",
+    "sc_core_steps",
     "screenshot",
     "search_engine",
     "search_query",
