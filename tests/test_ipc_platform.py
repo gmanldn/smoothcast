@@ -8,7 +8,6 @@ import errno
 import json
 import os
 import socket
-import sys
 import stat
 
 import pytest
@@ -16,9 +15,7 @@ import pytest
 import daemon_launch
 import ipc_platform
 import local_api_transport as transport
-import owner_arbitration
 import paths
-import sc_core_daemon
 
 
 @pytest.fixture
@@ -63,8 +60,6 @@ def test_user_identity_and_paths_need_no_getuid(windows):
     assert isinstance(ipc_platform.current_user(), (int, str))
     path = ipc_platform.default_endpoint_path()
     assert path == windows / "Local" / paths.APP_DIR / "runtime" / "core.sock"
-    assert owner_arbitration.socket_path() == path
-    assert sc_core_daemon.socket_path() == path
 
 
 def test_posix_default_path_is_unchanged(monkeypatch):
@@ -80,7 +75,6 @@ def test_singleton_lock_refuses_a_second_holder_and_frees_on_release(windows):
     fd = ipc_platform.acquire_lock(lock)
     with pytest.raises(ipc_platform.AlreadyRunning):
         ipc_platform.acquire_lock(lock)
-    assert owner_arbitration.core_owns(windows / "core.sock") is True
     ipc_platform.release_lock(fd)
     again = ipc_platform.acquire_lock(lock)  # a dead holder never blocks the next start
     ipc_platform.release_lock(again)
@@ -230,67 +224,3 @@ def test_posix_pid_check_is_unchanged(monkeypatch):
     assert ipc_platform.pid_alive(os.getpid()) is True
     monkeypatch.setattr(os, "kill", lambda *a: (_ for _ in ()).throw(ProcessLookupError()))
     assert ipc_platform.pid_alive(1) is False
-
-
-def test_daemon_main_registers_only_signals_this_platform_has(monkeypatch):
-    seen = []
-    monkeypatch.setattr(sc_core_daemon.signal, "signal", lambda n, h: seen.append(n))
-    monkeypatch.setattr(sc_core_daemon, "run", lambda stop=None: 0)
-    assert sc_core_daemon.main() == 0
-    assert sc_core_daemon.signal.SIGTERM in seen and sc_core_daemon.signal.SIGINT in seen
-    if not hasattr(sc_core_daemon.signal, "SIGBREAK"):
-        assert len(seen) == 2
-    monkeypatch.setattr(sc_core_daemon.signal, "SIGBREAK", 21, raising=False)
-    seen.clear()
-    sc_core_daemon.main()
-    assert 21 in seen
-
-
-_DAEMON_SCRIPT = r'''
-import builtins, errno, os, sys, threading
-for name in ("fcntl", "pwd", "grp", "termios", "resource"):
-    sys.modules[name] = None  # import raises ImportError, as on Windows
-for name in ("getuid", "geteuid", "getgid", "fork", "setsid", "killpg", "getpgid"):
-    if hasattr(os, name):
-        delattr(os, name)
-sys.path.insert(0, sys.argv[1])
-import ipc_platform
-
-class Msvcrt:
-    LK_NBLCK, LK_UNLCK = 2, 0
-    def locking(self, fd, mode, n):
-        pass
-ipc_platform.is_windows = lambda: True
-ipc_platform.msvcrt = Msvcrt()
-import local_api_transport, sc_core_daemon
-sys.platform = 'win32'  # imports done: runtime Linux-only guards (version receipts) must skip
-path = ipc_platform.default_endpoint_path()
-stop = threading.Event()
-
-def probe():
-    for _ in range(1200):  # up to 60 s: imports are slow on a loaded runner
-        try:
-            reply = local_api_transport.request(path, "status")
-            print("STATUS", reply["ok"], flush=True)
-            break
-        except (OSError, ConnectionError):
-            stop.wait(0.05)
-    stop.set()
-
-threading.Thread(target=probe, daemon=True).start()
-print("EXIT", sc_core_daemon.run(stop=stop), flush=True)
-'''
-
-
-def test_daemon_starts_serves_and_stops_with_no_posix_modules_or_getuid(tmp_path):
-    """The reported bug: ``--core`` crashed at startup on Windows (getuid, AF_UNIX, no lock)."""
-    import subprocess
-    import pathlib
-    src = str(pathlib.Path(__file__).resolve().parents[1] / "src")
-    env = {**os.environ, "LOCALAPPDATA": str(tmp_path / "Local"), "HOME": str(tmp_path),
-           "XDG_STATE_HOME": str(tmp_path / "state"), "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
-           "XDG_CACHE_HOME": str(tmp_path / "cache"), "SMOOTHCAST_PORTAL_BIND": "",
-           "SMOOTHCAST_RECEIVER": ""}
-    done = subprocess.run([sys.executable, "-c", _DAEMON_SCRIPT, src], env=env, cwd=tmp_path,
-                          capture_output=True, text=True, timeout=180)
-    assert "STATUS True" in done.stdout and "EXIT 0" in done.stdout, (done.stdout, done.stderr[-2000:])

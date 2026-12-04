@@ -11,23 +11,29 @@ side's lock, refusing when it is held:
 
 Because each side takes its own lock before probing, a simultaneous start makes
 at most both refuse; it can never make both proceed. Ownership is never shared.
-On Windows the same locks are ``msvcrt.locking`` (see ``ipc_platform``; UNVERIFIED on a real host).
+Where ``fcntl`` is missing (Windows) the probes report free, as the core lock does.
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
-import ipc_platform
 from local_api_guard import AlreadyRunning, _acquire_lock
 
-MAX_SOCKET_PATH = ipc_platform.MAX_SOCKET_PATH
+MAX_SOCKET_PATH = 100
 GTK_LOCK_NAME = "gtk.lock"
 _held: list[int] = []  # GTK-side lock fds, kept open for the life of the process
 
 
 def socket_path(env: Mapping[str, str] | None = None) -> Path:
-    return ipc_platform.default_endpoint_path(env)
+    source: Mapping[str, str] = os.environ if env is None else env
+    fallback = Path(f"/tmp/smoothcast-{os.getuid()}") / "smoothcast" / "core.sock"
+    runtime = source.get("XDG_RUNTIME_DIR")
+    path = Path(runtime) / "smoothcast" / "core.sock" if runtime else fallback
+    # AF_UNIX paths are limited (~104 bytes on macOS, 108 on Linux): a long
+    # XDG_RUNTIME_DIR made bind() raise, so fall back to the private /tmp dir.
+    return path if len(os.fsencode(path)) <= MAX_SOCKET_PATH else fallback
 
 
 def core_lock_path(sock: Path | None = None) -> Path:
@@ -49,7 +55,7 @@ def _held_by_other(path: Path) -> bool:
     except OSError:
         return False  # cannot probe: do not invent an owner (the real lock still guards)
     if fd is not None:
-        ipc_platform.release_lock(fd)
+        os.close(fd)
     return False
 
 
@@ -81,7 +87,7 @@ def claim_gtk(sock: Path | None = None) -> bool:
         pass
     if core_owns(sock):
         if fd is not None:
-            ipc_platform.release_lock(fd)
+            os.close(fd)
         return False
     if fd is not None:
         _held.append(fd)

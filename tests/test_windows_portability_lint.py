@@ -24,6 +24,9 @@ BASELINE = {
     "ipc_platform.py": 1,
     # prctl(PDEATHSIG) in a Linux-only preexec hook; never reached on Windows.
     "encoder_supervised.py": 1,
+    # /tmp fallback uid in owner_arbitration.socket_path: the Windows branch (ipc_platform) replaces it
+    # in the follow-up that edits that leased file (#3260); drop this entry there.
+    "owner_arbitration.py": 1,
 }
 
 
