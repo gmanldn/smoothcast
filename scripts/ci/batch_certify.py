@@ -125,10 +125,19 @@ def ledger_path(root: Path = ROOT) -> Path | None:
     return cache.with_name("sc-certify-ledger.json") if cache else None
 
 
-def _load(path: Path | None) -> dict:
+def _load(path: Path | None, *, strict: bool = False) -> dict:
+    if path is None:
+        return {}
     try:
-        return json.loads(path.read_text()) if path else {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or any(not isinstance(v, dict) for v in data.values()):
+            raise ValueError("invalid verification ledger shape")
+        return data
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 
@@ -139,7 +148,7 @@ def _store(path: Path | None, updates: dict[str, dict]) -> None:
     # never the expensive test run. The kernel releases the lock on crash.
     path.parent.mkdir(parents=True, exist_ok=True)
     with process_budget.acquire(slots=1, wait=10, root=path.with_name(path.name + ".lock")):
-        data = _load(path)
+        data = _load(path, strict=True)
         for sha, entry in updates.items():
             previous = data.get(sha, {})
             if entry["verdict"] == previous.get("verdict") == "deferred":
