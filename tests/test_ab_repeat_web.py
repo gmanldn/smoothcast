@@ -122,6 +122,8 @@ def test_desktop_buttons_follow_room_marks():
 def test_page_script_offers_three_buttons_wired_to_the_action():
     import portal_host_maintenance
     page = portal_host_maintenance.panel_html()
-    for needle in ('id="abMarkA"', 'id="abMarkB"', 'id="abClear"', 'act("ab_repeat"',
+    # Built with createElement, never innerHTML (tests/test_portal_screen_page.py).
+    for needle in ('abButton("abMarkA"', 'abButton("abMarkB"', 'abButton("abClear"',
+                   'box.append(markA,markB,clear)', 'act("ab_repeat"',
                    'send("mark_a")', 'send("mark_b")', 'send("clear")'):
         assert needle in page, needle
