@@ -34,12 +34,12 @@ make_handler = sc_core_steps.make_handler
 
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
-    core = sc_core.ScCore(ports=make_ports(stop))
     receiver = os.environ.get("SMOOTHCAST_RECEIVER", "").strip()
     owner = sc_core_steps.make_owner()
     receiver_port = sc_core_steps.make_receiver(receiver)
     checkpoint = sc_core_steps.ProfileCheckpoint(headless_state.QueueCheckpoint(owner))
     hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
+    core = sc_core.ScCore(ports=make_ports(stop, hosted))  # each tick keeps the room's mesh alive
     publish = sc_core_steps.publisher(checkpoint, hosted)
     path = path or socket_path()
     server = local_api_transport.LocalApiServer(
