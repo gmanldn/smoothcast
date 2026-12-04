@@ -1115,6 +1115,9 @@ def test_issue_routes_are_independent_of_product_regression_authority(monkeypatc
     def gh(*args):
         endpoint = args[0]
         calls.append(endpoint)
+        if endpoint.endswith("/jobs?per_page=100"):
+            return {"jobs": [{"name": f"Regression suite ({r})", "conclusion": "success"}
+                             for r in ("ubuntu-24.04", "macos-15", "windows-2025")]}
         if "/actions/" in endpoint:
             return {"total_count": 1, "workflow_runs": [
                 {"head_sha": sha, "head_branch": "develop", "event": "push",
