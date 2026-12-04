@@ -2301,12 +2301,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
     parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
     parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
-    readiness = parser.add_mutually_exclusive_group()
-    readiness.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
-    readiness.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
+    # Exclusive by hand: a mutually exclusive group of only SUPPRESSed options makes
+    # argparse <= 3.11 assert while wrapping the usage line (--help on Python 3.10).
+    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--install-timer", action="store_true", help="enable the 5-minute systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
+    if args.ready_fd is not None and args.ready_notify:
+        parser.error("argument --ready-notify: not allowed with argument --ready-fd")
     installed = Path(args.installed).resolve()
     require_ci = setting_requires_ci(installed)
     if not sys.platform.startswith("linux"):

@@ -577,6 +577,14 @@ def test_main_off_linux_or_without_flags_is_harmless(capsys):
     assert A.main([]) == 0
 
 
+def test_ready_fd_and_ready_notify_stay_mutually_exclusive(capsys):
+    # Enforced by hand since the all-SUPPRESSed group crashed --help on Python 3.10.
+    with pytest.raises(SystemExit) as exit_info:
+        A.main(["--ready-fd", "3", "--ready-notify"])
+    assert exit_info.value.code == 2
+    assert "argument --ready-notify: not allowed with argument --ready-fd" in capsys.readouterr().err
+
+
 def _fake_world(monkeypatch, tmp_path, pids):
     import types
     state = {"pids": list(pids), "intent": [], "events": []}
