@@ -4,6 +4,7 @@ from pathlib import Path
 from ast_lint import dotted
 import portal
 import recovery_view
+import source_scan
 from stream_watchdog import StreamWatchdog
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -16,7 +17,7 @@ def test_web_front_page_has_live_recovery_banner():
 
 
 def test_room_state_publishes_recovery_from_the_watchdog():
-    tree = ast.parse((SRC / "portal_status_view.py").read_text(encoding="utf-8"))
+    tree = source_scan.function("build", containing="recovery").tree
     keyed = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
              for k, v in zip(n.keys, n.values)
              if isinstance(k, ast.Constant) and k.value == "recovery"]
