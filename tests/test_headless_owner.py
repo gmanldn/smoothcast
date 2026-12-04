@@ -113,3 +113,117 @@ def test_a_command_waiting_for_a_pending_load_does_not_hold_the_owner_lock():
     pauser.join(2)
     assert replies == [{"accepted": True, "command": "pause"}]
     assert [c[0] for c in r.calls] == ["load", "load", "pause"]
+
+
+# -- receiver status wiring (#3369) -------------------------------------------------------
+
+class FakeStatus:
+    def __init__(self, on_event):
+        self.on_event, self.log = on_event, []
+
+    def arm(self, item): self.log.append(("arm", item))
+    def disarm(self): self.log.append(("disarm",))
+    def start(self, device): self.log.append(("start", device))
+    def close(self): self.log.append(("close",))
+
+
+class WatchedReceiver(FakeReceiver):
+    def connect(self):
+        self.calls.append(("connect",))
+        return "dev"
+
+    def retire(self):
+        self.calls.append(("retire",))
+
+
+def watched_owner(settings=None, items=("a", "b")):
+    import receiver_watch
+    r = WatchedReceiver()
+    made = []
+    o = ho.HeadlessOwner(port=r, status=lambda cb: made.append(FakeStatus(cb)) or made[-1],
+                         settings=settings)
+    for item in items:
+        o.handle("queue.add", {"media": item})
+    return o, r, made[0], receiver_watch
+
+
+def test_first_play_arms_then_subscribes_before_the_load():
+    o, r, status, _ = watched_owner()
+    assert o.handle("play", {"media": "a"})["accepted"]
+    assert status.log == [("arm", "a"), ("start", "dev")]
+    assert [c[0] for c in r.calls] == ["connect", "load"]  # subscribed before LOAD
+
+
+def test_finish_with_autonext_plays_the_next_queue_item():
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    pb = o.snapshot()["playback"]
+    assert (pb["owner"], pb["status"], pb["item"]) == ("core", "playing", "b")
+    assert ("load", "b") in r.calls and ("arm", "b") in status.log
+
+
+def test_finish_without_a_next_item_goes_idle_and_keeps_the_receiver():
+    o, r, status, rw = watched_owner()  # desktop default: autonext off
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    pb = o.snapshot()["playback"]
+    assert (pb["owner"], pb["status"]) == ("core", "idle")
+    assert r.calls[-1] == ("retire",) and ("stop",) not in r.calls  # never STOP after IDLE
+    assert o.snapshot()["last_error"] == ""
+
+
+def test_failure_and_loss_are_reported_and_release_the_receiver():
+    for kind, detail in (("failed", "The receiver stopped the media (error 104)."),
+                         ("lost", "The receiver stopped answering.")):
+        o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+        o.handle("play", {"media": "a"})
+        status.on_event(rw.WatchEvent(kind, "a", detail))
+        snap = o.snapshot()
+        assert (snap["playback"]["owner"], snap["playback"]["status"]) == (None, "idle")
+        assert snap["last_error"] == detail  # reported, never silent; no auto-advance
+        assert r.calls[-1] == ("retire",) and ("load", "b") not in r.calls
+
+
+def test_an_outcome_for_an_item_no_longer_playing_is_ignored():
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    o.handle("play", {"media": "a"})
+    o.handle("play", {"media": "b"})  # the user switched
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert o.snapshot()["playback"]["item"] == "b" and r.calls.count(("load", "b")) == 1
+    assert o.handle("stop", {})["accepted"]
+    status.on_event(rw.WatchEvent(rw.LOST, "b", "gone"))
+    assert o.snapshot()["last_error"] == ""
+
+
+def test_our_stop_disarms_and_detach_closes_the_watch():
+    o, r, status, _ = watched_owner()
+    o.handle("play", {"media": "a"})
+    o.handle("stop", {})
+    assert ("disarm",) in status.log
+    o.detach()
+    assert status.log[-1] == ("close",)
+
+
+def test_status_events_run_on_the_owner_worker_not_the_feed_thread():
+    import receiver_watch as rw
+    queued = []
+    r = WatchedReceiver()
+    made = []
+    o = ho.HeadlessOwner(port=r, spawn=queued.append,
+                         status=lambda cb: made.append(FakeStatus(cb)) or made[-1])
+    o.handle("play", {"media": "a"})
+    queued.pop()()  # the LOAD worker
+    made[0].on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert o.snapshot()["playback"]["status"] == "playing"  # nothing ran on the feed thread
+    queued.pop()()
+    assert o.snapshot()["playback"]["status"] == "idle"
+
+
+def test_a_status_outcome_republishes_like_a_command_does():
+    o, r, status, rw = watched_owner()
+    changes = []
+    o.on_change = lambda: changes.append(o.snapshot()["last_error"])
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
+    assert changes == ["The receiver stopped answering."]  # the portal sees the report

@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable
 from typing import Protocol
 
+from headless_owner_status import ReceiverStatusMixin
 from room_service import RoomService
 
 OWNER_ID = "core"
@@ -46,17 +47,20 @@ def run_in_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="sc-owner-load", daemon=True).start()
 
 
-class HeadlessOwner:
+class HeadlessOwner(ReceiverStatusMixin):
     """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
 
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
-                 spawn: Callable[[Callable[[], None]], None] | None = None) -> None:
+                 spawn: Callable[[Callable[[], None]], None] | None = None, *,
+                 status: Callable[[Callable[[object], None]], object] | None = None,
+                 settings: Callable[[], dict] | None = None) -> None:
         self.room = room if room is not None else RoomService()
         self._port = port
         self._spawn = spawn
         self.last_error = ""
         self._lock = threading.Lock()
+        self._init_status(status, settings)  # receiver status watch (#3369)
 
     @property
     def has_receiver(self) -> bool:
@@ -74,6 +78,7 @@ class HeadlessOwner:
         """Drop the receiver and release ownership; the queue is kept."""
         with self._lock:
             port, self._port = self._port, None
+        self._close_status()
         if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
             self._send("release")
 
@@ -122,6 +127,8 @@ class HeadlessOwner:
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
             _record("cast_start")
+            self._arm(items[index])
+            self._start_status(port)
             if not port.load(items[index]):
                 _record("cast_failed")
                 return _refuse("receiver_rejected", command)
@@ -155,6 +162,7 @@ class HeadlessOwner:
         if command == "resume" and state["status"] == "playing":
             return {"accepted": True, "command": command}
         if command == "stop":
+            self._disarm()  # our own stop is not an outcome to report
             ok = port.stop()
             if ok:
                 _record("cast_stop")
@@ -181,11 +189,13 @@ class HeadlessOwner:
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
+        self._arm(media)  # before the LOAD: a short item can finish before load() returns
         if self._spawn is not None:
             self._send("play", item=media)  # accepted now; a failed LOAD releases below
             getattr(port, "begin_load", lambda: None)()
             self._spawn(lambda: self._finish_load(port, media))
             return {"accepted": True, "command": "play"}
+        self._start_status(port)
         if port.load(media):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
@@ -194,6 +204,7 @@ class HeadlessOwner:
         return _refuse("receiver_rejected", "play")
 
     def _finish_load(self, port: ReceiverPort, media: str) -> None:
+        self._start_status(port)
         try:
             ok = port.load(media)
         except Exception:  # noqa: BLE001 - a port failure is a refused LOAD, never a crashed worker

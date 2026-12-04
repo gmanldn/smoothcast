@@ -55,8 +55,21 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
 
 
 def make_owner() -> headless_owner.HeadlessOwner:
-    """The room owner; ``claim_profile`` attaches the receiver once the profile is ours."""
-    return headless_owner.HeadlessOwner(spawn=headless_owner.run_in_thread)
+    """The room owner; ``claim_profile`` attaches the receiver once the profile is ours.
+    It watches the receiver's status (finish, failure, loss: #3369); ``bind_settings``
+    gives it the portal's live config for auto-advance."""
+    return headless_owner.HeadlessOwner(spawn=headless_owner.run_in_thread,
+                                        status=_receiver_status)
+
+
+def _receiver_status(on_event):
+    import receiver_watch  # engine imports stay out of a receiver-less daemon
+    return receiver_watch.ReceiverStatus(on_event)
+
+
+def bind_settings(owner: headless_owner.HeadlessOwner, portal_host) -> None:
+    """The finish plan reads the same live config the portal's settings edit (autonext)."""
+    owner.settings = lambda: portal_host.cfg
 
 
 def make_receiver(receiver: str):

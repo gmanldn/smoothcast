@@ -29,6 +29,7 @@ import castctl
 import config_defaults
 import playback_state
 import settings
+import task_runtime
 
 FINISHED, FAILED, LOST = "finished", "failed", "lost"
 MISS_LIMIT = 3          # consecutive unavailable reads before the receiver counts as lost
@@ -133,30 +134,36 @@ class ReceiverWatch:
 
 
 class StatusFeed:
-    """Deliver one device's status to a ``ReceiverWatch`` until ``close``."""
+    """Deliver one device's status to a ``ReceiverWatch`` until ``close``.
+
+    The loop is a ``task_runtime`` daemon (ARCH-08: no raw threads); ``close`` cancels
+    its scope, which also wakes any wait at once."""
 
     def __init__(self, watch: ReceiverWatch, *, interval: float = POLL_INTERVAL,
                  confirm_interval: float = CONFIRM_INTERVAL,
-                 info: Callable[[str], dict | None] | None = None) -> None:
+                 info: Callable[[str], dict | None] | None = None,
+                 runtime: task_runtime.Runtime | None = None) -> None:
         self._watch = watch
         self._interval = interval
         self._confirm_interval = confirm_interval
         self._info = info or (lambda device: castctl.info(device, timeout=2))
-        self._stop = threading.Event()
+        self._runtime = runtime or task_runtime.shared()
         self._suspect = threading.Event()
+        self._scope: task_runtime.Scope | None = None
         self._thread: threading.Thread | None = None
         self._push: castctl.CastStatusWatch | None = None
 
     def start(self, device: str) -> None:
-        if self._thread is not None:
+        if self._scope is not None:
             return
         if castctl.supports_push_status():
             push = castctl.CastStatusWatch(self._pushed)
             if push.select(device, True):
                 self._push = push
-        self._thread = threading.Thread(target=self._run, args=(device,),
-                                        name="sc-receiver-watch", daemon=True)
-        self._thread.start()
+        self._scope = self._runtime.scope()
+        self._thread = self._runtime.spawn_daemon(
+            "receiver-watch", self._scope, lambda scope: self._run(scope, device),
+            thread_name="sc-receiver-watch")
 
     def _pushed(self, info: dict | None) -> None:
         self._watch.feed(info)
@@ -169,23 +176,25 @@ class StatusFeed:
         except Exception:  # noqa: BLE001 - a failed read is an unavailable read
             return None
 
-    def _run(self, device: str) -> None:
-        while not self._stop.is_set():
+    def _run(self, scope: task_runtime.Scope, device: str) -> None:
+        while not scope.cancelled:
             if self._push is None:
-                if not self._stop.wait(self._interval) and self._watch.item is not None:
+                if not scope.wait(self._interval) and self._watch.item is not None:
                     self._watch.feed(self._read(device))
                 continue
             if not self._suspect.wait(0.5):
                 continue
             self._suspect.clear()
-            while not self._stop.wait(self._confirm_interval) and self._watch.item is not None:
+            while not scope.wait(self._confirm_interval) and self._watch.item is not None:
                 info = self._read(device)
                 self._watch.feed(info)
                 if castctl.player_state(info) != "OFFLINE":
                     break  # alive again (or settled): back to push
 
     def close(self) -> None:
-        self._stop.set()
+        scope, self._scope = self._scope, None
+        if scope is not None:
+            scope.cancel()
         self._suspect.set()
         push, self._push = self._push, None
         if push is not None:
@@ -193,3 +202,34 @@ class StatusFeed:
         thread, self._thread = self._thread, None
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=3)
+
+
+class ReceiverStatus:
+    """What ``HeadlessOwner`` drives: one watch plus its feed, started on first connect."""
+
+    def __init__(self, on_event: Callable[[WatchEvent], None], **feed_options) -> None:
+        self.watch = ReceiverWatch(on_event)
+        self._feed_options = feed_options
+        self._feed: StatusFeed | None = None
+        self._lock = threading.Lock()
+
+    def arm(self, item: str) -> None:
+        self.watch.arm(item)
+
+    def disarm(self) -> None:
+        self.watch.disarm()
+
+    def start(self, device: str) -> None:
+        """Subscribe once the receiver is connected and before the LOAD goes out, so the
+        first item's status (and a fast finish) is seen."""
+        with self._lock:
+            if self._feed is None:
+                self._feed = StatusFeed(self.watch, **self._feed_options)
+                self._feed.start(device)
+
+    def close(self) -> None:
+        self.watch.disarm()
+        with self._lock:
+            feed, self._feed = self._feed, None
+        if feed is not None:
+            feed.close()

@@ -44,6 +44,14 @@ LOAD_WAIT = 60.0
 # A transport command right after play waits (CastReceiverPort.LOAD_SETTLE_TIMEOUT, 60 s) for
 # that LOAD to settle before it replies, so the client must outwait that hold (#3343).
 TRANSPORT_WAIT = 75.0
+# fakecast fetches a whole HLS stream at once, so a 0.2 s clip "plays" for ~0 s and the
+# owner's status watcher (#3369) sees it finish before a test can pause, stop or SIGTERM
+# it. Each segment is held this long, so an item plays (BUFFERING) for a real while, then
+# finishes: measured BUFFERING held for the delay, load() still prompt, then FINISHED.
+PLAY_PACE = 6.0
+# SIGTERM mid-play runs the lifecycle exit: the receiver STOP (castctl's 12 s command
+# timeout at worst), the portal's bounded 3 s server stop, then MPRIS/API/core (#3505).
+SHUTDOWN_WAIT = 12.0 + 3.0 + 5.0
 STEP_ERRORS = (AssertionError, OSError, http.client.HTTPException, KeyError, TypeError)
 NS_CONNECTION = "urn:x-cast:com.google.cast.tp.connection"
 MPRIS_NAME = "org.mpris.MediaPlayer2.smoothcast"
@@ -56,7 +64,6 @@ def needs(slice_name: str):
 
 
 OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
-LIFECYCLE = needs("3+7: lifecycle_core shutdown/checkpoint/restart_scope with a live owner")
 
 
 def until(condition, timeout: float = 4.0, step: float = 0.05):
@@ -80,6 +87,7 @@ class Service:
         # Several daemons transcode at once here; give the fake's HLS client a real
         # player's patience, not the 2 s unit-test default (a timeout read as "network").
         self.receiver.fetch_timeout = 10.0
+        self.receiver.slow_segments(PLAY_PACE)
         self.receiver.start()
         self.extra_env = extra_env or {}
         self.media = [e2e.tiny_wav(self.sandbox.media / f"clip{i}.wav", 0.2 + i / 10)
@@ -235,24 +243,33 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
     assert main.receiver._volume == pytest.approx(0.25)
 
 
-@OWNER
 def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(main):
     main.client.login()
-    for path in main.media[:2]:
-        main.client.upload(path)
-    first, _second = main.client.queue_ids()[:2]
-    queued = [entry["item"] for entry in main.status()["room"]["queue"]["items"]]
-    assert len(queued) >= 2, queued
-    main.client.action("queue_play", id=first)
-    # Count of LOADs alone passed spuriously (a re-LOAD of item 1 satisfies ``>= 2``):
-    # require the core to report item 2 as the playing item (#3238).
-    assert until(lambda: main.status()["room"]["playback"]["item"] == queued[1]
-                 and len(main.calls("LOAD")) >= 2, 10), "finish did not advance to item 2"
-    assert main.client.state()["active"] is True
-    assert main.api("stop")["result"]["accepted"] is True
-    playback = main.status()["room"]["playback"]
-    assert playback["owner"] is None and playback["status"] == "idle"
-    assert until(lambda: not own_processes(main.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+    # Auto-advance is the user's "Play next film automatically" (default off). The desktop
+    # stops at the end of an item without it (cast_session._on_finished, auto_next=
+    # cfg["autonext"]), so the scenario turns it on, as a user would, and back off.
+    main.client.set_setting("autonext", True)
+    try:
+        for path in main.media[:2]:
+            main.client.upload(path)
+        first, _second = main.client.queue_ids()[:2]
+        queued = [entry["item"] for entry in main.status()["room"]["queue"]["items"]]
+        assert len(queued) >= 2, queued
+        loads = len(main.calls("LOAD"))
+        main.client.action("queue_play", id=first)
+        # Count of LOADs alone passed spuriously (a re-LOAD of item 1 satisfies ``>= 2``):
+        # require the core to report item 2 as the playing item (#3238), and both LOADs
+        # of this scenario on the wire (earlier scenarios' LOADs do not count).
+        assert until(lambda: main.status()["room"]["playback"]["item"] == queued[1]
+                     and len(main.calls("LOAD")) >= loads + 2,
+                     2 * LOAD_WAIT + PLAY_PACE), "finish did not advance to item 2"
+        assert main.client.state()["active"] is True
+        assert main.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
+        playback = main.status()["room"]["playback"]
+        assert playback["owner"] is None and playback["status"] == "idle"
+        assert until(lambda: not own_processes(main.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+    finally:
+        main.client.set_setting("autonext", False)
 
 
 @OWNER
@@ -371,14 +388,13 @@ def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
     assert [Path(row["item"]).name for row in items] == [service.media[0].name]
 
 
-@LIFECYCLE
 def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpoint(fleet):
     term = fleet["term"]
     term.api("queue.add", {"media": str(term.media[1])})
     assert term.play(term.media[0])["accepted"] is True
-    assert until(lambda: term.calls("LOAD"), 6)
+    assert until(lambda: term.calls("LOAD"), LOAD_WAIT)
     os.kill(term.proc.pid, signal.SIGTERM)
-    assert term.proc.wait(10) == 0, term.stderr()
+    assert term.proc.wait(SHUTDOWN_WAIT) == 0, term.stderr()
     assert term.calls("STOP"), "the receiver was left playing after SIGTERM"
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"

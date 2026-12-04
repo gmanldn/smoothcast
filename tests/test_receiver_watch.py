@@ -194,3 +194,30 @@ def test_a_raising_read_counts_as_unavailable(monkeypatch):
         assert lost.wait(2)
     finally:
         feed.close()
+
+
+def test_receiver_status_starts_one_feed_and_close_stops_it(monkeypatch):
+    monkeypatch.setattr(rw.castctl, "supports_push_status", lambda: False)
+    events = []
+    status = rw.ReceiverStatus(events.append, interval=0.01,
+                               info=lambda device: status_reads.pop(0) if status_reads else None)
+    status_reads = [STALE, status_dict("PLAYING"), status_dict("IDLE", idle_reason="FINISHED")]
+    status.arm("a")
+    status.start("dev")
+    status.start("dev")  # idempotent: one feed per receiver
+    try:
+        deadline = __import__("time").monotonic() + 2
+        while not events and __import__("time").monotonic() < deadline:
+            __import__("time").sleep(0.01)
+        assert [e.kind for e in events] == [rw.FINISHED]
+    finally:
+        status.close()
+    assert status.watch.item is None
+
+
+def status_dict(state, content=OURS, **extra):
+    return {"player_state": state, "content_id": content, **extra}
+
+
+def test_the_feed_uses_the_task_runtime_not_a_raw_thread():
+    assert "threading.Thread(" not in Path(rw.__file__).read_text(encoding="utf-8")

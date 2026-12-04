@@ -41,6 +41,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     checkpoint = sc_core_steps.ProfileCheckpoint(headless_state.QueueCheckpoint(owner))
     hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
     publish = sc_core_steps.publisher(checkpoint, hosted)
+    owner.on_change = publish  # receiver-status outcomes (#3369) reach the portal too
     path = path or socket_path()
     server = local_api_transport.LocalApiServer(
         path, make_handler(core, owner, publish, checkpoint))
@@ -55,6 +56,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             if portal_host is not None:
                 hosted.append(portal_host)
                 checkpoint.bind_portal(portal_host.host)
+                sc_core_steps.bind_settings(owner, portal_host.host)
                 portal_host.persist_port()
                 headless_portal.start_mpris(portal_host)
                 portal_host.publish_endpoint()
