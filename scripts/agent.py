@@ -776,9 +776,13 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
         if bad:
             skipped.append((n, bad[0]))
             continue
+        if agent_dispatch.hot_blocked(n, files, hot, [{"issue": c["issue"], "files": c["files"]} for c in claims]):
+            skipped.append((n, "a live ticket already edits a hot file it needs (one per hot file)"))
+            continue
         wait = tuple(blockers(raw.get("body") or "", open_numbers))
         base, _ = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims),
                         int(n in shipped), wait)
+        base -= agent_dispatch.spread_penalty(files, set(), {f for c in claims for f in c["files"]})
         ranked.append((base, n, issue, files, wait))
     pressure = dependency_pressure(ranked)
     ranked = [(base + min(60, 15 * pressure.get(n, 0)), n, issue, files, wait)
@@ -817,7 +821,7 @@ def cmd_next(a: argparse.Namespace) -> int:
         print(f"       -> review comments/commits; python3 scripts/agent.py claim {n}")
     if not ranked:
         print("nothing free: every candidate is claimed, blocked or excluded")
-    for n, reason in skipped[:5]:
+    for n, reason in (skipped if getattr(a, "explain", False) else skipped[:5]):
         print(f"  skipped #{n}: {reason}")
     return 0
 
@@ -3341,7 +3345,8 @@ def cmd_finish(a: argparse.Namespace) -> int:
                 f"Commit: {latest}\n"
                 f"Verification: {a.verification.strip() or 'not run (unverified)'}\n"
                 f"Checklist: {a.checklist.strip() or 'not supplied'}\n"
-                f"{marker}" + (f"\n{close_marker}" if a.close else "") +
+                f"{marker}\n{agent_dispatch.handover_marker(agent_id(), getattr(a, 'empty', False))}"
+                + (f"\n{close_marker}" if a.close else "") +
                 (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else ""))
         posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
@@ -4115,6 +4120,7 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--lane", default="", help="only tickets touching this path prefix/substring (e.g. src/portal, mesh)")
     n.add_argument("--later", action="store_true", help="also consider the `later` tier")
     n.add_argument("--include-skipped", action="store_true")
+    n.add_argument("--explain", action="store_true", help="list every skipped ticket with its reason")
     n.set_defaults(fn=cmd_next)
     c = sub.add_parser("claim")
     c.add_argument("number", type=int)
@@ -4174,6 +4180,8 @@ def build_parser() -> argparse.ArgumentParser:
     closure.add_argument("--close", action="store_true", help="close only with full explicit evidence")
     closure.add_argument("--defer-close", action="store_true",
                          help="all implementation done; queue review after automated tests")
+    finish.add_argument("--empty", action="store_true",
+                        help="this slice shipped nothing; two distinct agents doing so stops redispatch")
     finish.add_argument("--tests", default="", help="required regression paths/node IDs for deferred closure")
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
