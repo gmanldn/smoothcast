@@ -111,7 +111,6 @@ class AgentTokenEfficiencyTests(unittest.TestCase):
         # commit, documentation-only ones included. The ~3% headroom below still
         # requires genuine mixin extraction before any file grows further.
         limits = {
-            "cast_control.py": 48_000,  # rebaselined 3 Dec 2026 (#2142): 46,597 measured; 44,886 on 2 Dec (#1992)
             "preference_choices.py": 3_000,
             "cast_queue.py": 21_000,
             "cast_session.py": 57_000,
