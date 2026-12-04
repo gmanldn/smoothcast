@@ -598,21 +598,30 @@ def sweep(apply, limit, holder=None):
     memo = conflicts_load()
     if any(key not in {str(n) for n in rows} for key in memo):
         conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
-    for number in rows[:limit]:
+    attempted = 0
+    for number in rows:
+        if attempted >= limit:
+            break
         reason = pressure()
         if reason:
             print(f"standing down between tickets: {reason}", flush=True)
-            break
+            return bool(rows)
         try:
-            if not integrate_with_retry(number, apply, holder):
-                break  # keep the allocated head stable while required checks run
+            pending = not integrate_with_retry(number, apply, holder)
         except LeaseLost:
             raise  # do not continue publishing other PRs after losing ownership
         except Unchanged:
-            continue  # already reported once and commented; silent until head or develop paths change
+            # Memoised conflicts are not delivery attempts. A blocked prefix
+            # must not starve younger ready tickets or keep an idle queue hot.
+            continue
         except (Refused, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             print(f"PR #{number}: preserved; {exc}", flush=True)
-    return bool(rows)
+            attempted += 1
+        else:
+            attempted += 1
+            if pending:
+                break  # keep the allocated head stable while required checks run
+    return attempted > 0
 
 
 def main():
