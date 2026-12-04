@@ -300,3 +300,55 @@ def test_an_async_load_failure_offers_recovery_and_republishes():
     assert o.handle("play", {"media": "a"})["accepted"]
     work.pop()()
     assert published and published[-1]["kind"] == "retry"
+
+
+def test_expired_load_wait_never_sends_transport_commands():
+    class Loading(FakeReceiver):
+        def wait_loaded(self, timeout=60.0):
+            return False
+
+    r = Loading()
+    o = ho.HeadlessOwner(port=r)
+    assert o.handle("play", {"media": "a"})["accepted"]
+    for command, args in (("pause", {}), ("resume", {}), ("stop", {}),
+                          ("seek", {"position": 1}), ("volume", {"level": 0.5})):
+        assert o.handle(command, args) == {
+            "accepted": False, "reason": "loading", "command": command}
+    assert r.calls == [("load", "a")]
+    assert o.snapshot()["playback"]["item"] == "a"
+
+
+def test_next_and_previous_use_the_async_load_and_recovery_path():
+    work = []
+    r = FakeReceiver()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    for item in ("a", "b"):
+        o.handle("queue.add", {"media": item})
+    assert o.handle("play", {"media": "a"})["accepted"]
+    work.pop()()
+    assert o.step(1) == {"accepted": True, "command": "next"}
+    assert r.calls == [("load", "a")]  # no receiver I/O on the scheduler
+    assert o.snapshot()["playback"]["item"] == "b"
+    work.pop()()
+    assert o.step(-1) == {"accepted": True, "command": "previous"}
+    r.ok = False
+    work.pop()()
+    assert r.calls == [("load", "a"), ("load", "b"), ("load", "a")]
+    assert o.snapshot()["playback"]["owner"] is None
+    assert o.recovery_offer()["kind"] == "retry"
+
+
+def test_pending_load_prevents_overlapping_queue_navigation():
+    class Loading(FakeReceiver):
+        def wait_loaded(self, timeout=60.0):
+            return False
+
+    r = Loading()
+    work = []
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    for item in ("a", "b"):
+        o.handle("queue.add", {"media": item})
+    assert o.handle("play", {"media": "a"})["accepted"]
+    assert o.step(1) == {"accepted": False, "reason": "loading", "command": "next"}
+    assert len(work) == 1 and not r.calls
+    assert o.snapshot()["playback"]["item"] == "a"
