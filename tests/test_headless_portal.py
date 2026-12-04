@@ -129,3 +129,29 @@ def test_status_names_the_up_next_row_that_is_playing():
     h._portal_handle("stop", {})
     assert h.status()["queue_playing_id"] is None, "a stopped item is not playing"
     assert playing_queue_id(["/m/a.wav"], "/m/elsewhere.wav") is None
+
+
+def test_play_now_on_the_current_item_is_idempotent_and_keeps_its_position():
+    """A double tap or an old page must not restart what is playing (#324)."""
+    from cast_portal_queue import ALREADY_PLAYING
+    from test_headless_owner import FakeReceiver
+
+    receiver = FakeReceiver()
+    owner = headless_owner.HeadlessOwner(port=receiver)
+    h = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    h._enqueue(["/m/a.wav", "/m/b.wav"])
+    b = h._portal_queue_status()[1]["id"]
+    h._portal_queue_action("queue_play", {"id": b})
+    assert owner.handle("seek", {"position": 50.0})["accepted"]
+    calls, playback = list(receiver.calls), owner.room.snapshot()["playback"]
+
+    assert h._portal_queue_action("queue_play", {"id": b}) == ALREADY_PLAYING
+    assert receiver.calls == calls, "nothing is sent to the receiver: no reload, no seek to 0:00"
+    assert owner.room.snapshot()["playback"] == playback
+    loads = [call for call in calls if call[0] == "load"]
+    assert h.now_playing == "/m/b.wav"
+
+    h._portal_handle("stop", {})
+    h._portal_queue_action("queue_play", {"id": b})
+    assert len([call for call in receiver.calls if call[0] == "load"]) == len(loads) + 1, \
+        "a stopped item plays again from the start"
