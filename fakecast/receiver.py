@@ -83,6 +83,7 @@ class FakeCastReceiver:
         self.command_errors: dict[str, str] = {}
         self.drop_commands: set[str] = set()
         self.segment_delay = 0.0
+        self.fetch_timeout = 2.0  # per-request HLS fetch timeout (HlsFetcher allows 0.1-10 s)
         self.media_fetch_results: list[FetchResult] = []
         self.media_fetch_errors: list[str] = []
 
@@ -473,8 +474,8 @@ class FakeCastReceiver:
         self, client: ssl.SSLSocket, request: CastMessage, content_id: str,
     ) -> None:
         with self._lock:
-            delay = self.segment_delay
-        fetcher = HlsFetcher(segment_delay=delay, cancelled=self._stopped)
+            delay, timeout = self.segment_delay, self.fetch_timeout
+        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=self._stopped)
         try:
             result = fetcher.fetch(
                 content_id,
