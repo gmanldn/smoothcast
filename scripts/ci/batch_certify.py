@@ -65,7 +65,7 @@ def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: floa
         while pending:
             group = pending.pop(0)
             cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
-            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout)
+            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
             if res.status in ("timeout", "budget-wait"):
                 return f"{res.status}: {res.output[-200:]}"
             if res.status == "ok" and res.returncode == 0:
@@ -88,15 +88,27 @@ def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: floa
 
     def run(tests: list[str]) -> list[str]:
         run.failures = []
-        chunks = shard(tests, shards)
+        # Size to the permits this host can actually grant (1 slot -> 1 shard), take them once,
+        # and hold them for the whole batch so shards never queue behind each other.
+        width = max(1, min(shards, process_budget.default_slots()))
+        chunks = shard(tests, width)
         if not chunks:
             return []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
-            reasons = [r for r in pool.map(run_shard, chunks) if r]
+        try:
+            run.permit = process_budget.acquire(None, wait, weight=len(chunks))
+        except process_budget.BudgetWaitExceeded as exc:
+            raise Incomplete(f"budget-wait: {exc}") from exc
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+                reasons = [r for r in pool.map(run_shard, chunks) if r]
+        finally:
+            run.permit.release()
+            run.permit = None
         if reasons:  # progress was already checkpointed; the verdict is never green
             raise Incomplete(reasons[0])
         return sorted(set(run.failures))
     run.on_pass = None
+    run.permit = None
     run.failures = []
     run.checkpoint = True
     return run

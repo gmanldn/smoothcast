@@ -285,3 +285,11 @@ def test_timed_out_waiter_leaves_no_ticket(tmp_path):
         pass
     held.release()
     assert not list(tmp_path.glob("q-*"))
+
+
+def test_run_bounded_with_a_held_permit_does_not_requeue_or_release_it(tmp_path):
+    permit = pb.acquire(slots=1, wait=2, root=tmp_path)
+    res = pb.run_bounded([sys.executable, "-c", "print(1)"], timeout=10, wait=0, slots=1, root=tmp_path, permit=permit)
+    assert res.status == "ok"  # would be budget-wait if it queued behind its own permit
+    assert permit._handles  # still held: the caller releases it
+    permit.release()
