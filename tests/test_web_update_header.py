@@ -17,6 +17,9 @@ def test_update_header_discoverable_for_authorized_viewer():
     assert 'd.can_start&&h?.action==="check"' in script
     assert 'await post("/api/update",{action:"check"})' in script
     assert "Update status unavailable. Open Settings" in script
+    assert 'btn.dataset.updateAction="check"' in script
+    assert "btn.dataset.action" not in script
+    assert 'path==="/api/update"&&typeof d.message==="string"' in script
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
@@ -45,6 +48,8 @@ BLOCK
   window.updateTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.dataset.action,undefined); // not a playback transport action
+  assert.equal(btn.dataset.updateAction,"check");
   await btn.click();
   assert.deepEqual(sent,[["/api/update",{action:"check"}]]);
   payload={ok:true,state:"available",can_start:false,home:{headline:"Update ready",action:null}};
