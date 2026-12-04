@@ -515,3 +515,41 @@ def test_only_memoised_conflicts_allow_idle_backoff(monkeypatch):
 
     monkeypatch.setattr(q, "integrate", integrate)
     assert not q.sweep(True, 20, "host")
+
+
+
+def test_empty_watch_advertises_once_without_renewing(monkeypatch):
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(sys, "argv", ["integration_queue.py", "--apply", "--watch"])
+    monkeypatch.setattr(q, "exclusive", nullcontext)
+    monkeypatch.setattr(q, "resolve_state_path", lambda: None)
+    monkeypatch.setattr(q, "git", lambda *args: f"https://github.com/{q.REPO}")
+    monkeypatch.setattr(q.os, "nice", lambda n: None, raising=False)
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "queued_numbers", lambda: [])
+    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    acquired, delays, released = [], [], []
+    monkeypatch.setattr(q, "lease_acquire", lambda holder: acquired.append(holder) or True)
+    monkeypatch.setattr(q, "lease_release", released.append)
+
+    def sleep(delay):
+        delays.append(delay)
+        if len(delays) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(q.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        q.main()
+    assert len(acquired) == 1 and acquired == released
+    assert delays[0] < delays[1] < delays[2]
+
+
+def test_supplied_queue_snapshot_is_not_refetched(monkeypatch):
+    monkeypatch.setattr(q, "queued_numbers", lambda: pytest.fail("redundant queue fetch"))
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    seen = []
+    monkeypatch.setattr(q, "integrate", lambda n, apply, holder: seen.append(n) or True)
+    assert q.sweep(True, 20, "holder", rows=[1, 2])
+    assert seen == [1, 2]

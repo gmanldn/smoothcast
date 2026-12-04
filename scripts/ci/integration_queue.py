@@ -596,9 +596,13 @@ def integrate_with_retry(number, apply, holder=None):
     raise AssertionError("unreachable")
 
 
-def sweep(apply, limit, holder=None):
-    rows = queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
+def queued_numbers():
+    return queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
                                   "--label", LABEL, "--limit", "100", "--json", "number")))
+
+
+def sweep(apply, limit, holder=None, rows=None):
+    rows = queued_numbers() if rows is None else rows
     if not rows:
         _cpu_since[0] = None  # nothing queued: re-arm the CPU starvation cap
     memo = conflicts_load()
@@ -649,6 +653,9 @@ def main():
     holder = holder_name()
     resolve_state_path()
     idle = BUSY_POLL
+    # Advertise enrollment once even on an initially empty repository. After
+    # that the persistent lease ref remains discoverable without idle renewals.
+    advertised = False
     with exclusive():
         try:
             while True:
@@ -656,13 +663,25 @@ def main():
                 if reason:
                     print(f"standing down: {reason}", flush=True)
                     idle = min(IDLE_POLL_MAX, max(idle, BUSY_POLL) * 2)
-                elif args.apply and not lease_acquire(holder):
-                    print("standby: another machine holds the integration lease", flush=True)
-                    idle = IDLE_POLL_MAX // 2
                 else:
                     try:
-                        worked = sweep(args.apply, args.limit, holder)
+                        rows = queued_numbers()
+                        if args.apply and not advertised and not rows:
+                            # Preserve automatic discovery on newly enrolled hosts.
+                            # If another host holds the lease, wait for the next
+                            # observation rather than assuming it is absent.
+                            advertised = lease_acquire(holder)
+                        if rows and args.apply:
+                            # integrate() already fences ownership before work and
+                            # before every mutation. No redundant outer renewal.
+                            worked = sweep(True, args.limit, holder, rows=rows)
+                            advertised = True
+                        else:
+                            worked = sweep(args.apply, args.limit, holder, rows=rows)
                         idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
+                    except LeaseLost:
+                        print("standby: integration lease unavailable", flush=True)
+                        idle = IDLE_POLL_MAX // 2
                     except (Refused, subprocess.SubprocessError) as exc:
                         print(f"queue unavailable: {exc}", flush=True)
                         if not args.watch:
