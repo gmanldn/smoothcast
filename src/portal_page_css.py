@@ -76,7 +76,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 .room-heading h2{margin:0 0 9px}
 #dashboard section{scroll-margin-top:78px}
 #playback .actions button{min-height:52px}
-#playback #title{overflow-wrap:anywhere}
+#playback #title{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 #playback #volume{margin-top:5px}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
