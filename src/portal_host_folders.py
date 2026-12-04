@@ -161,7 +161,7 @@ def state(cfg: dict) -> dict:
     screenshot = cfg.get("screenshot_dir")
     if not isinstance(screenshot, str) or not screenshot.strip():
         screenshot = ""
-    screenshot_path = Path(screenshot).expanduser() if screenshot else Path.home() / "Pictures"
+    screenshot_path = Path(screenshot).expanduser() if screenshot else paths.home() / "Pictures"
     return {
         "library": [{"id": f.id, "label": f.label, "kind": f.kind, "shared": f.shared, "path": f.path}
                     for f in library_folders.load(cfg)],
