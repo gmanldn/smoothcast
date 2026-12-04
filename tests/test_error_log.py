@@ -64,14 +64,18 @@ def test_clear_empties_log(tmp_path):
     assert el.read() == []
 
 
-def test_install_excepthook_replaces_hook():
+def test_install_excepthook_replaces_hook(monkeypatch):
+    previous_main, previous_thread = mock.Mock(), mock.Mock()
+    monkeypatch.setattr(sys, "excepthook", previous_main)
+    monkeypatch.setattr(threading, "excepthook", previous_thread)
     error_log.install_excepthook()
-    assert sys.excepthook is not sys.__excepthook__
+    assert sys.excepthook is not previous_main
+    assert threading.excepthook is not previous_thread
 
 
-def test_log_module_level(tmp_path):
+def test_log_module_level(tmp_path, monkeypatch):
     log_file = tmp_path / "errors.log"
-    error_log.LOG = error_log.ErrorLog(log_file)
+    monkeypatch.setattr(error_log, "LOG", error_log.ErrorLog(log_file))
     error_log.log("module level message")
     assert any("module level message" in line for line in error_log.LOG.read())
 
