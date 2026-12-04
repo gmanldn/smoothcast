@@ -91,7 +91,11 @@ def test_browser_controls_still_exist_and_gaps_are_referenced():
         if state.startswith(("present", "partial")):
             assert controls, (area, "a present/partial row needs a browser control")
             for control in controls:
-                assert control in page, (area, control)
+                # Script-built elements are served too: #3358 builds the music-folder
+                # controls with el(..., {id:"x"}) and the A-B row assigns .id="x".
+                name = control[len('id="'):-1] if control.startswith('id="') else None
+                forms = [control] + ([f'id:"{name}"', f'.id="{name}"'] if name else [])
+                assert any(form in page for form in forms), (area, control)
         if state.startswith(("gap", "partial")):
             assert re.search(r"#\d+", state), (area, state)
 
