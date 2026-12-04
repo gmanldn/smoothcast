@@ -64,7 +64,6 @@ def needs(slice_name: str):
         reason=f"needs #2007 slice {slice_name}")
 
 
-OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
 
 
 def until(condition, timeout: float = 4.0, step: float = 0.05):
@@ -279,18 +278,37 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
-@OWNER
 def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(main):
+    portal = e2e.PortalClient(main.sandbox.portal_port)
+    portal.login("Host")
+
+    def portal_state():  # the portal rate-limits status reads: a 429 is "ask again later"
+        try:
+            return portal.state()
+        except AssertionError:
+            return {}
+
     main.receiver.error_command("LOAD", "fake refusal")
-    refused = main.api("play", {"media": str(main.media[0])})["result"]
-    assert refused["accepted"] is False and refused["reason"] != "no_receiver_owner", refused
+    # LOAD runs on the owner's worker (#3343): play is accepted, the refusal is reported after
+    # the engine's receiver-confirmation window (up to 40 s) and shows in the portal status.
+    assert main.play(main.media[0])["accepted"] is True
+
+    def refusal():
+        state = portal_state()
+        return state if state.get("last_error") and not state["active"] else None
+
+    reported = until(refusal, 75, 1.0)
+    assert reported, "a refused LOAD was not reported in the portal status"
     assert main.status()["room"]["playback"]["owner"] is None, "ownership held for failed media"
+    assert reported["cast_recovery"], "a refused LOAD offered no one-click recovery"
     main.receiver.command_errors.clear()
     assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: portal_state().get("active"), 20, 1.0)
     main.receiver.stop()  # the receiver disappears mid-play
-    state = until(lambda: main.status()["room"]["playback"]["status"] != "playing"
-                  and main.status()["room"]["playback"], 8)
-    assert state, "receiver drop left the room claiming it was still playing"
+    dropped = until(lambda: (lambda st: st if st.get("last_error") and not st["active"] else None)(
+        portal_state() or {"active": True}), 30, 1.0)
+    assert dropped, "receiver drop left the room claiming it was still playing"
+    assert main.status()["room"]["playback"]["owner"] is None
 
 
 # -- 4: authenticated portal: runs today ---------------------------------------------------
