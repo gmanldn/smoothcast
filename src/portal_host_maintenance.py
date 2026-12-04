@@ -485,6 +485,28 @@ function addAbRepeat(){
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();
+function addRecoveryOffer(){
+  // One click runs the single recovery the host offered for the latest failed cast (#3062).
+  const banner=document.getElementById("recoveryBanner");
+  if(!banner||document.getElementById("castRecoverBtn"))return;
+  const btn=document.createElement("button");btn.id="castRecoverBtn";btn.type="button";btn.hidden=true;
+  btn.addEventListener("click",()=>{
+    const state=shortcutState,offer=state&&state.cast_recovery;
+    if(busy||stalePage||!csrf||!offer||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    btn.disabled=true;
+    void act("recover",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{token:offer.token}});
+  });
+  banner.after(btn);
+  const sync=()=>{const offer=shortcutState&&shortcutState.cast_recovery;
+    btn.hidden=!offer;
+    if(offer){const label=typeof offer.label==="string"&&offer.label?offer.label:"Try again";
+      if(btn.textContent!==label)btn.textContent=label;
+      const why=typeof offer.reason==="string"?offer.reason:"";if(btn.title!==why)btn.title=why;
+      btn.disabled=busy||stalePage}};
+  setInterval(sync,500);sync();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addRecoveryOffer);else addRecoveryOffer();
 function addSettingsSearch(){
   const heading=document.getElementById("hostSettingsHeading");
   if(!heading||document.getElementById("hostSettingsSearch"))return;
