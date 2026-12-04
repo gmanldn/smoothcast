@@ -32,6 +32,7 @@ from config_persistence import configure, flush_config, load_config, save_config
 from headless_owner import HeadlessOwner
 from portal_errors import PortalRequestError
 
+TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek"})
 NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
 
 
@@ -136,6 +137,27 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue()}
 
+    def _transport(self, operation: str, payload: dict) -> str:
+        """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
+        status = self.owner.room.snapshot()["playback"]["status"]
+        args: dict = {}
+        if operation == "play_pause":
+            command = "pause" if status == "playing" else "resume"
+        elif operation == "stop":
+            command = "stop"
+        else:
+            value = payload.get("value")
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise PortalRequestError(400, "Seek position must be a number")
+            command, args = "seek", {"position": float(value)}
+        reply = self.owner.handle(command, args)
+        self._publish_portal_status()
+        if not reply.get("accepted"):
+            raise PortalRequestError(409, NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner"
+                                     else "There is nothing playing" if reply.get("reason") == "not_playing"
+                                     else "The receiver did not accept that command.")
+        return "Command received; checking receiver state."
+
     def _publish_portal_status(self) -> None:
         self._portal_status.publish(self.status())
 
@@ -168,6 +190,8 @@ class HeadlessPortalHost(PortalQueueMixin):
                 state=view["state"], has_info=view["has_info"], active=view["active"])
         if operation == "status":
             return self.status()
+        if operation in TRANSPORT_OPERATIONS:
+            return self._transport(operation, payload)
         handled = self._portal_queue_action(operation, payload)
         if handled is None:
             raise PortalRequestError(400, "Unsupported action")
@@ -224,3 +248,16 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
         return None
     return HostedPortal(HeadlessPortalHost(owner), address,
                         env.get("SMOOTHCAST_PIN") or portal.new_pin())
+
+
+def start_mpris(hosted: HostedPortal, *, bus=None):
+    """Publish MPRIS2 for the hosted portal: state from the published status, commands through
+    the same serialized owner scheduler as the portal. A logged no-op without a session bus."""
+    import mpris_service
+
+    def send(action: str, payload: dict) -> object:
+        return portal_dispatch.dispatch(hosted.host, action, payload, scheduler=hosted.scheduler)
+
+    return mpris_service.start(mpris_service.Ports(
+        state=mpris_service.StatusState(hosted.host._portal_status.read),
+        commands=mpris_service.PortalCommands(send)), bus=bus)
