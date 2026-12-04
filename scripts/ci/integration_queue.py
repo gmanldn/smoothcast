@@ -683,6 +683,43 @@ def sweep(apply, limit, holder=None, rows=None):
     return attempted > 0
 
 
+REFRESH_INTERVAL = 120.0
+RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
+    "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
+    "ship_patch.py", "tmp_clean.py", "temp_base.py"))
+
+
+class RuntimeRefresh:
+    """Inspect trusted helper changes only between completed sweeps."""
+
+    def __init__(self):
+        self.loaded = identity(git("rev-parse", "HEAD"))
+        self.seen = self.loaded
+        self.next_probe = time.monotonic() + REFRESH_INTERVAL
+
+    def needed(self, *, clock=time.monotonic):
+        try:
+            now = clock()
+            if now >= self.next_probe:
+                self.next_probe = now + REFRESH_INTERVAL
+                remote = remote_base()
+                if remote != git("rev-parse", "origin/develop"):
+                    refresh()
+            target = identity(git("rev-parse", "origin/develop"))
+            if target == self.seen:
+                return False
+            if not ancestor(self.loaded, target):
+                raise Refused("trusted develop no longer descends from loaded coordinator")
+            changed = git("diff", "--name-only", self.loaded, target, "--", *RUNTIME_HELPERS)
+            self.seen = target
+            if changed:
+                print(f"Coordinator helper update at {target[:12]}; restarting at sweep boundary", flush=True)
+                return True
+        except (Refused, OSError, subprocess.SubprocessError) as exc:
+            print(f"Coordinator refresh probe deferred: {exc}", flush=True)
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="publish and merge opted-in PRs")
@@ -706,6 +743,8 @@ def main():
     # that the persistent lease ref remains discoverable without idle renewals.
     advertised = False
     with exclusive():
+        runtime = (RuntimeRefresh() if args.apply and args.watch and
+                   os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1" else None)
         try:
             while True:
                 reason = pressure()
@@ -738,6 +777,8 @@ def main():
                         idle = min(IDLE_POLL_MAX, idle * 2)
                 if not args.watch:
                     return 0
+                if runtime is not None and runtime.needed():
+                    return 0  # systemd restarts; finally releases the lease first
                 time.sleep(idle + random.uniform(0, 2))  # jitter so machines do not poll in step
         finally:
             if args.apply:

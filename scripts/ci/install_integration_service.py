@@ -174,6 +174,7 @@ def launch() -> None:
         "origin/develop", cwd=CLONE)
     check_clone()
     os.chdir(CLONE)
+    os.environ["SC_INTEGRATION_SERVICE_REFRESH"] = "1"
     os.execv(sys.executable, [sys.executable, "-B", "scripts/ci/integration_queue.py",
                              "--apply", "--watch"])
 
