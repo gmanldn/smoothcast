@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -3227,9 +3227,10 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not lease_released and not ensure_live_task_claim(task):
         print("another agent owns this work or the lease could not be renewed")
         return 3
-    if subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
-                      cwd=ROOT, capture_output=True).returncode:
-        print("local HEAD is not on develop; ship before finishing")
+    # Squash/rebase auto-merge: the merged PR for this exact head is proof too.
+    head = finish_resolve.integrated_head(ROOT, task["branch"], head, remote)
+    if not head:
+        print("local HEAD is not on develop and no merged PR carries it; ship before finishing")
         return 2
     refs = ticket_commits(number)
     if not refs:
