@@ -266,7 +266,6 @@ def test_status_requires_unambiguous_sha_and_prints_identity(tmp_path, monkeypat
     assert json.loads(capsys.readouterr().out)["verdict"] == "unverified"
 
 
-<<<<<<< HEAD
 def test_one_slot_means_one_shard_one_permit_held_for_the_whole_batch(monkeypatch):
     ran = []
 
@@ -295,7 +294,8 @@ def test_batch_permit_wait_is_unverified_not_green(monkeypatch):
         raise AssertionError("expected Incomplete")
     except bc.Incomplete as exc:
         assert "budget-wait" in str(exc)
-=======
+
+
 def test_batch_reuses_selection_for_identical_path_sets_and_stamp_flag(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     select = imp.select
@@ -314,4 +314,3 @@ def test_batch_reuses_selection_for_identical_path_sets_and_stamp_flag(tmp_path,
     assert len(calls) == 1
     assert len(results) == 200
     assert all(row["selection_groups"] == 1 for row in results.values())
->>>>>>> origin/develop
