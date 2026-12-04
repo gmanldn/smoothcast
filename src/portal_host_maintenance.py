@@ -440,10 +440,11 @@ async function loadPlayback(){
 function addDesktopShortcuts(){
   if(window.__scDesktopKeys)return;window.__scDesktopKeys=true;
   const click=sel=>{const b=document.querySelector(sel);if(b&&!b.disabled)b.click()};
-  const seekBy=(delta,absolute)=>{
+  const seekBy=(delta,absolute,fraction)=>{
     const state=shortcutState;
     if(busy||stalePage||!csrf||!state||!state.active||!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0||
       typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    if(fraction!==undefined)absolute=state.duration*fraction;  // digits 1-9: that tenth of the film, as on the desktop
     const at=Math.max(0,Math.min(state.duration,absolute===undefined?Number(document.getElementById("seek").value)+delta:absolute));
     if(!Number.isFinite(at))return;
     void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
@@ -467,6 +468,7 @@ function addDesktopShortcuts(){
     else if(key===",")seekBy(-1);
     else if(key===".")seekBy(1);
     else if(key==="Home")seekBy(0,0);
+    else if(/^[1-9]$/.test(key))seekBy(0,undefined,Number(key)/10);
     else if(key==="g")click('[data-subtitle-delay="-1"]');
     else if(key==="h")click('[data-subtitle-delay="1"]');
     else if(key==="/"){const box=document.getElementById("findInput");if(box&&!box.closest("[hidden]"))box.focus();else handled=false}
