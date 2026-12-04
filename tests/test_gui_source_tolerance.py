@@ -122,4 +122,4 @@ def test_doomed_token_skips_when_any_doomed_module_is_gone_and_reads_degrade_to_
     assert gui_source.read_native_source("cast_av.py") == ""
     assert "class SessionMixin" in gui_source.read_native_source("cast_session.py")
     simulated("")
-    assert gui_source.requires_gui_modules(gui_source.ANY_DOOMED).args == (False,)
+    assert gui_source.requires_gui_modules(gui_source.ANY_DOOMED).args == (not _native_window_exists(),)

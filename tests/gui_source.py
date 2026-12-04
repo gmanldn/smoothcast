@@ -248,6 +248,7 @@ def handler_globals() -> dict:
     from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 
     import capability_gate
+    import command_trace
     import fingerprint
     import install_store
     import low_end_policy
@@ -264,6 +265,7 @@ def handler_globals() -> dict:
     atexit.register(shutil.rmtree, config_dir, ignore_errors=True)
     return {
         "capability_gate": capability_gate,
+        "command_trace": command_trace,
         "fingerprint": fingerprint,
         "install_store": install_store,
         "room_events": room_events,

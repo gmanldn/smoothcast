@@ -186,6 +186,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
             self.local_playback = SimpleNamespace(stop=lambda: None)
             self._unload_local_video = lambda: None
             self._refresh_controls = lambda: None
+            self._sync_encoder_supervision = lambda *_args: None   # encoder supervision has its own tests
             self.devices = [SimpleNamespace(name="TV A", model=model)]
             self._device = lambda: "TV A"
             self._dlna_renderer = lambda device: None
