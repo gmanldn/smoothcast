@@ -34,21 +34,7 @@ jobs:
           # observation is enough to reject a stale base; don't fetch objects
           # for a candidate we must refuse anyway.
           remote_base="$(git ls-remote --exit-code --refs origin refs/heads/develop)"
-          test "$remote_base" = "$BASE"
-            echo "Develop advanced; refresh this PR and rerun the check" >&2
-            exit 1
-          }
-          test "$(git rev-parse HEAD^1)" = "$BASE"
-          test "$(git rev-parse HEAD^2)" = "$HEAD"
-          # Use the trusted base's guard, not the candidate's implementation.
-          guard="$(mktemp -d)"
-          for file in check_pr_identity.py check_version_history.py ship_patch.py; do
-            git show "$BASE:scripts/ci/$file" > "$guard/$file"
-          done
-          python3 "$guard/check_pr_identity.py" --base "$BASE" --head "$HEAD" --branch "$BRANCH"
-          # A strict required up-to-date check must also fence base changes
-          # after this job finishes; a green job alone is not an atomic fence.
-\t'refs/heads/develop || {
+          test "$remote_base" = "$(printf '%s\trefs/heads/develop' "$BASE")" || {
             echo "Develop advanced; refresh this PR and rerun the check" >&2
             exit 1
           }
