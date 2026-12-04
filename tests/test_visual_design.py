@@ -41,6 +41,7 @@ class VisualDesignTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertIn(selector, self.theme)
 
+    @requires_gui_modules("doomed")
     def test_not_a_gtk_theme_only_mock(self):
         for snippet in (
             'CSS = ui_theme.CSS',
@@ -66,6 +67,7 @@ class VisualDesignTests(unittest.TestCase):
                 self.assertIn(label, self.source)
         self.assertIn("Gtk.AccessibleProperty.LABEL", self.source)
 
+    @requires_gui_modules("doomed")
     def test_original_playback_actions_remain_wired(self):
         for snippet in (
             'self.play_button.connect("clicked", lambda _b: self.toggle_play())',

@@ -228,6 +228,7 @@ class GuardTests(unittest.TestCase):
             self.assertTrue(runtime.shutdown(budget=1.0))
         session.stop.assert_called_once_with("Test TV")
 
+    @requires_gui_modules("cast_portal.py")
     def test_keep_streaming_preserves_cast_but_never_dlna_server(self):
         for mode, stopped in (("transcode", False), ("dlna", True)):
             with self.subTest(mode=mode):
