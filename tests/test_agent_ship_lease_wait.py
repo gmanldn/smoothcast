@@ -6,6 +6,7 @@ runs out. Two concurrent ships on one file must take the lease in arrival order.
 """
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from pathlib import Path
@@ -189,7 +190,9 @@ def test_ship_wiring_waits_on_other_tickets_only_and_reads_without_writing(monke
     monkeypatch.setattr(agent, "ship_queue", lambda: L.ShipQueue(tmp_path / "q.json"))
     for name in ("cmd_claim", "cmd_heartbeat", "release"):
         monkeypatch.setattr(agent, name, lambda *a, **k: (_ for _ in ()).throw(AssertionError("wrote a lease")))
-    monkeypatch.setattr(L.time, "sleep", lambda s: None)
+    # No real poll: hand wait_for_leases a no-op sleep (its default binds time.sleep at def time),
+    # never patch the global time.sleep, which would busy-spin every other thread in the run.
+    monkeypatch.setattr(L, "wait_for_leases", functools.partial(L.wait_for_leases, sleep=lambda s: None))
     # The same-ticket rival (#5) is left to ensure_live_task_claim; only #7 is waited on.
     assert agent.wait_for_ship_leases({"issue": 5}, {"src/a.py"})
     out = capsys.readouterr().out
