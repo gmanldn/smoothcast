@@ -192,3 +192,5 @@ If a PR handed to the serial queue conflicts, its owner rebases its own ticket b
 ## Real diff at every ship entry, and host lease rollback (#3417)
 
 Every ship entry point gives `ensure_live_task_claim` the real diff (`branch_diff()`): the fresh ship, the pending-PR resume and the queued-PR resume. A renewal near expiry, or a re-claim after expiry, covers only those files (an empty diff never falls back to paths scraped from the issue body). Scope expansion at ship records the diff's production files instead of re-asserting stale predictions. A failed `cmd_claim` rolls back any host lease it created in `sc-local-leases`. `prune` releases a host lease whose agent id no worktree records and whose creating process (pid recorded at acquire) is dead. Older entries without a pid just expire.
+
+`finish` re-checks the claim against the same real diff (#3438). The work claim that `start` makes covers predicted paths only, so a foreign ship lease on one of them prints an advisory note and does not refuse the claim. A same-ticket rival or a legacy exclusive lock still refuses it. A ship lease on a file in the real diff is refused at ship and at finish.
