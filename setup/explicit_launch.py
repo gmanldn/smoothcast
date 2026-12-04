@@ -36,7 +36,7 @@ def _stop(installed: Path, stage: Path) -> bool:
         _say("cannot safely enumerate old processes: runtime unavailable")
         return False
     code = (
-        "import sys; sys.path[:0] = sys.argv[1:3]; "
+        "import sys; "
         "import fresh_start, launch; "
         "sys.exit(0 if fresh_start.psutil is not None and "
         "fresh_start.reset(launch.gui_instances(all_installations=True), "
@@ -44,8 +44,10 @@ def _stop(installed: Path, stage: Path) -> bool:
         "not launch.gui_instances(all_installations=True) else 1)"
     )
     try:
+        # The stage's setup and src come first through PYTHONPATH, not sys.path edits (#690).
+        env = dict(_env(), PYTHONPATH=os.pathsep.join((str(stage / "setup"), str(stage / "src"))))
         result = subprocess.run([str(python), "-c", code, str(stage / "setup"),
-                                 str(stage / "src")], env=_env(), cwd=stage,
+                                 str(stage / "src")], env=env, cwd=stage,
                                 timeout=150, check=False)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
