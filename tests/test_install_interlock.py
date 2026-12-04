@@ -18,6 +18,24 @@ class InstallInterlockTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.destination = self.root / "installed"
 
+    def test_boot_registration_fences_update_and_source_copy_between_restarts(self):
+        self.destination.mkdir()
+        marker = self.destination / install_location.BOOT_SERVICE_MARKER
+        marker.write_text("registered")
+        source = self.root / "checkout"
+        with self.assertRaisesRegex(install_location.InstallBusy, "boot service"):
+            with install_location.update_lock(self.destination):
+                self.fail("update entered registered installation")
+        with self.assertRaisesRegex(install_location.InstallBusy, "boot service"):
+            with install_location.installed_sources(source, self.destination):
+                self.fail("source-copy entered registered installation")
+        with install_location.boot_service_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                install_location.check_install_idle(self.destination, allow_update=True)
+        marker.unlink()
+        with install_location.update_lock(self.destination):
+            pass
+
     def test_second_writer_and_launch_preflight_refused(self):
         with install_location._transaction_lock(self.destination):
             with self.assertRaises(install_location.InstallBusy):
