@@ -93,7 +93,8 @@ def test_launcher_repairs_before_spawn(world, monkeypatch, tmp_path):
         def wait(self, timeout=None):
             return 0
 
-    def spawn(argv, env):
+    def spawn(argv, env, *, installed):
+        assert installed == target.parent.parent
         assert target.read_bytes() == source.read_bytes()
         return Done()
 
