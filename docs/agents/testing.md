@@ -137,3 +137,5 @@ while the pool is busy. If no permit is free within `SMOOTHCAST_PYTEST_PERMIT_WA
 
 Nested runs, the opt-out (`SMOOTHCAST_PYTEST_PERMIT=0`) and the micro lane for small ship
 checks (#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
+
+A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).
