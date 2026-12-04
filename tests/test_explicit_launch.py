@@ -78,3 +78,32 @@ def test_downgrade_never_stops_existing_instance(world, monkeypatch):
     monkeypatch.setattr(managed_fetch, "is_forward", lambda *_: False)
     assert explicit_launch.refresh(world.installed, "linux", world.checkout) is None
     assert world.calls == ["verify"]
+
+
+def test_stop_child_imports_the_stage_through_pythonpath_not_sys_path_edits(tmp_path, monkeypatch):
+    """#690/#3502: the stop child finds the *stage's* setup and src via PYTHONPATH.
+
+    A real child interpreter runs the real code string against a fake stage
+    whose fresh_start/launch report one instance that reset() clears.
+    """
+    stage, installed = tmp_path / "stage", tmp_path / "installed"
+    (stage / "setup").mkdir(parents=True)
+    (stage / "src").mkdir()
+    installed.mkdir()
+    (stage / "setup" / "fresh_start.py").write_text(
+        "psutil = object()\ncleared = []\n"
+        "def reset(found, src):\n"
+        "    import pathlib\n"
+        "    assert pathlib.Path(src).name == 'src'\n"
+        "    cleared.append(1)\n"
+        "    return True\n", encoding="utf-8")
+    (stage / "setup" / "launch.py").write_text(
+        "import fresh_start, stage_marker\n"
+        "def gui_instances(all_installations=False):\n"
+        "    return [] if fresh_start.cleared else ['old']\n", encoding="utf-8")
+    (stage / "src" / "stage_marker.py").write_text("", encoding="utf-8")  # src is importable too
+    monkeypatch.setitem(sys.modules, "fresh_start", SimpleNamespace(psutil=object()))
+    assert explicit_launch._stop(installed, stage) is True
+    (stage / "setup" / "launch.py").write_text(
+        "def gui_instances(all_installations=False):\n    return ['still running']\n", encoding="utf-8")
+    assert explicit_launch._stop(installed, stage) is False
