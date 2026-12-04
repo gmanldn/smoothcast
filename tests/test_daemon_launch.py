@@ -1,0 +1,162 @@
+"""Daemon launch plumbing (#2007): endpoint file, portal parameters, receipts, start/attach."""
+from __future__ import annotations
+
+import io
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+import daemon_launch as dl
+
+
+@pytest.fixture
+def endpoint(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    return dl.endpoint_path()
+
+
+def test_endpoint_round_trip_and_private(endpoint):
+    dl.write_endpoint("http://192.168.1.5:50123/", "123456", path=endpoint)
+    assert endpoint.stat().st_mode & 0o077 == 0
+    assert dl.read_endpoint(endpoint) == {"pid": os.getpid(), "url": "http://192.168.1.5:50123/",
+                                          "pin": "123456"}
+
+
+@pytest.mark.parametrize("payload", [
+    b"", b"[]", b"not json", b'{"pid": true, "url": "http://x/"}',
+    b'{"pid": 1, "url": "javascript:alert(1)"}', b'{"pid": 4242424, "url": "http://1.2.3.4:5/"}',
+    b'{"pid": %d, "url": "http://1.2.3.4:5/", "pin": "abc"}',
+    b'{"pid": %d, "url": "http://1.2.3.4:5/", "pin": 12}',
+])
+def test_malformed_or_stale_endpoint_is_none(endpoint, payload):
+    endpoint.parent.mkdir(parents=True, exist_ok=True)
+    endpoint.write_bytes(payload % os.getpid() if b"%d" in payload else payload)
+    assert dl.read_endpoint(endpoint) is None
+
+
+def test_oversized_endpoint_is_none(endpoint):
+    endpoint.parent.mkdir(parents=True, exist_ok=True)
+    endpoint.write_bytes(b" " * 5000)
+    assert dl.read_endpoint(endpoint) is None
+
+
+def test_clear_endpoint_only_removes_own(endpoint):
+    dl.write_endpoint("http://127.0.0.1:1/", None, path=endpoint, pid=os.getpid() + 1)
+    dl.clear_endpoint(endpoint)
+    assert endpoint.exists()
+    dl.clear_endpoint(endpoint, pid=os.getpid() + 1)
+    assert not endpoint.exists()
+
+
+def test_portal_environment_follows_the_profile():
+    env = dl.portal_environment({"portal_port": 51000, "house_pin_enabled": True}, {},
+                                pick_ip=lambda: "192.168.1.9")
+    assert env == {"SMOOTHCAST_PORTAL_BIND": "192.168.1.9", "SMOOTHCAST_PORTAL_PORT": "51000",
+                   "SMOOTHCAST_PORTAL_PIN_REQUIRED": "1"}
+
+
+def test_portal_environment_defaults_and_overrides():
+    env = dl.portal_environment({}, {"SMOOTHCAST_PORTAL_PORT": "5"}, pick_ip=lambda: None)
+    assert env == {"SMOOTHCAST_PORTAL_BIND": "127.0.0.1", "SMOOTHCAST_PORTAL_PORT": "5",
+                   "SMOOTHCAST_PORTAL_PIN_REQUIRED": "0"}
+
+
+def test_build_identity_writes_activation_receipt(tmp_path, monkeypatch):
+    ready = tmp_path / "ready"
+    sha = "a" * 40
+    monkeypatch.setattr(dl.version, "RUNNING_REVISION", sha)
+    monkeypatch.setattr(dl.version, "publish_live_revision", lambda *a, **k: True)
+    monkeypatch.setitem(sys.modules, "install_store", type(sys)("install_store"))
+    dl.publish_build_identity({"SMOOTHCAST_ACTIVATION_READY": str(ready)})
+    assert ready.read_bytes() == sha.encode()
+
+
+def test_build_identity_without_receipt_path_is_quiet(monkeypatch):
+    monkeypatch.setattr(dl.version, "RUNNING_REVISION", None)
+    dl.publish_build_identity({})
+
+
+class FakeProc:
+    def __init__(self, pid=os.getpid(), code=None):
+        self.pid, self.code, self.terminated = pid, code, False
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.terminated = True
+        self.code = -15
+
+    def wait(self, _t=None):
+        return self.code
+
+    def kill(self):
+        self.code = -9
+
+
+def _start(proc, endpoint, log, *, publish=None, timeout=0.3, quiet=False):
+    out, opened = io.StringIO(), []
+    if publish:
+        dl.write_endpoint(*publish, path=endpoint)
+    code = dl.start(["x"], cwd=Path("."), env={}, out=out, opener=lambda u: opened.append(u) or True,
+                    timeout=timeout, popen=lambda *a, **k: (proc, log), quiet=quiet)
+    return code, out.getvalue(), opened
+
+
+def test_start_opens_browser_at_published_url(endpoint, tmp_path):
+    code, out, opened = _start(FakeProc(), endpoint, tmp_path / "l",
+                               publish=("http://127.0.0.1:50000/", "246810"))
+    assert code == 0 and opened == ["http://127.0.0.1:50000/"]
+    assert "http://127.0.0.1:50000/" in out and "246810" in out
+
+
+def test_start_quiet_prints_but_never_opens(endpoint, tmp_path):
+    code, out, opened = _start(FakeProc(), endpoint, tmp_path / "l", quiet=True,
+                               publish=("http://127.0.0.1:50000/", None))
+    assert code == 0 and opened == [] and "50000" in out
+
+
+def test_start_reports_early_exit_with_log_path(endpoint, tmp_path):
+    log = tmp_path / "core.log"
+    code, out, opened = _start(FakeProc(code=1), endpoint, log)
+    assert code == 1 and opened == [] and str(log) in out and "status 1" in out
+
+
+def test_start_terminates_a_daemon_that_never_serves(endpoint, tmp_path):
+    proc = FakeProc()
+    code, out, _ = _start(proc, endpoint, tmp_path / "log", timeout=0.2)
+    assert code != 0 and proc.terminated and "did not start serving" in out
+
+
+def test_start_oserror_is_a_clear_failure(endpoint, tmp_path):
+    out = io.StringIO()
+
+    def boom(*a, **k):
+        raise OSError("no exec")
+    assert dl.start(["x"], cwd=Path("."), env={}, out=out, popen=boom) == 1
+    assert "no exec" in out.getvalue()
+
+
+def test_lost_start_race_attaches_to_the_winner(endpoint, tmp_path):
+    dl.write_endpoint("http://127.0.0.1:50001/", None, path=endpoint)
+    out, opened = io.StringIO(), []
+    code = dl.start(["x"], cwd=Path("."), env={}, out=out, timeout=0.3,
+                    opener=lambda u: opened.append(u) or True,
+                    popen=lambda *a, **k: (FakeProc(pid=os.getpid() + 7, code=dl.ALREADY_RUNNING),
+                                           tmp_path / "l"))
+    assert code == 0 and opened == ["http://127.0.0.1:50001/"]
+
+
+def test_attach_without_endpoint_is_an_error(endpoint):
+    out = io.StringIO()
+    assert dl.attach(out=out, timeout=0.2) == dl.ALREADY_RUNNING
+    assert "already running" in out.getvalue()
+
+
+def test_no_browser_env_suppresses_open(endpoint, monkeypatch):
+    monkeypatch.setenv(dl.BROWSER_FREE_ENV, "1")
+    opened = []
+    dl.announce({"url": "http://127.0.0.1:1/"}, out=io.StringIO(), opener=opened.append)
+    assert opened == []
