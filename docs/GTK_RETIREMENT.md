@@ -213,6 +213,18 @@ terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fa
 `terminate()` is a hard kill with no state save (no graceful stop yet); macOS peer credentials
 and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
 
+### Unattended boot (before the default cutover)
+
+`python3 sc.py --boot` explicitly selects the headless daemon even if the
+legacy launch preference is native. It starts or attaches to the singleton,
+serves the configured web room and prints its URL without opening a browser
+or starting a GTK window. Use this command for an unattended startup entry.
+It preserves the normal installed-copy/freshness route and refuses older
+handoff targets that lack boot support rather than starting their native UI.
+No automatic OS startup registration is performed by this flag. Do not use
+the destructive clean/fresh flags with it. The global default flip and GTK
+deletion remain gated on the headless acceptance suite.
+
 **The flip is one line.** `DEFAULT_MODE = "daemon"` in `setup/daemon_default.py` (default
 `"native"`; `SMOOTHCAST_LAUNCH=daemon` or `--web-daemon` opts in today). The desktop entry
 derives `StartupNotify` from it (`scripts/install_desktop.py`). Prepared before the flip:

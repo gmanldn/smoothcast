@@ -2,7 +2,7 @@
 
 GTK-free and import-light so ``launch.py`` can route here before any GUI startup.
 ``DEFAULT_MODE`` flips to ``"daemon"`` in the cutover PR; until then the daemon launch
-is opt-in via ``SMOOTHCAST_LAUNCH=daemon`` or ``--web-daemon``.
+is opt-in via ``SMOOTHCAST_LAUNCH=daemon`` or ``--web-daemon``. ``--boot`` explicitly starts only the service.
 """
 from __future__ import annotations
 
@@ -14,11 +14,12 @@ from pathlib import Path
 DEFAULT_MODE = "native"  # cutover PR sets "daemon" (gated on tests/test_headless_e2e_fakecast.py)
 MODE_ENV = "SMOOTHCAST_LAUNCH"
 FLAG = "--web-daemon"
+BOOT_FLAG = "--boot"
 
 
 def selected(args: list[str], env: Mapping[str, str] | None = None) -> bool:
     source = os.environ if env is None else env
-    if FLAG in args:
+    if FLAG in args or BOOT_FLAG in args:
         return True
     return (source.get(MODE_ENV) or DEFAULT_MODE) == "daemon"
 
@@ -37,10 +38,10 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     start = start or daemon_launch.start
     attach = attach or daemon_launch.attach
     import start_minimised
-    opener = browser_open.make_opener()
     # The updater's quiet restart (--minimised) must not raise a browser over the user's
     # work (#2100): the URL is still printed and the daemon serves as usual.
-    quiet = start_minimised.requested(args)
+    quiet = BOOT_FLAG in args or start_minimised.requested(args)
+    opener = None if quiet else browser_open.make_opener()
     if running():
         return attach(opener=opener, quiet=quiet)
     environment = dict(os.environ if env is None else env)
