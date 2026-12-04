@@ -20,6 +20,12 @@ import portal_page_js  # noqa: E402
 JARGON = re.compile(r"\b(receivers?|hosts?|acquisitions?|acquire|worker|chunk|offset|advertised)\b", re.I)
 
 
+def test_status_render_syncs_the_card_as_it_stores_the_state():
+    # The card reads shortcutState; the render that stores it must repaint the card at once.
+    assert "shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();" in portal_page_js.JS
+    assert "setInterval" not in portal_first_run.SCRIPT
+
+
 def test_card_ships_in_the_room_page_and_builds_dom_safely():
     assert portal_first_run.SCRIPT in portal_page_js.JS
     assert portal_first_run.SCRIPT in portal._page().decode("utf-8")
@@ -57,14 +63,17 @@ global.localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>st
 global.setInterval=(fn)=>{intervals.push(fn);return intervals.length};
 global.document={getElementById:id=>id==="playback"?playback:null,createElement:tag=>new Node(tag)};
 global.shortcutState=null;
+global.window={};
 """
 
 SCENARIO = r"""
 const card=column.parentInserted;
 assert.ok(card,"card is inserted before the player column, not inside it");
 assert.equal(card.id,"getStarted");
-assert.equal(intervals.length,1);
-const tick=()=>intervals[0]();
+// No timer: the status render syncs the card in the same frame as the player (#3396).
+assert.equal(intervals.length,0,"the card must not lag status on a timer");
+assert.equal(typeof window.scSyncGetStarted,"function");
+const tick=()=>window.scSyncGetStarted();
 const find=(node,id)=>{if(node.id===id)return node;for(const c of node.children||[]){if(c instanceof Node){const r=find(c,id);if(r)return r}}return null};
 const text=node=>[node.textContent,...(node.children||[]).map(c=>c instanceof Node?text(c):String(c))].join(" ");
 assert.equal(card.hidden,true,"no status yet: nothing is claimed");
