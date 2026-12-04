@@ -142,6 +142,14 @@ def gui_ok(python: Path | str, *, env: dict[str, str] | None = None) -> bool:
     return (not gtk_required(env)) or works(python, GUI_CHECK, env=env)
 
 
+def venv_site_flags(env: dict[str, str] | None = None) -> list[str]:
+    """``--system-site-packages`` only for the legacy GTK stack (distro PyGObject).
+
+    The web-only runtime is a clean venv: it must not see a system ``gi``.
+    """
+    return ["--system-site-packages"] if gtk_required(env) else []
+
+
 def linux_packages(manager: str) -> tuple[str, ...]:
     return LINUX_PACKAGES[manager] if gtk_required() else LINUX_CORE_PACKAGES[manager]
 
@@ -250,7 +258,7 @@ def venv_supported(python: Path | str) -> bool:
         with tempfile.TemporaryDirectory(prefix="smoothcast-venv-probe-") as temp:
             target = Path(temp) / "probe"
             result = subprocess.run(
-                [str(python), "-m", "venv", "--system-site-packages", str(target)],
+                [str(python), "-m", "venv", *venv_site_flags(), str(target)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=30, check=False,
             )
@@ -301,7 +309,8 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     if check:
         if not ready or missing or not venv_ready:
             raise SetupError(
-                f"Linux prerequisites missing: GTK={not bool(ready)}, "
+                f"Linux prerequisites missing: python={not bool(ready)}"
+                f"{' (GTK required by SMOOTHCAST_REQUIRE_GTK)' if gtk_required() else ''}, "
                 f"tools={', '.join(missing) or 'none'}, "
                 f"venv/ensurepip={not venv_ready} "
                 "(on Debian/Ubuntu install python3-venv)"
@@ -472,8 +481,9 @@ def windows_env(root: Path) -> dict[str, str]:
     env["MSYSTEM"] = "UCRT64"
     env["MSYS2_ROOT"] = str(root.resolve())
     # PyGObject's MSYS2 runtime needs an explicit DLL search directory.
-    env["PYGI_DLL_PATH"] = str(root / "ucrt64" / "bin")
-    env["GI_TYPELIB_PATH"] = str(root / "ucrt64" / "lib" / "girepository-1.0")
+    if gtk_required(env):  # legacy native GUI only; the web-only runtime exports no GI paths
+        env["PYGI_DLL_PATH"] = str(root / "ucrt64" / "bin")
+        env["GI_TYPELIB_PATH"] = str(root / "ucrt64" / "lib" / "girepository-1.0")
     env["XDG_DATA_DIRS"] = os.pathsep.join(
         (str(root / "ucrt64" / "share"), env.get("XDG_DATA_DIRS", "")),
     )
@@ -669,7 +679,8 @@ def ensure_venv(python: Path, env: dict[str, str], *,
     installed = venv_python()
     if check:
         if not installed.is_file() or not gui_ok(installed, env=env):
-            raise SetupError("SmoothCast virtual environment is missing or cannot load GTK (required by SMOOTHCAST_REQUIRE_GTK).")
+            raise SetupError("SmoothCast virtual environment is missing"
+                             + (" or cannot load GTK (required by SMOOTHCAST_REQUIRE_GTK)." if gtk_required() else "."))
         if not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or not works(
                 installed, PROJECT_DEPENDENCIES_CHECK, env=env):
             raise SetupError("SmoothCast runtime packages are missing or invalid "
@@ -698,13 +709,14 @@ def ensure_venv(python: Path, env: dict[str, str], *,
                 say(f"Preserved stale environment at {backup}")
             if not venv_python().is_file():
                 say(f"Creating isolated virtual environment: {VENV}")
-                checked_run([str(python), "-m", "venv", "--system-site-packages",
+                checked_run([str(python), "-m", "venv", *venv_site_flags(),
                              str(VENV)], env=env)
                 interrupt.checkpoint()
             installed = venv_python()
             if not gui_ok(installed, env=env):
                 raise SetupError(
-                    f"{installed} cannot import GTK4/libadwaita after rebuild. "
+                    f"{installed} cannot import GTK4/libadwaita after rebuild "
+                    "(required by SMOOTHCAST_REQUIRE_GTK). "
                     "Review the native Python/PyGObject installation."
                 )
             if (not works(installed, CAST_DEPENDENCIES_CHECK, env=env) or
