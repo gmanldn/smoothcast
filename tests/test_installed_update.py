@@ -42,7 +42,8 @@ def _private_cache(tmp_path, monkeypatch):
 def _spawned(monkeypatch, proc=None):
     calls = []
 
-    def spawn(argv, env):
+    def spawn(argv, env, *, installed):
+        assert str(installed) == argv[-1]
         calls.append((argv, env))
         if isinstance(proc, BaseException):
             raise proc
@@ -234,3 +235,19 @@ def test_nonzero_updater_exit_never_falls_back_to_checkout(tmp_path, monkeypatch
     err = capsys.readouterr().err
     assert f"exited {code}" in err and "keeping the installed build" in err
     assert str(checkout) not in err
+
+
+def test_real_spawn_uses_installation_not_checkout_cwd(tmp_path, monkeypatch):
+    installed = _installed(tmp_path)
+    checkout = tmp_path / "dirty checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    calls = []
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda argv, **kw: calls.append((argv, kw)))
+    argv = ["python", str(installed / "setup/auto_update.py")]
+    updater._spawn(argv, {}, installed=installed)
+    command, options = calls[0]
+    assert command == argv
+    assert options["cwd"] == str(installed)
+    assert options["start_new_session"] is True
+    assert Path.cwd() == checkout

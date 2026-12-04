@@ -30,6 +30,8 @@ class StateField:
 FIELDS: tuple[StateField, ...] = (
     StateField("cast_feedback", "self._cast_feedback", "dict | null", "none",
                "null unless the last cast feedback belongs to the current receiver"),
+    StateField("cast_recovery", "self._retry.web_offer()", "dict | null", "none",
+               "null unless the latest failed cast has a still-safe one-click recovery"),
     StateField("title", "self.np_title", "display text", "none",
                "empty when no media is selected"),
     StateField("receiver", "self._device()", "receiver identity string | null", "none",

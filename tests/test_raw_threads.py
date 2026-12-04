@@ -49,6 +49,7 @@ def test_allowlist_only_shrinks():
 SETUP = Path(__file__).resolve().parents[1] / "setup"
 SETUP_ALLOWED = {
     "managed_startup.py": 1,  # best-effort "managed-retire" housekeeping daemon (#2353)
+    "portable_cache.py": 1,   # bounded launch-time update check: daemon thread, joined with a budget, runs before the task runtime exists (#3020)
 }
 
 

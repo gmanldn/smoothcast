@@ -64,7 +64,7 @@ async function post(path,body){
     const d=await r.json();
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||"Reload required")}
     if(r.status===429){const retryAfter=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error("Too many controls at once. Try again shortly."),{status:429,retryAfter})}
-    if(!r.ok)throw Error(d.error||"Request failed");
+    if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||"Request failed");
     return d;
   }catch(error){
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
@@ -1024,10 +1024,28 @@ function renderSharedQueue(s){
   if(clear.disabled!==empty)clear.disabled=empty;
   renderGlanceQueue(rows,total);
 }
+function renderStreamHealth(measured){
+  const h=measured&&typeof measured==="object"?measured:{};
+  const missing="Not measured",valid=n=>typeof n==="number"&&Number.isFinite(n)&&n>=0;
+  const count=n=>valid(n)&&Number.isSafeInteger(n);
+  const stat=(value,scale,unit,digits)=>{
+    if(!value||!valid(value.last)||!valid(value.median)||!valid(value.p95)||!count(value.samples)||!value.samples)return missing;
+    const fmt=n=>(n/scale).toFixed(digits);
+    return fmt(value.last)+" "+unit+" (median "+fmt(value.median)+", p95 "+fmt(value.p95)+", n="+value.samples+")";
+  };
+  monitorText("healthThroughput",stat(h.throughput_kbps,1000,"Mbit/s",1));
+  monitorText("healthLatency",stat(h.latency_ms,1,"ms",0));
+  const decoder=["idle","buffering","playing","paused","error"].includes(h.decoder)?h.decoder:missing;
+  monitorText("healthDecoder",decoder);
+  const segments=count(h.segments_ok)&&count(h.segments_failed)&&(h.segments_ok||h.segments_failed);
+  monitorText("healthSegments",segments?h.segments_ok+" served / "+h.segments_failed+" failed":missing);
+  monitorText("healthRecoveries",count(h.recoveries)?String(h.recoveries):missing);
+}
 function applyStatus(d){
   if(!matchingBuild(d))return false;
   if(!acceptRoomSnapshot(d))return true;
     const s=d.state||{};
+    renderStreamHealth(s.stream_health);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     // Queue and contribution progress are independent of pending transport commands.
@@ -3158,29 +3176,54 @@ function syncMediaSession(s){
 
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
-  let busy=false,timer=0,stashFiles=[];
+  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0;
   function show(d){
-    if(!d||!d.ok){btn.hidden=true;if(line)line.hidden=true;return}
+    if(!d||!d.ok){
+      btn.hidden=true;
+      if(line){line.hidden=false;line.dataset.tone="warn";line.textContent="Update status unavailable. Open Settings or retry after reconnecting."}
+      return;
+    }
     const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     const inst=d.install;
     if(line&&inst&&inst.available&&inst.restart_needed){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     btn.title=d.message||"";
+    delete btn.dataset.updateAction;
+    if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
     if(d.state==="available"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
+    else if(d.can_start&&(d.state==="checking"||d.state==="waiting")){
+      btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="checking"?"Checking updates…":"Checking update safety…";
+    }
+    else if(d.can_start&&h?.action==="check"){
+      btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.updateAction="check";
+    }
     else btn.hidden=true;
-    const fast=h&&h.busy;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
+    const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
   async function load(){
-    if(document.hidden||typeof csrf==="undefined"||!csrf)return;
-    try{const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store"});show(r.ok?await r.json():null)}catch(_){}
+    if(document.hidden||typeof csrf==="undefined"||!csrf||loading)return;
+    loading=true;
+    try{
+      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+      show(r.ok?await r.json():null);
+    }catch(_){show(null)}
+    finally{loading=false}
   }
   btn.addEventListener("click",async()=>{
+    if(busy||btn.disabled||btn.hidden)return;
     busy=true;btn.disabled=true;
     try{
+      if(btn.dataset.updateAction==="check"){
+        btn.textContent="Checking updates…";
+        await post("/api/update",{action:"check"});
+        checkUntil=Date.now()+15000;
+        busy=false;
+        return load();
+      }
       if(btn.dataset.stash){
         const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
         if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){busy=false;return load()}
@@ -3193,7 +3236,11 @@ function syncMediaSession(s){
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       void scReloadWhenBack(()=>{busy=false;load()});
-    }catch(e){showError("errorDash",e.message);busy=false;load()}
+    }catch(e){
+      showError("errorDash",e.message);
+      if(line){line.hidden=false;line.dataset.tone="warn";line.textContent=e.message||"Update request failed."}
+      busy=false;btn.disabled=false;
+    }
   });
   let last=0;
   window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};

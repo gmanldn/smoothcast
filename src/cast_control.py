@@ -896,11 +896,10 @@ class CastControlApp(AppLifecycleMixin, jank_ui.JankMonitorMixin,
                     # from opening or cause a fallback to the checkout cwd.
                     pass
             index += 1
-        # Decide before activate() so every present() on this path agrees (#2100).
+        # do_activate consumes the launch intent once before files are opened.
         self._launch_window_mode = start_minimised.intent(raw, window_exists=self.window is not None)
         self.activate()
         window = self._window()
-        self._show_launch_window(window)
         if paths:
             window.open_paths(paths)
         if action:

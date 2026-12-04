@@ -162,7 +162,13 @@ def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> 
     print(f"SmoothCast: using installed application at {root}", file=sys.stderr, flush=True)
     try:
         # Mark the hand-off so two launchers can never bounce between each other.
-        env = {**os.environ, "SMOOTHCAST_HANDOFF": "1"}
+        # The child resolves its own installation modules. Never import from
+        # an invoking checkout's Python or Git environment. Keep cwd/argv for
+        # relative media paths; the updater itself uses the installation cwd.
+        excluded = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "SMOOTHCAST_LAUNCH_SOURCE"}
+        env = {key: value for key, value in os.environ.items()
+               if key not in excluded and not key.startswith("GIT_")}
+        env["SMOOTHCAST_HANDOFF"] = "1"
         if updated:
             env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
         return subprocess.call([sys.executable, str(script), *args], env=env)

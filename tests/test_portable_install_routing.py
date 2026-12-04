@@ -375,3 +375,30 @@ def test_updater_child_still_respects_source_copy_lock(entry, tmp_path, monkeypa
     with install_location._transaction_lock(installed):
         assert module.main([]) == 1
     runtime.main.assert_not_called()
+
+
+def test_installed_handoff_drops_checkout_import_environment(tmp_path, monkeypatch):
+    loader = importlib.machinery.SourceFileLoader("handoff_environment", str(ROOT / "sc.py"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    actual = importlib.util.module_from_spec(spec)
+    loader.exec_module(actual)
+    installed = tmp_path / "Installed app"
+    installed.mkdir()
+    (installed / "sc.py").touch()
+    checkout = tmp_path / "dirty checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    excluded = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "SMOOTHCAST_LAUNCH_SOURCE", "GIT_DIR")
+    for key in excluded:
+        monkeypatch.setenv(key, str(checkout))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    call = mock.Mock(return_value=0)
+    monkeypatch.setattr(actual.subprocess, "call", call)
+    assert actual._launch_installed(installed, ["my film.mkv"], updated=True) == 0
+    argv, = call.call_args.args
+    assert argv == [sys.executable, str(installed / "sc.py"), "my film.mkv"]
+    env = call.call_args.kwargs["env"]
+    assert not set(excluded) & env.keys()
+    assert env["SMOOTHCAST_HANDOFF"] == env["SMOOTHCAST_UPDATE_APPLIED"] == "1"
+    assert env["XDG_CONFIG_HOME"] == str(tmp_path / "config")
+    assert Path.cwd() == checkout

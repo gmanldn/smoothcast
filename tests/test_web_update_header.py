@@ -1,0 +1,64 @@
+"""Web home update control contract: no browser or real receiver required."""
+import json
+import shutil
+import subprocess
+
+import pytest
+
+import portal_page_js
+import portal_update_status
+
+
+def test_update_header_discoverable_for_authorized_viewer():
+    for state in ("idle", "current", "failed"):
+        assert portal_update_status.home_status({"state": state}, can_start=True)["action"] == "check"
+        assert portal_update_status.home_status({"state": state}, can_start=False)["action"] is None
+    script = portal_page_js.JS
+    assert 'd.can_start&&h?.action==="check"' in script
+    assert 'await post("/api/update",{action:"check"})' in script
+    assert "Update status unavailable. Open Settings" in script
+    assert 'btn.dataset.updateAction="check"' in script
+    assert "btn.dataset.action" not in script
+    assert 'path==="/api/update"&&typeof d.message==="string"' in script
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_header_state_and_check_click_in_isolated_javascript():
+    js = portal_page_js.JS
+    start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
+    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    payload = {"ok": True, "state": "current", "can_start": True,
+               "home": portal_update_status.home_status({"state": "current"}, can_start=True)}
+    harness = """
+const assert=require("node:assert/strict");
+const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){this.click=fn}};
+const line={hidden:true,dataset:{}};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line};
+const window={},csrf="paired",clientHeaders={};
+let sent=[];
+let payload=PAYLOAD;
+const fetch=async()=>({ok:true,json:async()=>payload});
+const post=async(path,body)=>{sent.push([path,body]);return {ok:true}};
+const setInterval=()=>1,clearInterval=()=>{};
+const showError=()=>{};
+let now=100000;
+Date.now=()=>now;
+BLOCK
+(async()=>{
+  window.updateTick(); await new Promise(setImmediate);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.dataset.action,undefined); // not a playback transport action
+  assert.equal(btn.dataset.updateAction,"check");
+  await btn.click();
+  assert.deepEqual(sent,[["/api/update",{action:"check"}]]);
+  payload={ok:true,state:"available",can_start:false,home:{headline:"Update ready",action:null}};
+  now+=60001; window.updateTick(); await new Promise(setImmediate);
+  assert.equal(btn.hidden,true);
+  assert.match(line.textContent,/SmoothCast computer/);
+  payload={ok:false}; now+=60001; window.updateTick(); await new Promise(setImmediate);
+  assert.equal(line.hidden,false);
+  assert.match(line.textContent,/Update status unavailable/);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace("PAYLOAD", json.dumps(payload)).replace("BLOCK", block)
+    subprocess.run(["node", "-e", harness], check=True, timeout=10)

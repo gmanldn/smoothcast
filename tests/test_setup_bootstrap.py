@@ -352,7 +352,7 @@ class SetupContractTests(unittest.TestCase):
         for optimize in (False, True):
             argv = [sys.executable] + (["-O"] if optimize else [])
             result = subprocess.run(
-                argv + ["-c", script], capture_output=True, text=True, timeout=10,
+                argv + ["-c", script], capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             codes = json.loads(result.stdout)

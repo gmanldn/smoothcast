@@ -33,7 +33,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Host settings and display name | `src/preferences_ui.py` | `#advancedPanel` `#displayName` | present |
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
-| Stream health | `src/cast_ui.py::stream_health_view.rows(` | none: published as `stream_health` in room status, not shown | gap (#635) |
+| Stream health | `src/cast_ui.py::stream_health_view.rows(` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` | present |
 
 See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal steps (#2007).
 
@@ -42,7 +42,7 @@ See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal 
 `tests/test_web_desktop_parity.py` also checks every room status field the desktop
 publishes (`src/state_parity.py`): the browser page script must read it, or it is a
 reasoned exemption (`STATUS_EXEMPT`), or a shrink-only known gap
-(`STATUS_KNOWN_GAPS`). Today the only gap is `stream_health`.
+(`STATUS_KNOWN_GAPS`). The known status-field gap list is now empty. The Now Playing Stream health disclosure renders recent measured throughput, latency, decoder state, segment counts and recoveries without extra polling. Buffer and encoder-specific facts not yet published remain tracked by #3058.
 
 ## Row-level ratchet (#2094)
 

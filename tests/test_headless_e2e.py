@@ -128,11 +128,17 @@ def test_step_read_status(service):
 @ratchet(NO_OWNER)
 def test_step_fake_receiver_saw_the_media_reads(service):
     deadline = time.monotonic() + 3
-    while not service.receiver.media_fetch_results and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        if service.receiver.media_fetch_results or service.receiver.media_fetch_errors:
+            break
         time.sleep(0.05)
-    assert any(name == "LOAD" for name, _ in service.receiver.calls) or service.receiver.calls
-    assert service.receiver.media_fetch_results, "receiver never fetched media"
+    assert any(payload.get("type") == "LOAD" for _, payload in service.receiver.calls), (
+        "receiver never received a CASTV2 LOAD"
+    )
     assert not service.receiver.media_fetch_errors
+    assert any(result.bytes_received > 0 for result in service.receiver.media_fetch_results), (
+        "receiver never read any media bytes"
+    )
 
 
 def test_driver_is_correct_against_in_process_room(tmp_path):

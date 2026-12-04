@@ -54,6 +54,8 @@ KNOWN_GAPS = {
     ("ab_repeat", "desktop"): "dedicated Mark A, Mark B and Clear A–B buttons, not named actions",
     ("ab_repeat", "mpris"): "MPRIS has no loop-marking method",
     ("ab_repeat", "cli"): "CLI has no A–B loop command",
+    **{("recover", surface): "desktop offers it as the failure toast button; not a named action"
+       for surface in ("desktop", "mpris", "cli")},
     ("music_autogain", "desktop"): "a Preferences switch, not a named action",
     ("music_autogain", "mpris"): "not a transport action",
     ("music_autogain", "cli"): "not a transport action",
