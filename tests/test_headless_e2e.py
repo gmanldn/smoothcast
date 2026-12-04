@@ -30,8 +30,6 @@ from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
-LAN_ADVERTISE = ("the engine advertises the LAN address to a loopback receiver, which the fake refuses "
-                 "(streamer.host_ip needs a loopback branch; protected file, #2007 step 3)")
 STEP_ERRORS = (AssertionError, OSError, http.client.HTTPException, KeyError)
 
 
@@ -119,7 +117,6 @@ def test_step_read_status(service):
     assert "queue" in service.client.state()
 
 
-@ratchet(LAN_ADVERTISE)
 def test_step_fake_receiver_saw_the_media_reads(service):
     deadline = time.monotonic() + 45  # encoder start and HLS verification are real work
     while time.monotonic() < deadline:
