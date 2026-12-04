@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import local_api
+import mpris_service
 import portal
 import headless_owner
 import headless_portal
@@ -64,7 +65,11 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
     core = sc_core.ScCore(ports=make_ports(stop))
-    owner = headless_owner.HeadlessOwner()
+    receiver = os.environ.get("SMOOTHCAST_RECEIVER", "").strip()
+    owner = headless_owner.HeadlessOwner(spawn=headless_owner.run_in_thread)
+    if receiver:
+        import cast_receiver_port  # engine imports stay out of a receiver-less daemon
+        owner.attach(cast_receiver_port.CastReceiverPort(receiver))
     hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
 
     def publish() -> None:
@@ -85,14 +90,20 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
                 hosted.append(portal_host)
+                headless_portal.start_mpris(portal_host)
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
         core.start()
         stop.wait()
     finally:
+        mpris_service.stop()
         for portal_host in hosted:
             portal_host.close()
+        owner.detach()
+        port = getattr(owner, "_port", None)
+        if port is not None and hasattr(port, "close"):
+            port.close()
         server.close()
         core.stop()
     return 0

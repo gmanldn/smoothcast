@@ -56,8 +56,10 @@ def test_slow_discovery_does_not_gate_cast_or_play_entry_points():
     scan = _method_node(ROOT / "src" / "cast_discovery.py", "DeviceDiscoveryController",
                         "scan_devices")
     scan_source = ast.unparse(scan)
-    assert "Async.run(work" in scan_source
-    assert "w.scan_busy = True" in scan_source
+    assert "Async.run" in scan_source
+    # The busy flag is set by the GTK-free scheduler (#2007 7a).
+    core_source = (ROOT / "src" / "device_discovery_core.py").read_text(encoding="utf-8")
+    assert "w.scan_busy = True" in core_source
     # The pending state belongs to discovery; refresh controls do not wait for
     # it to clear before offering media selection or a cast attempt.
     assert "scan_busy" in discovery

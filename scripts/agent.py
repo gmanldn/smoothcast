@@ -30,10 +30,12 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_dispatch  # noqa: E402
+import agent_leases  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -86,7 +88,8 @@ def claim_marker(agent: str, files: list[str], ttl: int, beat: float | None = No
                  *, phase: str = "exclusive") -> str:
     paths = ",".join(sorted(files))
     # Old readers see no exclusive file paths, but still fence the issue.
-    scope = f"files= scope={paths} phase=work" if phase == "work" else f"files={paths}"
+    scope = (f"files= scope={paths} phase=work" if phase == "work"
+             else f"files={paths} phase=ship" if phase == "ship" else f"files={paths}")
     return (f"<!-- sc-claim v1 agent={agent} ttl={ttl} beat={int(beat or time.time())} "
             f"{scope} -->")
 
@@ -156,8 +159,10 @@ def parse_events(comments: list[dict]) -> list[dict]:
             at = max(created, updated)
             events.append({"kind": marker.group(1), "issue": issue, "agent": fields.get("agent", "?"),
                            "at": at,
-                           "ttl": safe_claim_ttl(fields.get("ttl")),
-                           "phase": "work" if fields.get("phase") == "work" and not fields.get("files") else "exclusive",
+                           "ttl": (agent_leases.clamp_ship_ttl(fields.get("ttl")) if fields.get("phase") == "ship"
+                                   else safe_claim_ttl(fields.get("ttl"))),
+                           "phase": ("work" if fields.get("phase") == "work" and not fields.get("files")
+                                     else "ship" if fields.get("phase") == "ship" else "exclusive"),
                            "files": {f for f in (fields.get("scope", "") if fields.get("phase") == "work"
                                                  and not fields.get("files") else fields.get("files", "")).split(",") if f},
                            "id": c.get("id", 0)})
@@ -737,6 +742,7 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
     tiers = ["now", "next"] + (["later"] if a.later else [])
     pool, open_numbers = advisory_issue_pool(set(tiers))
     pending = open_ticket_prs()
+    closers, _refs = agent_dispatch.develop_log(ROOT)
     ranked, skipped = [], []
     for n, raw in pool.items():
         issue = td.normalize(td._rest_issue(raw))
@@ -753,6 +759,11 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
                     or (receipt is not None and receipt[1] == acceptance_digest(raw))):
                 skipped.append((n, "verification queue; run agent.py reconcile --check-tests"))
                 continue
+        # Landed or owner-only work is never dispatched; owner-queue lists it (#2433).
+        verdict = None if a.include_skipped else agent_dispatch.assess(n, labels, by_issue.get(n, []), closers)
+        if verdict:
+            skipped.append((n, f"needs owner: {verdict.reason}"))
+            continue
         files = predicted_files(raw.get("body") or "")
         if a.lane and not any(f.startswith(a.lane) or a.lane in f for f in files):
             continue
@@ -1367,8 +1378,8 @@ def cmd_claim(a: argparse.Namespace) -> int:
         a.retry_selection = True
         return 3
     files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
-    ttl = proportional_ttl(files, a.ttl)
     phase = getattr(a, "phase", "exclusive")
+    ttl = agent_leases.clamp_ship_ttl(a.ttl) if phase == "ship" else proportional_ttl(files, a.ttl)
     a.effective_ttl = ttl
 
     def check() -> list[str]:
@@ -1379,7 +1390,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
         a.retry_selection = True
         return 3
     body = (f"Claim: {me} · ~{ttl} min lease, refresh with `agent.py heartbeat {a.number}` · "
-            f"{'advisory scope' if phase == 'work' else 'exclusive files'}: {', '.join(sorted(files)) or 'tbd'}\n"
+            f"{'advisory scope' if phase == 'work' else 'ship-time files' if phase == 'ship' else 'exclusive files'}: {', '.join(sorted(files)) or 'tbd'}\n"
             f"{claim_marker(me, sorted(files), ttl, phase=phase)}")
     claim_id = post_claim(a.number, body)
     # Never leave an orphan claim when a post succeeded but the follow-up
@@ -1490,6 +1501,33 @@ def ensure_live_task_claim(task: dict) -> bool:
     return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)),
                                         ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN)),
                                         phase=task.get("lease_phase", "exclusive"))) == 0
+
+
+_SHIP_LEASE: "agent_leases.ShipLease | None" = None
+
+
+def begin_ship_lease(task: dict, changed: list[str]) -> bool:
+    """Take the short ship-time lease for the files actually in the diff (#3048)."""
+    global _SHIP_LEASE
+    number, me = task["issue"], agent_id()
+
+    def acquire(files: list[str], renewal: bool) -> bool:
+        return cmd_claim(argparse.Namespace(number=number, files=",".join(files),
+                                            ttl=agent_leases.SHIP_TTL, phase="ship", renewal=renewal)) == 0
+
+    def drop() -> None:
+        release(number, "ship finished; short file lease released.", as_agent=me)
+
+    common = Path(git("rev-parse", "--git-common-dir").strip())
+    if _SHIP_LEASE is None or _SHIP_LEASE.issue != number:
+        _SHIP_LEASE = agent_leases.ShipLease(acquire, drop, pid_dir=(ROOT / common / "sc-ship-pids"),
+                                             agent=me, issue=number)
+    return _SHIP_LEASE.begin(lease_paths(set(changed)))
+
+
+def end_ship_lease() -> None:
+    if _SHIP_LEASE is not None:
+        _SHIP_LEASE.end()
 
 
 def ensure_task_scope(task: dict, changed: list[str]) -> bool:
@@ -2858,6 +2896,9 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 0
         if task is not None and not ensure_task_scope(task, changed):
             return 3
+        if task is not None and not begin_ship_lease(task, changed):
+            print("files in this diff are leased by another shipment; worktree preserved, rerun ship shortly")
+            return 3
         # Source work must not edit release metadata; the final allocator owns it.
         # Legacy generated tail commits were recovered above; refuse anything
         # else rather than silently resolving or discarding an owner's edit.
@@ -2996,6 +3037,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 return 5
             print("ticket branch contains the commit: treating failed push acknowledgement as success")
         merged, pr_status = complete_ticket_pr(task, sha, verification)
+        end_ship_lease()  # PR + auto-merge exist; the file lease is no longer needed
         if not merged:
             newer = dict(task)
             newer.pop("pending_push", None)
@@ -3227,9 +3269,10 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not lease_released and not ensure_live_task_claim(task):
         print("another agent owns this work or the lease could not be renewed")
         return 3
-    if subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
-                      cwd=ROOT, capture_output=True).returncode:
-        print("local HEAD is not on develop; ship before finishing")
+    # Squash/rebase auto-merge: the merged PR for this exact head is proof too.
+    head = finish_resolve.integrated_head(ROOT, task["branch"], head, remote)
+    if not head:
+        print("local HEAD is not on develop and no merged PR carries it; ship before finishing")
         return 2
     refs = ticket_commits(number)
     if not refs:
@@ -3987,6 +4030,15 @@ def cmd_prune(a: argparse.Namespace) -> int:
     freed = release_stale_leases(claims, remote, here=Path.cwd().resolve(), dry_run=dry)
     for issue, holder, path in freed:
         print(f"{'would release' if dry else 'released'} stale lease #{issue} ({holder}) of {path}")
+    common = Path(git("rev-parse", "--git-common-dir").strip())
+    for c in agent_leases.dead_ship_leases(claims, ROOT / common / "sc-ship-pids"):
+        if not dry:
+            try:
+                release(c["issue"], "ship lease owner process is dead (released by prune).", as_agent=c["agent"])
+            except (td.DigestError, OSError, subprocess.SubprocessError) as exc:
+                print(f"note: dead ship lease #{c['issue']} not released: {exc}")
+                continue
+        freed.append((c["issue"], c["agent"], "dead ship process"))
     gone = {(issue, holder) for issue, holder, _ in freed} if not dry else set()
     live = {c["issue"] for c in claims if (c["issue"], c["agent"]) not in gone}
     removed, kept = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
@@ -4123,7 +4175,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return args.fn(args)
+        return ship_telemetry.run(args.cmd, globals(), args.fn, args)
     except td.DigestError as exc:
         print(f"GitHub unavailable: {exc}")
         return 6

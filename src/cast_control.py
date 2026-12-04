@@ -44,6 +44,7 @@ import jank_ui
 import interaction_benchmark
 import local_playback
 import demo_mode
+import owner_arbitration
 import paths
 import restart_intent
 import start_minimised
@@ -945,6 +946,10 @@ def main() -> int:
         print(gui_test_safety.refusal(), file=sys.stderr)
         return 2
     argv = [arg for arg in sys.argv if arg != "--self-test"]
+    # One owner of the receivers: refuse while the windowless core is live (#2007).
+    if not selftest and not demo_mode.active() and not owner_arbitration.claim_gtk():
+        print(f"{APP_NAME}: {owner_arbitration.REFUSE_GTK}", file=sys.stderr)
+        return 3
     startup_timeline.mark("main")   # module imports done; GTK work starts (#2373)
 
     # Bytecode of retired generations is derived cache: drop it off the

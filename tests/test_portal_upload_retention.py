@@ -73,3 +73,35 @@ def test_recent_upload_survives_periodic_sweep(tmp_path):
     now[0] += portal_uploads.SWEEP_INTERVAL_SECONDS + 1
     manager.sweep_stale()
     assert recent.exists()
+
+
+def test_active_playback_upload_is_pinned_until_owner_reports_idle(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    playing = tmp_path / ("G" * 32 + ".mkv")
+    _touch(playing, 20 * day)
+    current = [str(playing)]
+    manager = portal_uploads.UploadManager(
+        tmp_path, clock=lambda: now[0], disk_usage=lambda p: None,
+        active_playback_path=lambda: current[0])
+
+    assert playing.exists()
+    current[0] = None
+    now[0] += portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+    manager.sweep_stale()
+    assert not playing.exists()
+
+
+def test_unknown_playback_snapshot_fails_closed_on_retention(tmp_path):
+    day = 24 * 3600
+    now = [time.time()]
+    playing = tmp_path / ("H" * 32 + ".mkv")
+    _touch(playing, 20 * day)
+
+    def unavailable():
+        raise RuntimeError("owner status is temporarily unavailable")
+
+    portal_uploads.UploadManager(
+        tmp_path, clock=lambda: now[0], disk_usage=lambda p: None,
+        active_playback_path=unavailable)
+    assert playing.exists()

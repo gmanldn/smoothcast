@@ -1,11 +1,12 @@
 """Host-only folder settings for the web Settings pane (#2094).
 
-The desktop Preferences window edits library folders, subtitle search folders
-and the buffering/upload storage folder with native folder dialogs. The browser
-gets the same edits through a server-side directory browser that is limited to
-the user's home folder and the usual mount points, lists directories only, never
-follows a link out of those roots, and answers the host session only. Every path
-is re-validated by the same functions the desktop uses before it is saved.
+The desktop Preferences window edits library folders, subtitle search folders,
+the screenshot destination and the buffering/upload storage folder with native
+folder dialogs. The browser gets the same edits through a server-side directory
+browser that is limited to the user's home folder and the usual mount points,
+lists directories only, never follows a link out of those roots, and answers
+the host session only. Every path is re-validated by the same functions the
+desktop uses before it is saved.
 """
 from __future__ import annotations
 
@@ -157,12 +158,17 @@ def state(cfg: dict) -> dict:
     """Current folder settings for the host UI."""
     import storage_folder
     configured = storage_folder.configured(_app_root())
+    screenshot = cfg.get("screenshot_dir")
+    if not isinstance(screenshot, str) or not screenshot.strip():
+        screenshot = ""
+    screenshot_path = Path(screenshot).expanduser() if screenshot else Path.home() / "Pictures"
     return {
         "library": [{"id": f.id, "label": f.label, "kind": f.kind, "shared": f.shared, "path": f.path}
                     for f in library_folders.load(cfg)],
         "library_kinds": list(library_folders.KINDS),
         "subtitle": subtitle_search.clean_folders(_value(cfg, "subtitle_search_folders")),
         "subtitle_file": (_value(cfg, "subs_path") or "") if _value(cfg, "subs") == "pick" else "",
+        "screenshot": {"custom": bool(screenshot), "path": str(screenshot_path)},
         "storage": {"custom": configured is not None,
                     "path": str(configured if configured is not None else paths.cache_dir())},
     }
@@ -237,6 +243,12 @@ def apply(w, payload: dict) -> dict:
             save_config(w.cfg)
         elif op == "storage_reset":
             w.cfg.pop(storage_folder.CONFIG_KEY, None)
+            save_config(w.cfg)
+        elif op == "screenshot_set":
+            w.cfg["screenshot_dir"] = str(resolve_allowed(payload.get("path")))
+            save_config(w.cfg)
+        elif op == "screenshot_reset":
+            w.cfg.pop("screenshot_dir", None)
             save_config(w.cfg)
         else:
             raise FolderError("Unknown folder action.")

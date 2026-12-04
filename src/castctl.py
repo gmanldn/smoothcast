@@ -70,11 +70,22 @@ def _run(args: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
     )
 
 
+_cast_helper: Callable[[list[str]], list[str]] | None = None
+
+
+def set_cast_helper(builder: Callable[[list[str]], list[str]] | None) -> None:
+    """Route the raw ``catt ... cast`` subprocess through another helper (headless core, #2007)."""
+    global _cast_helper
+    _cast_helper = builder
+
+
 def catt_command(args: list[str]) -> list[str]:
     # All catt invocations (including the encoder's raw cast subprocess) must
     # use the same receiver route. Keep the public/session identity unchanged.
     if len(args) >= 2 and args[0] == "-d" and isinstance(_backend, CattBackend):
         args = [args[0], _backend.receiver_route(args[1]), *args[2:]]
+    if args and _cast_helper is not None and "cast" in args[:3]:
+        return _cast_helper(args)
     if args and demo_mode.active() and "cast" in args[:3]:
         return [sys.executable, str(pathlib.Path(__file__).with_name("demo_cast_helper.py")), *args]
     return frozen_runtime.catt_command(str(CATT), args)

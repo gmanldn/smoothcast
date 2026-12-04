@@ -11,9 +11,7 @@ import dlna
 import playback_state
 import cast_targets
 import reliability_metrics
-import errors
 import command_trace
-from async_jobs import UserFacingError
 from castctl import fmt_time
 from config_persistence import save_config
 from settings import TargetSettings
@@ -27,82 +25,15 @@ class DeviceDiscoveryController:
         self.w = window
 
     def scan_devices(self) -> None:
+        from device_discovery_core import ScanScheduler, scan_receivers
+
         w = self.w
-        if w.scan_busy:
-            # Queue one refresh, rather than publishing the older in-flight
-            # result or launching unbounded simultaneous SSDP scans.
-            w._scan_again = True
-            return
-        w._scan_again = False
-        w.scan_busy = True
-        w.device_detail.set_text("Scanning Cast and DLNA receivers…")
-
-        def work():
-            failures = []
-            # These are independent network protocols. Start both while this
-            # bounded discovery worker is active, then merge only their
-            # results here; GTK state remains owned by the completion callback.
-            runtime = task_runtime.shared()
-            scope = runtime.scope(deadline=31.0)
-
-            def guarded(scan):
-                try:
-                    return scan(), None
-                except Exception as exc:  # noqa: BLE001 - isolate one protocol failure
-                    return None, exc
-
-            try:
-                cast_future = runtime.submit("network", scope, lambda _scope: guarded(castctl.scan))
-                dlna_future = runtime.submit("network", scope, lambda _scope: guarded(dlna.discover))
-                for label, future in (("Cast", cast_future), ("DLNA", dlna_future)):
-                    try:
-                        if future is None:
-                            raise RuntimeError("discovery runtime is unavailable")
-                        devices, error = future.result(timeout=31.0)
-                        if error is not None:
-                            raise error
-                    except Exception as exc:  # noqa: BLE001 - boundary: other protocol continues
-                        devices = None
-                        failures.append(f"{label} discovery: {exc}")
-                        errors.record("discovery.failed", {"protocol": label.lower()})
-                    if label == "Cast":
-                        cast_devices = devices
-                    else:
-                        dlna_devices = devices
-            finally:
-                scope.cancel()
-            if cast_devices is None and dlna_devices is None:
-                spec = errors.CATALOGUE["discovery.failed"]
-                raise UserFacingError(
-                    spec.message, detail="; ".join(failures), code=spec.code,
-                )
-            return cast_devices, dlna_devices
-
-        def completed(devices):
-            if w._closing:
-                w.scan_busy = False
-                return
-            if w._scan_again:
-                w.scan_busy = False
-                # Publish the completed snapshot before servicing the queued
-                # refresh, so a discovered receiver is never hidden behind
-                # successive scan requests.
-                w._scan_done(devices)
-                w.scan_devices()
-                return
-            w._scan_done(devices)
-
-        def failed(message):
-            if w._closing:
-                w.scan_busy = False
-                return
-            if w._scan_again:
-                w.scan_busy = False
-                w.scan_devices()
-                return
-            w._scan_failed(message)
-
-        Async.run(work, done=completed, failed=failed, domain="discovery")
+        ScanScheduler(
+            w, Async.run,
+            lambda: scan_receivers(castctl.scan, dlna.discover, task_runtime.shared()),
+            lambda: w.device_detail.set_text("Scanning Cast and DLNA receivers…"),
+            lambda d: w._scan_done(d), lambda m: w._scan_failed(m), lambda: w.scan_devices(),
+        ).scan()
 
     def _initial_scan(self) -> bool:
         w = self.w
@@ -110,21 +41,15 @@ class DeviceDiscoveryController:
         return False
 
     def _scan_done(self, devices) -> None:
+        from device_discovery_core import merge_scan_result
+
         w = self.w
         w.scan_busy = False
-        cast_fresh = dlna_fresh = True
-        if isinstance(devices, tuple):
-            cast_devices, discovered_dlna = devices
-            cast_fresh = cast_devices is not None
-            dlna_fresh = discovered_dlna is not None
-            if cast_devices is None:
-                cast_devices = w.devices
-            if discovered_dlna is not None:
-                w.dlna_devices = discovered_dlna
-        else:
-            cast_devices = devices
+        merged = merge_scan_result(devices, w.devices, w.dlna_devices)
+        cast_devices, cast_fresh, dlna_fresh = merged.cast_devices, merged.cast_fresh, merged.dlna_fresh
+        w.dlna_devices = merged.dlna_devices
         w.devices = cast_devices
-        w._dlna_by_key = {renderer.key: renderer for renderer in w.dlna_devices}
+        w._dlna_by_key = merged.dlna_by_key
         saved_uuid = TargetSettings.from_config(w.cfg).device_uuid
         unlocked = not (w.session is not None or w.busy
                         or w._cast_starting or w.external)
@@ -386,20 +311,14 @@ class DeviceDiscoveryController:
                 or w._cast_starting or w.external):
             w.toast("Stop this cast before switching receivers.", error=True)
             return
+        from device_discovery_core import add_manual_target
+
         try:
-            target = castctl.validate_manual_target(w.cast_ip_entry.get_text())
+            target = add_manual_target(w.cfg, w.cast_ip_entry.get_text(),
+                                       castctl.validate_manual_target, save_config)
         except ValueError:
             w.toast("Enter a valid private IPv4 address for a Google Cast receiver.", error=True)
             return
-        targets = w.cfg.get("cast_targets")
-        if not isinstance(targets, list):
-            targets = []
-        if target not in targets:
-            targets.append(target)
-        w.cfg["cast_targets"] = targets[-32:]
-        w.cfg["device"] = target
-        w.cfg["device_uuid"] = ""  # Manual IP does not claim a discovered identity.
-        save_config(w.cfg)
         w.cast_ip_entry.set_text("")
         w._scan_done(w.devices)
         w.toast(f"Added Google Cast target {target}; checking receiver")

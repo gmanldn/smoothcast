@@ -32,6 +32,7 @@ from config_persistence import configure, flush_config, load_config, save_config
 from headless_owner import HeadlessOwner
 from portal_errors import PortalRequestError
 
+TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek"})
 NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
 
 
@@ -45,7 +46,6 @@ class HeadlessPortalHost(PortalQueueMixin):
 
     busy = False
     selected_index = None
-    now_playing: str | None = None
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config) -> None:
@@ -92,14 +92,36 @@ class HeadlessPortalHost(PortalQueueMixin):
         extra = {} if expected_revision is None else {"base_revision": expected_revision}
         return self._queue_command("clear", **extra)
 
-    # -- playback: refused until a receiver is attached ---------------------
+    # -- playback: through the receiver owner; refused while none is attached ---
+    @property
+    def now_playing(self) -> str | None:
+        state = self.owner.room.snapshot()["playback"]
+        return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
+
     def _cast_path(self, path, start: float) -> str | None:
-        return NO_RECEIVER_REASON
+        reply = self.owner.handle("play", {"media": str(path)})
+        self._publish_portal_status()
+        if reply.get("accepted"):
+            return None
+        return NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner" else (
+            "The receiver did not accept this media. Check the TV and try again.")
+
+    def _step(self, offset: int) -> None:
+        queue, current = self.queue, self.now_playing
+        if current not in queue:
+            raise PortalRequestError(409, "There is no item in that direction")
+        index = queue.index(current) + offset
+        if not 0 <= index < len(queue):
+            raise PortalRequestError(409, "There is no item in that direction")
+        reason = self._cast_path(queue[index], 0.0)
+        if reason is not None:
+            raise PortalRequestError(409, reason)
 
     def on_next(self) -> None:
-        raise PortalRequestError(409, NO_RECEIVER_REASON)
+        self._step(1)
 
-    on_prev = on_next
+    def on_prev(self) -> None:
+        self._step(-1)
 
     # -- status ---------------------------------------------------------------
     def status(self) -> dict:
@@ -111,8 +133,30 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "title": os.path.basename(room["item"] or ""), "state": room["status"].upper(),
                 "state_label": room["status"].title(), "active": active,
                 "receiver": self.owner.snapshot()["receiver"] or "",
+                "busy": False, "last_error": self.owner.last_error,
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue()}
+
+    def _transport(self, operation: str, payload: dict) -> str:
+        """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
+        status = self.owner.room.snapshot()["playback"]["status"]
+        args: dict = {}
+        if operation == "play_pause":
+            command = "pause" if status == "playing" else "resume"
+        elif operation == "stop":
+            command = "stop"
+        else:
+            value = payload.get("value")
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise PortalRequestError(400, "Seek position must be a number")
+            command, args = "seek", {"position": float(value)}
+        reply = self.owner.handle(command, args)
+        self._publish_portal_status()
+        if not reply.get("accepted"):
+            raise PortalRequestError(409, NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner"
+                                     else "There is nothing playing" if reply.get("reason") == "not_playing"
+                                     else "The receiver did not accept that command.")
+        return "Command received; checking receiver state."
 
     def _publish_portal_status(self) -> None:
         self._portal_status.publish(self.status())
@@ -140,9 +184,14 @@ class HeadlessPortalHost(PortalQueueMixin):
         if operation == "music_autogain":
             return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
         if operation == "upload_target":
-            raise PortalRequestError(409, portal_host_ops.NO_RECEIVER)
+            view = self.owner.receiver_view()
+            return portal_host_ops.upload_target(
+                self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
+                state=view["state"], has_info=view["has_info"], active=view["active"])
         if operation == "status":
             return self.status()
+        if operation in TRANSPORT_OPERATIONS:
+            return self._transport(operation, payload)
         handled = self._portal_queue_action(operation, payload)
         if handled is None:
             raise PortalRequestError(400, "Unsupported action")
@@ -172,9 +221,11 @@ class HostedPortal:
         self.scheduler = portal_dispatch.BoundedOwnerScheduler()
         self.publish = host._publish_portal_status
         self.publish()
+        uploads = portal_uploads.UploadManager(
+            active_playback_path=lambda: host.now_playing)
         self.server, _fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),
-            uploads=portal_uploads.UploadManager(), status_snapshot=host._portal_status.read,
+            uploads=uploads, status_snapshot=host._portal_status.read,
             fence=host.fence, pin_required=True)
         self.server.status_peek = host._portal_status.peek
         host._portal = SimpleNamespace(server=self.server)
@@ -199,3 +250,16 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
         return None
     return HostedPortal(HeadlessPortalHost(owner), address,
                         env.get("SMOOTHCAST_PIN") or portal.new_pin())
+
+
+def start_mpris(hosted: HostedPortal, *, bus=None):
+    """Publish MPRIS2 for the hosted portal: state from the published status, commands through
+    the same serialized owner scheduler as the portal. A logged no-op without a session bus."""
+    import mpris_service
+
+    def send(action: str, payload: dict) -> object:
+        return portal_dispatch.dispatch(hosted.host, action, payload, scheduler=hosted.scheduler)
+
+    return mpris_service.start(mpris_service.Ports(
+        state=mpris_service.StatusState(hosted.host._portal_status.read),
+        commands=mpris_service.PortalCommands(send)), bus=bus)
