@@ -30,6 +30,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_dispatch  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
@@ -737,6 +738,7 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
     tiers = ["now", "next"] + (["later"] if a.later else [])
     pool, open_numbers = advisory_issue_pool(set(tiers))
     pending = open_ticket_prs()
+    closers, _refs = agent_dispatch.develop_log(ROOT)
     ranked, skipped = [], []
     for n, raw in pool.items():
         issue = td.normalize(td._rest_issue(raw))
@@ -753,6 +755,11 @@ def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str
                     or (receipt is not None and receipt[1] == acceptance_digest(raw))):
                 skipped.append((n, "verification queue; run agent.py reconcile --check-tests"))
                 continue
+        # Landed or owner-only work is never dispatched; owner-queue lists it (#2433).
+        verdict = None if a.include_skipped else agent_dispatch.assess(n, labels, by_issue.get(n, []), closers)
+        if verdict:
+            skipped.append((n, f"needs owner: {verdict.reason}"))
+            continue
         files = predicted_files(raw.get("body") or "")
         if a.lane and not any(f.startswith(a.lane) or a.lane in f for f in files):
             continue
