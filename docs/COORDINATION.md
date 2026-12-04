@@ -122,7 +122,11 @@ commit messages or use a private runner result as a public deployment verdict.
   merged slice or duplicate a pending PR. Resume delivery first. Prefer independent work; overlapping advisory scopes do not forbid work on
   separate tickets.
 - Narrow claimed production paths with `agent.py scope --files ...` once the
-  actual edit set is known. Report dependencies and blockers in the issue;
+  actual edit set is known. Narrowing a live claim always succeeds, unless a
+  same-ticket rival holds it: dropped paths are never re-checked for overlap
+  (#3417). Paths outside the current lease are still refused. Test, doc and
+  release-metadata paths are reported and filtered out, so passing the full
+  `git diff --name-only` list works. Report dependencies and blockers in the issue;
   do not change another worker's branch, lease, or integration metadata.
 - Use the live serial integration lane when available; never compete over
   version metadata manually. Finish with SHA, checks and specific remaining
@@ -184,3 +188,9 @@ At ship time `ensure_live_task_claim` is given the real diff (`git diff origin/d
 ## Re-handing a rebased queued PR (#3426)
 
 If a PR handed to the serial queue conflicts, its owner rebases its own ticket branch and pushes it with `--force-with-lease`; then reruns `agent.py ship` in the same worktree. Ship re-points the queued receipt (`sha`, `remote_sha`) to the new head and re-hands the PR only when the worktree is clean, the receipt names the PR, local HEAD equals both the remote ticket branch and the open same-repo PR's head to `develop`, and the net change against `develop` is still source-only (no `src/version.py` or `CHANGELOG.md`, not a generated PATCH head). Anything else exits 7 with the receipt untouched. The coordinator always integrates the PR's live head, so it needs no change.
+
+## Real diff at every ship entry, and host lease rollback (#3417)
+
+Every ship entry point gives `ensure_live_task_claim` the real diff (`branch_diff()`): the fresh ship, the pending-PR resume and the queued-PR resume. A renewal near expiry, or a re-claim after expiry, covers only those files (an empty diff never falls back to paths scraped from the issue body). Scope expansion at ship records the diff's production files instead of re-asserting stale predictions. A failed `cmd_claim` rolls back any host lease it created in `sc-local-leases`. `prune` releases a host lease whose agent id no worktree records and whose creating process (pid recorded at acquire) is dead. Older entries without a pid just expire.
+
+`finish` re-checks the claim against the same real diff (#3438). The work claim that `start` makes covers predicted paths only, so a foreign ship lease on one of them prints an advisory note and does not refuse the claim. A same-ticket rival or a legacy exclusive lock still refuses it. A ship lease on a file in the real diff is refused at ship and at finish.
