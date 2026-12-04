@@ -345,17 +345,27 @@ function showUpdate(d){
   upCheck.disabled=d.state==="updating"||d.state==="restarting";
   upCheck.hidden=d.state==="unavailable";
 }
-async function loadUpdate(){
+async function loadUpdate(shared=false){
   try{
-    const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    let d=null;
+    // Opening Settings reuses the room's own update read when it is in flight or fresh,
+    // instead of a second GET /api/update for the same facts (#3478).
+    if(shared){
+      if(window.scUpdateInflight)await window.scUpdateInflight;
+      const snap=window.scUpdateSnapshot;
+      if(snap&&Date.now()-snap.at<10000)d=snap.d;
+    }
+    if(!d){
+      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+      d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    }
     showUpdate(d);
     if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running"}
     if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
 }
-function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate()}
+function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate(true)}
 new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
 upCheck.addEventListener("click",async()=>{
   upCheck.disabled=true;upStatus.textContent="Checking for updates… playback is not interrupted.";
