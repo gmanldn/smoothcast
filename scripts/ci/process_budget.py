@@ -200,12 +200,17 @@ def _drain_after_kill(proc: subprocess.Popen, partial: bytes | str | None) -> st
         captured = exc.output if exc.output is not None else partial
         if isinstance(captured, bytes):
             captured = captured.decode("utf-8", errors="replace")
-        if proc.stdout is not None:
+        # Windows communicate uses a background reader; closing its stream
+        # can block on the reader lock. Do not wait for that lock.
+        if os.name == "posix" and proc.stdout is not None:
             proc.stdout.close()
         try:
             proc.wait(timeout=CLEANUP_SECONDS)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            try:
+                proc.kill()
+            except OSError:
+                pass
         return (captured or "") + "\nUNVERIFIED: process output cleanup incomplete\n"
 
 
