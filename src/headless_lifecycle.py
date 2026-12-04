@@ -65,6 +65,9 @@ class ShutdownHost:
         self._save_state = save_state
         self._stop_core = stop_core
         self._plan = shutdown_plan.ShutdownPlan(log=_log)
+        # portal_host_core.finish_shutdown reads the plan from this slot: the clean-exit
+        # record must report the steps this exit actually ran.
+        self._shutdown_plan_obj = self._plan
 
     def _shutdown_plan(self):
         return self._plan
@@ -82,7 +85,11 @@ class ShutdownHost:
     def _stop_house_services(self) -> None: ...
     def _stop_monitor(self) -> None: ...
     def _unload_local_video(self) -> None: ...
-    def _finish_shutdown(self) -> None: ...
+
+    def _finish_shutdown(self) -> None:
+        """Record this exit as clean in the ShutdownLedger, as the desktop does (#465)."""
+        import portal_host_core
+        portal_host_core.finish_shutdown(self)
 
 
 def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
