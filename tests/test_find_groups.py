@@ -43,3 +43,13 @@ def test_groups_are_collapsible_details_with_persistent_state_and_seed_order():
     assert 'createElement("details")' in html and 'createElement("summary")' in html
     assert "groupOpen" in html  # collapse state survives re-renders
     assert "const seedRank=" in html  # fresh observed seeds first, unknown after
+
+
+def test_kind_chips_filter_loaded_torrent_groups_without_requery():
+    # Behaviour is proven in tests/test_major_browser_journeys_find.py; this keeps the wiring
+    # visible to the default (non-browser) suite.
+    html = portal._HTML
+    assert 'new CustomEvent("sc-find-kind",{detail:kind})' in html
+    assert 'input.addEventListener("sc-find-kind"' in html
+    assert "item.dataset.kind=kind" in html and "function applyKind()" in html
+    assert "open torrents match this filter" in html

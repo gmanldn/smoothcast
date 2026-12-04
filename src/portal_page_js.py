@@ -2914,18 +2914,21 @@ function syncMediaSession(s){
   }
 
   let kind="",availableOnly=false;
+  // #2070: the same kind chip filters loaded torrent groups too, without a new external query.
+  const announceKind=()=>input.dispatchEvent(new CustomEvent("sc-find-kind",{detail:kind}));
   for(const chip of document.querySelectorAll("#findChips button")){
     chip.addEventListener("click",()=>{
       if(chip.dataset.available){availableOnly=!availableOnly;chip.setAttribute("aria-pressed",String(availableOnly))}
       else{const on=kind!==chip.dataset.kind;kind=on?chip.dataset.kind:"";
-        for(const other of document.querySelectorAll("#findChips button[data-kind]"))other.setAttribute("aria-pressed",String(other.dataset.kind===kind))}
+        for(const other of document.querySelectorAll("#findChips button[data-kind]"))other.setAttribute("aria-pressed",String(other.dataset.kind===kind));
+        announceKind()}
       run();
     });
   }
   const lib=$("libraries"),body=$("libBody");
   const form=$("findForm"),clear=$("findClear"),browseLink=$("findBrowse");
   if(form)form.addEventListener("submit",event=>{event.preventDefault();input.dispatchEvent(new Event("sc-find-submit"));run(true)});
-  function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");}
+  function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");announceKind()}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
   if(browseLink)browseLink.addEventListener("click",()=>{lib.open=true});
@@ -3104,6 +3107,18 @@ function syncMediaSession(s){
     void drain();
   }
   const groupOpen={};
+  let kindFilter="",lastStatus="";
+  function applyKind(){
+    let shown=0;
+    for(const group of out.querySelectorAll(".find-group")){
+      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
+    }
+    const total=out.querySelectorAll(".queue-item").length;
+    if(total&&kindFilter)status.textContent=shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".";
+    else if(total&&lastStatus)status.textContent=lastStatus;
+  }
+  input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind()});
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -3158,13 +3173,14 @@ function syncMediaSession(s){
       for(const kind of Object.keys(groups)){
         const rows=groups[kind];if(!rows.length)continue;
         const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-        item.className="find-group";box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
+        item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]!==false;list.className="find-list";list.setAttribute("aria-label",heads[kind]);
         head.className="find-group-head";head.textContent=heads[kind]+" ("+rows.length+")";
         box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
         list.append(...rows);box.append(head,list);item.append(box);out.append(item);
       }
       const shown=out.querySelectorAll(".queue-item").length;
-      status.textContent=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
+      status.textContent=lastStatus=shown?shown+" compatible open torrents. Check the licence and "+(linkCapabilities.magnet?"choose a download or copy a magnet.":"copy a magnet; no qualified download worker available."):"No compatible openly licensed torrents found.";
+      applyKind();
     }catch(err){if(current())status.textContent=err.message||"Magnet search unavailable."}
     finally{busy=false;if(pending)void drain()}
   }
