@@ -119,3 +119,91 @@ def test_deferral_is_recorded_durably_and_replaced_by_verdict(tmp_path):
     bc.certify(["abc"], {"abc": ["src/a.py"]}, tip="abc", repo=repo, ledger=ledger,
                runner=lambda t: [], cache=rc.ResultCache(None))
     assert json.loads(ledger.read_text())["abc"]["verdict"] == "certified"
+
+
+def _fake_budget(monkeypatch, script):
+    """Replace process_budget.run_bounded; *script* maps a test file to a (status, rc, out) result."""
+    calls = []
+
+    def fake(cmd, *, timeout, wait, **kw):
+        calls.append({"files": [c for c in cmd if c.endswith(".py") and c.startswith("tests/")],
+                      "timeout": timeout, "wait": wait})
+        f = calls[-1]["files"][0]
+        return bc.process_budget.Result(*script[f])
+
+    monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    return calls
+
+
+def test_runner_checkpoints_passes_before_a_later_timeout(monkeypatch):
+    calls = _fake_budget(monkeypatch, {"tests/test_a.py": ("ok", 0, ""),
+                                       "tests/test_b.py": ("timeout", None, "")})
+    passed = []
+    run = bc.pytest_runner(shards=1, timeout=7, wait=3, files_per_run=1)
+    run.on_pass = passed.extend
+    try:
+        run(["tests/test_a.py", "tests/test_b.py"])
+        raise AssertionError("expected Incomplete")
+    except bc.Incomplete:
+        pass
+    assert passed == ["tests/test_a.py"]  # saved before the timeout, not at the end
+    assert calls[0]["timeout"] == 7 and calls[0]["wait"] == 3  # permit wait is separate and configurable
+
+
+def test_timeout_keeps_progress_and_records_unverified_then_resume_skips(tmp_path):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(tmp_path / "rc.json")
+    seen = []
+
+    def runner(tests):
+        seen.append(list(tests))
+        runner.on_pass(["tests/test_a.py"])
+        raise bc.Incomplete("timeout")
+    runner.checkpoint = True
+    kw = dict(tip="t", repo=repo, ledger=tmp_path / "l.json", cache=cache)
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, runner=runner, **kw)
+    assert out["c1"]["verdict"] == "unverified"
+    assert rc.ResultCache(tmp_path / "rc.json").passed.get("tests/test_a.py")  # persisted on disk
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, runner=lambda t: seen.append(list(t)) or [], **kw)
+    assert seen[1] == ["tests/test_b.py"] and out["c1"]["verdict"] == "certified"
+
+
+def test_red_group_retries_only_unproven_files(monkeypatch):
+    calls = []
+    def fake(cmd, **kwargs):
+        files = [s for s in cmd if s.startswith("tests/")]
+        calls.append(files)
+        if len(files) == 2:
+            return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x - AssertionError")
+        return bc.process_budget.Result("ok", 0, "1 passed")
+    monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    passed = []
+    run = bc.pytest_runner(shards=1, files_per_run=8)
+    run.on_pass = passed.extend
+    assert run(["tests/test_a.py", "tests/test_b.py"]) == ["tests/test_a.py::test_x"]
+    assert calls == [["tests/test_a.py", "tests/test_b.py"], ["tests/test_b.py"]]
+    assert passed == ["tests/test_b.py"]
+
+
+def test_collection_error_never_checkpoints_a_pass(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    _fake_budget(monkeypatch, {"tests/test_a.py": ("failed", 2, "ERROR tests/test_a.py")})
+    cache = rc.ResultCache(None)
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="c1", repo=repo,
+                     runner=bc.pytest_runner(shards=1), cache=cache)
+    assert out["c1"]["verdict"] == "unverified"
+    assert not cache.passed
+
+
+def test_cli_refuses_wrong_or_dirty_checkout(monkeypatch):
+    for head, status in [("other", ""), ("tip", " M src/a.py")]:
+        def fake(*args):
+            if args == ("rev-parse", "target"):
+                return "tip"
+            if args == ("rev-parse", "HEAD"):
+                return head
+            if args == ("status", "--porcelain"):
+                return status
+            raise AssertionError(args)
+        monkeypatch.setattr(bc, "_git", fake)
+        assert bc.main(["run", "--base", "base", "--tip", "target"]) == 1

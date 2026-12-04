@@ -36,7 +36,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 | Stream health | `src/cast_ui.py::stream_health_view.rows(` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` | present |
 | Info tab: stream diagnostics | `src/cast_ui.py::_build_details_card` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` `#state` `#elapsed` | partial (Mode, Encoder, Buffer health, Encoder segments, Video, Audio, Subtitles and Stream URL tracked by #3058) |
-| Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | none | gap (#3187) |
+| Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | `#hostThreads` `#hostThreadsList` `#hostThreadsRefresh` (host-only, `POST /api/update {action:"threads"}`, `src/portal_host_threads.py`) | present |
 | Info tab: mesh heartbeat | `src/cast_ui.py::_build_mesh_heartbeat_card` | `#meshPanel` | present |
 | Keyboard shortcuts | `src/cast_ui.py::_install_shortcuts` | shared map in `src/shortcut_map.py`, `#shortcutsHelp`, `#findInput` | partial (k, comma, period and digit seek-to-percent tracked by #3186) |
 
@@ -132,6 +132,7 @@ control. The gap list is empty when the web UI can replace the native window.
   `src/ui_tokens.py` and the portal and GTK control surfaces in the same commit
   that changes a surface.
 - The Info-tab casting console (#3059) is the host-only Maintenance "Casting console" details (`#hostConsole`, `#hostConsoleLog`, `#hostConsoleEmpty`, `#hostConsoleRefresh`, `POST /api/update {action:"console"}`); lines come from the GUI-free `src/console_log.py` (redacted, 60 visible of 200 kept, repeats coalesced) and Clear activity empties it.
+- The Info-tab Audio signal meter (#3064) is the host-only Maintenance "Audio signal" details (`#hostSignal`, `#hostSignalBars`, `#hostSignalHint`, `POST /api/update {action:"signal"}`); levels come from the GUI-free `src/signal_meter_log.py`, fed by the native meter tick (dBFS clamped to -60..+6, stale after 1.5 s reads as no signal). The page polls every 500 ms only while the panel is open and the tab visible.
 - Check connection and Clear activity are host-only buttons beside the receiver controls (`#hostReceiverCheck`, `#hostActivityClear`, `POST /api/receivers` ops `check` and `clear_activity`). The route diagnostic is opt-in, Cast-only, one at a time and runs off the owner thread; it reports local route facts only. The native-button ratchet has no known gaps left except any added later; Check this film (`#hostFilmCheck`, op `check_film`) previews crop and deinterlace detection for the selected film off the owner thread and changes nothing (#2156).
 - Preferred audio and subtitle languages (#38) have no native row; the web Settings pane exceeds the desktop with two host-only comma-separated controls (`preferred_audio_languages`, `preferred_subtitle_languages`, marked `web_only` in `settings_catalog`). Per-series `language_overrides` are a third host-only control (`series: audio=fr, en; subs=en`, `|` separated).
 

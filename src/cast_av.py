@@ -910,15 +910,17 @@ class AvController:
         w = self.w
         mon = w.monitor
         meter = w.meter
+        import signal_meter_log
+        feed = signal_meter_log.shared()
         if mon is None or meter is None:
             if meter is not None:
                 meter.set_sample(None)
+            feed.publish(None)
             return True
         position = w._meter_position()
-        if position is None:
-            meter.set_sample(None)
-        else:
-            meter.set_sample(mon.sample_at(position))
+        sample = None if position is None else mon.sample_at(position)
+        meter.set_sample(sample)
+        feed.publish(sample, getattr(getattr(w, "levels_hint", None), "get_text", lambda: "")())
         return True
 
 
