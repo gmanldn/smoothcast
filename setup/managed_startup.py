@@ -133,7 +133,7 @@ def prune_derived_bytecode(release: Path) -> bool:
 
 
 def _generation_launch(root: Path, commit: str | None,
-                       runtime: dict | None) -> tuple[Path, Path] | None:
+                       runtime: dict | None, *, entry: str = managed_probe.APP_ENTRY) -> tuple[Path, Path] | None:
     """``(python, app)`` for one activated commit, or None when it is unusable."""
     if commit is None:
         return None
@@ -151,7 +151,9 @@ def _generation_launch(root: Path, commit: str | None,
             ma.verify_release(root, commit)
         except ma.ActivationError:
             return None
-    app = release / managed_probe.APP_ENTRY
+    if entry not in managed_probe.ENTRIES:
+        raise ValueError("unsupported managed entry")
+    app = release / entry
     if not app.is_file():
         return None
     python = next((release / part for part in managed_probe.VENV_PYTHONS
@@ -166,7 +168,7 @@ def _generation_launch(root: Path, commit: str | None,
     return (python, app)
 
 
-def active_launch(root: Path) -> tuple[Path, Path] | None:
+def active_launch(root: Path, *, entry: str = managed_probe.APP_ENTRY) -> tuple[Path, Path] | None:
     """``(python, app)`` for the newest usable generation, else the flat install.
 
     The activated reference is preferred, then the generation it replaced: an
@@ -192,7 +194,7 @@ def active_launch(root: Path) -> tuple[Path, Path] | None:
               "managed generation (a manual install is newer).", file=sys.stderr)
         return None
     for commit in (active["current"], active["previous"]):
-        target = _generation_launch(root, commit, active["runtime"])
+        target = _generation_launch(root, commit, active["runtime"], entry=entry)
         if target is not None:
             return target
     return None
