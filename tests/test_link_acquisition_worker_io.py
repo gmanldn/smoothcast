@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,7 +33,12 @@ def _provider():
 
 
 @pytest.mark.skipif(os.name != "posix", reason="process group semantics")
-def test_run_keeps_draining_when_progress_callback_raises(tmp_path):
+def test_run_keeps_draining_when_progress_callback_raises(tmp_path, monkeypatch):
+    # _run refuses to start unless FREE_RESERVE + MAX_BYTES (2.5 GiB) is free; that check is
+    # product behaviour with its own tests. Fake the probe so this drain test never depends
+    # on how full the host's temp filesystem is (#3492).
+    roomy = SimpleNamespace(total=64 * 1024**3, used=0, free=64 * 1024**3)
+    monkeypatch.setattr(la.shutil, "disk_usage", lambda _path: roomy)
     script = tmp_path / "worker.py"
     # Far more output than a pipe buffer holds: a stalled reader would block it.
     script.write_text(
