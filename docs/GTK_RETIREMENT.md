@@ -213,6 +213,48 @@ terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fa
 `terminate()` is a hard kill with no state save (the supervisor uses the stop file instead); macOS peer credentials
 and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
 
+### Opt-in Linux boot service (maintenance interlock)
+
+From the **installed** application, not the development checkout, stop any
+existing SmoothCast owner, then (once the installed build supports this):
+
+```sh
+sudo loginctl enable-linger "$USER"
+cd ~/.local/opt/SmoothCast   # or your registered installation directory
+python3 setup/boot_service.py --enable
+systemctl --user status smoothcast-core.service --no-pager
+journalctl --user -u smoothcast-core.service -n 30 --no-pager
+```
+
+The unit owns the foreground daemon, with bounded automatic restart after an
+unexpected exit. It starts without a desktop login or browser and prints the
+room URL after readiness. An active systemd process alone is not proof the
+room is serving. Use the reported URL from a browser. Network availability
+and real receiver playback still need native boot qualification.
+
+**Maintenance limitation:** while registered, this first safe rollout defers
+automatic and manual updater transactions and source-copy installations, even
+between service restart attempts. The service holds both existing installation
+locks for its lifetime; the registration marker persists across crashes.
+Do not launch another owner with a desktop shortcut or standalone --boot.
+To update, first disable the unit with the provided command (a plain stop
+deliberately keeps the maintenance fence), perform normal qualified maintenance,
+stop any detached primary created during maintenance, then enable again:
+
+```sh
+python3 setup/boot_service.py --disable
+# Perform the normal qualified update/installation while the service is disabled.
+# Stop any detached owner before re-enabling.
+python3 setup/boot_service.py --enable
+```
+
+A failed registration keeps the maintenance fence; use the disable command
+to recover after inspecting the journal. The installed tree must include this
+support; older independent launchers/installers are not supported for concurrent
+maintenance. Coordinated rolling service updates are the next milestone, not
+a capability claimed by this initial unit. No service is enabled automatically
+during setup; the global GTK cutover remains separately gated.
+
 ### Unattended boot (before the default cutover)
 
 The launcher selects a verified daemon entry from the current or previous
