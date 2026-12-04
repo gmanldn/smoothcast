@@ -73,6 +73,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/settings/magnets", "magnet_settings_update", throttle="mutation", body_schema="MagnetSettings"),
     _post("/api/action", "action", throttle="mutation", body_schema="Action"),
     _post("/api/preview", "preview", throttle="read", body_schema="Preview"),
+    _post("/api/cover", "cover", throttle="read", body_schema="Cover"),
     _post("/api/room/rename", "room_rename", throttle="mutation", body_schema="RoomName"),
     _post("/api/room/access", "room_access", throttle="mutation", body_schema="RoomAccess"),
     _post("/api/receivers", "host_receivers", throttle="mutation", body_schema="HostReceiver"),

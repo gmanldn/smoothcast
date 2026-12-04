@@ -366,6 +366,7 @@ py-modules = [
     "portal_browser_ranges",
     "portal_cast_upload",
     "portal_commands",
+    "portal_cover",
     "portal_dispatch",
     "portal_errors",
     "portal_host_core",

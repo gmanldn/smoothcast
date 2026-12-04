@@ -134,3 +134,24 @@ control. The gap list is empty when the web UI can replace the native window.
 - The Info-tab casting console (#3059) is the host-only Maintenance "Casting console" details (`#hostConsole`, `#hostConsoleLog`, `#hostConsoleEmpty`, `#hostConsoleRefresh`, `POST /api/update {action:"console"}`); lines come from the GUI-free `src/console_log.py` (redacted, 60 visible of 200 kept, repeats coalesced) and Clear activity empties it.
 - Check connection and Clear activity are host-only buttons beside the receiver controls (`#hostReceiverCheck`, `#hostActivityClear`, `POST /api/receivers` ops `check` and `clear_activity`). The route diagnostic is opt-in, Cast-only, one at a time and runs off the owner thread; it reports local route facts only. The native-button ratchet has no known gaps left except any added later; Check this film (`#hostFilmCheck`, op `check_film`) previews crop and deinterlace detection for the selected film off the owner thread and changes nothing (#2156).
 - Preferred audio and subtitle languages (#38) have no native row; the web Settings pane exceeds the desktop with two host-only comma-separated controls (`preferred_audio_languages`, `preferred_subtitle_languages`, marked `web_only` in `settings_catalog`). Per-series `language_overrides` are a third host-only control (`series: audio=fr, en; subs=en`, `|` separated).
+
+## Owner UI contracts
+
+Owner requests that must never silently regress each have a named test in a real
+browser (`tests/test_live_pane_contract.py`, in `scripts/ci/major_browser_smoke.py`; a
+skip there is a failure). Red means fix the product; never weaken an assertion (#3254).
+
+**Live pane.** "preview window, start time, end time, and a playhead which moves live;
+don't keep the preview window updated; on load look up the file and show cover art with
+a smoothcast border; clicking the scrubber shows a still; playing keeps playing, stopped
+stays stopped."
+
+- R1 `test_R1_live_pane_has_preview_window_start_end_and_playhead`
+- R2 `test_R2_playhead_moves_live_for_local_files`, `test_R2_playhead_moves_live_on_external_streams` (end time reads "Live", bar indeterminate)
+- R3 `test_R3_preview_window_is_not_kept_updated_while_playing`
+- R4 `test_R4_cover_art_found_is_shown_with_smoothcast_border`, `test_R4_no_art_found_shows_bordered_placeholder_border_only_on_art`
+- R5 `test_R5_scrub_click_shows_a_real_still_without_border`, `test_R5a_scrub_while_playing_seeks_keeps_playing_and_still_stays`, `test_R5b_scrub_while_paused_stays_paused_and_shows_the_still`
+
+The cover lookup is local to the host (poster/folder/cover image beside the file, embedded
+audio picture, filename title and year); nothing is fetched online (`src/portal_cover.py`,
+`POST /api/cover`).

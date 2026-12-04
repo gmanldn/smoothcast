@@ -1660,7 +1660,8 @@ function queueScrubPreview(position,exact=false){
 }
 function scrubAt(position){
   if(!previewToken||!Number.isFinite(position)||position<0)return;
-  previewPanel.open=true;queueScrubPreview(position,false);
+  if(!previewPanel.open)return; // the live pane window shows scrub stills; this extra panel only follows when the user opened it
+  queueScrubPreview(position,false);
   clearTimeout(previewSettle);
   previewSettle=setTimeout(()=>queueScrubPreview(position,true),300);
 }
@@ -1738,6 +1739,7 @@ $("seek").addEventListener("pointerdown",()=>{seekCanceled=false});
 $("seek").addEventListener("input",()=>{
   if(!seekCanceled)$("elapsed").textContent=clock(Number($("seek").value));
   if(!seekCanceled)scrubAt(Number($("seek").value));
+  if(!seekCanceled&&window.scLivePoster)window.scLivePoster.scrub(Number($("seek").value));
 });
 $("seek").addEventListener("pointercancel",cancelSeekPreview);
 $("seek").addEventListener("keydown",event=>{
