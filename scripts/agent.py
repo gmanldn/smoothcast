@@ -38,6 +38,7 @@ import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution  # noqa: E402
+from ci import tmp_clean  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -4457,6 +4458,11 @@ def remote_divergence_report(branch: str, remote_sha: str, extra: list[dict],
     return benign, lines
 
 
+def cmd_tmp_clean(a: argparse.Namespace) -> int:
+    """List (dry run) or remove (--apply) idle repo-owned scratch in the temp dir; see ci/tmp_clean."""
+    return tmp_clean.main(a)
+
+
 def cmd_prune(a: argparse.Namespace) -> int:
     """Remove agent.py worktrees already merged into develop that hold no local work.
 
@@ -4620,6 +4626,11 @@ def build_parser() -> argparse.ArgumentParser:
     prune.add_argument("--dry-run", action="store_true",
                        help="report what would be reclaimed without removing anything")
     prune.set_defaults(fn=cmd_prune)
+    tmpc = sub.add_parser("tmp-clean", help="list idle sc-e2e-*/sc-base-*/pytest-N scratch in the temp dir; --apply removes")
+    tmpc.add_argument("--apply", action="store_true", help="remove the listed dirs (default is a dry run)")
+    tmpc.add_argument("--hours", type=float, default=tmp_clean.DEFAULT_MIN_AGE_HOURS,
+                      help="only dirs idle longer than this (default 2)")
+    tmpc.set_defaults(fn=cmd_tmp_clean)
     return p
 
 
