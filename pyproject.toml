@@ -389,6 +389,7 @@ py-modules = [
     "portal_host_ops",
     "portal_host_playback",
     "portal_host_receivers",
+    "portal_host_session",
     "portal_host_store_notice",
     "portal_host_threads",
     "portal_host_transfer_panel",
