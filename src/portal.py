@@ -2306,7 +2306,7 @@ __SC_ROOM_GLANCE__
 <dl aria-label="Stream measurements">
 <div class="row"><dt>Throughput</dt><dd id="healthThroughput">Not measured</dd></div>
 <div class="row"><dt>HLS request latency</dt><dd id="healthLatency">Not measured</dd></div>
-<div class="row"><dt>Receiver decoder</dt><dd id="healthDecoder">Not measured</dd></div>
+<div class="row"><dt>TV or speaker decoder</dt><dd id="healthDecoder">Not measured</dd></div>
 <div class="row"><dt>Segments served / failed</dt><dd id="healthSegments">Not measured</dd></div>
 <div class="row"><dt>Recoveries</dt><dd id="healthRecoveries">Not measured</dd></div>
 </dl></div></details>
