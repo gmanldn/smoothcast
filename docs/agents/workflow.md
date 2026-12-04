@@ -119,6 +119,11 @@ coordinator outages. Pending delivery is not a request to redo source or
 allocate a PATCH. Use `SC_INTEGRATION_QUEUE=1` on new fleet clones if the
 coordinator is configured but temporarily unavailable. Classic shipping is an
 unenrolled fallback or explicit emergency override only.
+New source-only submissions retain their exact committed source SHA even when
+`develop` advances. Checks run against that source tree; integrated results
+remain UNVERIFIED until qualified. The coordinator alone merges current
+develop and allocates the PATCH. Previously published classic allocations
+continue through legacy recovery, never masquerade as source-only receipts.
 
 ## Main — manual owner action only
 
