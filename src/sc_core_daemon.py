@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 import daemon_launch
+import daemon_service
 import daemon_telemetry
 import portal
 import headless_portal
@@ -72,7 +73,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
         sc_core_steps.start_install_store()
         daemon_launch.publish_build_identity()
         while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
-            pass
+            if daemon_service.consume_stop_request():  # graceful stop where no signal can arrive
+                stop.set()
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
         daemon_telemetry.stop()

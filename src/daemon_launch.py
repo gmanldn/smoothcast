@@ -200,15 +200,19 @@ def attach(*, quiet: bool = False, out: TextIO | None = None,
 
 
 def spawn(command: list[str], *, cwd: Path, env: dict[str, str]) -> tuple[subprocess.Popen, Path]:
-    """Start the daemon detached from this launcher, its output going to the log file."""
+    """Start the daemon, its output going to the log file.
+
+    Detached from this launcher, except under ``daemon_service.run_foreground`` (#3720):
+    there the child stays attached with inherited output, for an OS service manager.
+    """
+    import daemon_service
     log = log_path()
     paths.ensure_private(log.parent)
-    detach: dict = {}
-    if os.name == "nt":
-        detach["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
-                                   | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    else:
-        detach["start_new_session"] = True
+    detach, attached = daemon_service.spawn_options(daemon_service.is_windows(), subprocess)
+    if attached is not None:
+        process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, **detach)
+        attached.append(process)
+        return process, log
     with open(log, "ab") as sink:
         process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
                                    stdout=sink, stderr=sink, **detach)

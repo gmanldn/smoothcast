@@ -1186,7 +1186,7 @@ def managed_running_commit(installed: Path) -> str | None:
             release = installed / "releases" / commit
             try:
                 managed_activation.verify_release(installed, commit)
-                if not (release / managed_probe.APP_ENTRY).is_file():
+                if not managed_probe.entry_present(release):  # GTK app or the web daemon (#2007)
                     continue
                 if (any((release / part).is_file() for part in managed_probe.VENV_PYTHONS)
                         or (runtime is not None and managed_activation.runtime_matches(installed, runtime))):
@@ -2326,6 +2326,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"SmoothCast update: wrote {path}")
         print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
         return 0
+    if args.run or args.apply:
+        import install_location
+        if install_location.boot_service_registered(installed):
+            if args.apply:
+                record_apply_outcome(args.apply, "boot_service_maintenance_required",
+                                     selected_revision(installed))
+            print("SmoothCast update: boot service owns restart authority; "
+                  "disable it for maintenance. No update applied.")
+            return 1 if args.apply else 0
     if args.run and not args.apply:
         # A local no-CI policy must not be lost in an older managed generation.
         # Once the selected generation contains this policy, it can own later cycles.

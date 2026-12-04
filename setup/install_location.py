@@ -233,12 +233,38 @@ def _transaction_lock(destination: Path, *, update: bool = False):
         os.close(fd)
 
 
+BOOT_SERVICE_MARKER = ".smoothcast-boot-service"
+
+
+def boot_service_registered(destination: Path) -> bool:
+    """A persistent registration fences updates even between service restarts."""
+    marker = Path(destination) / BOOT_SERVICE_MARKER
+    return marker.exists() or marker.is_symlink()
+
+
+def _refuse_service_maintenance(destination: Path) -> None:
+    if boot_service_registered(destination):
+        raise InstallBusy("SmoothCast boot service owns this installation; "
+                          "disable the boot service before maintenance.")
+
+
+@contextmanager
+def boot_service_lock(destination: Path):
+    """Service/registration authority: acquire both existing locks in update order."""
+    with _transaction_lock(destination, update=True):
+        with _transaction_lock(destination):
+            yield
+
+
+@contextmanager
 def update_lock(destination: Path):
     """Serialize updater discovery, staging, handoff and rollback across processes.
 
     Separate from the source-copy lock acquired by the installer subprocess.
     """
-    return _transaction_lock(destination, update=True)
+    with _transaction_lock(destination, update=True):
+        _refuse_service_maintenance(destination)
+        yield
 
 
 def check_install_idle(destination: Path, *, allow_update: bool = False) -> None:
@@ -286,6 +312,7 @@ def installed_sources(source: Path, destination: Path):
     if destination.is_symlink():
         raise ValueError("Refusing to install through a symbolic link")
     with _transaction_lock(destination):
+        _refuse_service_maintenance(destination)
         with _installed_sources(source, destination):
             yield
 

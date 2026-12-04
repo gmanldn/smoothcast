@@ -51,7 +51,11 @@ def _main() -> int:
             return 2
         import hashlib
         from smoothcast_assets import icon_path
-        import sc_core_daemon  # noqa: F401 - the packaged service must import without a display
+        # The web daemon payload is the artefact: it must import without GI (#2007).
+        import sc_core_daemon  # noqa: F401
+        if sys.modules.get("gi") is not None:  # None = blocked, not imported
+            print("Package check failed: the daemon payload imported gi.", file=sys.stderr)
+            return 1
         print(hashlib.sha256(icon_path().read_bytes()).hexdigest())
         return 0
     if sys.argv[1:] == ["--_smoothcast-media-probe"]:

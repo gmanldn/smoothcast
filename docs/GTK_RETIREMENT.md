@@ -210,8 +210,50 @@ singleton is `msvcrt.locking`; pid liveness is `OpenProcess` (never `os.kill(pid
 terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fake `msvcrt`,
 `kernel32` and delete `getuid`; the loopback transport is real). Known gaps: the profile ACL
 (not an explicit DACL) is the privacy boundary; the daemon is spawned `DETACHED_PROCESS`, so
-`terminate()` is a hard kill with no state save (no graceful stop yet); macOS peer credentials
+`terminate()` is a hard kill with no state save (the supervisor uses the stop file instead); macOS peer credentials
 and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
+
+### Opt-in Linux boot service (maintenance interlock)
+
+From the **installed** application, not the development checkout, stop any
+existing SmoothCast owner, then (once the installed build supports this):
+
+```sh
+sudo loginctl enable-linger "$USER"
+cd ~/.local/opt/SmoothCast   # or your registered installation directory
+python3 setup/boot_service.py --enable
+systemctl --user status smoothcast-core.service --no-pager
+journalctl --user -u smoothcast-core.service -n 30 --no-pager
+```
+
+The unit owns the foreground daemon, with bounded automatic restart after an
+unexpected exit. It starts without a desktop login or browser and prints the
+room URL after readiness. An active systemd process alone is not proof the
+room is serving. Use the reported URL from a browser. Network availability
+and real receiver playback still need native boot qualification.
+
+**Maintenance limitation:** while registered, this first safe rollout defers
+automatic and manual updater transactions and source-copy installations, even
+between service restart attempts. The service holds both existing installation
+locks for its lifetime; the registration marker persists across crashes.
+Do not launch another owner with a desktop shortcut or standalone --boot.
+To update, first disable the unit with the provided command (a plain stop
+deliberately keeps the maintenance fence), perform normal qualified maintenance,
+stop any detached primary created during maintenance, then enable again:
+
+```sh
+python3 setup/boot_service.py --disable
+# Perform the normal qualified update/installation while the service is disabled.
+# Stop any detached owner before re-enabling.
+python3 setup/boot_service.py --enable
+```
+
+A failed registration keeps the maintenance fence; use the disable command
+to recover after inspecting the journal. The installed tree must include this
+support; older independent launchers/installers are not supported for concurrent
+maintenance. Coordinated rolling service updates are the next milestone, not
+a capability claimed by this initial unit. No service is enabled automatically
+during setup; the global GTK cutover remains separately gated.
 
 ### Unattended boot (before the default cutover)
 
@@ -220,9 +262,34 @@ managed generation, pairing its source root with the verified interpreter.
 An unacknowledged switch requires the matching generation and a fresh
 private receipt from the child it spawns; attaching to an existing daemon
 does not acknowledge an activation. An unconfirmed newly started child is
-stopped and normal journal recovery remains authoritative. The standalone
-boot command still detaches: persistent foreground OS-service supervision
-is a separate remaining step.
+stopped and normal journal recovery remains authoritative. Plain `--boot`
+still detaches; an OS service uses the foreground mode below.
+
+**Foreground (service) mode.** `SMOOTHCAST_BOOT_FOREGROUND=1 python3 sc.py --boot`
+(or `launch.py --boot --foreground`; `sc.py` accepts only `--boot`, hence the
+variable, which the child never inherits) runs the same verified-generation
+launch and receipt, then stays attached: the child keeps the service's process
+group and journal output, SIGTERM/SIGINT/SIGBREAK is forwarded once (the
+daemon's `lifecycle_core` exit saves state and stops a live cast, #3284) with a
+30 s grace before a kill. Exit status: 0 after a requested stop; 75 when the
+daemon left unasked (the updater's SIGTERM), so `Restart=on-failure` brings the
+new build up; 3 when another daemon owns the profile (never restart-loop on it);
+else the daemon's code. Windows graceful stop: a pid-bound private `core.stop`
+file in the endpoint directory, polled by the daemon loop (`request_stop`);
+`terminate()` callers in `setup/launch.py` and the updater still hard-kill there.
+UNVERIFIED on a real service manager or Windows host (fakes only).
+
+**Opt-in service definitions.** `python3 scripts/install_service.py` prints the
+definition for this OS and writes nothing; `--check`, `--install` (writes and
+enables for next login; `--start` also starts it) and `--remove` (deletes only a
+file it generated) are explicit. Linux: `~/.config/systemd/user/smoothcast.service`
+(`Restart=on-failure`, `RestartPreventExitStatus=3`, journal logging, `KillMode=mixed`;
+run `loginctl enable-linger $USER` once to start at boot; `systemd-analyze --user
+verify` passes). macOS: `~/Library/LaunchAgents/local.smoothcast.daemon.plist`
+(`KeepAlive.SuccessfulExit=false`; launchd cannot exempt status 3, so another
+owner means throttled retries). Windows: a logon Scheduled Task XML (`schtasks
+/XML`, restart 5 x 1 min); Task Scheduler's End is a hard kill. Only the unit
+syntax is verified; launchd and Task Scheduler behaviour is UNVERIFIED.
 
 `python3 sc.py --boot` explicitly selects the headless daemon even if the
 legacy launch preference is native. It starts or attaches to the singleton,
