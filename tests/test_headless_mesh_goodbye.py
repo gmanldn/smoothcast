@@ -103,7 +103,7 @@ def test_sigterm_sends_the_mesh_goodbye_the_peer_records_it(tmp_path):
     peer = mesh_service.MeshService(mesh_service.MeshConfig(
         bind_ip=PEER_IP, name="peer", beacon_port=port, multicast=False, seeds=("127.0.0.1",),
         state_dir=tmp_path, cache_path=tmp_path / "mesh-cache.json"))
-    box = e2e.Sandbox()
+    box = e2e.Sandbox(mesh=True)  # this test needs the mesh; sandboxes default it off (#3616)
     proc = None
     try:
         assert peer.start()
