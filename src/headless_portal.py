@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import guest_messages
+import headless_links
 import portal
 import portal_commands
 import portal_dispatch
@@ -238,6 +239,9 @@ class HostedPortal:
         host._portal = SimpleNamespace(server=self.server)
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
+        # YouTube and magnet links, as portal.Portal and PortalService give the desktop room.
+        self.links = headless_links.DaemonLinks(self.server, uploads.root, host.cfg)
+        self.links.attach()
         self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
                                        kwargs={"poll_interval": 0.1}, daemon=True)
         self.thread.start()
@@ -251,6 +255,7 @@ class HostedPortal:
     def close(self) -> None:
         self.host._closing = True
         self.server.stopping.set()
+        self.links.close()
         self.server.shutdown()
         self.server.server_close()
         self.scheduler.shutdown()
