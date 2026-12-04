@@ -1117,7 +1117,7 @@ function applyStatus(d){
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(s);window.scRenderNetwork&&window.scRenderNetwork(s);renderNetworkActivity(s.network_activity);
     if(busy)return true;
-    applyAccentPreset(s.accent);shortcutState=s;renderExtraTransport(s);
+    applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
