@@ -62,7 +62,7 @@ def version_stamp_only(diff: str) -> bool:
 
 
 def _is_test(rel: str) -> bool:
-    return rel.startswith("tests/") and "/" not in rel[6:] and Path(rel).name.startswith("test_") and rel.endswith(".py")
+    return rel.startswith("tests/") and Path(rel).name.startswith("test_") and rel.endswith(".py")
 
 
 _DYNAMIC_IMPORTS = {"import_module", "__import__", "reload"}
@@ -139,6 +139,12 @@ class Index:
             deps -= {r for r in deps if Path(r).name == "conftest.py"}  # implicit: FULL_TRIGGERS
             deps.discard(rel)
             self._deps[rel] = deps
+        # Build the reverse adjacency once per snapshot, not once per
+        # commit in a potentially very large qualification batch.
+        self._rdeps: dict[str, set[str]] = {}
+        for rel, deps in self._deps.items():
+            for dep in deps:
+                self._rdeps.setdefault(dep, set()).add(rel)
         self._reach: dict[str, set[str]] = {}
 
     def dependencies(self, rel: str) -> set[str]:
@@ -212,10 +218,11 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
     stamp = stamp_only and changed == ["src/version.py"]
     if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
         changed = [f for f in VERSION_SCRIPTS if f in idx.records]
-    rdeps: dict[str, set[str]] = {}
-    for rel, deps in idx._deps.items():
-        for d in deps:
-            rdeps.setdefault(d, set()).add(rel)
+    # Deleted or unindexed Python files can have importers that disappeared
+    # from the current graph. Do not silently certify their old dependants.
+    unknown = [rel for rel in changed if rel.endswith(".py") and rel not in idx.records]
+    if unknown:
+        return Selection(idx.tests, True, f"fail-closed: unindexed Python path {unknown[0]}")
     dist: dict[str, int] = {}
     frontier = [c for c in changed if c in idx.records]
     for c in frontier:
@@ -225,7 +232,7 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
         depth += 1
         nxt = []
         for f in frontier:
-            for r in rdeps.get(f, ()):
+            for r in idx._rdeps.get(f, ()):
                 if r not in dist:
                     dist[r] = depth
                     nxt.append(r)

@@ -5,20 +5,19 @@ name: Qualify develop and promote test
 # only when all of them ran and passed, fast-forwards the CI-owned `test`
 # branch to that exact commit through an automatic promotion PR. Each open
 # ticket referenced by the commits that run covered is then marked tested.
-# Pushes during a run queue the newest head, which is qualified next.
+# Half-hourly ticks select immutable snapshots; unchanged heads cost no full run.
 # main is owner-controlled and is never read or written by this workflow.
 on:
-  push:
-    branches: [develop]
+  schedule:
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
   actions: read
 
-# One qualification in flight and one pending. GitHub keeps only the newest
-# pending run, so a burst of pushes costs one more cycle, on the latest head.
-# A running qualification always finishes: cancelling it would starve `test`.
+# One qualification in flight, with a minimum 30-minute start interval.
+# A running qualification always finishes; later ticks coalesce.
 concurrency:
   group: smoothcast-qualify-test
   cancel-in-progress: false
@@ -38,13 +37,43 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Skip promoted or superseded heads; refuse a diverged test
+      - name: Admit a changed snapshot only when the half-hour budget permits
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
-  # The complete three-OS regression suite (real GTK on Linux), cumulative
+  # Review the previous completed qualification, not this still-running run.
+  # This advisory job is independent of promotion and never writes a branch.
+  close-tested:
+    name: Close verified tickets (advisory)
+    needs: plan
+    if: needs.plan.outputs.qualify == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Sweep deferred acceptance receipts against the prior test tip
+        env:
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          SC_AGENT: closure-${{ github.run_id }}-${{ github.run_attempt }}
+          PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; closure sweep skipped"; exit 0; }
+          status=0
+          python3 scripts/agent.py reconcile --close-tested --limit 30 --tested-sha "$PREVIOUS_TEST" \
+            | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" != 0 ]; then echo "::warning::closure sweep incomplete (exit $status)"; fi
+
+  # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
   # version history and Windows artifact qualification, forced for every class.
   regressions:
     name: Regressions
@@ -109,6 +138,7 @@ jobs:
   # Only after the lanes passed and test was promoted; the run stays the evidence.
   mark:
     name: Mark covered tickets tested
+    continue-on-error: true
     needs: [plan, regressions, verify, promote]
     if: >-
       needs.regressions.result == 'success' && needs.verify.result == 'success' &&

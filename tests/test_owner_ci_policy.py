@@ -44,6 +44,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("check_version_history.py", text)
         self.assertNotIn("group: smoothcast-develop-regression-${{ github.sha }}", text)
         self.assertIn("git merge-base --is-ancestor \"$anchor\" \"$candidate\"", text)
+        self.assertIn("git merge-base --is-ancestor \"$checked\" \"$candidate\"", text)
         self.assertIn("git merge-base --is-ancestor \"$candidate\" \"$GITHUB_SHA\"", text)
         self.assertIn('checked="$anchor"', text)
         self.assertIn('test "$WINDOWS_ARTIFACT" = success', text)

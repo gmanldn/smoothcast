@@ -64,6 +64,10 @@ def apply(w, payload: dict) -> dict:
             if type(value) not in (int, float) or not 0.05 <= value <= 40:
                 raise PlaybackChoiceError("Choose a speed between 0.05x and 40x.")
             w._set_speed(float(value))
+            if getattr(w, "speed_applies_live", True) is False:
+                # No faked readiness: a windowless host only saves the speed for the next cast.
+                return {**state(w.cfg), "speed_applied": "next_session",
+                        "speed_note": "Saved. This speed applies to the next cast, not the current one."}
         elif op == "sleep_set":
             minutes = payload.get("minutes")
             if type(minutes) is not int or minutes not in SLEEP_MINUTES:

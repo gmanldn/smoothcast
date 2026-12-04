@@ -29,11 +29,11 @@ def test_newest_unpromoted_head_is_qualified():
     assert pt.plan("d", "d", "b", ancestor) == (True, "newest develop head, not yet promoted")
 
 
-def test_promoted_and_superseded_heads_are_skipped_without_testing():
+def test_promoted_heads_are_skipped_but_pinned_ancestors_are_testable():
     assert pt.plan("b", "d", "b", ancestor)[0] is False
     assert pt.plan("a", "d", "b", ancestor)[1].startswith("already promoted")
     qualify, reason = pt.plan("c", "d", "b", ancestor)
-    assert qualify is False and reason.startswith("superseded")
+    assert qualify is True and reason.startswith("pinned")
 
 
 def test_plan_refuses_a_missing_or_diverged_test_branch():
@@ -117,12 +117,16 @@ def test_version_label_reads_constants_without_executing_source():
 def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     text = workflow("qualify-test.yml")
     events = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
-    assert "    branches: [develop]" in events
-    assert "pull_request" not in events and "schedule" not in events and "paths" not in events
+    assert "    - cron: '7,37 * * * *'" in events
+    assert "push:" not in events and "pull_request" not in events and "paths" not in events
+    assert '--cadence' in text
     assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
     assert "ref: ${{ github.sha }}" in text
-    assert "continue-on-error" not in text
+    # Only issue bookkeeping is advisory; qualification lanes cannot ignore red.
+    for lane in ("regressions", "verify", "promote"):
+        section = text.split(f"\n  {lane}:\n", 1)[1].split("\n  #", 1)[0]
+        assert "continue-on-error" not in section
 
 
 def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
@@ -243,3 +247,40 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
     assert '--from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in mark
     assert "persist-credentials: false" in mark
     assert "::warning::some covered tickets were not marked" in mark
+
+
+@pytest.mark.parametrize("event, same, seconds, expected", [
+    ("schedule", True, 3600, False),
+    ("schedule", False, 1799, False),
+    ("schedule", False, 1800, True),
+    ("workflow_dispatch", True, 3600, True),
+    ("workflow_dispatch", True, 100, False),
+])
+def test_half_hour_admission_and_unchanged_red_snapshot(event, same, seconds, expected):
+    from datetime import datetime, timezone
+    now = 2_000_000_000
+    stamp = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat()  # noqa: E731
+    sha = "a" * 40
+    row = {"id": 42, "head_sha": sha if same else "b" * 40,
+           "updated_at": stamp(now - 10)}
+    def get(path):
+        if "/jobs?" in path:
+            return {"jobs": [{"name": "Regressions / Classify release bump",
+                              "conclusion": "failure", "started_at": stamp(now - seconds)}]}
+        return {"workflow_runs": [row] if "head_sha=" not in path or same else []}
+    assert pt.qualification_due("owner/repo", sha, 43, event, now, get)[0] is expected
+
+
+def test_idle_noop_does_not_spend_qualification_budget():
+    row = {"id": 42, "head_sha": "a" * 40, "updated_at": "2033-05-18T03:33:10Z"}
+    def get(path):
+        if "/jobs?" in path:
+            return {"jobs": [{"name": "Regressions / Classify release bump", "conclusion": "skipped"}]}
+        return {"workflow_runs": [row]}
+    assert pt.qualification_due("owner/repo", "a" * 40, 43, "schedule", 2_000_000_000, get)[0]
+
+
+def test_cadence_refuses_unreadable_history():
+    with pytest.raises(pt.PromoteError, match="history"):
+        pt.qualification_due("owner/repo", "a" * 40, 43, "schedule",
+                             2_000_000_000, lambda path: {})
