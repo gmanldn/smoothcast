@@ -2683,7 +2683,8 @@ uploadPanel.addEventListener("drop",event=>{
 });
 // A file dropped anywhere else would make the browser open it and leave the room
 // (#3367). Keep the page, and send joined guests' files to the Up Next review.
-function fileDrag(event){return !!event.dataTransfer?.types?.includes("Files")}
+// A native file input (e.g. the host import picker) keeps its own drop behaviour.
+function fileDrag(event){return !!event.dataTransfer?.types?.includes("Files")&&!event.target?.closest?.('input[type="file"]')}
 function roomAcceptsDrops(){return !!csrf&&!uploadPanel.hidden}
 window.addEventListener("dragover",event=>{
   if(event.defaultPrevented||!fileDrag(event))return;

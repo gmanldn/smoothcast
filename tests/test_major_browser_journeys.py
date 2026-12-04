@@ -591,6 +591,8 @@ def test_a_file_dropped_outside_the_upload_panels_keeps_the_room_and_opens_uploa
             assert ann.page.locator("#uploadQueue").is_checked()
             assert "Review and choose Upload and add" in ann.page.locator("#uploadStatus").inner_text()
             assert ann.page.url.startswith(room.origin + "/")
+            # A native file input elsewhere (host import picker) keeps its own drop.
+            assert ann.page.evaluate(_DROP_FILE, "hostImportFile") == "dragover not prevented"
             assert room.app.queue == TRACKS[:1], "a drop selects files for review; it never uploads"
             assert not {"queue_add", "cast_upload"} & set(room.app.actions)
             ann.assert_clean()
