@@ -3272,3 +3272,7 @@ function syncMediaSession(s){
   window.addEventListener("online",()=>{last=-Infinity;window.updateTick()});
 })();
 """
+
+import portal_music_folder  # noqa: E402
+
+JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)

@@ -39,6 +39,7 @@ import hls_pause_recovery
 import picture_adjustments
 
 import reliability_metrics
+import session_plan
 
 import cast_failure_code
 
@@ -631,20 +632,17 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
 
     def on_next(self) -> None:
-        if self.now_playing in self.queue:
-            index = self.queue.index(self.now_playing)
-            if index + 1 < len(self.queue):
-                self._cast_path(pathlib.Path(self.queue[index + 1]), 0.0)
+        target = session_plan.next_target(self.queue, self.now_playing)
+        if target is not None:
+            self._cast_path(target, 0.0)
 
 
     def on_prev(self) -> None:
-        if self.now_playing in self.queue:
-            index = self.queue.index(self.now_playing)
-            if index > 0:
-                # Keep now_playing unchanged until cast acceptance.
-                self._cast_path(pathlib.Path(self.queue[index - 1]), 0.0)
-                return
-        if self.now_playing:
+        plan = session_plan.prev_plan(self.queue, self.now_playing)
+        if plan.path is not None:
+            # Keep now_playing unchanged until cast acceptance.
+            self._cast_path(plan.path, 0.0)
+        elif plan.restart:
             self.seek_to(0.0)
 
 
@@ -656,7 +654,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
 
     def _set_speed(self, speed: float) -> None:
-        speed = max(0.05, min(40.0, float(speed)))
+        speed = session_plan.clamp_speed(speed)
         session = self.session
         if session is not None and session.state is not None:
             if self.busy:
@@ -694,18 +692,15 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         self.busy = session is not None
         self._refresh_controls()
         playback = settings.PlaybackSettings.from_config(self.cfg)
-        following = playback_state.next_media(
+        following = session_plan.finish_plan(
             item, self.queue, repeat_current=playback.loop,
             auto_next=bool(self.cfg.get("autonext")),
             repeat_all=playback.loop_all,
         )
-        if following:
-            next_path = pathlib.Path(following)
+        if following.next_path is not None:
+            next_path = following.next_path
             self.now_playing = str(next_path)
-            self.toast(
-                f"Repeating: {next_path.name}" if following == item
-                else f"Up next: {next_path.name}"
-            )
+            self.toast(following.toast)
 
             def advance(_result=None):
                 # Release the guard only after old stream cleanup.
@@ -1024,8 +1019,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it
-            self._cast_tried = [*getattr(self, "_cast_tried", [])[-15:],
-                                (self._device(), getattr(self, "_attempt_mode", "direct"))]
+            self._cast_tried = session_plan.record_attempt(
+                getattr(self, "_cast_tried", []), self._device(),
+                getattr(self, "_attempt_mode", "direct"))
         except Exception:  # noqa: BLE001 - bookkeeping must never break failure handling
             self._cast_tried = list(getattr(self, "_cast_tried", []))  # keep prior attempts
         self._dlna_cancel = None

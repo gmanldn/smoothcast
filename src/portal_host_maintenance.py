@@ -194,7 +194,14 @@ ACTIONS = {
     "browse": "browse_response",
     "folders": "folders_response",
     "console": "console_response",
+    "music_order": "music_order_response",
 }
+
+
+def music_order_response(handler) -> None:
+    """``POST /api/update {action: music_order}``: pure ordering, any paired session (#3063)."""
+    import portal_music_folder
+    portal_music_folder.music_order_response(handler)
 
 
 def console_response(handler) -> None:
