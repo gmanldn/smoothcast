@@ -91,8 +91,18 @@ os.environ["XDG_CONFIG_HOME"] = os.path.join(_HOME, ".config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(_HOME, ".cache")
 os.environ["XDG_DATA_HOME"] = os.path.join(_HOME, ".local", "share")
 os.environ["XDG_STATE_HOME"] = os.path.join(_HOME, ".local", "state")
-# Use the private cache fallback rather than the user's live runtime directory.
-os.environ.pop("XDG_RUNTIME_DIR", None)
+# The user's live runtime directory, captured before it is replaced (guarded below, #3593).
+_REAL_XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
+# A short private runtime dir per process (xdist workers included). Popping the variable
+# sent every daemon endpoint to the shared /tmp/smoothcast-<uid> fallback, which is the
+# real daemon's dir on hosts without XDG_RUNTIME_DIR, so parallel tests raced there and
+# could take the real core lock (#3588, #3593). Short: AF_UNIX sockets live under it.
+if os.name == "nt":
+    os.environ.pop("XDG_RUNTIME_DIR", None)
+else:
+    _RUNTIME = tempfile.mkdtemp(prefix="sct-", dir="/tmp")
+    os.environ["XDG_RUNTIME_DIR"] = _RUNTIME
+    atexit.register(shutil.rmtree, _RUNTIME, ignore_errors=True)
 os.environ["GDK_BACKEND"] = "x11"  # No X11 server without DISPLAY.
 for name in (
     "DISPLAY",
@@ -124,6 +134,74 @@ if not os.environ.get("PYTEST_XDIST_WORKER") and os.environ.get(
         "SMOOTHCAST_TEST_PRIORITY", "").strip().lower() != "normal":
     import process_priority as _process_priority
     _process_priority.yield_current_process()
+
+# Guard (#3593): no test may touch the real per-user runtime dir: the shared
+# /tmp/smoothcast-<uid> endpoint fallback or the session's real XDG_RUNTIME_DIR/smoothcast.
+# That is where a real daemon's socket, token and core lock live. An in-process access
+# is refused with PermissionError and fails the test even if the code under test
+# swallows the error. Child processes inherit the private XDG_RUNTIME_DIR above.
+_RUNTIME_EVENTS = frozenset({
+    "open", "os.mkdir", "os.rename", "os.replace", "os.remove", "os.rmdir", "os.chmod",
+    "os.chown", "os.link", "os.symlink", "os.truncate", "os.utime", "shutil.rmtree",
+    "socket.bind", "socket.connect",
+})
+_REAL_RUNTIME_ROOTS: tuple[str, ...] = ()
+_real_runtime_hits: list[str] = []
+
+
+def _real_runtime_roots() -> tuple[str, ...]:
+    if os.name == "nt":
+        return ()
+    import ipc_platform
+    # Ask the product where its fallback lives: a path too long for AF_UNIX forces it.
+    fallback = ipc_platform.default_endpoint_path({"XDG_RUNTIME_DIR": "/" + "x" * 200})
+    roots = {str(fallback.parents[1])}
+    if _REAL_XDG_RUNTIME_DIR and os.path.isabs(_REAL_XDG_RUNTIME_DIR):
+        roots.add(os.path.join(_REAL_XDG_RUNTIME_DIR, "smoothcast"))
+    return tuple(sorted(roots))
+
+
+def _touches_real_runtime(value) -> str | None:
+    if isinstance(value, tuple):  # socket address
+        return None
+    try:
+        text = os.path.abspath(os.fsdecode(value))
+    except (TypeError, ValueError):
+        return None
+    for root in _REAL_RUNTIME_ROOTS:
+        if text == root or text.startswith(root + os.sep):
+            return text
+    return None
+
+
+def _real_runtime_audit(event: str, args: tuple) -> None:
+    if event not in _RUNTIME_EVENTS or not _REAL_RUNTIME_ROOTS:
+        return
+    candidates = args[1:2] if event.startswith("socket.") else args[:2]
+    for value in candidates:
+        if isinstance(value, int):
+            continue
+        hit = _touches_real_runtime(value)
+        if hit is not None:
+            _real_runtime_hits.append(f"{event} {hit}")
+            raise PermissionError(13, "test touched the real SmoothCast runtime dir (#3593)", hit)
+
+
+_REAL_RUNTIME_ROOTS = _real_runtime_roots()
+sys.addaudithook(_real_runtime_audit)
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_real_runtime_dir():
+    """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
+    _real_runtime_hits.clear()
+    yield
+    if _real_runtime_hits:
+        hits = sorted(set(_real_runtime_hits))
+        _real_runtime_hits.clear()
+        pytest.fail("touched the real per-user SmoothCast runtime dir; give the test a short "
+                    f"private XDG_RUNTIME_DIR: {hits[:5]}", pytrace=False)
+
 
 # Only this module exercises the real FFmpeg version probe (#242).
 _REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
