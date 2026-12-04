@@ -247,3 +247,41 @@ def test_distinct_surrogate_peer_names_do_not_collide(tmp_path):
     assert store.origin("o1")["entry_count"] == 2
     store.apply_changes("o1", "e", [{"op": "delete", "content_key": "k\udcff"}], 2, 3.0)
     assert len(store.keys("o1")) == 1
+
+
+def test_replica_row_cap_does_not_drop_existing_snapshot_updates(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 1)
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    store.touch_origin("o1", "Study", 1.0)
+    first = {"content_key": "k1", "kind": "video", "title": "Old"}
+    store.apply_snapshot_page("o1", "e1", [first], "next", 1, 2.0)
+
+    updated = {**first, "title": "Updated"}
+    extra = {"content_key": "k2", "kind": "video", "title": "Over cap"}
+    store.apply_snapshot_page("o1", "e1", [updated, extra], None, 2, 3.0)
+
+    rows = store.conn.execute(
+        "SELECT content_key,title FROM rentries WHERE origin_id='o1'").fetchall()
+    assert rows == [("k1", "Updated")]
+    assert store.origin("o1")["seq"] == 2
+    store.close()
+
+
+def test_replica_row_cap_does_not_drop_existing_change_updates(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 1)
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    store.touch_origin("o1", "Study", 1.0)
+    store.apply_snapshot_page(
+        "o1", "e1", [{"content_key": "k1", "kind": "video", "title": "Old"}],
+        None, 1, 2.0)
+
+    store.apply_changes("o1", "e1", [
+        {"op": "upsert", "entry": {"content_key": "k1", "kind": "video", "title": "Updated"}},
+        {"op": "upsert", "entry": {"content_key": "k2", "kind": "video", "title": "Over cap"}},
+    ], 2, 3.0)
+
+    rows = store.conn.execute(
+        "SELECT content_key,title FROM rentries WHERE origin_id='o1'").fetchall()
+    assert rows == [("k1", "Updated")]
+    assert store.origin("o1")["seq"] == 2
+    store.close()
