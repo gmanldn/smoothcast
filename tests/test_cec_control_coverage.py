@@ -116,8 +116,7 @@ def test_waker_reports_first_failure_reason_without_second_command(reason):
 def test_waker_second_command_failure_reports_its_failure():
     send = Scripted(OK, {"ok": False, "out": "", "reason": "busy"})
     out = cec.Waker(send).wake_for_cast("r", "off", True)
-    assert out["acted"] is False and send.sent == ["on 0", "as"]
-    # NOTE: src reports why=r1["reason"] (empty) here instead of the second command's "busy".
+    assert out == {"acted": False, "why": "busy"} and send.sent == ["on 0", "as"]  # #3241
 
 
 def test_waker_remembers_tv_that_ignores_wake_and_logs_once():

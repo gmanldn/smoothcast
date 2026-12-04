@@ -56,6 +56,24 @@ def test_choose_language_priority_order_and_case():
     assert ap.choose([EN, FR], [], {}, ["de"])["audio"] == 0         # no match: first real track
 
 
+def test_choose_matches_two_and_three_letter_language_codes():
+    """#3241: MKV tracks usually carry ISO 639-2 codes; prefixes broke spa/es, ger/de, jpn/ja."""
+    spa = {"index": 1, "language": "spa"}
+    assert ap.choose([EN, spa], [], {}, ["es"])["audio"] == 1
+    assert ap.choose([{"index": 0, "language": "en"}, {"index": 1, "language": "es"}], [], {}, ["spa"])["audio"] == 1
+    assert ap.choose([EN, {"index": 1, "language": "ger"}], [], {}, ["de"])["audio"] == 1  # 639-2/B vs 639-1
+    assert ap.choose([EN, {"index": 1, "language": "jpn"}], [], {}, ["ja"])["audio"] == 1
+    assert ap.choose([spa], SUBS, {}, ["es"])["subtitle"] is None  # audio already wanted: no captions
+    subs = [{"index": 20, "language": "eng"}, {"index": 21, "language": "spa"}]
+    assert ap.add_my_captions({}, subs, ["es"])["subtitle"] == 21
+
+
+def test_undetermined_language_never_counts_as_a_match():
+    und = {"index": 1, "language": "und"}
+    assert ap.choose([EN, und], [], {}, ["und", "mul"])["audio"] == 0  # no real preference: first track
+    assert ap.choose([und], SUBS, {}, ["und"])["subtitle"] is None      # no preferred languages left
+
+
 def test_ad_track_prefers_pick_language_then_any_ad():
     ad_fr = {"index": 3, "language": "fra", "title": "Audio description"}
     prefs = {"ad_track": True}
