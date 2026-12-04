@@ -12,6 +12,8 @@ INPUTS = (
     "tests/test_ship_patch.py", "tests/test_ticket_versioning.py",
     "tests/test_version*", "tests/test_stale_runtime_notice.py",
     "tests/test_integration_lease.py", "tests/test_fleet_flow.py",
+    "tests/test_install_integration_service.py", "tests/test_integration_queue_conflicts.py",
+    "tests/test_integration_queue_json.py", "tests/test_batch_certify.py",
     "tests/test_control_plane_scope.py", "tests/conftest.py",
     "conftest.py", "pytest.ini", "setup.cfg", "setup.py", "pyproject.toml",
     "src/cast_app_lifecycle.py", "src/cli.py", "src/commit_identity.py",
