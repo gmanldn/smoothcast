@@ -57,6 +57,7 @@ def route(handler, method: str, path: str) -> bool:
         import portal_host_maintenance
         import portal_update_install
         import portal_update_status
+        import runtime_staleness
         snapshot = runner.snapshot()
         portal_update_status.start_first_check(runner, snapshot)
         install = portal_update_install.install_status(
@@ -66,6 +67,7 @@ def route(handler, method: str, path: str) -> bool:
                             "link_setup": portal_host_maintenance.link_setup_status(),
                             "home": portal_update_status.home_status(snapshot, can_start=host),
                             "install": install,
+                            "runtime": runtime_staleness.status(),
                             **snapshot})
         return True
     body = handler._body_cache
