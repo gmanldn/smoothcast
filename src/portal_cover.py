@@ -157,7 +157,8 @@ def eligible_cover(window, state) -> Cover | None:
     title, year = parse_title(path.name)
     audio = bool(getattr(media, "is_audio_only", False))
     cfg = getattr(window, "cfg", None) or {}
-    return Cover(path, title, year, audio, cfg.get("show_cover_art", True) is not False)
+    import video_settings
+    return Cover(path, title, year, audio, video_settings.VideoSettings.from_config(cfg).show_cover_art)
 
 
 def publish_room_cover(server, window, state, *, submit, embedded=None) -> None:

@@ -14,6 +14,7 @@ import time
 
 import playback_state
 import session_plan
+import settings
 
 
 class HeadlessPlaybackOps:
@@ -27,7 +28,7 @@ class HeadlessPlaybackOps:
 
     def sleep_tick(self, now: float | None = None) -> bool:
         """Stop playback once the timer expires. Returns True when it fired (call about once a second)."""
-        deadline = self.cfg.get("sleep_timer_deadline")
+        deadline = settings.PlaybackSettings.from_config(self.cfg).sleep_deadline
         if not playback_state.timer_expired(deadline, time.time() if now is None else now):
             return False
         self.cfg["sleep_timer_deadline"] = 0.0
@@ -46,7 +47,7 @@ class HeadlessPlaybackOps:
         return item, float(state["position"] or 0.0)
 
     def open_recent(self, index: int) -> None:
-        recents = self.cfg.get("recents") or []
+        recents = settings.HistorySettings.from_config(self.cfg).recents
         if type(index) is int and 0 <= index < len(recents):
             path = pathlib.Path(recents[index])
             if path.is_file():
