@@ -137,3 +137,60 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
             ann.assert_clean()
     finally:
         room.close()
+
+
+def _visible_heads(page) -> list[str]:
+    return page.evaluate("[...document.querySelectorAll('#magnetResults .find-group:not([hidden]) .find-group-head')]"
+                         ".map(e => e.textContent.trim())")
+
+
+def test_find_kind_chips_filter_loaded_torrent_groups_without_a_new_query():
+    room = Room([])
+    provider = FixtureProvider()
+    room.server.link_readiness_provider = provider
+    local: list[str] = []
+
+    def library(text, limit):
+        local.append(text)
+        return iter([("results", {"groups": [], "pending_origins": []}), ("done", {})])
+
+    room.server.library_search_stream = library
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
+            ann.open("findPanel")
+            page = ann.page
+            page.locator("#findInput").fill("sherlock homes")
+            _search(ann)
+            assert _visible_heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
+            _group(page, "Music").locator("summary").click()  # collapse one group first
+
+            films = page.locator("#findChips button[data-kind='film']")
+            films.click()
+            assert films.get_attribute("aria-pressed") == "true"
+            assert _visible_heads(page) == ["Films (3)"]
+            status = page.locator("#magnetSearchStatus")
+            status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
+
+            page.locator("#findChips button[data-kind='video']").click()
+            assert _visible_heads(page) == []
+            status.filter(has_text="No open torrents match this filter").wait_for(timeout=8000)
+
+            page.locator("#findChips button[data-kind='video']").click()  # off again: All
+            assert _visible_heads(page) == ["Books (1)", "Films (3)", "Music (1)", "TV Shows (1)"]
+            status.filter(has_text="6 compatible open torrents").wait_for(timeout=8000)
+            assert _group(page, "Music").evaluate("el => el.open") is False, "filtering keeps collapse state"
+            assert provider.queries == ["sherlock homes"], "a filter change must not query providers again"
+            assert local, "the local library search still ran"
+
+            # A filter chosen before results arrive applies to them when they land.
+            films.click()
+            page.locator("#magnetSearch").click()
+            status.filter(has_text="3 of 6 open torrents match this filter").wait_for(timeout=8000)
+            assert _visible_heads(page) == ["Films (3)"]
+            assert provider.queries == ["sherlock homes", "sherlock homes"]
+            assert room.app.queue == [], "searching must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
