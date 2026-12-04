@@ -197,7 +197,14 @@ ACTIONS = {
     "signal": "signal_response",
     "music_order": "music_order_response",
     "threads": "threads_response",
+    "store_notice": "store_notice_response",
 }
+
+
+def store_notice_response(handler) -> None:
+    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#2094)."""
+    import portal_host_store_notice
+    portal_host_store_notice.store_notice_response(handler)
 
 
 def threads_response(handler) -> None:
@@ -625,3 +632,11 @@ def _with_threads(html: str) -> str:
 
 
 _PANEL = _with_threads(_PANEL)
+
+
+def _with_store_notice(html: str) -> str:
+    import portal_host_store_notice
+    return html + portal_host_store_notice.PANEL
+
+
+_PANEL = _with_store_notice(_PANEL)
