@@ -44,6 +44,7 @@ def suggested_name(*, user: str | None = None, gecos: str | None = None) -> str:
             user = getpass.getuser()
         except Exception:  # noqa: BLE001 - no account name available (service, container)
             user = ""
+    # POSIX-only pwd, reviewed in tests/test_windows_portability_lint.py BASELINE (#3578).
     if gecos is None and user and os.name == "posix":
         try:
             import pwd
