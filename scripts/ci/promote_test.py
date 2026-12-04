@@ -7,7 +7,7 @@ and passed. It only ever fast-forwards, so its tip is byte-for-byte the tested
 commit. ``main`` is owner-controlled and is never read or written here.
 
     promote_test.py plan --sha SHA              # qualify this push? (GITHUB_OUTPUT lines)
-    promote_test.py promote --sha SHA --run-url URL
+    promote_test.py promote --sha SHA --run-url URL [--run-id N --evidence-dir D] [--strict]
     promote_test.py red --sha SHA --run-url URL --lane NAME=RESULT ...
     promote_test.py mark --from PREVIOUS_TEST --sha SHA --run-url URL
 
@@ -15,7 +15,14 @@ commit. ``main`` is owner-controlled and is never read or written here.
 ``PREVIOUS_TEST..SHA`` after that range qualified green: the singleton run
 tested them together. The comment is a notice; the run stays the evidence.
 
-Exit status: 0 done, 10 nothing to do, 1 refused (ancestry, API or bad input).
+By default a snapshot is green when every lane passed, or when each failing test
+id (from the run's JUnit) is already in ``docs/test-baseline.json`` at the current
+``test`` tip: no new failures (#3697, scripts/ci/qualify_baseline.py). Crashes,
+timeouts, cancellations, missing lanes and failures without JUnit still block.
+``--strict`` restores all-green for when the baseline reaches zero.
+
+Exit status: 0 done, 10 nothing to do, 11 blocked by new failures, 1 refused
+(ancestry, API or bad input).
 Only git and the ``gh`` CLI are needed; no third-party packages.
 """
 from __future__ import annotations
@@ -24,11 +31,15 @@ import argparse
 from datetime import datetime
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 from typing import Callable, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import qualify_baseline as qb  # noqa: E402
 
 REPOSITORY = "gmanldn/smoothcast"
 TEST = "test"
@@ -36,6 +47,8 @@ DEVELOP = "develop"
 LABEL = "develop-not-promotable"
 ISSUE_TITLE = "develop is not promotable to test"
 NOTHING = 10
+BLOCKED = 11  # lanes ran but the baseline-relative rule found new failures or no evidence
+ID_LIMIT = 40  # failing ids listed per issue body; the rest are counted, not dropped silently
 JOURNAL_LIMIT = 40
 MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
 QUALIFICATION_INTERVAL = 1800
@@ -119,10 +132,14 @@ def pr_title(version: str, sha: str) -> str:
 
 
 def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
-            subjects: list[str], total: int, run_url: str, lanes: dict[str, str]) -> str:
+            subjects: list[str], total: int, run_url: str, lanes: dict[str, str],
+            known_red: int = 0) -> str:
     """Promotion record: what moved, what proved it. Pure."""
     lines = [
-        "Automatic promotion of a fully qualified `develop` commit to `test`.",
+        "Automatic promotion of a fully qualified `develop` commit to `test`."
+        if not known_red else
+        "Automatic promotion of a `develop` commit to `test`: no new failures against the "
+        f"baseline ({known_red} known-red test id(s) remain; this is not an all-green claim).",
         "",
         f"- Tested commit: `{sha}` ({version})",
         f"- Previous test: `{previous}` ({previous_version})",
@@ -145,7 +162,8 @@ def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
     return "\n".join(lines) + "\n"
 
 
-def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[str, str]) -> str:
+def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[str, str],
+               new_failures: Optional[dict] = None, reasons: Optional[list] = None) -> str:
     """Single tracking issue body, rewritten in place on every red run. Pure."""
     lines = [
         "The newest fully tested `develop` commit could not advance `test`.",
@@ -158,6 +176,19 @@ def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[st
         "## Lanes",
     ]
     lines += [f"- {name}: **{result}**" for name, result in sorted(lanes.items())]
+    if reasons:
+        lines += ["", "## Why it is not promotable"] + [f"- {reason}" for reason in reasons[:ID_LIMIT]]
+    if new_failures:
+        lines += ["", "## New failing tests (not in the baseline at test)"]
+        shown = 0
+        for job, ids in sorted(new_failures.items()):
+            lines.append(f"- {job}")
+            for item in ids[:max(0, ID_LIMIT - shown)]:
+                lines.append(f"  - `{item}`")
+            shown += min(len(ids), max(0, ID_LIMIT - shown))
+        total = sum(len(ids) for ids in new_failures.values())
+        if total > shown:
+            lines.append(f"- ... and {total - shown} more in the run's JUnit")
     lines += [
         "",
         "Nothing here blocks `develop`. Fix the failing lanes; the next green run "
@@ -179,14 +210,17 @@ def tested_marker(issue: int, sha: str) -> str:
     return f"<!-- sc-tested v1 issue={issue} sha={sha} -->"
 
 
-def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url: str) -> str:
+def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url: str,
+                   known_red: int = 0) -> str:
     """Notice on a ticket covered by a green singleton qualification. Pure.
 
     Never starts with "claim" or mentions a claim release: agent.py's lease
     parser must ignore it. It records CI evidence only, never acceptance.
     """
+    verdict = ("passed every qualification lane" if not known_red else
+               f"had no new failures against the baseline ({known_red} known-red test id(s) remain)")
     return (
-        f"Tested: develop `{sha[:12]}` ({version}) passed every qualification lane "
+        f"Tested: develop `{sha[:12]}` ({version}) {verdict} "
         f"and was promoted to `test`. It includes this ticket's commits since the "
         f"previous test `{previous[:12]}`.\n"
         f"Evidence: {run_url}\n"
@@ -254,6 +288,78 @@ def _tracking_issues(repo: str) -> list[int]:
     """Open tracking issues, oldest first. Normally one; listing can lag a write."""
     found = api(f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=10")
     return sorted(item["number"] for item in found if "pull_request" not in item)
+
+
+# ------------------------------------------------------- baseline evidence
+
+def read_at(rev: str, path: str) -> Optional[str]:
+    """File text at a commit, or None when the path does not exist there."""
+    result = _run(["git", "show", f"{rev}:{path}"])
+    return result.stdout if result.returncode == 0 else None
+
+
+def run_jobs(repo: str, run_id: int, get=api) -> dict:
+    """Job name -> conclusion for the latest attempt of a run, bounded paging."""
+    jobs: dict = {}
+    for page in range(1, 6):
+        payload = get(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}")
+        rows = payload.get("jobs") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            raise PromoteError("qualification job list unavailable")
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("name"), str):
+                jobs[row["name"]] = row.get("conclusion")
+        if len(rows) < 100:
+            return jobs
+    raise PromoteError("qualification job list truncated")
+
+
+def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
+    """Job name -> failing ids from downloaded artefacts, None when absent or unreadable."""
+    junit: dict = {}
+    for job in jobs:
+        name = qb.artifact_name(job, sha)
+        if name is None:
+            continue
+        found = [f for f in sorted((Path(evidence_dir) / name).glob("*.xml"))
+                 if f.is_file() and not f.is_symlink()]
+        try:
+            junit[job] = (frozenset().union(*(qb.junit_failures(f.read_bytes()) for f in found))
+                          if found else None)
+        except (OSError, qb.BaselineError):
+            junit[job] = None
+    return junit
+
+
+def judge(args, sha: str, test: str, lanes: dict) -> qb.Verdict:
+    """Baseline-relative verdict for a snapshot with failing lanes; never raises on red."""
+    if any(result not in ("success", "failure") for result in lanes.values()) or not lanes:
+        raise PromoteError("a lane was skipped, cancelled or missing; refusing to promote")
+    if args.strict:
+        return qb.Verdict(False, ["strict mode: every lane must pass"])
+    if args.run_id is None or not args.evidence_dir:
+        return qb.Verdict(False, ["no run evidence supplied (--run-id and --evidence-dir)"])
+    try:
+        baseline = qb.parse_baseline(read_at(test, qb.BASELINE_PATH))
+        if baseline is None and args.seed_baseline:
+            baseline = qb.parse_baseline(read_at(sha, qb.BASELINE_PATH))  # owner-invoked seed
+        elif baseline is not None:
+            grown = qb.widened(baseline, qb.parse_baseline(read_at(sha, qb.BASELINE_PATH)) or {})
+            if grown:
+                return qb.Verdict(False, ["the snapshot widens the baseline file; it may only shrink: "
+                                          + ", ".join(sorted(grown))])
+        jobs = run_jobs(args.repo, args.run_id)
+        return qb.evaluate(jobs, load_junit(jobs, sha, args.evidence_dir), baseline)
+    except qb.BaselineError as exc:
+        return qb.Verdict(False, [str(exc)])
+
+
+def set_output(**values) -> None:
+    """Expose step outputs to later jobs (GITHUB_OUTPUT); a no-op outside Actions."""
+    target = os.environ.get("GITHUB_OUTPUT")
+    if target:
+        with open(target, "a", encoding="utf-8") as stream:
+            stream.writelines(f"{key}={str(value).lower()}\n" for key, value in values.items())
 
 
 # ---------------------------------------------------------------- commands
@@ -371,7 +477,8 @@ def cmd_mark(args) -> int:
                 skipped += 1
                 continue
             api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
-                issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url)})
+                issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
+                known_red=args.known_red)})
             marked.append(number)
         except PromoteError as exc:
             failed.append(number)
@@ -388,21 +495,34 @@ def cmd_mark(args) -> int:
 def cmd_promote(args) -> int:
     sha, repo = _check_sha(args.sha), args.repo
     lanes = parse_lanes(args.lane)
-    if not qualified(lanes):
+    if not qualified(lanes) and (args.strict or args.run_id is None or not args.evidence_dir
+                                 or any(r not in ("success", "failure") for r in lanes.values())):
         raise PromoteError("not every lane ran and passed; refusing to promote")
     develop, test = remote_tip(DEVELOP), remote_tip(TEST)
     if develop is None:
         raise PromoteError("develop does not exist")
     if not promotable(sha, develop, test, is_ancestor):
         print(f"nothing to promote: test already contains {sha}")
+        set_output(promoted=False, known_red=0)
         return NOTHING
     assert test is not None
+    known_red, failing = 0, {}
+    if not qualified(lanes):
+        verdict = judge(args, sha, test, lanes)
+        if not verdict.ok:
+            for reason in verdict.reasons:
+                print(f"blocked: {reason}")
+            set_output(promoted=False, known_red=0)
+            return BLOCKED
+        known_red, failing = verdict.known_red, verdict.failing
+        print(f"baseline-relative: no new failures; {known_red} known-red test id(s) remain")
     version = version_label(git("show", f"{sha}:src/version.py"))
     previous_version = version_label(git("show", f"{test}:src/version.py"))
     subjects = git("log", "--first-parent", "--format=%s", f"-n{JOURNAL_LIMIT}", f"{test}..{sha}").splitlines()
     total = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
     body = pr_body(sha=sha, previous=test, version=version, previous_version=previous_version,
-                   subjects=subjects, total=total, run_url=args.run_url, lanes=lanes)
+                   subjects=subjects, total=total, run_url=args.run_url, lanes=lanes,
+                   known_red=known_red)
 
     # 1. Pin the evidence: a branch at the exact tested commit, and its PR.
     branch = promote_branch(sha)
@@ -424,6 +544,10 @@ def cmd_promote(args) -> int:
     if api(f"repos/{repo}/git/ref/heads/{TEST}")["object"]["sha"] != sha:
         raise PromoteError("test does not name the tested commit after the update")
     print(f"test fast-forwarded {test[:12]} -> {sha[:12]} ({version}); PR #{number}")
+    set_output(promoted=True, known_red=known_red)
+    if args.baseline_out:
+        # The shrunken baseline for the next cycle: exactly this snapshot's failing set.
+        Path(args.baseline_out).write_text(qb.render_baseline(sha, failing), encoding="utf-8")
 
     # 3. Bookkeeping. test is already correct; failures here are reported, not fatal.
     try:
@@ -456,7 +580,10 @@ def cmd_red(args) -> int:
     if test is None:
         raise PromoteError("the test branch does not exist; the owner must seed it")
     behind = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
-    body = issue_body(sha=sha, test=test, behind=behind, run_url=args.run_url, lanes=lanes)
+    verdict = judge(args, sha, test, lanes) if args.run_id is not None and args.evidence_dir else None
+    body = issue_body(sha=sha, test=test, behind=behind, run_url=args.run_url, lanes=lanes,
+                      new_failures=verdict.new if verdict else None,
+                      reasons=verdict.reasons if verdict else None)
     issues = _tracking_issues(repo)
     if not issues:
         created = api(f"repos/{repo}/issues", "POST",
@@ -483,12 +610,21 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--run-url", required=True)
         if name in ("promote", "red"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
+            command.add_argument("--run-id", type=int, help="Actions run whose jobs are judged")
+            command.add_argument("--evidence-dir", help="downloaded per-lane JUnit artefacts")
+            command.add_argument("--strict", action="store_true",
+                                 help="all-green only: use once the baseline reaches zero")
+            command.add_argument("--seed-baseline", action="store_true",
+                                 help="owner-invoked: when test has no baseline, trust the snapshot's file")
         if name == "promote":
             command.add_argument("--merge-wait", type=int, default=30, help="polls, 2 s apart")
+            command.add_argument("--baseline-out", help="write the next baseline JSON here after promoting")
         if name == "mark":
             command.add_argument("--from", dest="previous", required=True,
                                  help="the test tip before this run promoted")
             command.add_argument("--limit", type=int, default=MARK_LIMIT)
+            command.add_argument("--known-red", type=int, default=0,
+                                 help="known-red test ids remaining in the promoted baseline")
         command.set_defaults(handler=handler)
     args = parser.parse_args(argv)
     try:

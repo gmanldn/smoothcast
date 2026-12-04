@@ -1,0 +1,241 @@
+"""Baseline-relative qualification verdict (#3697). Pure: no network, git or GitHub."""
+from pathlib import Path
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+
+import promote_test as pt  # noqa: E402
+import qualify_baseline as qb  # noqa: E402
+
+LINUX, MAC, WIN = qb.REQUIRED_JOBS
+VERDICT = qb.AGGREGATE_JOBS[0]
+GREEN = {LINUX: "success", MAC: "success", WIN: "success"}
+
+
+def junit(*bad, good=("t::ok",)):
+    cases = "".join(f'<testcase classname="{i.split("::")[0]}" name="{i.split("::")[1]}"/>' for i in good)
+    cases += "".join(f'<testcase classname="{i.split("::")[0]}" name="{i.split("::")[1]}"><failure/></testcase>'
+                     for i in bad)
+    return f'<testsuites><testsuite>{cases}</testsuite></testsuites>'.encode()
+
+
+def test_junit_failures_take_failures_and_errors_only():
+    raw = (b'<testsuite><testcase classname="a.b" name="x"><failure/></testcase>'
+           b'<testcase classname="a.b" name="y"><error/></testcase>'
+           b'<testcase classname="a.b" name="z"><skipped/></testcase>'
+           b'<testcase classname="a.b" name="w"/></testsuite>')
+    assert qb.junit_failures(raw) == {"a.b::x", "a.b::y"}
+
+
+@pytest.mark.parametrize("raw", [b"<nope/>", b"not xml", b"<testsuite/>", b"<!DOCTYPE x><testsuite/>",
+                                 b"<testsuite>\0</testsuite>"])
+def test_unreadable_or_empty_junit_is_an_error_never_zero_failures(raw):
+    with pytest.raises(qb.BaselineError):
+        qb.junit_failures(raw)
+
+
+def test_all_green_has_no_failing_ids_and_needs_no_baseline():
+    verdict = qb.evaluate(GREEN, {LINUX: frozenset(), MAC: frozenset(), WIN: frozenset()}, None)
+    assert verdict.ok and verdict.known_red == 0 and verdict.failing == {}
+
+
+def test_failures_inside_the_baseline_pass_and_are_counted():
+    base = {LINUX: frozenset({"a::1", "a::2"}), WIN: frozenset({"a::1"})}
+    jobs = dict(GREEN, **{LINUX: "failure", WIN: "failure", VERDICT: "failure"})
+    junit_ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset({"a::1"})}
+    verdict = qb.evaluate(jobs, junit_ids, base)
+    assert verdict.ok and verdict.known_red == 2
+    assert verdict.failing == {LINUX: {"a::1"}, WIN: {"a::1"}}  # the next baseline shrinks to this
+
+
+def test_a_new_failing_id_blocks_even_when_others_are_known():
+    base = {LINUX: frozenset({"a::1"})}
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    verdict = qb.evaluate(jobs, {LINUX: frozenset({"a::1", "a::new"}), MAC: frozenset(), WIN: frozenset()}, base)
+    assert not verdict.ok and verdict.new == {LINUX: ["a::new"]}
+    assert "1 new failing test id(s)" in verdict.reasons[-1]
+
+
+def test_ids_are_keyed_per_lane_so_linux_red_does_not_excuse_windows():
+    base = {LINUX: frozenset({"a::1"})}
+    jobs = dict(GREEN, **{WIN: "failure"})
+    verdict = qb.evaluate(jobs, {LINUX: frozenset(), MAC: frozenset(), WIN: frozenset({"a::1"})}, base)
+    assert not verdict.ok and verdict.new == {WIN: ["a::1"]}
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "timed_out", "action_required", None])
+def test_crash_timeout_cancel_never_get_a_free_pass(conclusion):
+    jobs = dict(GREEN, **{LINUX: conclusion})
+    verdict = qb.evaluate(jobs, {LINUX: None}, {LINUX: frozenset({"a::1"})})
+    assert not verdict.ok and any("not a test failure" in r for r in verdict.reasons)
+
+
+def test_failed_job_without_junit_or_with_clean_junit_blocks():
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    assert "no JUnit evidence" in qb.evaluate(jobs, {LINUX: None}, {}).reasons[0]
+    clean = qb.evaluate(jobs, {LINUX: frozenset()}, {LINUX: frozenset({"a::1"})})
+    assert not clean.ok and "no failing test" in clean.reasons[0]
+
+
+def test_a_failed_verify_job_has_no_junit_so_it_blocks():
+    jobs = dict(GREEN, **{"Verify / Type check (mypy)": "failure"})
+    verdict = qb.evaluate(jobs, {}, {LINUX: frozenset({"a::1"})})
+    assert not verdict.ok and "Type check (mypy): failed with no JUnit evidence" in verdict.reasons[0]
+
+
+def test_a_missing_required_lane_blocks():
+    jobs = {LINUX: "success", MAC: "success"}
+    verdict = qb.evaluate(jobs, {}, {})
+    assert not verdict.ok and f"required lane missing: {WIN}" in verdict.reasons[0]
+
+
+def test_aggregate_verdict_failure_alone_is_unexplained_and_blocks():
+    verdict = qb.evaluate(dict(GREEN, **{VERDICT: "failure"}), {}, {})
+    assert not verdict.ok and "no attributed test failure" in verdict.reasons[0]
+
+
+def test_no_baseline_at_the_test_tip_is_strict():
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    verdict = qb.evaluate(jobs, {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}, None)
+    assert not verdict.ok and any("strict rule applies" in r for r in verdict.reasons)
+
+
+def test_strict_flag_blocks_any_failure_even_inside_the_baseline():
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
+    assert qb.evaluate(jobs, ids, {LINUX: frozenset({"a::1"})}).ok
+    strict = qb.evaluate(jobs, ids, {LINUX: frozenset({"a::1"})}, strict=True)
+    assert not strict.ok and strict.new == {LINUX: ["a::1"]}
+
+
+def test_baseline_roundtrips_deterministically_and_rejects_garbage():
+    text = qb.render_baseline("a" * 40, {WIN: {"b::2", "a::1"}, LINUX: set(), MAC: ["c::3"]})
+    assert text == qb.render_baseline("a" * 40, {MAC: ["c::3"], WIN: ["a::1", "b::2"]})
+    assert qb.parse_baseline(text) == {MAC: {"c::3"}, WIN: {"a::1", "b::2"}}
+    assert qb.parse_baseline(None) is None
+    for bad in ("{}", "[]", "nope", '{"schema": 2, "lanes": {}}', '{"schema": 1, "lanes": []}'):
+        with pytest.raises(qb.BaselineError):
+            qb.parse_baseline(bad)
+
+
+def test_the_baseline_may_never_widen():
+    old = {LINUX: frozenset({"a::1"})}
+    assert qb.widened(old, {LINUX: frozenset({"a::1"})}) == {}
+    assert qb.widened(old, {LINUX: frozenset()}) == {}
+    assert qb.widened(old, {LINUX: frozenset({"a::1", "a::2"}), WIN: frozenset({"w::1"})}) == {
+        LINUX: ["a::2"], WIN: ["w::1"]}
+
+
+def test_artifact_names_follow_the_regression_workflow_uploads():
+    sha = "f" * 40
+    assert qb.artifact_name(LINUX, sha) == f"regressions-{sha}-ubuntu-24.04"
+    assert qb.artifact_name("Regressions / Regression suite (isolated GTK)", sha) == f"regressions-{sha}-isolated-gtk"
+    assert qb.artifact_name("Verify / Lint", sha) is None
+
+
+# ---- promote_test wiring: injected API and artefact directory, never real GitHub ----
+
+def test_run_jobs_pages_and_refuses_truncation():
+    pages = {1: {"jobs": [{"name": f"j{i}", "conclusion": "success"} for i in range(100)]},
+             2: {"jobs": [{"name": "last", "conclusion": "failure"}]}}
+    get = lambda path: pages[int(path.rsplit("page=", 1)[1])]  # noqa: E731
+    jobs = pt.run_jobs("o/r", 9, get=get)
+    assert len(jobs) == 101 and jobs["last"] == "failure"
+    with pytest.raises(pt.PromoteError):
+        pt.run_jobs("o/r", 9, get=lambda path: {"jobs": [{"name": path, "conclusion": "x"}] * 100})
+    with pytest.raises(pt.PromoteError):
+        pt.run_jobs("o/r", 9, get=lambda path: {})
+
+
+def test_load_junit_reads_per_lane_artifacts_and_marks_bad_ones_missing(tmp_path):
+    sha = "e" * 40
+    (tmp_path / f"regressions-{sha}-ubuntu-24.04").mkdir()
+    (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-results.xml").write_bytes(junit("m::t"))
+    (tmp_path / f"regressions-{sha}-macos-15").mkdir()
+    (tmp_path / f"regressions-{sha}-macos-15" / "regression-results.xml").write_bytes(b"<garbage")
+    loaded = pt.load_junit({LINUX: "failure", MAC: "failure", WIN: "failure", "Verify / Lint": "success"},
+                           sha, str(tmp_path))
+    assert loaded == {LINUX: {"m::t"}, MAC: None, WIN: None}
+
+
+def _args(**over):
+    base = dict(strict=False, run_id=7, evidence_dir="d", seed_baseline=False, repo="o/r")
+    base.update(over)
+    return type("A", (), base)()
+
+
+def _stub(monkeypatch, *, tip, snapshot, jobs, failing):
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: {"tip": tip, "snap": snapshot}[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: jobs)
+    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: failing)
+
+
+FAIL_LANES = {"regressions": "failure", "verify": "success"}
+
+
+def test_judge_promotes_on_subset_and_blocks_a_new_id(monkeypatch):
+    tip = qb.render_baseline("t", {LINUX: {"a::1", "a::2"}})
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    _stub(monkeypatch, tip=tip, snapshot=None, jobs=jobs,
+          failing={LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()})
+    assert pt.judge(_args(), "snap", "tip", FAIL_LANES).ok
+    _stub(monkeypatch, tip=tip, snapshot=None, jobs=jobs,
+          failing={LINUX: frozenset({"a::9"}), MAC: frozenset(), WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", "tip", FAIL_LANES).ok
+
+
+def test_judge_refuses_a_snapshot_file_that_widens_the_baseline(monkeypatch):
+    tip = qb.render_baseline("t", {LINUX: {"a::1"}})
+    wide = qb.render_baseline("s", {LINUX: {"a::1", "a::2"}})
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    _stub(monkeypatch, tip=tip, snapshot=wide, jobs=jobs, failing={LINUX: frozenset({"a::1"})})
+    verdict = pt.judge(_args(), "snap", "tip", FAIL_LANES)
+    assert not verdict.ok and "widens the baseline" in verdict.reasons[0]
+
+
+def test_seed_is_explicit_and_missing_baseline_is_strict(monkeypatch):
+    snap = qb.render_baseline("s", {LINUX: {"a::1"}})
+    jobs = dict(GREEN, **{LINUX: "failure"})
+    failing = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
+    _stub(monkeypatch, tip=None, snapshot=snap, jobs=jobs, failing=failing)
+    assert not pt.judge(_args(), "snap", "tip", FAIL_LANES).ok
+    assert pt.judge(_args(seed_baseline=True), "snap", "tip", FAIL_LANES).ok
+
+
+def test_judge_strict_or_no_evidence_or_non_failure_lane_never_passes(monkeypatch):
+    assert not pt.judge(_args(strict=True), "s", "t", FAIL_LANES).ok
+    assert not pt.judge(_args(run_id=None), "s", "t", FAIL_LANES).ok
+    with pytest.raises(pt.PromoteError):
+        pt.judge(_args(), "s", "t", {"regressions": "cancelled", "verify": "success"})
+
+
+def test_issue_body_lists_new_ids_bounded_and_the_reasons():
+    new = {LINUX: [f"m::t{i}" for i in range(60)]}
+    body = pt.issue_body(sha="1" * 40, test="2" * 40, behind=3, run_url="u", lanes={"verify": "failure"},
+                         new_failures=new, reasons=["60 new failing test id(s) not in the baseline"])
+    assert "`m::t0`" in body and "`m::t39`" in body and "`m::t40`" not in body
+    assert "... and 20 more" in body and "60 new failing" in body
+
+
+def test_baseline_mode_wording_never_claims_all_lanes_passed():
+    comment = pt.tested_comment(issue=4, sha="1" * 40, previous="2" * 40, version="v1.0.1",
+                                run_url="R", known_red=7)
+    assert "no new failures against the baseline (7 known-red" in comment
+    assert "passed every qualification lane" not in comment
+    body = pt.pr_body(sha="1" * 40, previous="2" * 40, version="v1", previous_version="v0",
+                      subjects=[], total=0, run_url="R", lanes={}, known_red=7)
+    assert "not an all-green claim" in body
+
+
+def test_promote_exits_blocked_without_touching_test(monkeypatch, capsys):
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: sha if branch == "develop" else test)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: (old, new) in {(test, sha), (sha, sha)})
+    monkeypatch.setattr(pt, "judge", lambda *a: qb.Verdict(False, ["1 new failing test id(s)"]))
+    monkeypatch.setattr(pt, "api", lambda *a, **k: pytest.fail("test must not be written"))
+    code = pt.main(["promote", "--sha", sha, "--run-url", "u", "--lane", "regressions=failure",
+                    "--lane", "verify=success", "--run-id", "5", "--evidence-dir", "d"])
+    assert code == pt.BLOCKED and "blocked: 1 new failing" in capsys.readouterr().out
