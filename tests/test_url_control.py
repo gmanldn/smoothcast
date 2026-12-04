@@ -84,5 +84,44 @@ class ClassificationTests(unittest.TestCase):
         self.assertFalse(url_control.is_direct_media_url("file:///tmp/a.mp4"))
 
 
+class RemoteSendTests(unittest.TestCase):
+    """GTK-free remote-URL cast send moved out of cast_remote_url (#3400)."""
+
+    URL = "https://cdn.example.com/film.mp4"
+
+    def _send(self, result, info=None):
+        from unittest import mock
+        import castctl
+        with mock.patch.object(castctl, "command", return_value=result) as command, \
+             mock.patch.object(castctl, "info", return_value=info) as observed:
+            outcome = url_control.send_remote_url("TV", self.URL)
+        command.assert_called_once_with("TV", "cast", "--no-subs", self.URL, timeout=60)
+        return outcome, observed
+
+    def test_confirmed_and_rejected_sends_need_no_receiver_read(self):
+        for result in ((True, "ok"), (False, "refused")):
+            with self.subTest(result=result):
+                outcome, observed = self._send(result)
+                self.assertEqual(outcome, result)
+                observed.assert_not_called()
+
+    def test_timeout_counts_only_when_our_exact_url_is_playing(self):
+        import castctl
+        timeout = (False, castctl.COMMAND_TIMEOUT_MESSAGE)
+        ours = {"player_state": "PLAYING", "content_id": self.URL}
+        outcome, _ = self._send(timeout, ours)
+        self.assertEqual(outcome, (True, castctl.COMMAND_TIMEOUT_MESSAGE))
+        for info in ({"player_state": "PLAYING", "content_id": "https://other/x.mp4"}, None):
+            outcome, _ = self._send(timeout, info)
+            self.assertFalse(outcome[0])
+
+    def test_checked_url_gives_catalogued_copy_never_the_exception(self):
+        self.assertEqual(url_control.checked_media_url(self.URL), (self.URL, ""))
+        url, message = url_control.checked_media_url("https://youtube.com/watch?v=1")
+        self.assertEqual(url, "")
+        self.assertTrue(message)
+        self.assertNotIn("Traceback", message)
+
+
 if __name__ == "__main__":
     unittest.main()
