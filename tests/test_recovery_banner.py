@@ -16,7 +16,7 @@ def test_web_front_page_has_live_recovery_banner():
 
 
 def test_room_state_publishes_recovery_from_the_watchdog():
-    tree = ast.parse((SRC / "cast_portal.py").read_text(encoding="utf-8"))
+    tree = ast.parse((SRC / "portal_status_view.py").read_text(encoding="utf-8"))
     keyed = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
              for k, v in zip(n.keys, n.values)
              if isinstance(k, ast.Constant) and k.value == "recovery"]
