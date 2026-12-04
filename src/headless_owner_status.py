@@ -5,12 +5,15 @@ once the port connects (before the LOAD), and acts on outcomes here, on its work
 finished follows the desktop finish plan (``cast_session._on_finished``: autonext,
 loop, loop_all) or leaves the room idle with the receiver kept; failed and lost are
 reported in ``last_error`` and release the receiver. The stream is retired without a
-STOP, as the desktop never stops after a confirmed IDLE. Kept apart from
-``headless_owner`` so the command seam stays small.
+STOP, as the desktop never stops after a confirmed IDLE. A failed LOAD or a failed /
+lost playback leaves one ``headless_recovery`` offer for the room page (#3579, #3062);
+``recover`` runs it through the normal play path. Kept apart from ``headless_owner``
+so the command seam stays small.
 """
 from __future__ import annotations
 
 import error_log
+import headless_recovery
 
 OWNER_ID = "core"
 
@@ -24,7 +27,7 @@ def _record_failure() -> None:
 
 class ReceiverStatusMixin:
     """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
-    ``_send`` and ``_play``; sets ``_status``, ``settings`` and ``on_change``."""
+    ``_send`` and ``_play``; sets ``_status``, ``settings``, ``on_change``, ``recovery``."""
 
     def _init_status(self, status, settings) -> None:
         """``status(on_event)`` builds the watcher (``receiver_watch.ReceiverStatus`` in
@@ -34,12 +37,14 @@ class ReceiverStatusMixin:
         # Called after an outcome changed the room, as the local API's on_change is
         # after a command: the portal republishes and the queue is saved.
         self.on_change = None
+        self.recovery = headless_recovery.Recovery()
 
     def _close_status(self) -> None:
         if self._status is not None:
             self._status.close()
 
     def _arm(self, item: str) -> None:
+        self.recovery.clear()  # a new play supersedes the failed one
         if self._status is not None:
             self._status.arm(item)
 
@@ -89,8 +94,53 @@ class ReceiverStatusMixin:
                     _record_failure()
                 self._send("stop")
                 self._send("release")
+                self._offer_recovery(port, event.item)
         retire = getattr(port, "retire", None)
         if retire is not None:
             retire()
         if self.on_change is not None:
             self.on_change()
+
+    # -- one-click recovery (#3579, #3062) --------------------------------------
+    def _offer_recovery(self, port, media: str) -> None:
+        """After a failure was reported in ``last_error``: plan the room page's one offer."""
+        self.recovery.failed(media, getattr(port, "name", "") or "", _identity(port),
+                             self.last_error)
+
+    def _load_failed(self, port, media: str) -> None:
+        """An accepted play's LOAD failed on the worker: offer recovery and republish
+        (no command reply carries this one to the portal)."""
+        self._offer_recovery(port, media)
+        if self.on_change is not None:
+            self.on_change()
+
+    def _recovery_facts(self, closing: bool) -> dict:
+        """What ``web_recovery.refusal`` reads, from the daemon's room and port."""
+        state = self.room.snapshot()["playback"]
+        owner, status = state["owner"], state["status"]
+        port = self._port
+        return {"closing": closing, "external": bool(owner) and owner != OWNER_ID,
+                "session_active": owner == OWNER_ID and status != "idle",
+                "current_selection": getattr(port, "name", "") or "",
+                "current_identity": _identity(port)}
+
+    def recovery_offer(self, *, closing: bool = False) -> dict | None:
+        """``status.cast_recovery`` for the room page; None when stale or unsafe."""
+        return self.recovery.offer(self._recovery_facts(closing))
+
+    def recover(self, token: object, *, closing: bool = False) -> str | None:
+        """Run the offered recovery for ``token`` once; a refusal message, or None."""
+        with self._lock:
+            pending, refused = self.recovery.take(token, self._recovery_facts(closing))
+            if refused is not None:
+                return refused
+            reply = self._play(self._port, pending.path)
+        if reply.get("accepted"):
+            return None
+        return "The receiver did not accept this media. Check the TV and try again."
+
+
+def _identity(port) -> tuple[str, str, str] | None:
+    """The attached receiver's identity (name, uuid, host), as ``retry_component`` compares."""
+    name = getattr(port, "name", "") if port is not None else ""
+    return (name, "", str(getattr(port, "host", "") or "")) if name else None
