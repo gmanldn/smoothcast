@@ -175,6 +175,7 @@ class HeadlessPortalHost(PortalQueueMixin):
     def status(self) -> dict:
         room = self.owner.room.snapshot()["playback"]
         active = room["owner"] == "core" and room["status"] != "idle"
+        duration = self.owner.playback_duration(room["item"]) if active else 0.0
         queue = self._portal_queue_status()
         session_id, revision, _owner = self.fence.snapshot()
         return {"session_id": session_id, "revision": revision,
@@ -185,7 +186,8 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "receiver": self.owner.snapshot()["receiver"] or "",
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
-                "position": room["position"], "queue": queue, "queue_total": len(queue),
+                "position": room["position"], "duration": duration, "can_seek": duration > 0,
+                "can_play_pause": active, "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None}
 

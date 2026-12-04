@@ -108,6 +108,15 @@ class HeadlessOwner(ReceiverStatusMixin):
         snap["last_error"] = self.last_error
         return snap
 
+    def playback_duration(self, media: str) -> float:
+        """Read the current LOAD's duration without waiting on the receiver."""
+        generation = self._load_generation
+        duration_for = getattr(self._port, "duration_for", None)
+        if duration_for is None or not self._load_idle.is_set():
+            return 0.0
+        duration = duration_for(media)
+        return duration if generation == self._load_generation else 0.0
+
     def receiver_view(self) -> dict:
         """Host, state, has_info and active of the bound receiver (an offline stub if none)."""
         view = getattr(self._port, "view", None)
@@ -252,6 +261,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._finish_load(*request)
         if event is not None:
             self._apply_status(*event)
+        elif self.on_change is not None:
+            self.on_change()  # publish media capabilities only after LOAD settles
 
     def _finish_load(self, port: ReceiverPort, media: str, generation: int) -> None:
         # Connect outside the scheduler; newer requests can supersede this
@@ -279,5 +290,3 @@ class HeadlessOwner(ReceiverStatusMixin):
             self.last_error = "The receiver did not accept the media."
             self._send("release")
             self._offer_recovery(port, media)
-        if self.on_change is not None:
-            self.on_change()

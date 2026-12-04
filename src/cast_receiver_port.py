@@ -168,6 +168,11 @@ class CastReceiverPort:
             error_log.log("Headless receiver session stop failed", exc_info=True, code="cast.backend_failure")
 
     # -- status view ----------------------------------------------------------
+    def duration_for(self, media: str) -> float:
+        """Duration of the matching loaded source, without querying the receiver."""
+        state = getattr(self._session, "state", None)
+        return state.duration if state is not None and state.file == str(pathlib.Path(media)) else 0.0
+
     def view(self) -> dict:
         """Host, state, has_info and active, as ``portal_host_ops.upload_target`` reads them."""
         info = None
