@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
-  # The complete three-OS regression suite (real GTK on Linux), cumulative
+  # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
   # version history and Windows artifact qualification, forced for every class.
   regressions:
     name: Regressions

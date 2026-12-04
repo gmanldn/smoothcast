@@ -101,6 +101,8 @@ class InstallLocationTests(unittest.TestCase):
                 self.assertFalse((destination / ".git").exists())
                 self.assertFalse((destination / "src" / "__pycache__").exists())
             self.assertTrue((destination / "setup" / "bootstrap.py").exists())
+            if os.name != "nt":
+                self.assertEqual(destination.stat().st_mode & 0o077, 0)
             self.assertTrue((source / ".git").exists())
 
     def test_update_failure_restores_old_code_and_keeps_venv_and_user_files(self):

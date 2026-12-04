@@ -90,6 +90,11 @@ jobs:
             echo "Full gate forced by the caller." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Mandatory splash and tab recovery regression (all releases)
+        run: |
+          node --version
+          python3 tests/test_portal_refresh_splash.py
+
   portable:
     name: Regression suite (${{ matrix.os }})
     needs: classify
@@ -148,6 +153,8 @@ jobs:
   # Never register a private development runner or reuse its service account,
   # credentials, home or caches here. Event filters are not an isolation boundary.
   # This is the only regression-suite lane that provisions native GTK.
+  # GTK LANE (#961): optional (verdict accepts skipped); DELETE with the verdict wiring at
+  # cutover (docs/GTK_DELETION_MANIFEST.md C2, step 8).
   selfhosted:
     name: Regression suite (isolated GTK)
     needs: classify
