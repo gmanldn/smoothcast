@@ -107,8 +107,9 @@ def test_modules_never_import_gi():
     (["--portable", "--web-daemon"], "native"),
     (["--portable"], "daemon"),
     (["--portable", "--boot"], "native"),
+    (["--portable"], "native"),
 ])
-def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch, args, mode):
+def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
@@ -116,20 +117,20 @@ def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch
     spec.loader.exec_module(sc)
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     monkeypatch.delenv("SMOOTHCAST_UPDATE_APPLIED", raising=False)
-    monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)  # legacy switch: ignored since the cutover
     monkeypatch.setattr(sc, "_target", lambda: "linux")
     monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
-    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: pytest.fail("GTK activation"))
-    # The runtime check is GTK-free since #3272 (GTK only with SMOOTHCAST_REQUIRE_GTK=1) and
-    # the daemon needs its cast dependencies, so the launcher still checks it; bootstrap
-    # must not run when it is ready.
-    monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
-    assert launch.bootstrap.GUI_CHECK not in launch.RUNTIME_CHECK or launch.bootstrap.gtk_required()
+    # The only single-instance probe left looks for a running daemon (or a pre-cutover
+    # window to hand over to); it must not activate a GTK application.
+    probed = []
+    monkeypatch.setattr(launch, "ensure_single_instance",
+                        lambda *a, **k: probed.append(a[0]) or None)
     monkeypatch.setattr(launch, "runtime_ready", lambda: True)
-    monkeypatch.setattr(sc, "_bootstrap", lambda *a, **k: pytest.fail("GTK bootstrap"))
+    monkeypatch.setattr(sc, "_bootstrap", lambda *a, **k: pytest.fail("bootstrap must not run when ready"))
     seen = []
     monkeypatch.setattr(launch, "main", lambda args, **kw: seen.append((args, kw)) or 7)
     assert sc.main(args) == 7
+    assert probed == [args[1:]]
     assert seen == [(args[1:], {"prechecked": True})]
 
 
