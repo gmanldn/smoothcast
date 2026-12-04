@@ -64,6 +64,20 @@ class HeadlessOwner:
             self._port = port
             return True
 
+    def switch(self, port: ReceiverPort) -> tuple[bool, ReceiverPort | None]:
+        """Replace the bound receiver; refused (False) while this core owns a running cast.
+
+        Returns ``(ok, previous)``: the caller closes ``previous`` off this lock.
+        """
+        with self._lock:
+            state = self.room.snapshot()["playback"]
+            if state["owner"] == OWNER_ID:
+                if state["status"] != "idle":
+                    return False, None
+                self._send("release")
+            previous, self._port = self._port, port
+        return True, previous
+
     def detach(self) -> None:
         """Drop the receiver and release ownership; the queue is kept."""
         with self._lock:

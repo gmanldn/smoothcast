@@ -92,6 +92,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             if portal_host is not None:
                 hosted.append(portal_host)
                 portal_host.persist_port()
+                if not receiver:  # SMOOTHCAST_RECEIVER is an explicit override of the saved choice
+                    portal_host.host.receivers.restore()
                 headless_portal.start_mpris(portal_host)
                 daemon_launch.write_endpoint(
                     portal_host.url, portal_host.pin if portal_host.pin_required else None)

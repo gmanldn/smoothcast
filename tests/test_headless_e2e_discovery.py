@@ -1,0 +1,97 @@
+"""Headless daemon discovers, selects and plays WITHOUT SMOOTHCAST_RECEIVER (#2007, #3239).
+
+``sc.py --core`` runs with ``gi`` blocked and no receiver env. Discovery is the injected
+seam (``SMOOTHCAST_DISCOVERY_FIXTURE``, honoured only under the test context), announcing a
+loopback fakecast receiver; the browser-driven flow lists it, selects it, plays, and a
+restarted daemon reconnects to the saved choice. Never touches a real LAN.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
+
+import headless_e2e as e2e  # noqa: E402
+from fakecast.receiver import FakeCastReceiver  # noqa: E402
+
+pytestmark = pytest.mark.integration
+
+
+def start(sandbox, fixture: Path) -> subprocess.Popen:
+    env = sandbox.service_env(0)
+    env.pop("SMOOTHCAST_RECEIVER")  # the point: no explicit receiver
+    env["SMOOTHCAST_DISCOVERY_FIXTURE"] = str(fixture)
+    err = sandbox.root / "service.err"
+    proc = subprocess.Popen([sys.executable, str(ROOT / "sc.py"), "--core"], cwd=sandbox.root,
+                            env=env, stdout=subprocess.DEVNULL, stderr=err.open("ab"),
+                            start_new_session=True)
+    proc.err_path = err  # type: ignore[attr-defined]
+    assert e2e.wait_for_socket(sandbox, proc), e2e.stop_process(proc)[-1500:]
+    return proc
+
+
+def receivers(client) -> list[dict]:
+    status, data, _ = client.request("POST", "/api/receivers", {"op": "list"})
+    assert status == 200, data
+    return data["receivers"]
+
+
+def wait_for(fn, timeout=20.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = fn()
+        if value:
+            return value
+        time.sleep(0.1)
+    raise AssertionError("condition not reached")
+
+
+def test_discover_select_play_and_reconnect_after_restart():
+    sandbox = e2e.Sandbox()
+    receiver = FakeCastReceiver(port=0)
+    receiver.start()
+    fixture = sandbox.root / "discovery.json"
+    fixture.write_text(json.dumps({"cast": [
+        {"name": "Fake TV", "host": "127.0.0.1", "port": receiver.port, "uuid": "fake-uuid"}]}))
+    media = e2e.tiny_wav(sandbox.media / "clip.wav", 0.3)
+    procs = [start(sandbox, fixture)]
+    try:
+        client = e2e.PortalClient(sandbox.portal_port)
+        client.login()
+        client.upload(media)
+        item = client.queue_ids()[0]
+        # No receiver yet: playback is refused, and the discovered TV is published.
+        status, _, _ = client.request("POST", "/api/action", {"action": "queue_play", "id": item})
+        assert status == 409
+        rows = wait_for(lambda: receivers(client))
+        assert rows[0]["name"] == "Fake TV" and rows[0]["selectable"] and not rows[0]["selected"]
+        assert wait_for(lambda: client.state().get("receivers"))[0]["id"] == rows[0]["id"]
+
+        status, data, _ = client.request("POST", "/api/receivers", {"op": "select", "id": rows[0]["id"]})
+        assert status == 200 and data["selected"] == "Fake TV"
+        assert receivers(client)[0]["selected"] is True
+        client.action("queue_play", id=item)
+        assert client.state()["active"] is True
+        wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=45)
+
+        # Restart: the saved choice reconnects without any new selection.
+        client.action("stop")
+        e2e.stop_process(procs[0])
+        procs.append(start(sandbox, fixture))
+        client = e2e.PortalClient(sandbox.portal_port)
+        client.login()
+        wait_for(lambda: client.state().get("receiver") == f"127.0.0.1:{receiver.port}")
+        assert wait_for(lambda: receivers(client))[0]["selected"] is True
+    finally:
+        for proc in procs:
+            e2e.stop_process(proc)
+        receiver.stop()
+        sandbox.close()
