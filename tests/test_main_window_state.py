@@ -38,6 +38,7 @@ UI_AND_WIRING = frozenset({
     "_finished_handled", "_flush_reflow", "_hidden_watchdog_tick", "_house_search",
     "_hover_time", "_join_slate", "_join_slate_clear_now", "_join_slate_observe",
     "_join_slate_showing", "_last_normal_size", "_last_state", "_layout_state", "_lifecycle",
+    "_lifecycle_actions",  # controller handle: the GTK menu actions, installed beside _lifecycle (#3339)
     "_media_cache", "_mesh_heartbeat_tick",
     "_mon_chain", "_mon_path", "_music_import", "_network_activity", "_offer_room_recovery",
     "_on_burn", "_on_mapping_change", "_play_icon_name", "_playlist_ctl", "_portal",
