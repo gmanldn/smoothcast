@@ -286,10 +286,8 @@ class HostedPortal:
         self.presence.start()
         host._entry_name = self.presence.entry  # one house-name claim: the mesh reuses it (cast_mesh)
         # The house mesh, as cast_portal starts it beside the desktop room (#3477).
-        self.mesh = headless_mesh.DaemonMesh(host, self.server, name=portal.friendly_name(),
-                                             port=self.port, bind_ip=self.server.server_address[0],
-                                             peers=lambda: self.presence.peers.snapshot()
-                                             if self.presence.peers is not None else [])
+        self.mesh = headless_mesh.DaemonMesh(host, self.server, name=portal.friendly_name(), port=self.port,
+                                             bind_ip=self.server.server_address[0], presence=self.presence)
         self.mesh.start()
 
     def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:

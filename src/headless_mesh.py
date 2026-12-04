@@ -49,13 +49,13 @@ class DaemonMesh:
     ``ensure`` is the daemon ``ScCore``'s per-tick hook (its own thread): it recovers an
     unhealthy mesh and follows a LAN address change once it is stable. *discovered*
     returns the daemon's current Cast/DLNA scan lists for the mesh (none until the
-    daemon has a receiver directory). *peers* returns the room's mDNS peer snapshot,
-    which the house library (``host._mesh_library``) observes as on the desktop.
+    daemon has a receiver directory). *presence* is the room's ``RoomPresence``: its mDNS
+    peer snapshot is what the house library (``host._mesh_library``) observes, as on the desktop.
     """
 
     def __init__(self, host, server, *, name: str, port: int, bind_ip: str,
                  interval: float = PUSH_SECONDS, discovered: Discovered | None = None,
-                 peers: Callable[[], list] | None = None, clock: Callable[[], float] = time.monotonic) -> None:
+                 presence=None, clock: Callable[[], float] = time.monotonic) -> None:
         self.host = host
         self.server = server
         self.bind_ip = bind_ip
@@ -64,7 +64,7 @@ class DaemonMesh:
         self._room_port = port
         self._interval = interval
         self._discovered = discovered
-        self._peers = peers
+        self._presence = presence
         self._observing = None                    # the in-flight library peer observation
         self._clock = clock
         self._lock = threading.Lock()
@@ -150,12 +150,13 @@ class DaemonMesh:
     def _observe_peers(self, scope: task_runtime.Scope) -> None:
         """Hand the live peer list to the house library, off this loop, one at a time."""
         library = getattr(self.host, "_mesh_library", None)
-        if library is None or self._peers is None:
+        peers_now = getattr(getattr(self._presence, "peers", None), "snapshot", None)
+        if library is None or peers_now is None:
             return
         if self._observing is not None and not self._observing.done():
             return                                # a slow peer poll is still running
         try:
-            peers = list(self._peers() or [])
+            peers = list(peers_now() or [])
         except Exception as exc:  # noqa: BLE001 - peer discovery is optional for the library
             import error_log
             error_log.log_throttled("mesh-library-peers", f"Room peers unavailable: {type(exc).__name__}",
