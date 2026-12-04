@@ -38,6 +38,9 @@ XDG_ALLOWLIST = {
     # Run before ``paths`` is importable (bootstrap/installer, no src on sys.path).
     "setup/auto_update.py": 2,
     "setup/install_location.py": 1,
+    # Runs before paths is importable; sc.py has only setup/ on sys.path; stdlib-only by
+    # design (#3020). Verdict (#3492): allowlist was incomplete, not code wrong.
+    "setup/portable_cache.py": 1,
     # Demo sandbox: reads the profile's own XDG_CONFIG_HOME and must fail
     # closed rather than fall back to the real home (docstring + one read).
     "src/demo_mode.py": 2,
