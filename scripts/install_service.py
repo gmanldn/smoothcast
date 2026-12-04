@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate and register SmoothCast's opt-in boot service for the current user (#3720, #2007).
 
-The service runs ``sc.py --boot`` in foreground mode (``SMOOTHCAST_BOOT_FOREGROUND=1``), so the
+The service runs ``sc.py --boot --foreground`` (the env ``SMOOTHCAST_BOOT_FOREGROUND=1`` still works), so the
 OS service manager owns the daemon: it restarts it with backoff, and stops it with SIGTERM
 (systemd, launchd) so the daemon's ordered exit saves state and stops a live cast (#3284).
 
@@ -33,8 +33,7 @@ LAUNCHD_LABEL = "local.smoothcast.daemon"
 TASK_NAME = "SmoothCast"
 MARKER = "Managed by scripts/install_service.py"
 ALREADY_RUNNING = 3  # daemon_launch.ALREADY_RUNNING: another daemon owns the profile
-ENVIRONMENT = {"SMOOTHCAST_BOOT_FOREGROUND": "1", "SMOOTHCAST_LAUNCH": "daemon",
-               "SMOOTHCAST_NO_BROWSER": "1"}
+ENVIRONMENT = {"SMOOTHCAST_LAUNCH": "daemon", "SMOOTHCAST_NO_BROWSER": "1"}
 Runner = Callable[[Sequence[str]], int]
 
 
@@ -83,7 +82,7 @@ def systemd_unit(python: Path, launcher: Path) -> str:
         "\n[Service]\n"
         "Type=simple\n"
         f"{environment}"
-        f"ExecStart={_systemd_quote(str(python))} {_systemd_quote(str(launcher))} --boot\n"
+        f"ExecStart={_systemd_quote(str(python))} {_systemd_quote(str(launcher))} --boot --foreground\n"
         "Restart=on-failure\n"
         "RestartSec=5\n"
         "RestartSteps=5\n"
@@ -106,7 +105,7 @@ def systemd_unit(python: Path, launcher: Path) -> str:
 def launchd_plist(python: Path, launcher: Path, log: Path) -> bytes:
     return plistlib.dumps({
         "Label": LAUNCHD_LABEL,
-        "ProgramArguments": [str(python), str(launcher), "--boot"],
+        "ProgramArguments": [str(python), str(launcher), "--boot", "--foreground"],
         "EnvironmentVariables": dict(ENVIRONMENT),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},  # restart after a failure, never after a stop
@@ -121,8 +120,8 @@ def launchd_plist(python: Path, launcher: Path, log: Path) -> bytes:
 
 def task_xml(python: Path, launcher: Path) -> bytes:
     """Scheduled Task for the current user's logon; schtasks /XML wants UTF-16."""
-    command = (f'/d /c "set SMOOTHCAST_BOOT_FOREGROUND=1&& set SMOOTHCAST_LAUNCH=daemon&& '
-               f'set SMOOTHCAST_NO_BROWSER=1&& "{python}" "{launcher}" --boot"')
+    command = (f'/d /c "set SMOOTHCAST_LAUNCH=daemon&& '
+               f'set SMOOTHCAST_NO_BROWSER=1&& "{python}" "{launcher}" --boot --foreground"')
     text = f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -186,7 +185,7 @@ class Target:
                 plist = plistlib.loads(data)
             except Exception:  # noqa: BLE001 - any parse failure means "not ours"
                 return False
-            return plist.get("Label") == LAUNCHD_LABEL and "--boot" in plist.get("ProgramArguments", [])
+            return plist.get("Label") == LAUNCHD_LABEL and "--foreground" in plist.get("ProgramArguments", [])
         return MARKER.encode("utf-16-le") in data[2:]
 
     def _manager(self, verb: str) -> list[list[str]]:
