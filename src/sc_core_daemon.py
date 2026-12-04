@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import local_api
+import mpris_service
 import portal
 import headless_owner
 import headless_portal
@@ -89,12 +90,14 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
                 hosted.append(portal_host)
+                headless_portal.start_mpris(portal_host)
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
         core.start()
         stop.wait()
     finally:
+        mpris_service.stop()
         for portal_host in hosted:
             portal_host.close()
         owner.detach()
