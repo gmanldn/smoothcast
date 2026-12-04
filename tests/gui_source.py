@@ -186,6 +186,7 @@ def handler_globals() -> dict:
     import receiver_memory
     import room_events
     import secrets
+    import session_plan
     import settings
     import task_runtime
     from queue_component import QueueComponent
@@ -201,6 +202,7 @@ def handler_globals() -> dict:
         "low_end_policy": low_end_policy,
         "picture_adjustments": picture_adjustments,
         "receiver_memory": receiver_memory,
+        "session_plan": session_plan,
         "settings": settings,
         "task_runtime": task_runtime,
         "QueueComponent": QueueComponent,

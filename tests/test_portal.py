@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+import portal_cast_upload
 
 
 PIN = "234567"
@@ -1300,7 +1301,12 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
         assert operation in queue_actions
     assert "w.clear_queue()" in queue_actions
     assert "queue_revision" in queue_actions
-    assert "_portal_observe_queue()" in methods["_portal_handle"]
+    # Cast Now moved into the GTK-free portal_cast_upload service; the window's
+    # _portal_handle only delegates to it (#2007), so assert both ends.
+    assert "portal_cast_upload.cast_upload(" in methods["_portal_handle"]
+    assert "portal_cast_upload.command(" in methods["_portal_handle"]
+    cast_upload_src = (Path(__file__).resolve().parents[1] / "src/portal_cast_upload.py").read_text(encoding="utf-8")
+    assert "_portal_observe_queue()" in cast_upload_src
     assert "portal_queue_id" in methods["_portal_queue_status"]
     assert "queue_durations" in methods["_portal_queue_status"]
 
@@ -1925,7 +1931,7 @@ def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
 
     from gui_source import main_window_methods
 
-    namespace = {"portal": portal, "time": time}
+    namespace = {"portal": portal, "time": time, "portal_cast_upload": portal_cast_upload}
     exec(dedent(main_window_methods()["_portal_handle"]), namespace)
     handle = namespace["_portal_handle"]
     path = tmp_path / "clip.mkv"
@@ -1958,7 +1964,7 @@ def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     from gui_source import main_window_methods
     import cast_portal_queue
 
-    namespace = {"portal": portal, "time": time}
+    namespace = {"portal": portal, "time": time, "portal_cast_upload": portal_cast_upload}
     exec(dedent(main_window_methods()["_portal_handle"]), namespace)
     handle = namespace["_portal_handle"]
     path = tmp_path / ("a" * 32 + ".mp4")     # the stored name is the upload id

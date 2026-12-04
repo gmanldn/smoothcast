@@ -81,7 +81,8 @@ def _browser_controls(cell: str) -> list[str]:
 def test_browser_controls_still_exist_and_gaps_are_referenced():
     # The page is portal.py plus the injected room-controls script (#3060).
     portal = PORTAL.read_text(encoding="utf-8") + (
-        ROOT / "src" / "portal_host_maintenance.py").read_text(encoding="utf-8")
+        ROOT / "src" / "portal_host_maintenance.py").read_text(encoding="utf-8") + (
+        ROOT / "src" / "portal_music_folder.py").read_text(encoding="utf-8")  # #3063
     for area, _desktop, browser, state in _rows():
         controls = _browser_controls(browser)
         if state.startswith(("present", "partial")):
