@@ -218,9 +218,12 @@ def _report_start_failure(path, tip, before, started):
     code = _START_FAILURE_CODES.get(phase, "app.update_helper_failed")
     try:
         import error_log
-        error_log.log("Manual update helper did not acknowledge readiness", code=code)
-    except Exception:  # noqa: BLE001 - diagnostics must not block safe refusal
-        pass
+    except ImportError:  # diagnostics unavailable must not block safe refusal
+        return phase
+    # log_throttled never raises, so a failing logger cannot block the refusal either.
+    error_log.log_throttled("update.helper_start:" + code,
+                            "Manual update helper did not acknowledge readiness",
+                            code=code, interval=0.0)
     return phase
 
 
