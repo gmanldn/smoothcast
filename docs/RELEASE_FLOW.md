@@ -64,7 +64,7 @@ A cheap classify step checks the cumulative unqualified version history and
 classifies the same range. The full Linux/macOS/Windows suite and Windows
 artifact qualification run whenever that range changes MAJOR or MINOR, even
 if its newest push is a PATCH. Routine PATCH-class pushes qualify after the
-lightweight identity check (owner policy, 29 Nov 2026), not a full regression.
+lightweight identity check plus mandatory splash readiness/room recovery contract (`python3 tests/test_portal_refresh_splash.py`, Node required; owner decision #3155), not a full regression.
 An unreadable version history fails closed; an unreadable release class
 requires the full gate. Link the exact SHA, issue,
 tests, commands and actual results in the handover. New failures are defects, not
