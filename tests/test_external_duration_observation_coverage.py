@@ -127,11 +127,23 @@ def test_observe_keying_reset_and_request_flag():
     assert len(jobs) == 1
 
 
-@pytest.mark.parametrize("extra", [{"stream_type": "LIVE"}, {"duration": 120}])
-def test_live_or_receiver_reported_never_requests(extra):
+LIVE_STREAM = {"content_id": "https://r3.googlevideo.com/a", "display_name": "TV",
+               "title": "Live news", "current_time": 5, "stream_type": "LIVE"}
+
+
+@pytest.mark.parametrize("info", [LIVE_STREAM, {**YT, "duration": 120}], ids=["live", "receiver"])
+def test_live_or_receiver_reported_never_requests(info):
+    jobs = []
+    obs = Observation(Stages(yt=10.0, lib=10.0, title=10.0), jobs.append)
+    assert obs.observe(info, "TV", enabled=True, title_enabled=True)[0] is None and not jobs
+
+
+def test_false_live_hint_on_an_exact_youtube_id_still_resolves_once():
+    # Receivers report LIVE for finite programmes (#2071, PR #3246); an exact identity resolves.
     jobs = []
     obs = Observation(Stages(yt=10.0), jobs.append)
-    assert obs.observe({**YT, **extra}, "TV", enabled=True)[0] is None and not jobs
+    assert obs.observe({**YT, "stream_type": "LIVE"}, "TV", enabled=True)[0] is None
+    assert len(jobs) == 1
 
 
 def test_local_library_enables_title_identity_without_consent_flags():
