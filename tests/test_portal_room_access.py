@@ -246,3 +246,20 @@ class _H(FakeHandler):
     def __init__(self, server, token, _host):
         super().__init__(server, token)
         self.sent = []
+
+
+def test_people_copy_is_the_same_host_only_control_under_people():
+    """#3554: People offers Remove guest and Sign everyone out with Settings' gate,
+    route and confirm; only the element ids differ, so both copies coexist."""
+    import portal
+    import portal_room_access as access
+    people, settings = access.people_html(), access._PANEL
+    assert people == settings.replace("roomAccess", "peopleAccess")
+    assert "roomAccess" not in people and "__ID__" not in people + settings
+    for needed in ('room.can_rename===true', 'box.hidden=!host', '"/api/room/access"',
+                   'op:"remove"', 'op:"sign_out_all",confirmed:true', 'confirm("Sign everyone out?'):
+        assert needed in people
+    page = portal._HTML
+    people_panel = page[page.index('<section id="peoplePanel"'):page.index('<section id="advancedPanel"')]
+    assert 'id="peopleAccessPanel" class="preference-map" hidden' in people_panel
+    assert page.count('id="roomAccessPanel"') == 1 and page.index('id="roomAccessPanel"') > page.index('id="advancedPanel"')

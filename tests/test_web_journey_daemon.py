@@ -185,10 +185,14 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     assert not j.problems, j.problems
     # 7. The host signs everyone out: the guest and the host leave, the PIN changes.
     # Polls already in flight then meet 401s, by design; only the restarted room is checked again.
-    go(host, "Settings")
+    # Both controls are where the host sees the people (#3554). Host-only is proven in
+    # test_portal_room_access: every browser here is loopback, so the server counts each as the host.
+    go(host, "People")
+    assert until(lambda: host.locator("#peopleAccessList button[aria-label='Remove guest Gail']").is_visible(), 10), \
+        "People offers no Remove guest"
     host.on("dialog", lambda dialog: dialog.accept())
-    host.locator("#roomAccessSignOutAll").scroll_into_view_if_needed()
-    host.locator("#roomAccessSignOutAll").click()
+    host.locator("#peopleAccessSignOutAll").scroll_into_view_if_needed()
+    host.locator("#peopleAccessSignOutAll").click()
     assert until(lambda: host.locator("#pin").is_visible(), 15), "the host stayed signed in"
     guest.reload()
     assert guest.locator("#pin").is_visible(), "the guest stayed signed in"
