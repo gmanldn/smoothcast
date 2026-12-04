@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+import error_log
 import guest_messages
 import headless_library
 import headless_links
@@ -237,6 +238,9 @@ class HostedPortal:
             uploads=uploads, status_snapshot=host._portal_status.read,
             fence=host.fence, pin_required=pin_required)
         self.server.status_peek = host._portal_status.peek
+        # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
+        self.on_pin_rotated: Callable[[str], object] | None = None
+        self.server.pin_rotated = self._pin_rotated
         host._portal = SimpleNamespace(server=self.server)
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
@@ -249,6 +253,22 @@ class HostedPortal:
         self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
                                        kwargs={"poll_interval": 0.1}, daemon=True)
         self.thread.start()
+
+    def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:
+        """Publish ``core.json`` for launchers: the URL, plus the PIN only when one is required."""
+        import daemon_launch
+        (write or daemon_launch.write_endpoint)(self.url, self.pin if self.pin_required else None)
+
+    def _pin_rotated(self, pin: str) -> None:
+        self.pin = pin
+        listener = self.on_pin_rotated
+        if listener is None:
+            return
+        try:
+            listener(pin)
+        except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
+            error_log.log("Could not republish the new House PIN", exc_info=True,
+                          code="runtime.background_job_failed")
 
     def persist_port(self) -> None:
         """Remember the bound port (as the window did) so the URL stays stable."""

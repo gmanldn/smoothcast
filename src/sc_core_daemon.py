@@ -55,8 +55,8 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
                 checkpoint.bind_portal(portal_host.host)
                 portal_host.persist_port()
                 headless_portal.start_mpris(portal_host)
-                daemon_launch.write_endpoint(
-                    portal_host.url, portal_host.pin if portal_host.pin_required else None)
+                portal_host.publish_endpoint()
+                portal_host.on_pin_rotated = lambda _pin: portal_host.publish_endpoint()
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
