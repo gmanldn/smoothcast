@@ -1,0 +1,39 @@
+"""Portless entry is a bounded, fixed LAN redirect, not an HTTP proxy."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import entry_redirect
+
+
+def request(host="smoothcast.local", target="/", method="GET"):
+    return f"{method} {target} HTTP/1.1\r\nHost: {host}".encode("ascii")
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_root_redirect_uses_fixed_port(method):
+    result = entry_redirect.response(request(method=method), "192.168.1.9",
+                                     "smoothcast.local", 58959)
+    assert result.startswith(b"HTTP/1.1 302")
+    assert b"Location: http://smoothcast.local:58959/\r\n" in result
+    assert b"Cache-Control: no-store" in result
+
+
+@pytest.mark.parametrize("header,peer", [
+    (request(host="evil.local"), "192.168.1.9"),
+    (request(host="smoothcast.local:123"), "192.168.1.9"),
+    (request(target="//evil.local"), "192.168.1.9"),
+    (request(method="POST"), "192.168.1.9"),
+    (request() + b"\r\nHost: smoothcast.local", "192.168.1.9"),
+    (request(), "8.8.8.8"),
+])
+def test_untrusted_requests_never_redirect(header, peer):
+    result = entry_redirect.response(header, peer, "smoothcast.local", 58959)
+    assert b"Location:" not in result and b"302" not in result
+
+
+def test_wildcard_and_public_interface_are_never_bound():
+    assert entry_redirect.start("0.0.0.0", "smoothcast.local", 58959) is None
+    assert entry_redirect.start("8.8.8.8", "smoothcast.local", 58959) is None
