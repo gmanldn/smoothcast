@@ -1,4 +1,5 @@
 import json
+import os
 
 import attempt_log
 import diagnose_bundle as db
@@ -72,7 +73,8 @@ def test_write_bundle_is_atomic_owner_only_and_leaves_no_temp(tmp_path):
     dest.write_text("old")
     db.write_bundle(tmp_path, dest)
     assert json.loads(dest.read_text())["attempts"] == {}
-    assert dest.stat().st_mode & 0o077 == 0
+    if os.name != "nt":  # Windows has no POSIX mode bits; the per-user profile ACL is the boundary
+        assert dest.stat().st_mode & 0o077 == 0
     assert [p.name for p in dest.parent.iterdir()] == ["diag.json"]
 
 
