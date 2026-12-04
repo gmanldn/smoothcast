@@ -313,6 +313,7 @@ py-modules = [
     "movie_poll",
     "mp4_index",
     "mpris",
+    "mpris_host_adapter",
     "mpris_service",
     "music_autogain",
     "music_catalog",

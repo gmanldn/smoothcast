@@ -75,6 +75,26 @@ class HeadlessOwner:
                 return _refuse("no_receiver_owner", command)
             return self._receiver_command(port, command, args)
 
+    def step(self, delta: int) -> dict:
+        """Play the queue neighbour ``delta`` places from the current item (next/previous)."""
+        command = "next" if delta > 0 else "previous"
+        with self._lock:
+            port = self._port
+            if port is None:
+                return _refuse("no_receiver_owner", command)
+            snap = self.room.snapshot()
+            state = snap["playback"]
+            if state["owner"] != OWNER_ID or state["status"] == "idle":
+                return _refuse("not_playing", command)
+            items = [entry["item"] for entry in snap["queue"]["items"]]
+            index = items.index(state["item"]) + delta if state["item"] in items else -1
+            if not 0 <= index < len(items):
+                return _refuse("no_such_item", command)
+            if not port.load(items[index]):
+                return _refuse("receiver_rejected", command)
+            self._send("play", item=items[index])
+            return {"accepted": True, "command": command}
+
     def _send(self, kind: str, **fields) -> dict:
         return self.room.command({"kind": kind, "key": secrets.token_hex(8),
                                   "owner": OWNER_ID, **fields})
