@@ -20,6 +20,8 @@ def run(w, server, op: str) -> dict:
         feed = getattr(server, "activity_feed", None)
         if feed is not None:
             feed.clear()
+        import console_log
+        console_log.shared().clear()
         clear = getattr(w, "_clear_console", None)
         if callable(clear):
             clear()
