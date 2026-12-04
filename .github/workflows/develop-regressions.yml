@@ -153,6 +153,8 @@ jobs:
   # Never register a private development runner or reuse its service account,
   # credentials, home or caches here. Event filters are not an isolation boundary.
   # This is the only regression-suite lane that provisions native GTK.
+  # GTK LANE (#961): optional (verdict accepts skipped); DELETE with the verdict wiring at
+  # cutover (docs/GTK_DELETION_MANIFEST.md C2, step 8).
   selfhosted:
     name: Regression suite (isolated GTK)
     needs: classify
