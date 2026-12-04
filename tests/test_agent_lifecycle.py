@@ -1288,7 +1288,7 @@ def test_finish_refuses_stale_issue_specific_develop_revision(monkeypatch):
                         "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: True)
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
-    monkeypatch.setattr(agent, "ticket_commits", lambda number: ["b" * 40])
+    monkeypatch.setattr(agent, "ticket_commits", lambda number, *_rev: ["b" * 40])
     monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
         AssertionError("must not publish, close or release with stale ticket state")))
     calls = []
