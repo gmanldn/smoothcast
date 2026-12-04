@@ -153,3 +153,10 @@ def test_stamp_flag_never_narrows_a_multi_file_change(tmp_path):
     repo = _repo(tmp_path, {**BASE, "src/version.py": "PATCH = 1\n"})
     sel = imp.select(["src/version.py", "src/leaf.py"], repo, stamp_only=True)
     assert "tests/test_top.py" in sel.tests
+
+
+def test_select_reuses_a_prebuilt_index_instead_of_reparsing(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, BASE)
+    idx = imp.build_index(repo)
+    monkeypatch.setattr(imp, "build_index", lambda *a, **k: (_ for _ in ()).throw(AssertionError("reparsed")))
+    assert imp.select(["src/lonely.py"], repo, idx=idx).tests
