@@ -19,14 +19,10 @@ with `/doctor prompt-audit`. Block comments like this one are not loaded.
 - **Plan first** (plan mode) before changing receiver or stream ownership:
   `src/cast_session.py`, `src/streamer.py`, `src/startup_cleanup.py`,
   `src/dlna.py`.
-- **Interactive Sonnet lane (owner-approved):** at most three subagent
-  launches per ticket, no nested delegation. Start with zero; delegate only
-  distinct bounded investigations or tests with a named scope and deliverable.
-  Parent owns the claim, worktree, source edits and shipment; helpers report
-  evidence, never claim or ship. Use only one local test process at a time.
-  Stop or resume existing helpers instead of starting replacements. Do not
-  use Opus or agent teams automatically. Unattended cycles remain single-agent.
-- The separate Codex/Sol medium diagnostics lane owns a different ticket;
-  hand off by exact SHA and failing test, not by duplicating investigation.
+- **Subagents** default to zero. When explicitly authorised, delegate only
+  independent, bounded investigations with named scope and deliverable.
+  No nested delegation; parent owns the claim, edits, tests and shipment.
+  Reuse existing evidence and hand off by exact SHA and failing test.
+  Keep local model, concurrency and hardware preferences outside this repo.
   See [efficiency](docs/agents/efficiency.md).
 - Personal preferences go in `CLAUDE.local.md` (gitignored).
