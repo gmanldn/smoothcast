@@ -213,8 +213,10 @@ The daemon owns a receiver when `SMOOTHCAST_RECEIVER=host:port` is set (`src/cas
 Play is accepted at once and loaded on a worker. The media-read step is blocked: the engine
 advertises the LAN address to a loopback receiver (`streamer.host_ip`), which the fake refuses;
 needs a loopback branch in that protected file. MPRIS is published by the daemon (`headless_portal.start_mpris`, a logged no-op without
-dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is in flight
-separately (`owner_arbitration`). The daemon contract it expects is `Sandbox.service_env`.
+dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is
+`owner_arbitration`: runtime-dir locks plus a per-profile `owner.lock` in the config dir, taken by
+the GTK app and by the daemon at start; a daemon that finds it held attaches no receiver and
+neither restores nor saves the checkpoint (gate scenario 7 passes, #3260). The daemon contract it expects is `Sandbox.service_env`.
 
 ## Daemon queue persistence (#3261)
 
