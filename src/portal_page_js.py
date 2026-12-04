@@ -259,7 +259,12 @@ function expireSession(){
 }
 function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`}
 // Format only recognisable dot-separated episode release names; preserve original in tooltip.
-function nowPlayingTitle(title){const text=String(title||"");const match=/^(.+?)\.S(\d{2,3})E(\d{2,3})\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|DVDRip)(?:[.\s-]|$)/i.exec(text);return match&&match[1].includes(".")?match[1].replace(/\./g," ")+" · S"+match[2]+" E"+match[3]:text}
+// #2076: only dotted release names that end in a quality tag are rewritten; anything else is shown as given.
+function nowPlayingTitle(title){const text=String(title||"");
+  const episode=/^(.+?)\.S(\d{2,3})E(\d{2,3})((?:\.[^.]+){0,6}?)\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
+  if(episode&&episode[1].includes(".")){const name=episode[4].slice(1).replace(/\./g," ");return episode[1].replace(/\./g," ")+" · S"+episode[2]+" E"+episode[3]+(name?" · "+name:"")}
+  const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
+  return film&&film[1].includes(".")?film[1].replace(/\./g," ")+" ("+film[2]+")":text}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
 let playhead=null,paintedAt=-1,playheadTimer=null;
 function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
