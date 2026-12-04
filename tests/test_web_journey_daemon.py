@@ -1,0 +1,214 @@
+"""A web-only user journey in a real browser against the served daemon (#2007, #2094).
+
+The headless daemon (``src/sc_core_daemon.py``) runs as a subprocess in an isolated
+HOME/XDG sandbox with ``gi`` blocked, bound to loopback on a non-default port, casting to
+a ``FakeCastReceiver``. Headless Chromium drives the production web room like a person:
+
+first run / Get started -> add a library folder -> browse Media -> play to the fake TV ->
+queue two more -> a guest joins with the PIN and uploads -> the host signs everyone out ->
+the daemon restarts and the room resumes.
+
+Every request outside the room origin is aborted and page errors fail the journey. The
+real GUI is never launched. Opt-in like the other browser journeys:
+``SMOOTHCAST_BROWSER_SMOKE=1``. Separate from the cutover gate
+(``test_headless_e2e_fakecast.py``).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
+
+import headless_e2e as e2e  # noqa: E402
+from fakecast.receiver import FakeCastReceiver  # noqa: E402
+
+pytestmark = [pytest.mark.integration,
+              pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                                 reason="browser journey: set SMOOTHCAST_BROWSER_SMOKE=1")]
+
+DAEMON = ROOT / "src" / "sc_core_daemon.py"
+FAKE_DEFAULT = "http://127.0.0.1/fake.mp4"  # FakeCastReceiver's content before any LOAD
+LOAD_WAIT = 90.0  # first LOAD: ffprobe, HLS transcode and verification on a busy host
+# Declared states of a loopback room, not failures: the pre-join session probe and no
+# house mesh on loopback. Anything else >= 400 fails the journey.
+EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/mesh -> 503"}
+TRACKS = ("Alpha Song", "Beta Tune", "Gamma Beat", "Delta Hum")
+
+
+def until(check, timeout: float, step: float = 0.5):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = check()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(step)
+
+
+@pytest.fixture
+def journey():
+    pw_api = pytest.importorskip("playwright.sync_api")
+    sandbox = e2e.Sandbox()
+    receiver = FakeCastReceiver(port=0)
+    receiver.start()
+    receiver.slow_segments(8.0)  # an item stays on the TV long enough to be seen playing
+    music = sandbox.home / "Music"
+    music.mkdir()
+    for index, name in enumerate(TRACKS):
+        e2e.tiny_wav(music / f"{name}.wav", 1.0 + index / 10)
+    err = sandbox.root / "daemon.err"
+    state = {"proc": None}
+
+    def start():
+        state["proc"] = subprocess.Popen(
+            [sys.executable, str(DAEMON)], cwd=sandbox.root, env=sandbox.service_env(receiver.port),
+            stdout=subprocess.DEVNULL, stderr=err.open("ab"), start_new_session=True)
+        assert e2e.wait_for_socket(sandbox, state["proc"], 60), err.read_text("utf-8", "replace")[-2000:]
+
+    start()
+    origin = f"http://127.0.0.1:{sandbox.portal_port}"
+    problems: list[str] = []
+    with pw_api.sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+
+        def open_page(context, who):
+            page = context.new_page()
+            page.on("pageerror", lambda exc: problems.append(f"{who} page error: {exc}"))
+
+            def response(reply):
+                line = f"{reply.request.method} {reply.url[len(origin):].split('?')[0]} -> {reply.status}"
+                if reply.status >= 400 and line not in EXPECTED_HTTP:
+                    problems.append(f"{who} {line}")
+            page.on("response", response)
+            page.route(lambda url: not url.startswith(origin + "/"), lambda route: route.abort())
+            return page
+
+        rig = type("Journey", (), {})()
+        rig.sandbox, rig.receiver, rig.origin, rig.browser, rig.err = sandbox, receiver, origin, browser, err
+        rig.open_page, rig.problems, rig.restart = open_page, problems, None
+
+        def restart():
+            e2e.stop_process(state["proc"])
+            start()
+        rig.restart = restart
+        try:
+            yield rig
+        finally:
+            browser.close()
+            e2e.stop_process(state["proc"])
+            receiver.stop()
+            sandbox.close()
+
+
+def join(page, origin, pin, name):
+    page.goto(origin + "/", wait_until="domcontentloaded")
+    page.locator("#pin").wait_for(state="visible", timeout=20000)
+    page.locator("#name").fill(name)
+    page.locator("#pin").fill(pin)
+    page.locator("#loginForm button").first.click()
+    page.locator("#playbackHeading").wait_for(state="attached", timeout=20000)
+
+
+def go(page, tab):
+    page.locator("nav a", has_text=tab).first.click()
+    time.sleep(1.0)
+
+
+def endpoint_pin(sandbox):
+    path = sandbox.root / "run" / "smoothcast" / "core.json"
+    return json.loads(path.read_text()).get("pin") if path.exists() else None
+
+
+def test_first_run_to_restart_as_a_web_only_user(journey):
+    j = journey
+    host_ctx = j.browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
+    host = j.open_page(host_ctx, "host")
+
+    # 1. First run: the Get started card leads the way.
+    join(host, j.origin, e2e.PIN, "Host")
+    card = host.locator("#getStarted")
+    assert until(card.is_visible, 10), "first run shows no Get started card"
+    assert "Add something to play" in card.inner_text()
+
+    # 2. Add a library folder from the computer's own disks.
+    go(host, "Settings")
+    host.locator("#hostLibraryAdd").click()
+    host.locator("#hostFolderBrowser").wait_for(state="visible", timeout=10000)
+    host.locator("#hostFolderEntries button", has_text="Music").first.click()
+    until(lambda: host.locator("#hostFolderBrowserPath").inner_text().endswith("Music"), 10)
+    host.locator("#hostFolderUse").click()
+    assert until(lambda: "Music" in host.locator("#hostLibraryList").inner_text(), 10)
+
+    # 3. Media opens where the media is (#3550): music only, so not the empty Video tab.
+    go(host, "Media")
+    listed = until(lambda: "Alpha Song" in host.locator("#mediaList").inner_text(), 60, 1.0)
+    assert listed, "Media did not show the shared music: " + host.locator("#mediaPanel").inner_text()[:400]
+    assert host.locator("#mediaTabMusic").get_attribute("aria-selected") == "true"
+
+    # 4. Play to the fake TV: add, then Play now from Up Next.
+    host.locator("#mediaList button[aria-label='Add Alpha Song to Up Next']").click()
+    go(host, "Queue")
+    host.locator("#queuePanel button[aria-label='Play Alpha Song.wav now']").click()
+    loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
+    assert loaded and ".m3u8" in loaded, "the fake TV never received a LOAD"
+    go(host, "Live")
+    assert until(lambda: "Alpha" in host.locator("#title").inner_text(), 60, 1.0), \
+        "Live never showed Alpha as now playing"
+
+    # 5. Queue two more.
+    go(host, "Media")
+    for title in ("Beta Tune", "Gamma Beat"):
+        host.locator(f"#mediaList button[aria-label='Add {title} to Up Next']").click()
+        time.sleep(1.0)
+    go(host, "Queue")
+    assert until(lambda: all(t in host.locator("#queuePanel").inner_text() for t in ("Beta Tune", "Gamma Beat")), 10)
+
+    # 6. A guest joins with the PIN and adds an upload.
+    guest_ctx = j.browser.new_context(viewport={"width": 420, "height": 860}, service_workers="block")
+    guest = j.open_page(guest_ctx, "guest")
+    join(guest, j.origin, e2e.PIN, "Gail")
+    go(guest, "Queue")
+    clip = e2e.tiny_wav(j.sandbox.media / "Guest Clip.wav", 1.3)
+    guest.locator("#videoFile").set_input_files(str(clip))
+    guest.locator("#uploadButton").click()
+    assert until(lambda: "received by host" in guest.locator("#uploadStatus").inner_text(), 60, 1.0)
+    assert until(lambda: "Guest Clip" in host.locator("#queuePanel").inner_text(), 30, 1.0)
+
+    assert not j.problems, j.problems
+    # 7. The host signs everyone out: the guest and the host leave, the PIN changes.
+    # Polls already in flight then meet 401s, by design; only the restarted room is checked again.
+    go(host, "Settings")
+    host.on("dialog", lambda dialog: dialog.accept())
+    host.locator("#roomAccessSignOutAll").scroll_into_view_if_needed()
+    host.locator("#roomAccessSignOutAll").click()
+    assert until(lambda: host.locator("#pin").is_visible(), 15), "the host stayed signed in"
+    guest.reload()
+    assert guest.locator("#pin").is_visible(), "the guest stayed signed in"
+    new_pin = endpoint_pin(j.sandbox)
+    assert new_pin and new_pin != e2e.PIN, "core.json still publishes the signed-out PIN"
+    refused = e2e.PortalClient(int(j.origin.rsplit(":", 1)[1]), e2e.PIN).request(
+        "POST", "/api/login", {"pin": e2e.PIN, "name": "Late"})[0]
+    assert refused != 200, "the signed-out PIN still opens the room"
+
+    # 8. The daemon restarts and the room resumes: Up Next and the library come back.
+    host.close(), guest.close()
+    j.restart()
+    j.problems.clear()
+    back = j.open_page(host_ctx, "host after restart")
+    join(back, j.origin, endpoint_pin(j.sandbox) or e2e.PIN, "Host")
+    go(back, "Queue")
+    assert until(lambda: all(t in back.locator("#queuePanel").inner_text() for t in ("Beta Tune", "Gamma Beat")), 20, 1.0), \
+        "Up Next did not survive the restart"
+    go(back, "Media")
+    assert until(lambda: "Alpha Song" in back.locator("#mediaList").inner_text(), 60, 1.0), \
+        "the library did not survive the restart"
+
+    assert not j.problems, j.problems
