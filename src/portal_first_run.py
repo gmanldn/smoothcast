@@ -40,7 +40,8 @@ const step=(id,title,links)=>{
   const item=el("li",{id,"data-done":"0"},el("strong",{text:title}),state,detail,el("span",{class:"get-started-links"},...links));
   return {item,state,detail};
 };
-const target=step("getStartedTarget","1. Choose a TV or speaker",[link("#screensPanel","Choose a TV or speaker")]);
+const target=step("getStartedTarget","1. Choose a TV or speaker",[link("#screensPanel","Choose a TV or speaker"),link("#advancedPanel","Add one by its IP address")]);
+const health=el("p",{id:"getStartedHealth",class:"field-hint",role:"status","aria-live":"polite"});
 const media=step("getStartedMedia","2. Add something to play",[link("#uploadCard","Upload a file"),link("#findPanel","Find something")]);
 const invite=step("getStartedInvite","3. Invite people (optional)",[link("#roomInvite","Share the room link")]);
 invite.state.textContent="Optional";
@@ -49,7 +50,7 @@ const hide=el("button",{id:"getStartedHide",type:"button",class:"secondary",text
 const card=el("section",{id:"getStarted",class:"get-started","aria-labelledby":"getStartedHeading",hidden:true},
   el("h2",{id:"getStartedHeading",text:"Get started"}),
   el("p",{class:"field-hint",text:"Three steps to your first cast. This card goes away once something is playing."}),
-  el("ol",{class:"steps get-started-steps"},target.item,media.item,invite.item),
+  el("ol",{class:"steps get-started-steps"},target.item,media.item,invite.item),health,
   el("div",{class:"actions"},hide));
 anchor.before(card);
 const mark=(s,done,state,detail)=>{s.item.dataset.done=done?"1":"0";s.state.textContent=state;s.detail.textContent=detail};
@@ -62,7 +63,10 @@ const sync=()=>{
   const screens=Array.isArray(s.screens)?s.screens.length:0;
   const playing=Boolean(s.active);
   const show=!playing&&!(receiver&&waiting>0);
-  const key=JSON.stringify([show,receiver,waiting,screens]);
+  // Rows come from the daemon's status (ReceiverDirectory.view(): name, selected, selectable, note); absent on older daemons.
+  const found=(Array.isArray(s.receivers)?s.receivers:[]).filter(r=>r&&typeof r.name==="string"&&r.name.trim()).map(r=>r.name.trim());
+  const scanning=Boolean(s.receivers_scanning),stateLabel=typeof s.state_label==="string"?s.state_label.trim():"";
+  const key=JSON.stringify([show,receiver,waiting,screens,found,scanning,stateLabel]);
   if(key===painted)return;
   painted=key;card.hidden=!show;
   if(!show)return;
@@ -70,7 +74,14 @@ const sync=()=>{
   else mark(target,false,"Not chosen yet",screens
     ?(screens===1?"1 screen is open. Choose it, or another TV or speaker, before casting."
       :screens+" screens are open. Choose one, or another TV or speaker, before casting.")
+    :found.length?"Found on your network: "+found.join(", ")+". Choose one in Settings on this computer."
     :"Switch the TV or speaker on and check it is on the same Wi-Fi, or open the screen page on a TV, tablet or laptop.");
+  // Connection health: one line that says what the room is doing about finding or reaching a TV or speaker.
+  health.textContent=receiver?"Connection: "+(stateLabel||"checking")+"."
+    :scanning?"Looking for TVs and speakers on your network…"
+    :Array.isArray(s.receivers)&&!found.length?"Nothing found on your network yet. Add a TV or speaker by its IP address in Settings."
+    :"";
+  health.hidden=!health.textContent;
   if(waiting>0)mark(media,true,"Done",waiting===1?"1 item is waiting in Up Next.":waiting+" items are waiting in Up Next.");
   else mark(media,false,"Nothing yet","Upload a file from this device, or find something in the house library.");
 };

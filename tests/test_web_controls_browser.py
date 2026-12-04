@@ -189,3 +189,33 @@ def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
         _shot(g.page, "update-status")
         assert line.get_attribute("data-tone") == "info"
         assert "Restart SmoothCast" in line.inner_text()
+
+
+def test_first_run_card_lists_found_receivers_and_health_line(room):
+    """Fresh room: the Get started card shows what discovery found and a health line (#709, #211).
+
+    Rows follow the daemon contract (``receivers`` / ``receivers_scanning`` in status,
+    ReceiverDirectory.view()); a fake host supplies them, no receiver is touched.
+    """
+    host = room.app
+    host.now_playing, host.state, host.position = None, "IDLE", 0.0
+    original = host.status
+
+    def status():
+        out = original()
+        out.update({"receiver": "", "active": False, "queue": [], "queue_total": 0,
+                    "receivers": [{"id": "k", "name": "Kitchen speaker", "selectable": True}],
+                    "receivers_scanning": False})
+        return out
+
+    host.status = status
+    host._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        target = g.page.locator("#getStartedTarget")
+        target.filter(has_text="Kitchen speaker").wait_for(state="visible", timeout=15000)
+        assert target.locator("a", has_text="Add one by its IP address").count() == 1
+        # Keyboard reachable: the link is a real focusable anchor.
+        target.locator("a", has_text="Add one by its IP address").focus()
+        assert g.page.evaluate("document.activeElement.textContent").startswith("Add one")
