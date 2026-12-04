@@ -32,6 +32,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_dispatch  # noqa: E402
 import agent_leases  # noqa: E402
+import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
@@ -458,6 +459,7 @@ def cmd_board(_a: argparse.Namespace) -> int:
                   "run 'agent.py prune' from any worktree to release it")
     except (OSError, subprocess.SubprocessError, SystemExit):
         print("  (stale-lease check skipped)")
+    print("\n".join(queue_health.report(gh)))
     hot = sorted(hot_files())
     print(f"hot files (develop, last {HOT_MINUTES}m): {', '.join(hot[:12]) or 'none'}")
     # CI is deliberately lazy. Running head_verdict here consumes multiple
@@ -1129,6 +1131,7 @@ def cmd_fleet(a: argparse.Namespace) -> int:
     print(f"Fleet: {WORKER_SLOTS} slots; {len(claims)} live claims; "
           f"{len(ready)} ready; {len(ranked) - len(ready)} dependency-blocked; "
           f"{len(skipped)} excluded ({pending} pending delivery); {len(lanes)} advisory lanes")
+    print("\n".join(queue_health.report(gh)))
     for slot in range(1, WORKER_SLOTS + 1):
         if slot > len(lanes):
             print(f"  slot {slot:02}: idle; no independent lane")
