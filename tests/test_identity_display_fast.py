@@ -1,10 +1,7 @@
 """Fast headless contracts for the full running-build identity (#623)."""
 from __future__ import annotations
 
-import ast
 from html.parser import HTMLParser
-from pathlib import Path
-from types import SimpleNamespace
 
 import commit_identity
 import portal

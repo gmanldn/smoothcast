@@ -1,11 +1,9 @@
 """Headless picture preview matches the encoder's validated colour filters (#112)."""
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 import sys
 from types import SimpleNamespace
-import textwrap
 
 import pytest
 

@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import secrets
 import threading
 from types import SimpleNamespace
 from unittest import mock
 
 import playback_state
-import playlist_control
 import queue_metadata
-import room_events
 
 
 def load_mixin(async_jobs, ffprobe):
