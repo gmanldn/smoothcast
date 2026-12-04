@@ -1,6 +1,6 @@
 # SmoothCast vision — one house, one mesh, one queue
 
-**Media Engineered Beautifully - Automatically**
+**Media — Seamless & Beautiful Through Design**
 
 Status: **authoritative product direction** (adopted 21 Nov 2026). Where an
 older document, ticket or design disagrees with this page — especially on
