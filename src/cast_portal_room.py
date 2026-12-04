@@ -5,13 +5,8 @@ INV-011 read budget; ``PortalRoomController`` drives the ``MainWindow``.
 """
 from __future__ import annotations
 
-import paths
-
-
-from portal_errors import PortalRequestError
 import portal_commands
-import portal_host_ops
-import portal_join
+import portal_room_core
 from settings import RoomSettings
 from typing import TYPE_CHECKING
 
@@ -25,9 +20,7 @@ class PortalRoomController:
     def __init__(self, window, glib=None, save=None) -> None:
         self.w = window
         if save is None:
-            from cast_widgets import save_config
-
-            save = save_config
+            save = portal_room_core.default_save
         if glib is None:
             from gi.repository import GLib
 
@@ -42,21 +35,24 @@ class PortalRoomController:
         if url is not None:
             from gi.repository import Gdk
 
+            png = portal_room_core.qr_png_or_none(url)
             try:
-                png = portal_join.qr_png(url)
+                if png is None:
+                    raise ValueError("no QR")
                 texture = Gdk.Texture.new_from_bytes(self.glib.Bytes.new(png))
-            except (ImportError, ValueError, self.glib.Error):
+            except (ValueError, self.glib.Error):
                 w.portal_status_label.set_text("QR unavailable. Use Copy link to join.")
         picture.set_paintable(texture)
         w.portal_qr_button.set_sensitive(texture is not None)
+
     def _copy_portal_link(self, _button: Gtk.Button) -> None:
         w = self.w
         current = w._portal
         if current is None:
             return
-        joiner = getattr(current, "join_url", None)
-        w.get_clipboard().set(joiner() if callable(joiner) else current.url)
+        w.get_clipboard().set(portal_room_core.join_link(current))
         w.toast("Room link copied")
+
     def _refresh_portal_qr(self) -> None:
         """Repaint the room QR/link when the stable entry name changes (e.g. mesh primary)."""
         w = self.w
@@ -71,31 +67,16 @@ class PortalRoomController:
         w._set_room_join_link(url)
         self._show_portal_qr(url)
     def reload_house_services(self) -> None:
-        """Restart the room, mesh, library indexer and heartbeat in place.
+        """Restart the room, mesh, library indexer and heartbeat in place."""
+        portal_room_core.reload_house_services(self.w)
 
-        A relaunch of ``sc.py`` while SmoothCast runs reaches here so a changed
-        checkout or settings take effect without a full restart. Playback
-        ownership is untouched: the active cast, session and tracker keep
-        running while the room and its helpers come back on the current LAN.
-        """
-        w = self.w
-        if w._closing:
-            return
-        current = getattr(w, "_portal", None)
-        # Keep the printed PIN valid across the bounce; guests still rejoin the
-        # restarted room and re-authenticate with the same code.
-        w._portal_reuse_pin = current.pin if current is not None else None
-        w._stop_portal()          # room, mesh and heartbeat
-        # Keep the process-wide content key cache: only application exit closes it.
-        w._stop_house_services(keep_fingerprint=True)  # library indexer, mesh-library
-        w._refresh_portal()       # rebuild everything on the current LAN
     def _sync_portal_activity_timer(self) -> None:
         """Room UI refreshes once per second only when the window is mapped."""
         w = self.w
         if (w._closing or w._portal is None
                 or not getattr(w, "_timers_enabled", False)):
             return
-        period = 1000 if w.get_mapped() else 15000
+        period = portal_room_core.activity_period_ms(w.get_mapped())
         current = getattr(w, "_portal_activity_timer", None)
         if current is not None and period == getattr(w, "_portal_activity_period", None):
             return
@@ -103,28 +84,20 @@ class PortalRoomController:
             self.glib.source_remove(current)
         w._portal_activity_period = period
         w._portal_activity_timer = self.glib.timeout_add(period, w._refresh_portal_activity)
+
     def _portal_apply_music_autogain(self, value: bool) -> str:
-        return portal_host_ops.set_music_autogain(self.w.cfg, value, save=self.save)
+        return portal_room_core.apply_music_autogain(self.w, value, save=self.save)
+
     def _portal_apply_command(self, envelope: portal_commands.MutationEnvelope):
         """Reject stale commands before GTK dispatch, then run one mutation."""
-        w = self.w
-        portal_commands.precheck(w, getattr(w, "_portal_fence", None), envelope)
-        try:
-            return w._portal_dispatch("command", {"envelope": envelope})
-        except PortalRequestError as exc:
-            raise portal_commands.CommandError(exc.status, exc.message) from exc
+        return portal_room_core.apply_command(self.w, envelope)
+
     def _rename_portal_room(self, value: object) -> None:
         """Rename the existing room without restarting its services."""
-        w = self.w
-
-        def changed() -> None:
-            w._publish_portal_status()
-            w.toast("Room name updated")
-
-        portal_host_ops.rename_room(w.cfg, value, save=self.save, changed=changed)
+        portal_room_core.rename_room(self.w, value, save=self.save)
 
     def _publish_portal_status(self) -> None:
-        """Publish GTK-owned status for HTTP threads without dispatch waits."""
+        """Publish status for HTTP threads; only the room-name label is a widget."""
         w = self.w
         from portal_room import clean_room_name
 
@@ -132,67 +105,8 @@ class PortalRoomController:
         name = clean_room_name(RoomSettings.from_config(w.cfg).name)
         if label is not None and label.get_text() != name:
             label.set_text(name)
-        snapshot = getattr(w, "_portal_status", None)
-        if snapshot is None or w._closing:
-            return
-        current = getattr(w, "_portal", None)
-        room = getattr(getattr(current, "server", None), "room", None)
-        if room is not None:
-            room.set_name(RoomSettings.from_config(w.cfg).name)
-        try:
-            state = w._portal_handle("status", {})
-        except Exception as exc:  # noqa: BLE001 - a failed status publish is logged to the console
-            console = getattr(w, "_console", None)
-            if console is not None:
-                console(f"Could not publish room status: {exc}")
-            return
-        if isinstance(state, dict):
-            import stream_health
+        portal_room_core.publish_status(w)
 
-            # Cross-process telemetry is advisory; disk I/O must not delay
-            # the GTK status/seek tick or incoming web control commands.
-            from cast_widgets import Async
-
-            reader = getattr(w, "_portal_health_reader", None)
-            if reader is None:
-                reader = w._portal_health_reader = stream_health.SnapshotReader()
-            measured = reader.get(paths.cache_dir, Async.run)
-            if measured is not None:
-                state["stream_health"] = measured
-            chapters = getattr(getattr(w, "media", None), "chapters", ()) or ()
-            if chapters and not w.external:
-                # Same chapters the desktop menu shows, so the web room can jump to them (#39).
-                state["chapters"] = [{"start": round(float(c.start), 2), "title": str(c.title)[:80]}
-                                     for c in chapters[:128]]
-            if w.external:
-                from playback_state import external_details, external_media_labels, external_runtime
-                from cast_widgets import fmt_time
-
-                state["title"], state["media_size"] = external_media_labels(w.device_info)
-                label = getattr(w, "_external_duration_label", None)
-                state["media_details"] = external_details(w.device_info, length_label=label)
-                runtime = external_runtime(w.device_info)
-                if label is not None:
-                    state["length_label"] = label
-                elif runtime is not None:
-                    state["length_label"] = fmt_time(runtime[1])
-                elif str((w.device_info or {}).get("stream_type") or "").upper() == "LIVE":
-                    state["length_label"] = "Live"
-                else:
-                    state["length_label"] = "Length unknown"
-            server = getattr(current, "server", None)
-            if server is not None:
-                import growing_http
-                import portal_preview
-
-                portal_preview.publish_room_source(
-                    server, w, state, submit=Async.run,
-                    is_arriving=growing_http.is_arriving)
-            snapshot.publish(state)
     def _portal_upload_target(self) -> dict:
-        """Read GTK-owned selection/status only; never perform network I/O here."""
-        w = self.w
-        receiver = w._device()
-        return portal_host_ops.upload_target(
-            w.cfg, receiver=receiver, host=w._device_host(receiver), state=w.device_state,
-            has_info=bool(w.device_info), active=bool(w.session is not None or w.external or w.busy))
+        """Read selection/status only; never perform network I/O here."""
+        return portal_room_core.upload_target(self.w)
