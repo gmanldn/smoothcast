@@ -104,6 +104,7 @@ def test_modules_never_import_gi():
 @pytest.mark.parametrize("args,mode", [
     (["--portable", "--web-daemon"], "native"),
     (["--portable"], "daemon"),
+    (["--portable", "--boot"], "native"),
 ])
 def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch, args, mode):
     import importlib.util
@@ -138,3 +139,33 @@ def test_canonical_sc_native_route_retains_single_instance_guard(monkeypatch):
     monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: 17)
     monkeypatch.setattr(launch, "main", lambda *a, **k: pytest.fail("native guard was bypassed"))
     assert sc.main(["--portable"]) == 17
+
+
+@pytest.mark.parametrize("already_running", [False, True])
+def test_boot_never_constructs_browser_opener(monkeypatch, tmp_path, already_running):
+    seen = []
+    monkeypatch.setattr(browser_open, "make_opener",
+                        lambda: pytest.fail("boot must not construct a browser opener"))
+    assert daemon_default.selected(["--boot"], {"SMOOTHCAST_LAUNCH": "native"})
+    def record(kind, **kw):
+        seen.append((kind, kw["quiet"], kw["opener"]))
+        return 0
+    assert daemon_default.run(["--boot"], root=tmp_path, env={},
+                              running=lambda: already_running,
+                              start=lambda command, **kw: record("start", **kw),
+                              attach=lambda **kw: record("attach", **kw)) == 0
+    assert seen == [("attach" if already_running else "start", True, None)]
+
+
+def test_boot_refuses_older_installed_launcher(monkeypatch, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    (tmp_path / "sc.py").write_text("raise AssertionError('must not execute')\n")
+    monkeypatch.setattr(sc.subprocess, "call", lambda *a, **k: pytest.fail("old launcher"))
+    assert sc._launch_installed(tmp_path, ["--boot"]) == 1
+    (tmp_path / "setup").mkdir()
+    (tmp_path / "setup" / "daemon_default.py").write_text('BOOT_FLAG = "--boot"\n')
+    assert sc._supports_boot(tmp_path)
