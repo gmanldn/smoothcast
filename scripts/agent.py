@@ -2619,6 +2619,47 @@ def queue_json(*args):
         raise td.DigestError("invalid queue PR response") from exc
 
 
+def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
+    """Re-point a queued receipt at the owner's rebased head (#3426); None fails closed.
+
+    After a queue merge conflict the owner rebases its own ticket branch, so the
+    PR head no longer equals the receipt's source. Accept the new head only when
+    it is this ticket's open same-repo PR to develop, the remote branch and PR
+    head both equal local HEAD, and the net change against develop is still
+    source-only (no version or changelog edit, not a generated PATCH head).
+    """
+    number, branch = receipt.get("pr"), task["branch"]
+    if type(number) is not int or number < 1 or not re.fullmatch(r"[0-9a-f]{40}", head):
+        return None
+    try:
+        git("fetch", "-q", "origin", "develop")
+        probe = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+                               cwd=ROOT, capture_output=True, text=True)
+        if probe.returncode or (probe.stdout.split() or [""])[0] != head:
+            return None
+        row = queue_json("pr", "view", str(number), "--json",
+                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state")
+    except (td.DigestError, SystemExit, OSError):
+        return None
+    if (not isinstance(row, dict) or row.get("number") != number or row.get("state") != "OPEN"
+            or row.get("headRefName") != branch or row.get("headRefOid") != head
+            or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
+            or row.get("isDraft") is not False):
+        return None
+    base = git("merge-base", "origin/develop", head, check=False).strip()
+    if (not re.fullmatch(r"[0-9a-f]{40}", base) or ship_patch.is_generated_head(ROOT)
+            or git("diff", "--name-only", base, head, "--", "src/version.py", "CHANGELOG.md",
+                   check=False).strip()):
+        return None
+    newer = {key: value for key, value in receipt.items() if key != "merge_sha"}
+    newer.update(sha=head, remote_sha=head)
+    if not queue_journal(task, newer):
+        return None
+    print(f"queued receipt re-pointed {str(receipt.get('sha'))[:12]} -> {head[:12]} "
+          f"(own rebased branch, source-only); re-handing PR #{number}")
+    return newer
+
+
 def resume_queued_shipment(task: dict) -> int:
     """Resume source-only submission; never allocate or rewrite after handoff."""
     receipt = queued_receipt(task)
@@ -2629,10 +2670,16 @@ def resume_queued_shipment(task: dict) -> int:
             or not isinstance(branch, str) or not re.fullmatch(
                 rf"sc/issue-{task['issue']}-[a-zA-Z0-9._-]+", branch)
             or git("branch", "--show-current").strip() != branch
-            or git("rev-parse", "HEAD").strip() not in (source, receipt.get("merge_sha"))
             or git("status", "--porcelain").strip()):
         print("queued delivery identity or clean worktree not confirmed; preserving receipt")
         return 7
+    head = git("rev-parse", "HEAD").strip()
+    if head not in (source, receipt.get("merge_sha")):
+        requeued = requeue_rebased_head(task, receipt, head)
+        if requeued is None:
+            print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+            return 7
+        receipt, source = requeued, head
     try:
         git("fetch", "-q", "origin", "develop")
         number = receipt.get("pr")

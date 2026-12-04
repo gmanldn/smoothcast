@@ -1,0 +1,134 @@
+"""#3426: a queued receipt follows its owner's rebased head, and only that.
+
+After a serial-queue merge conflict the owner rebases its own ticket branch.
+`ship` must re-point the private receipt at the new head and re-hand the PR,
+but fail closed (exit 7, receipt untouched) for anything that is not the
+ticket's own, source-only head. Offline: temporary repos, faked `gh`.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from test_agent_lifecycle import agent, commit, run, seed_git, ticket
+
+
+@pytest.fixture(autouse=True)
+def _offline_private_clone(monkeypatch, tmp_path):
+    monkeypatch.setenv("SC_WORKTREE_POOL", str(tmp_path / "worktrees"))
+    monkeypatch.setattr(agent, "primary_checkout_refusal", lambda: "")
+    monkeypatch.setattr(agent, "sync_owner_quietly", lambda: None)
+
+
+def queued(monkeypatch, tmp_path):
+    """A worker whose PR #9 was queued at `old`, then rebased and force-pushed to `new`."""
+    remote, coordinator, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    branch = task["branch"]
+    commit(worker, "feature.txt", "first\n")
+    old = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    task["pending_pr"] = {"queued": True, "sha": old, "remote_sha": "", "pr": 9,
+                          "files": ["feature.txt"], "verification": "not run (unverified)"}
+    # develop moves on; the owner rebases and pushes its own branch with lease.
+    commit(coordinator, "incoming.txt", "develop\n")
+    run(coordinator, "push", "-q", "origin", "develop")
+    run(worker, "fetch", "-q", "origin", "develop")
+    run(worker, "rebase", "-q", "origin/develop")
+    new = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", f"--force-with-lease=refs/heads/{branch}:{old}", "origin", f"HEAD:{branch}")
+    state = {"number": 9, "headRefName": branch, "headRefOid": new, "baseRefName": "develop",
+             "isCrossRepository": False, "isDraft": False, "state": "OPEN",
+             "labels": [{"name": agent.QUEUE_LABEL}], "autoMergeRequest": None}
+    edits = []
+
+    def fake(*args):
+        if args[:2] == ("pr", "view"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(state), "")
+        if args[:2] == ("pr", "edit"):
+            edits.append(args)
+            state["labels"] = [{"name": agent.QUEUE_LABEL}]
+            return subprocess.CompletedProcess(args, 0, "", "")
+        pytest.fail(f"unexpected GH call: {args}")
+
+    monkeypatch.setattr(agent, "gh_cli", fake)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "persist_private_task", lambda t: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda t, *a, **k: True)
+    monkeypatch.setattr(agent, "complete_ticket_pr", lambda *a: pytest.fail("independent merge"))
+    return task, state, edits, worker, old, new
+
+
+def ship():
+    return agent.cmd_ship(agent.build_parser().parse_args(["ship"]))
+
+
+def test_rebased_own_head_repoints_receipt_and_rehands(monkeypatch, tmp_path, capsys):
+    task, state, edits, _worker, old, new = queued(monkeypatch, tmp_path)
+    assert old != new
+    assert ship() == 7  # handed to serial integration again
+    out = capsys.readouterr().out
+    assert "re-pointed" in out and "handed to serial integration" in out
+    assert task["pending_pr"]["sha"] == task["pending_pr"]["remote_sha"] == new
+    assert task["pending_pr"]["pr"] == 9 and task["pending_pr"]["queued"] is True
+    # Label lost on conflict: the re-handed exact head gets it back.
+    state["labels"] = []
+    assert ship() == 7 and len(edits) == 1
+
+
+def refused(task, old, capsys):
+    assert ship() == 7
+    assert "preserving receipt" in capsys.readouterr().out
+    assert task["pending_pr"]["sha"] == old
+
+
+def test_refuses_when_pr_head_differs_from_local_head(monkeypatch, tmp_path, capsys):
+    task, state, _e, _w, old, _new = queued(monkeypatch, tmp_path)
+    state["headRefOid"] = "f" * 40
+    refused(task, old, capsys)
+
+
+def test_refuses_when_remote_branch_is_not_local_head(monkeypatch, tmp_path, capsys):
+    task, _s, _e, worker, old, _new = queued(monkeypatch, tmp_path)
+    commit(worker, "unpushed.txt", "local only\n")
+    refused(task, old, capsys)
+
+
+@pytest.mark.parametrize("field,value", [("state", "CLOSED"), ("baseRefName", "main"),
+                                         ("isCrossRepository", True), ("isDraft", True),
+                                         ("headRefName", "sc/issue-584-someoneelse")])
+def test_refuses_a_pr_that_is_not_this_tickets_open_queue_pr(monkeypatch, tmp_path, capsys, field, value):
+    task, state, _e, _w, old, _new = queued(monkeypatch, tmp_path)
+    state[field] = value
+    refused(task, old, capsys)
+
+
+@pytest.mark.parametrize("path", ["src/version.py", "CHANGELOG.md"])
+def test_refuses_a_rebased_head_that_edits_release_metadata(monkeypatch, tmp_path, capsys, path):
+    task, state, _e, worker, old, _new = queued(monkeypatch, tmp_path)
+    commit(worker, path, "PATCH = 99\n")
+    head = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "-f", "origin", f"HEAD:{task['branch']}")
+    state["headRefOid"] = head
+    refused(task, old, capsys)
+
+
+def test_refuses_a_generated_patch_head(monkeypatch, tmp_path, capsys):
+    task, state, _e, worker, old, _new = queued(monkeypatch, tmp_path)
+    monkeypatch.setattr(agent.ship_patch, "is_generated_head", lambda root: True)
+    refused(task, old, capsys)
+
+
+def test_refuses_without_a_recorded_pr_number(monkeypatch, tmp_path, capsys):
+    task, _s, _e, _w, old, _new = queued(monkeypatch, tmp_path)
+    task["pending_pr"]["pr"] = None
+    refused(task, old, capsys)
+
+
+def test_refuses_a_dirty_worktree(monkeypatch, tmp_path, capsys):
+    task, _s, _e, worker, old, _new = queued(monkeypatch, tmp_path)
+    (worker / "feature.txt").write_text("uncommitted\n")
+    refused(task, old, capsys)
