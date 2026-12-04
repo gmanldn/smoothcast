@@ -67,7 +67,7 @@ def stop_processes(pids: list[int], *, grace: float = 4.0,
         # not itself permission to kill a process with a changed identity.
         try:
             env = handle.environ()
-        except (OSError, AttributeError, psutil.Error):
+        except Exception:  # noqa: BLE001 - unreadable context is not positive test evidence
             return True  # preserve legacy behaviour if context is unavailable
         return not (env.get("SMOOTHCAST_TEST_CONTEXT") == "1" or env.get("PYTEST_CURRENT_TEST"))
 
