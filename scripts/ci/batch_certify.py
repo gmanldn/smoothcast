@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Callable
 
@@ -54,23 +55,39 @@ def failing_ids(output: str, chunk: list[str]) -> list[str]:
     return ids
 
 
-def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 900.0
-                  ) -> Callable[[list[str]], list[str]]:
-    def run_chunk(chunk: list[str]) -> list[str]:
-        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *chunk]
-        res = process_budget.run_bounded(cmd, cwd=root, wait=timeout / 2, timeout=timeout)
-        if res.status in ("timeout", "budget-wait"):
-            raise Incomplete(f"{res.status}: {res.output[-200:]}")
-        if res.returncode == 0:
-            return []
-        return failing_ids(res.output, chunk) or [f"{t}::collection" for t in chunk]
+def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 600.0,
+                  wait: float = 600.0, files_per_run: int = 8):
+    """Sharded pytest runner. ``timeout`` bounds each pytest process's execution only; the
+    host-permit queue wait (``wait``) is separate and never spends test budget. Files run in
+    small groups so each pass is reported through ``run.on_pass`` the moment it is known."""
+    def run_shard(files: list[str]) -> str | None:
+        reason = None
+        for k in range(0, len(files), files_per_run):
+            group = files[k:k + files_per_run]
+            cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
+            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout)
+            if res.status in ("timeout", "budget-wait"):
+                return f"{res.status}: {res.output[-200:]}"
+            failed = [] if res.returncode == 0 else (failing_ids(res.output, group) or [f"{t}::collection" for t in group])
+            bad = {f.split("::")[0] for f in failed}
+            run.failures.extend(failed)
+            if run.on_pass:
+                run.on_pass([t for t in group if t not in bad])
+        return reason
 
     def run(tests: list[str]) -> list[str]:
+        run.failures = []
         chunks = shard(tests, shards)
         if not chunks:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
-            return sorted({i for part in pool.map(run_chunk, chunks) for i in part})
+            reasons = [r for r in pool.map(run_shard, chunks) if r]
+        if reasons:  # progress was already checkpointed; the verdict is never green
+            raise Incomplete(reasons[0])
+        return sorted(set(run.failures))
+    run.on_pass = None
+    run.failures = []
+    run.checkpoint = True
     return run
 
 
@@ -133,6 +150,15 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     union = sorted({t for ts in per.values() for t in ts})
     todo = [t for t in union if not cache.hit(t, idx)]
     runner = runner or pytest_runner(repo)
+    if getattr(runner, "checkpoint", False):
+        lock = threading.Lock()
+
+        def save_pass(files: list[str]) -> None:
+            with lock:
+                for t in files:
+                    cache.record(t, idx, True)
+                cache.save()
+        runner.on_pass = save_pass
     now = int(time.time())
     base = {"tip": tip, "ts": now, "ran": len(todo), "cached": len(union) - len(todo)}
     try:
@@ -180,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--base", required=True)
     run.add_argument("--tip", default="HEAD")
     run.add_argument("--shards", type=int, default=DEFAULT_SHARDS)
+    run.add_argument("--timeout", type=float, default=600.0, help="execution seconds per pytest process")
+    run.add_argument("--wait", type=float, default=600.0, help="permit queue seconds (not test budget)")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
@@ -192,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     changed = {c: _git("diff-tree", "--no-commit-id", "--name-only", "-r", c).split() for c in commits}
     cache_path = imp.default_cache_path()
     cache = rc.ResultCache(cache_path.with_name("sc-result-cache.json") if cache_path else None)
-    out = certify(commits, changed, tip=tip, runner=pytest_runner(ROOT, args.shards), ledger=ledger_path(),
+    out = certify(commits, changed, tip=tip, runner=pytest_runner(ROOT, args.shards, args.timeout, args.wait), ledger=ledger_path(),
                   cache=cache, fails_at=worktree_fails_at())
     for sha, v in out.items():
         print(f"{sha[:12]} {v['verdict']}")
