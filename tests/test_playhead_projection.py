@@ -126,6 +126,7 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "portal_tracks": __import__("portal_tracks"),
         "portal_track_choices": __import__("portal_track_choices"),
         "recovery_view": __import__("recovery_view"),
+        "portal_status_view": __import__("portal_status_view"),
     }
     exec(compile("class Window:\n" + textwrap.indent(method, "    "),
                  "<isolated-room-status>", "exec"), namespace)

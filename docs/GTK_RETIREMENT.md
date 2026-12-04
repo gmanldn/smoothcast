@@ -192,5 +192,6 @@ The daemon owns a receiver when `SMOOTHCAST_RECEIVER=host:port` is set (`src/cas
 `src/headless_cast_helper.py` via `castctl.set_cast_helper`, because `catt` only reaches port 8009).
 Play is accepted at once and loaded on a worker. The media-read step is blocked: the engine
 advertises the LAN address to a loopback receiver (`streamer.host_ip`), which the fake refuses;
-needs a loopback branch in that protected file. The GTK/daemon single-owner guard is in flight
+needs a loopback branch in that protected file. MPRIS is published by the daemon (`headless_portal.start_mpris`, a logged no-op without
+dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is in flight
 separately (`owner_arbitration`). The daemon contract it expects is `Sandbox.service_env`.
