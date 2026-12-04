@@ -336,6 +336,7 @@ function showUpdate(d){
   upStatus.textContent=words+(d.channel?" Channel: "+d.channel+".":"");
   upApply.hidden=!(d.state==="available"&&d.can_start);
   upCheck.disabled=d.state==="updating"||d.state==="restarting";
+  upCheck.hidden=d.state==="unavailable";
 }
 async function loadUpdate(){
   try{

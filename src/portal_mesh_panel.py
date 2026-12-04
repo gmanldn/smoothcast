@@ -372,7 +372,7 @@ _PANEL = r"""
     try{
       const r=await fetch("/api/mesh",{credentials:"same-origin",cache:"no-store",signal:request.signal});
       if(!current())return;
-      if(r.status===503||r.status===404){panel.hidden=true;showNetworkNavigation(false);put("meshAvailability","Mesh service unavailable · local room activity remains live.");return schedule()}
+      if(r.status===503||r.status===404){panel.hidden=true;showNetworkNavigation(false);put("meshAvailability","Mesh isn't running · local room activity remains live.");return schedule()}
       if(!r.ok){put("meshAvailability","Mesh status unavailable · retrying.");return schedule()}
       const d=await r.json();
       if(!current())return;
