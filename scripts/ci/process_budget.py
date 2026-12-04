@@ -52,6 +52,12 @@ MICRO_MAX = 4
 MICRO_RESERVE_MIB = WORKER_MIB  # headroom kept for one heavy worker's growth
 MICRO_TEST_FILES = 3
 MICRO_SAMPLE_SECONDS = 0.2
+# Tiny lane (#3533): compileall and ruff only. Peak tree RSS measured at 18-31 MiB (ruff over
+# all of src, tests and scripts: 31 MiB, 0.9 s). On the micro lane they waited behind 1-3 file
+# pytest runs holding every micro slot for tens of seconds; after #3481 every compile/ruff
+# UNVERIFIED at ship was such a wait. Same enforced-cap rule: over the cap reruns elsewhere.
+TINY_MIB = 96
+TINY_MAX = 4
 
 
 class BudgetWaitExceeded(TimeoutError):
@@ -109,26 +115,55 @@ def micro_slots(available_mib: int | None = None, cpus: int | None = None) -> in
     return max(0, min(MICRO_MAX, cpus, (available_mib - MICRO_RESERVE_MIB) // MICRO_MIB))
 
 
-def micro_eligible(cmd: list[str]) -> bool:
-    """compileall, ruff, or a serial pytest over at most MICRO_TEST_FILES files."""
+def tiny_slots(available_mib: int | None = None, cpus: int | None = None) -> int:
+    """Tiny-lane permit count; 0 means unavailable (callers use the micro lane instead)."""
+    if not os.path.isdir("/proc/self"):
+        return 0
+    if available_mib is None:
+        available_mib = _mem_available_mib()
+    if available_mib is None:
+        return 0
+    cpus = cpus or os.cpu_count() or 1
+    return max(0, min(TINY_MAX, cpus, (available_mib - MICRO_RESERVE_MIB) // TINY_MIB))
+
+
+def _unwrapped(cmd: list[str]) -> list[str]:
     args = list(cmd)
     while args and Path(args[0]).name in ("nice", "ionice"):  # agent.polite() wrappers
         args = args[1:]
         while args and (args[0].startswith("-") or args[0].isdigit()):
             args = args[1:]
+    return args
+
+
+def tiny_eligible(cmd: list[str]) -> bool:
+    """``ruff check`` or ``python -m compileall``: sub-second, a few tens of MiB."""
+    args = _unwrapped(cmd)
     if not args:
         return False
     if Path(args[0]).name == "ruff":
         return args[1:2] == ["check"]
-    module = args[args.index("-m") + 1] if "-m" in args[:2] and len(args) > 2 else None
-    if module == "compileall":
+    return "-m" in args[:2] and len(args) > 2 and args[args.index("-m") + 1] == "compileall"
+
+
+def micro_eligible(cmd: list[str]) -> bool:
+    """compileall, ruff, or a serial pytest over at most MICRO_TEST_FILES files."""
+    if tiny_eligible(cmd):
         return True
+    args = _unwrapped(cmd)
+    if not args:
+        return False
+    module = args[args.index("-m") + 1] if "-m" in args[:2] and len(args) > 2 else None
     if module != "pytest":
         return False
     if any(a.startswith(("-n", "--numprocesses", "--dist", "--tx", "--px")) for a in args):
         return False
     files = {a.split("::")[0] for a in args if a.split("::")[0].endswith(".py")}
     return 1 <= len(files) <= MICRO_TEST_FILES
+
+
+def tiny_root(root: Path | None = None) -> Path:
+    return (Path(root) if root else default_root()) / "tiny"
 
 
 def micro_root(root: Path | None = None) -> Path:
@@ -454,9 +489,25 @@ def run_micro(cmd: list[str], *, timeout: float, wait: float = 60.0, root: Path 
     Micro capacity zero (no /proc, low memory): the heavy path with the full *wait*.
     Micro queue busy: one immediate heavy attempt, never a second full wait.
     Over the cap: rerun once under a heavy permit, so a heavy test is never misreported.
+    compileall/ruff first try the tiny lane; there a busy queue or a cap kill continues
+    on the micro path with whatever wait and time remain.
     """
     if not micro_eligible(cmd):
         return run_bounded(cmd, timeout=timeout, wait=wait, root=root, cwd=cwd, slots=slots)
+    tiny = tiny_slots() if tiny_eligible(cmd) else 0
+    if tiny:
+        began = time.monotonic()
+        try:
+            permit = acquire(tiny, wait, tiny_root(root))
+        except BudgetWaitExceeded:
+            permit = None
+        if permit is not None:
+            with permit:
+                result = run_bounded(cmd, timeout=timeout, permit=permit, cwd=cwd, rss_cap_mib=TINY_MIB)
+            if result.status != "memory-cap":
+                return result
+        spent = time.monotonic() - began
+        wait, timeout = max(0.0, wait - spent), max(1.0, timeout - spent)
     micro = micro_slots()
     if micro == 0:
         return run_bounded(cmd, timeout=timeout, wait=wait, root=root, cwd=cwd, slots=slots)

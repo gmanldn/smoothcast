@@ -209,6 +209,12 @@ permit, so a cap kill is never a pass. Evidence (4-CPU/8 GiB host, peak process-
 4-ship simulation with one of two heavy slots held, UNVERIFIED checks fell from 3/12 to
 0/12; with both held, from 18/18 to 4/18 (the remaining ones were pytest waits).
 
+**Tiny lane (#3533).** `compileall` and `ruff check` try a third pool first (`<budget dir>/tiny`,
+capacity `min(4, CPUs, (MemAvailable - 600 MiB) // 96 MiB)`, tree RSS capped at 96 MiB; measured
+peak 18-31 MiB, under 1 s). After #3481 every compile/ruff UNVERIFIED at ship was a wait for a micro
+slot held by a 1-3 file pytest run. A busy tiny queue or a cap kill continues on the micro path with
+the wait and time that remain, so it is never a pass.
+
 Bare `pytest` runs use the same lane (#3472): a serial run naming only 1-3 test files
 (`tests/test_x.py[::node]`) takes a micro permit in its own queue (`micro/sessions`, never
 slot 0, which stays free for ship checks) and is held to the same cap: exceeding it stops the
