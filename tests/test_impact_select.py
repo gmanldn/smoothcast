@@ -108,3 +108,55 @@ def test_max_depth_defers_far_tests_instead_of_dropping_them(tmp_path):
 def test_generic_identifier_strings_do_not_create_edges(tmp_path):
     files = {**BASE, "tests/test_words.py": "import json\nd = {}\nd.get('leaf')\n"}
     assert "tests/test_words.py" not in imp.select(["src/leaf.py"], _repo(tmp_path, files)).tests
+
+
+STAMP = """diff --git a/src/version.py b/src/version.py
+index 1..2 100644
+--- a/src/version.py
++++ b/src/version.py
+@@ -20,2 +20,2 @@ MINOR = 5
+-PATCH = 800
+-BUILD_ALLOCATION = "4b046394d2184189bfe92a6b5ac231abac94927f"
++PATCH = 801
++BUILD_ALLOCATION = "64ab36e9cd2184189bfe92a6b5ac231abac94927"
+"""
+
+
+def test_exact_version_stamp_diff_is_recognised():
+    assert imp.version_stamp_only(STAMP)
+
+
+def test_anything_else_in_the_diff_fails_closed():
+    assert not imp.version_stamp_only("")
+    assert not imp.version_stamp_only(STAMP.replace("PATCH = 801", "MINOR = 6"))
+    assert not imp.version_stamp_only(STAMP.replace("+PATCH = 801", "+PATCH = 801  # x"))
+    assert not imp.version_stamp_only(STAMP + "diff --git a/src/other.py b/src/other.py\n+X = 1\n")
+    assert not imp.version_stamp_only(STAMP.replace("index 1..2 100644\n", "deleted file mode 100644\n"))
+    assert not imp.version_stamp_only(STAMP.replace("src/version.py", "src/versionx.py"))
+
+
+def test_stamp_commit_selects_only_version_tests_not_the_fanout(tmp_path):
+    files = {**BASE, "src/version.py": "PATCH = 1\n", "tests/test_version_integrity.py": "import version\n",
+             "scripts/ci/check_version_history.py": "import version\n",
+             "tests/test_hist.py": "import check_version_history\n"}
+    for k in ("tests/test_top.py", "tests/test_lonely.py"):
+        files[k] = files[k] + "import version\n"
+    repo = _repo(tmp_path, files)
+    full = imp.select(["src/version.py"], repo)
+    assert "tests/test_top.py" in full.tests  # ordinary version change: full fan-out
+    sel = imp.select(["src/version.py"], repo, stamp_only=True)
+    assert sorted(sel.tests) == ["tests/test_hist.py", "tests/test_version_integrity.py"]
+    assert "version stamp" in sel.reason
+
+
+def test_stamp_flag_never_narrows_a_multi_file_change(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "src/version.py": "PATCH = 1\n"})
+    sel = imp.select(["src/version.py", "src/leaf.py"], repo, stamp_only=True)
+    assert "tests/test_top.py" in sel.tests
+
+
+def test_select_reuses_a_prebuilt_index_instead_of_reparsing(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, BASE)
+    idx = imp.build_index(repo)
+    monkeypatch.setattr(imp, "build_index", lambda *a, **k: (_ for _ in ()).throw(AssertionError("reparsed")))
+    assert imp.select(["src/lonely.py"], repo, idx=idx).tests

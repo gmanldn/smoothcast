@@ -217,3 +217,36 @@ def test_panel_exposes_stable_console_ids_and_action_is_routed():
     for ident in ("hostConsole", "hostConsoleLog", "hostConsoleEmpty", "hostConsoleRefresh"):
         assert f'id="{ident}"' in html
     assert hm.ACTIONS["console"] == "console_response" and hasattr(hm, "console_response")
+
+
+def test_signal_meter_is_host_only_clamped_and_goes_stale(monkeypatch):
+    import signal_meter_log as sm
+    now = [100.0]
+    meter = sm.SignalMeter(clock=lambda: now[0])
+    monkeypatch.setattr(sm, "_SHARED", meter)
+    guest = _Handler(host=False)
+    hm.signal_response(guest)
+    assert guest.errors == [(403, "Only the host computer can use this")] and not guest.sent
+    host = _Handler()
+    hm.signal_response(host)
+    assert host.sent[0][1]["active"] is False and host.sent[0][1]["levels"] is None
+    sample = SimpleNamespace(in_l=-20.04, in_r=-18.0, out_l=-9.0, out_r=float("nan"), x=1)
+    meter.publish(sample, "Local preview   Dialogue")
+    snap = meter.snapshot()
+    assert snap["active"] and snap["hint"] == "Local preview Dialogue"
+    assert snap["levels"] == {"in_l": -20.0, "in_r": -18.0, "out_l": -9.0, "out_r": -60.0,
+                              "master": -9.0, "gain": 9.0}
+    meter.publish(SimpleNamespace(in_l=-99, in_r=-99, out_l=40, out_r=0), "")
+    assert meter.snapshot()["levels"]["in_l"] == -60.0 and meter.snapshot()["levels"]["out_l"] == 6.0
+    now[0] += sm.STALE_AFTER + 0.1
+    assert meter.snapshot()["active"] is False and meter.snapshot()["hint"] == ""
+    meter.publish(sample)
+    meter.publish(None)
+    assert meter.snapshot()["levels"] is None
+
+
+def test_panel_exposes_signal_meter_and_action_is_routed():
+    html = hm.panel_html()
+    for ident in ("hostSignal", "hostSignalBars", "hostSignalHint"):
+        assert f'id="{ident}"' in html
+    assert hm.ACTIONS["signal"] == "signal_response"

@@ -1,0 +1,92 @@
+"""Daemon queue persistence over the room checkpoint (#3261, #2007)."""
+from __future__ import annotations
+
+import json
+
+import headless_owner
+import headless_state
+import room_checkpoint
+
+
+def _media(tmp_path, *names):
+    paths = []
+    for name in names:
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        paths.append(str(path))
+    return paths
+
+
+def test_default_file_is_the_desktop_room_checkpoint():
+    import paths
+    assert headless_state.checkpoint_file() == paths.config_dir() / "room-checkpoint.json"
+
+
+def test_save_then_restore_round_trips_the_queue_into_a_new_owner(tmp_path):
+    items = _media(tmp_path, "a.wav", "b.wav")
+    path = tmp_path / "cfg" / "room-checkpoint.json"
+    owner = headless_owner.HeadlessOwner()
+    for item in items:
+        assert owner.handle("queue.add", {"media": item})["accepted"] is True
+    headless_state.QueueCheckpoint(owner, path).save()
+    assert json.loads(path.read_text("utf-8"))["items"] == items
+
+    fresh = headless_owner.HeadlessOwner()
+    checkpoint = headless_state.QueueCheckpoint(fresh, path)
+    offer = checkpoint.restore()
+    assert [row["item"] for row in fresh.room.snapshot()["queue"]["items"]] == items
+    assert offer == {"restored": 2, "unavailable": 0, "items": ["a.wav", "b.wav"], "error": None}
+    assert fresh.room.snapshot()["playback"]["owner"] is None  # never resumes playback
+
+
+def test_restore_skips_unreadable_items_and_reports_them(tmp_path):
+    kept, gone = _media(tmp_path, "kept.wav", "gone.wav")
+    path = tmp_path / "room-checkpoint.json"
+    room_checkpoint.write_checkpoint(path, [kept, gone])
+    (tmp_path / "gone.wav").unlink()
+    owner = headless_owner.HeadlessOwner()
+    offer = headless_state.QueueCheckpoint(owner, path).restore()
+    assert [row["item"] for row in owner.room.snapshot()["queue"]["items"]] == [kept]
+    assert offer["restored"] == 1 and offer["unavailable"] == 1
+
+
+def test_no_checkpoint_offers_nothing_and_an_empty_queue_writes_nothing(tmp_path):
+    path = tmp_path / "room-checkpoint.json"
+    checkpoint = headless_state.QueueCheckpoint(headless_owner.HeadlessOwner(), path)
+    assert checkpoint.restore() is None and checkpoint.offer is None
+    checkpoint.save()
+    assert not path.exists()
+
+
+def test_a_corrupt_checkpoint_is_kept_and_reported_not_overwritten_by_restore(tmp_path):
+    path = tmp_path / "room-checkpoint.json"
+    path.write_text("{not json", "utf-8")
+    path.chmod(0o600)
+    owner = headless_owner.HeadlessOwner()
+    offer = headless_state.QueueCheckpoint(owner, path).restore()
+    assert offer["error"] and offer["restored"] == 0
+    assert path.read_text("utf-8") == "{not json"
+    assert not owner.room.snapshot()["queue"]["items"]
+
+
+def test_a_cleared_queue_is_saved_as_empty(tmp_path):
+    (item,) = _media(tmp_path, "a.wav")
+    path = tmp_path / "room-checkpoint.json"
+    owner = headless_owner.HeadlessOwner()
+    owner.handle("queue.add", {"media": item})
+    checkpoint = headless_state.QueueCheckpoint(owner, path)
+    checkpoint.save()
+    owner.room.command({"kind": "clear", "key": "k1"})
+    checkpoint.save()
+    assert json.loads(path.read_text("utf-8"))["items"] == []
+
+
+def test_portal_queue_edits_trigger_the_save_hook(tmp_path):
+    import headless_portal
+    owner = headless_owner.HeadlessOwner()
+    host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _cfg: None)
+    saves = []
+    host.on_queue_change = lambda: saves.append(1)
+    host._enqueue(_media(tmp_path, "a.wav"))
+    assert saves == [1]
+    assert host.clear_queue() is True and saves == [1, 1]

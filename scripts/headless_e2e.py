@@ -61,12 +61,12 @@ class Sandbox:
             (self.root / name).mkdir()
         (self.block / "gi.py").write_text(BLOCKED_GI, encoding="utf-8")
         self.portal_port = free_port()
-        # A private HLS port: concurrent daemons (other checkouts, agents) all
-        # prefer the default 8767 and race for the fallback range otherwise.
+        # A private HLS port: the engine otherwise reuses a healthy streamer on the
+        # shared default port (another checkout's daemon), which 404s our media.
         self.hls_port = free_port()
-        config = self.root / "config" / "cast-control"
-        config.mkdir()
-        (config / "config.json").write_text(json.dumps({"hls_port": self.hls_port}), encoding="utf-8")
+        cfg = self.root / "config" / "cast-control"
+        cfg.mkdir()
+        (cfg / "config.json").write_text(json.dumps({"hls_port": self.hls_port}), encoding="utf-8")
 
     def env(self) -> dict[str, str]:
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
