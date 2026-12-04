@@ -49,7 +49,7 @@ IDLE_ADD_ALLOWED = {
 
 
 def test_raw_idle_add_does_not_grow():
-    found = {p.name: p.read_text(encoding="utf-8").count("GLib.idle_add(") for p in SRC.glob("*.py")}
+    found = {p.name: p.read_text(encoding="utf-8").count("GLib.idle_add(") for p in sorted(SRC.glob("*.py"))}
     found = {n: c for n, c in found.items() if c}
     worse = {n: (c, IDLE_ADD_ALLOWED.get(n, 0)) for n, c in found.items() if c > IDLE_ADD_ALLOWED.get(n, 0)}
     assert not worse, f"route UI hops through CoalescingDispatcher (found, allowed): {worse}"
