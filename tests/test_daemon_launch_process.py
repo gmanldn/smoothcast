@@ -64,7 +64,15 @@ def daemon_pids(box) -> list[int]:
     return found
 
 
+def enable_house_pin(box) -> None:
+    """Turn the House PIN on in the sandbox profile, as the owner would in Preferences."""
+    cfg = box.root / "config" / "cast-control" / "config.json"
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "house_pin_enabled": True}))
+
+
 def test_launch_prints_url_opens_browser_and_second_launch_attaches(sandbox):
+    # The launcher prints the room PIN only when the profile requires one (off by default).
+    enable_house_pin(sandbox)
     first = launch_once(sandbox)
     assert first.returncode == 0, first.stderr[-1500:]
     url = endpoint(sandbox)["url"]
