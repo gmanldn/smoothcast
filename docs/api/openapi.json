@@ -26,6 +26,20 @@
         ],
         "type": "object"
       },
+      "Cover": {
+        "additionalProperties": false,
+        "properties": {
+          "cover_id": {
+            "maxLength": 32,
+            "minLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "cover_id"
+        ],
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "error": {
@@ -622,6 +636,61 @@
           {}
         ],
         "summary": "Pre-login room settings (pin_required, name)",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/cover": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Cover"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "Cover art image"
+          },
+          "202": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Lookup pending"
+          },
+          "404": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "No cover art for this media"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "csrf": [],
+            "session": []
+          }
+        ],
+        "summary": "Request the loaded local file's cover art by opaque cover identifier",
         "tags": [
           "room"
         ]

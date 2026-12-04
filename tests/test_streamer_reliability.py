@@ -265,7 +265,9 @@ class StreamerReliabilityTests(unittest.TestCase):
             @staticmethod
             def getheader(name, default=None):
                 return {"X-SmoothCast-Pid": "4321",
-                        "X-SmoothCast-Bind": "192.168.1.23"}.get(name, default)
+                        "X-SmoothCast-Bind": "192.168.1.23",
+                        "X-SmoothCast-Root": streamer.hls_server.root_fingerprint(
+                            streamer.ROOT)}.get(name, default)
 
         class Connection:
             def __init__(self, _host, port, *, timeout):

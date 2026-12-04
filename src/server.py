@@ -6,6 +6,7 @@ session metadata, logs, configuration and directory listings must stay private.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -50,6 +51,16 @@ _GENERATION = re.compile(
     r"/(?:movie-[0-9a-f]{32}(?:-fmp4)?\.m3u8|"
     r"segment-[0-9a-f]{32}-[0-9]+\.(?:ts|m4s)|init-[0-9a-f]{32}\.mp4)\Z"
 )
+
+
+def root_fingerprint(root: Path) -> str:
+    """Short, header-safe identity of the cache directory a server serves.
+
+    Servers kept alive by keep-streaming outlive their app; another profile
+    (different HOME/XDG cache) probing the same port must not mistake one for
+    its own, or every playlist it advertises 404s from the foreign directory.
+    """
+    return hashlib.sha256(os.fsencode(str(root))).hexdigest()[:16]
 
 
 def _url_path(url: str) -> str:
@@ -385,6 +396,7 @@ class H(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(HEALTH_BODY)))
             self.send_header("X-SmoothCast-Bind", BIND)
             self.send_header("X-SmoothCast-Pid", str(os.getpid()))
+            self.send_header("X-SmoothCast-Root", root_fingerprint(ROOT))
             self.end_headers()
             if not head:
                 self.wfile.write(HEALTH_BODY)
