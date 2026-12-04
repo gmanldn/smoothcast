@@ -30,7 +30,6 @@ from portal_errors import PortalRequestError
 
 DEFAULT_CAST_PORT = 8009
 STALE_AFTER = 60.0  # seconds before a ``list`` request triggers a fresh scan
-DLNA_NOTE = "Listed from the network; casting to DLNA receivers from the web-first core is not available yet."
 OPS = frozenset({"list", "select"})
 
 ScanSource = Callable[[], Any]  # returns (cast_devices | None, dlna_renderers | None)
@@ -176,7 +175,7 @@ class ReceiverDirectory:
         for renderer in dlna_rows:
             rows.append({"id": f"dlna:{renderer.host}:{renderer.name}", "name": renderer.name,
                          "kind": "dlna", "host": renderer.host, "model": renderer.model,
-                         "selectable": False, "selected": False, "note": DLNA_NOTE})
+                         "selectable": True, "selected": renderer.key == bound})
         return rows
 
     def discovered(self) -> tuple[list, list]:
@@ -189,10 +188,17 @@ class ReceiverDirectory:
 
     # -- selection ---------------------------------------------------------------------
     def _make_port(self, address: str):
+        """The port for a spec: ``host:port`` (cast) or a ``DLNA · name · host`` key."""
         if self._port_factory is not None:
             return self._port_factory(address)
-        import cast_receiver_port  # engine imports stay out of a receiver-less daemon
-        return cast_receiver_port.CastReceiverPort(address)
+        import receiver_ports  # engine imports stay out of a receiver-less daemon
+        with self._lock:
+            by_key = {r.key: r for r in self._dlna}
+        port = receiver_ports.make_receiver_port(address, dlna_by_key=by_key)
+        start = getattr(port, "start_polling", None)
+        if start is not None:  # DLNA has no event feed: poll its transport state into the room
+            start(self.owner.room.observe_receiver_status, self._changed)
+        return port
 
     def _switch(self, address: str, name: str, uuid: str) -> None:
         # Serialize selection and persistence, including local-API interleavings.
@@ -222,10 +228,12 @@ class ReceiverDirectory:
         with self._lock:
             device = next((d for d in self._cast
                            if f"cast:{cast_address(d.host, d.port)}" == row_id), None)
-            dlna_known = any(f"dlna:{r.host}:{r.name}" == row_id for r in self._dlna)
+            renderer = next((r for r in self._dlna if f"dlna:{r.host}:{r.name}" == row_id), None)
+        if device is None and renderer is not None:
+            self._switch(renderer.key, renderer.name, "")
+            self._changed()
+            return {"selected": renderer.name}
         if device is None:
-            if dlna_known:
-                raise PortalRequestError(409, DLNA_NOTE)
             raise PortalRequestError(404, "That receiver is not available. Scan again.")
         self._switch(cast_address(device.host, device.port), device.name, device.uuid)
         self._changed()
@@ -263,5 +271,10 @@ class ReceiverDirectory:
             matches = [d for d in self._cast if d.host and saved_uuid and d.uuid == saved_uuid]
             if not matches:
                 matches = [d for d in self._cast if d.host and d.name == saved]
-        if len(matches) == 1:
+            dlna_matches = [] if saved_uuid else [r for r in self._dlna if r.name == saved]
+        if len(matches) + len(dlna_matches) != 1:
+            return
+        if matches:
             self.owner.attach(self._make_port(cast_address(matches[0].host, matches[0].port)))
+        else:
+            self.owner.attach(self._make_port(dlna_matches[0].key))
