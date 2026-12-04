@@ -57,7 +57,6 @@ def needs(slice_name: str):
 
 OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
 LIFECYCLE = needs("3+7: lifecycle_core shutdown/checkpoint/restart_scope with a live owner")
-MPRIS = needs("8: MPRIS wiring in the daemon (dbus-fast, agent E)")
 
 
 def until(condition, timeout: float = 4.0, step: float = 0.05):
@@ -403,8 +402,12 @@ def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(ma
 
 # -- 9: MPRIS ------------------------------------------------------------------------------
 
-@MPRIS
 def test_scenario9_mpris_name_is_owned_on_the_private_bus(fleet):
+    """Wired since 73898eea (``headless_portal.start_mpris``). The daemon runs on this
+    interpreter, so it can publish only where the declared Linux dependency dbus-fast is
+    installed (CI's ``.[dev]`` lanes); elsewhere the daemon logs one line and runs on."""
+    pytest.importorskip("dbus_fast", reason="dbus-fast (declared Linux dependency) is not "
+                        "installed for this interpreter; MPRIS gate step UNVERIFIED here")
     service = fleet["mpris"]
     address = service.extra_env.get("DBUS_SESSION_BUS_ADDRESS", "")
     assert address.startswith("unix:") and str(service.sandbox.root) in address  # never the desktop bus
