@@ -662,7 +662,7 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
             stderr="")
         return done, ""
 
-    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests: [("pytest (1 files)", ["pytest"])])
+    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [("pytest (1 files)", ["pytest"])])
     monkeypatch.setattr(agent, "run_headless_check", check)
     monkeypatch.setattr(agent, "failing_on_develop", lambda ids: set())  # the failure is ours
     args = agent.build_parser().parse_args(["ship", "--next", "none"])
