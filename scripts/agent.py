@@ -2950,10 +2950,30 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
                 return 6
         before = git("rev-parse", "HEAD").strip()
-        merged_ok, conflicted = merge_origin_develop(task["issue"])
-        if not merged_ok:
-            print(merge_conflict_help(conflicted))
-            return 4
+        # Source-only submissions are intentionally allowed to diverge from
+        # develop. The serial coordinator performs the one authoritative merge.
+        # A previously published PATCH needs the existing legacy recovery path;
+        # its allocation SHA is not a valid source-only receipt.
+        queue_mode = (use_integration_queue(getattr(a, "queue", False))
+                      and not ship_patch.is_generated_head(ROOT))
+        if queue_mode:
+            guard_base = git("merge-base", remote_before, before).strip()
+            if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
+                print("cannot establish source ancestry; preserving worktree")
+                return 6
+            for path in ("src/version.py", "CHANGELOG.md"):
+                if git("log", "--full-history", "--no-merges", "--format=%H",
+                       f"{remote_before}..{before}", "--", path).strip():
+                    print(f"RELEASE METADATA REFUSED: source history edits {path}")
+                    return 6
+            if guard_base != remote_before:
+                print("  source-only submission: coordinator will merge current develop")
+        else:
+            merged_ok, conflicted = merge_origin_develop(task["issue"])
+            if not merged_ok:
+                print(merge_conflict_help(conflicted))
+                return 4
+            guard_base = remote_before
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
         if not changed:
             print("nothing to ship: HEAD equals origin/develop")
@@ -2969,7 +2989,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
-        if "src/version.py" in changed and not published_head:
+        if "src/version.py" in changed and (queue_mode or not published_head):
             print("RELEASE METADATA REFUSED: final PATCH is allocated by ship, not source edits.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
@@ -2978,7 +2998,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         # Inspect *every* unpublished commit after rebasing, not only HEAD.
         version_guard = subprocess.run(
             [sys.executable, "scripts/ci/check_version_history.py",
-             "--before", git("rev-parse", "origin/develop").strip(),
+             "--before", guard_base,
              "--after", git("rev-parse", "HEAD").strip()],
             cwd=ROOT, capture_output=True, text=True,
         )
@@ -3044,7 +3064,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        if use_integration_queue(getattr(a, "queue", False)):
+        if queue_mode:
             receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
                        "remote_sha": remote_branch_sha, "files": changed,
                        "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
