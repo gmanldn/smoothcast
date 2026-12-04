@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 from io import StringIO
 import json
+import sys
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -15,6 +16,8 @@ DIGEST = ROOT / "scripts" / "ticket_digest.py"
 spec = importlib.util.spec_from_file_location("smoothcast_ticket_digest", DIGEST)
 digest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(digest)
+sys.path.insert(0, str(ROOT / "scripts"))
+import agent_pick  # noqa: E402 - the same module the digest's --next loads
 
 
 def issue(number: int, title: str, claim=(), updated="2026-11-18T10:00:00Z", labels=("bug",)):
@@ -105,12 +108,42 @@ class DigestLogicTests(unittest.TestCase):
 
 
 class NextIssueTests(unittest.TestCase):
-    def run_digest(self, rows, *args):
+    def run_digest(self, rows, *args, claims=(), pending=None, code=0):
         stdout, stderr = StringIO(), StringIO()
+        live = lambda: ("me", list(claims), dict(pending or {}))  # noqa: E731 - no network
         with (mock.patch.object(digest, "fetch_issues", return_value=rows),
+              mock.patch.object(agent_pick, "live_availability", side_effect=live),
               redirect_stdout(stdout), redirect_stderr(stderr)):
-            self.assertEqual(digest.main(args), 0)
+            self.assertEqual(digest.main(args), code)
         return stdout.getvalue(), stderr.getvalue()
+
+    def test_next_never_offers_a_live_claim_or_an_open_ticket_pr(self):
+        # #2433: assignees were the only check, so sessions kept picking the same ticket.
+        rows = [issue(1, "[P0] Leased elsewhere"), issue(2, "[P0] PR open"),
+                issue(3, "[P1] Free"), issue(4, "[P0] Mine")]
+        claims = [{"issue": 1, "agent": "other", "files": set(), "kind": "claim"},
+                  {"issue": 4, "agent": "me", "files": set(), "kind": "claim"}]
+        stdout, stderr = self.run_digest(rows, "--next", "--json", claims=claims,
+                                         pending={2: [(3500, "sc/issue-2-abc")]})
+        self.assertEqual([row["number"] for row in json.loads(stdout)["issues"]], [4])
+        self.assertIn("Skipped 2 issue(s) already claimed or with an open ticket PR", stderr)
+        stdout, _ = self.run_digest(rows[:3], "--next", "--json", claims=claims,
+                                    pending={2: [(3500, "sc/issue-2-abc")]})
+        self.assertEqual([row["number"] for row in json.loads(stdout)["issues"]], [3])
+
+    def test_next_refuses_rather_than_guess_when_the_lease_feed_is_unreadable(self):
+        stdout, stderr = StringIO(), StringIO()
+
+        def broken():
+            raise RuntimeError("global claim feed exceeded 1200 recent comments")
+
+        with (mock.patch.object(digest, "fetch_issues", return_value=[issue(1, "[P0] A")]),
+              mock.patch.object(agent_pick, "live_availability", side_effect=broken),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(digest.main(["--next"]), 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("Cannot check claims/PRs", stderr.getvalue())
+        self.assertIn("agent.py next", stderr.getvalue())
 
     def test_next_skips_excluded_labels_and_reports_one_count(self):
         rows = [

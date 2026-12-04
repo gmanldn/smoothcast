@@ -16,8 +16,8 @@ Typical use:
 byte-capped, with explicit kept/omitted counts. `--comments` prints every
 comment and grows with each receipt, so prefer `--history` for agent context.
 
-The printed sizes are characters/bytes, not measured model tokens. Provider
-token savings still require an A/B run with real usage accounting.
+`--next` skips tickets with a live claim or open ticket PR (#2433).
+Sizes are characters/bytes, not measured model tokens.
 """
 from __future__ import annotations
 
@@ -572,6 +572,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.next:
             candidates = [issue for issue in matched if not issue["claim"]]
+            try:  # live claims and open ticket PRs too (#2433)
+                sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
+                candidates = __import__("agent_pick").drop_owned(candidates)
+            except Exception as exc:  # noqa: BLE001 - refuse, never guess
+                print(f"Cannot check claims/PRs: {exc}; use agent.py next", file=sys.stderr)
+                return 2
             if not args.include_skipped:
                 eligible = [
                     issue for issue in candidates
