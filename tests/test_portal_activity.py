@@ -49,9 +49,9 @@ def test_stale_early_casts_ignores_starting_and_playing_casts():
 
 
 def _require_usable_gi():
-    """Status publication formats times via ``cast_widgets`` (GTK); skip, never fail, without PyGObject."""
+    """The desktop PortalController schedules on GLib; skip, never fail, without PyGObject."""
     try:
-        import cast_widgets  # noqa: F401
+        from gi.repository import GLib  # noqa: F401
     except ImportError as exc:
         if (exc.name or "").split(".")[0] != "gi":
             raise

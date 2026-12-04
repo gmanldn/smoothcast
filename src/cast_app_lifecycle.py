@@ -110,8 +110,8 @@ class AppLifecycleMixin:
     def _open_web_ui_when_ready(self, window, waited: float = 0.0) -> None:
         """Web-first launch (#2007): open the browser once the portal is bound.
 
-        The unpresented window still owns receivers and the portal. If the
-        portal does not come up in time, fall back to the native window.
+        The unpresented window still owns receivers and the portal. There is no
+        native-window fallback any more (#2862 stopgap removed with GTK, #2007).
         """
         # Nothing paints, so acknowledge the build now (as a minimised launch does).
         if waited == 0.0:
@@ -119,11 +119,6 @@ class AppLifecycleMixin:
         url = web_launch.host_url(getattr(window, "_portal", None))
         if url is not None:
             web_launch.open_web_ui(url)
-            return
-        if waited >= web_launch.GIVE_UP_S:
-            error_log.log("Web UI unavailable; showing the native window",
-                          code="app.web_ui_unavailable")
-            window.present()
             return
         from gi.repository import GLib
 

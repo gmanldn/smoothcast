@@ -19,10 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 
 import launch  # noqa: E402  (setup/launch.py is GTK-free by design)
-from gui_source import requires_gui_modules
 
 APP = str((ROOT / "src" / "cast_control.py").resolve())
-CONTROL = ROOT / "src" / "cast_control.py"
 
 
 def fake_proc(root: Path, pid: str, argv: tuple[str, ...]) -> None:
@@ -204,55 +202,13 @@ class EarlyActivationTests(unittest.TestCase):
              mock.patch.object(launch, "runtime_environment", return_value={}), \
              mock.patch.object(launch, "ensure_single_instance",
                                side_effect=AssertionError("guard must run once")), \
-             mock.patch.object(launch.subprocess, "call", side_effect=OSError("stubbed spawn")), \
+             mock.patch.object(launch, "managed_target", return_value=None), \
+             mock.patch.object(launch.daemon_default, "run", return_value=1) as service, \
              mock.patch.object(launch, "_desktop_exit", return_value=130) as recovery:
             with mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": ""}):
                 self.assertEqual(launch.main([], prechecked=True), 130)
-            recovery.assert_called_once_with(1)
-
-
-class AppFailureTests(unittest.TestCase):
-    """The windowless-primary state must be impossible to reach."""
-
-    def methods(self, class_name: str) -> dict[str, str]:
-        source = CONTROL.read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef) and node.name == class_name:
-                return {member.name: ast.get_source_segment(source, member)
-                        for member in node.body
-                        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        raise AssertionError(f"{class_name} not found")
-
-    @requires_gui_modules("cast_control.py", "cast_app_lifecycle.py")
-    def test_activation_and_file_open_apply_the_launch_intent(self):
-        methods = self.methods("CastControlApp")
-        for handler in ("do_activate", "do_open"):
-            self.assertIn("self._show_launch_window(window)", methods[handler])
-        helper = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text(encoding="utf-8")
-        self.assertIn("window.present(minimised=", helper)
-
-    @requires_gui_modules("cast_control.py", "cast_app_lifecycle.py")
-    def test_window_failure_is_fatal(self):
-        methods = self.methods("CastControlApp")
-        window = methods["_window"]
-        self.assertIn("self.fatal = True", window)
-        self.assertIn("GLib.idle_add(self._quit_fatal)", window)
-        self.assertIn("self.quit()", methods["_quit_fatal"])
-        main = ast.get_source_segment(
-            CONTROL.read_text(encoding="utf-8"),
-            next(node for node in ast.parse(CONTROL.read_text(encoding="utf-8")).body
-                 if isinstance(node, ast.FunctionDef) and node.name == "main"),
-        )
-        self.assertIn("if app.fatal:", main)
-        self.assertIn("return 1", main)
-
-    @requires_gui_modules("cast_ui.py")
-    def test_present_clears_minimised_window(self):
-        from gui_source import main_window_methods
-        present = main_window_methods()["present"]
-        self.assertIn("self.unminimize()", present)
-        self.assertIn("super().present()", present)
+            service.assert_called_once()  # the service start failed ...
+            recovery.assert_called_once_with(1)  # ... so the browser recovery path opens
 
 
 if __name__ == "__main__":

@@ -124,10 +124,10 @@ def test_transcode_filter_precedes_subtitle_overlay_and_handles_bitmap():
 
 def test_cast_uses_per_film_picture_settings_and_transcodes(tmp_path):
     import cast_path
-    import cast_widgets
+    import config_defaults
 
     media_path = tmp_path / "film.mkv"
-    cfg = cast_widgets.DEFAULTS.copy()
+    cfg = config_defaults.DEFAULTS.copy()
     cfg.update({
         "audio": "original", "direct": True, "subs": "off",
         "picture_by_file": {str(media_path): {"picture_brightness": 0.25}},
@@ -186,10 +186,10 @@ def test_cast_uses_per_film_picture_settings_and_transcodes(tmp_path):
 
 def test_restart_passes_the_selected_film_picture_settings(tmp_path):
     import cast_session
-    import cast_widgets
+    import config_defaults
 
     media_path = Path("/films/film.mkv")
-    cfg = cast_widgets.DEFAULTS.copy()
+    cfg = config_defaults.DEFAULTS.copy()
     cfg["picture_by_file"] = {
         str(media_path): {"picture_brightness": 0.3, "picture_hue": 15},
     }

@@ -249,3 +249,87 @@ def start(command: list[str], *, cwd: Path, env: dict[str, str], quiet: bool = F
     print(f"SmoothCast could not start its web service: {reason}. Details: {log}",
           file=stream, flush=True)
     return code if isinstance(code, int) and code > 0 else 1
+
+
+# -- default launch (#2007 cutover): start or attach, open the browser -----------------
+IGNORED_ARGS = frozenset({"--web", "--web-daemon", "--reload-services"})  # legacy launcher/desktop flags
+
+
+def daemon_command() -> list[str]:
+    """How to run the daemon from this interpreter (a frozen build re-enters ``cli --core``)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--core"]
+    return [sys.executable, str(Path(__file__).resolve().with_name("sc_core_daemon.py"))]
+
+
+def _media(args: list[str]) -> list[str]:
+    return [arg for arg in args if arg not in IGNORED_ARGS and not arg.startswith("--")]
+
+
+def queue_media(media: list[str], *, out: TextIO | None = None) -> None:
+    """Hand files from the command line to the running daemon's queue (was the window's job)."""
+    if not media:
+        return
+    import local_api_transport
+    for item in media:
+        try:
+            reply = local_api_transport.request(owner_arbitration.socket_path(), "queue.add",
+                                                {"media": item})
+        except (OSError, ValueError) as exc:
+            reply = {"ok": False, "error": {"message": str(exc)}}
+        if not reply.get("ok", True):
+            print(f"SmoothCast could not queue {item}: {reply.get('error')}",
+                  file=out or sys.stderr, flush=True)
+
+
+def launch_environment(base: Mapping[str, str], *, cfg: dict | None = None,
+                       pick_ip: Callable[[], str | None] | None = None) -> dict[str, str]:
+    """*base* plus the profile's portal parameters, so the daemon actually serves the web UI.
+
+    Without ``SMOOTHCAST_PORTAL_BIND`` the daemon hosts nothing, writes no endpoint and the
+    launcher gives up after ``READY_TIMEOUT_S``. Values already in *base* win.
+    """
+    if cfg is None:
+        import config_persistence
+        cfg = config_persistence.load_config()
+    env = dict(base)
+    env.update(portal_environment(cfg, base, pick_ip=pick_ip))
+    return env
+
+
+def main(args: list[str] | None = None, *, root: Path | None = None,
+         command: list[str] | None = None, env: Mapping[str, str] | None = None,
+         opener: Callable[[str], bool] | None = None,
+         running: Callable[[], bool] | None = None,
+         start_daemon: Callable[..., int] | None = None,
+         attach_daemon: Callable[..., int] | None = None,
+         queue: Callable[[list[str]], None] | None = None) -> int:
+    """Default launch: attach to the running daemon or start one, then open the browser.
+
+    There is no native window and no fallback to one (#2007 owner ruling). Files named on
+    the command line are added to the daemon's queue, as the window used to open them.
+    """
+    import start_minimised
+    args = list(sys.argv[1:] if args is None else args)
+    media = _media(args)
+    queue = queue or queue_media
+    extra = {"opener": opener} if opener is not None else {}
+    if start_minimised.requested(args):
+        # The updater's quiet restart (--minimised) must not raise a browser over the
+        # user's work (#2100): the URL is still printed and the daemon serves as usual.
+        extra["quiet"] = True
+    if (running or core_running)():
+        code = (attach_daemon or attach)(**extra)
+    else:
+        cwd = root or Path(__file__).resolve().parents[1]
+        environment = launch_environment(os.environ if env is None else env)
+        code = (start_daemon or start)(command or daemon_command(), cwd=cwd, env=environment,
+                                       **extra)
+    if code == 0:
+        queue(media)
+    return code
+
+
+if __name__ == "__main__":  # a managed generation's entry (managed_probe.APP_ENTRY)
+    import browser_open
+    raise SystemExit(main(opener=browser_open.make_opener()))

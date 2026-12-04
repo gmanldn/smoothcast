@@ -141,7 +141,7 @@ def test_modules_on_gi_lazy_are_still_scanned():
     assert lazy, "expected some modules to defer GTK through gi_lazy"
     unscanned = [name for name in lazy if not _GI.search((SRC / name).read_text(encoding="utf-8"))]
     assert not unscanned, unscanned
-    assert "Update and restart" in native_buttons()  # update_button.py builds it through gi_lazy
+    assert "Run benchmark" in native_buttons()  # cast_av.py builds it through gi_lazy (update_button.py went at #2007)
 
 
 def test_parity_doc_open_gaps_match_known_gaps():

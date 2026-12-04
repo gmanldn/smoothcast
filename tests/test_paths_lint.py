@@ -47,9 +47,7 @@ XDG_ALLOWLIST = {
     # Demo sandbox: writes the isolated profile's XDG_* env for the child.
     "src/demo_session.py": 2,
     # Env scrub list naming the variables to clear in GUI tests (not a path).
-    "src/gui_test_safety.py": 2,
     # Leftovers: bare XDG root (no cast-control suffix) for non-app locations.
-    "src/preferences_update_ui.py": 1,  # systemd user-unit root
     "src/portal_uploads.py": 1,  # held by another lease (#2819); migrate later
     "src/streamer.py": 1,  # stream owner file; plan-first module, leave
 }

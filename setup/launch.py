@@ -21,7 +21,7 @@ import native_runtime
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
 # Packaging entries (desktop entry, SmoothCast.bat, macOS app) pass this once the launcher
-# lists it (setup/web_first.py); the daemon launch drops it, the GTK path ignores it.
+# lists it (setup/web_first.py); the daemon launch drops it.
 WEB_ENTRY_FLAG = "--web"
 RUNTIME_CHECK = bootstrap.CAST_DEPENDENCIES_CHECK
 if bootstrap.gtk_required():  # legacy native GUI opt-in
@@ -415,12 +415,6 @@ def _only_the_daemon(pids: list[int]) -> bool:
     return bool(endpoint) and set(pids) == {endpoint["pid"]}
 
 
-def _daemon_url_hint() -> str:
-    """`` at <url>`` from the daemon's published endpoint, or an empty string."""
-    endpoint = _daemon_endpoint()
-    return f" at {endpoint['url']}" if endpoint else ""
-
-
 def ensure_single_instance(args: list[str], target: Path | None = None,
                            reclaim=None) -> int | None:
     """Exit code to stop launching, or None to start a new instance.
@@ -433,10 +427,9 @@ def ensure_single_instance(args: list[str], target: Path | None = None,
         return None
     if _only_the_daemon(pids):
         # A headless daemon owns the receivers. It has no D-Bus window to activate and
-        # must never be reclaimed as "hung"; point at its web UI instead (#2007).
-        print("SmoothCast is already running as the background service. Open its web UI"
-              f"{_daemon_url_hint()} or stop that process first.", file=sys.stderr)
-        return 3
+        # must never be reclaimed as "hung": the launch goes on and attaches to it, which
+        # opens its web UI (daemon_launch.attach, #2007 cutover).
+        return None
     # Do not mistake successful activation of a different source tree for
     # successful startup of the selected installed runtime.
     if target is None:
@@ -686,33 +679,23 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     if args[:1] == ["--core"]:
         # Windowless GTK-free sc-core daemon (#1232): no display, no second receiver owner.
         return subprocess.call([sys.executable, str(ROOT / "src" / "sc_core_daemon.py"), *args[1:]])
-    if daemon_default.selected(args) and "--self-test" not in args \
-            and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
-        # Supervised GTK-free daemon, web UI in the browser (#2007 slice 9).
-        args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
-        try:
-            try:
-                interpreter = python_path()
-            except FileNotFoundError:
-                interpreter = Path(sys.executable)  # the daemon needs no GUI runtime
-            return daemon_default.run(args, python=interpreter, root=ROOT,
-                                      env=runtime_environment())
-        except (OSError, RuntimeError) as exc:
-            print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
-            return 1
-    # Native desktop shortcuts and direct launcher calls are not GUI test
-    # harnesses. Refuse before starting another GTK process.
+    # Desktop shortcuts and direct launcher calls are not test harnesses: never start
+    # the service (a LAN-facing portal on the real profile) from a test run.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        print("Refusing GUI startup during testing; use "
-              "python3 scripts/test_gui_isolated.py for opt-in Xvfb smoke.",
-              file=sys.stderr)
+        print("Refusing to start the SmoothCast service during testing.", file=sys.stderr)
         return 2
-    # An activated generation (managed install) runs instead of the flat tree.
+    # The only launch since the GTK cutover (#2007): the supervised GTK-free daemon with
+    # the web UI in the browser. No native window, no --gtk, no fallback.
+    args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
+    # The service's cwd is ROOT; keep the caller's media paths before that changes them.
+    media_args = media_arguments_from_caller(args, Path.cwd())
+    # An activated generation (managed install) runs instead of the flat tree; the
+    # launcher stays resident to acknowledge the commit the new daemon publishes.
     target = managed_target()
     app = target[1] if target is not None else ROOT / "src" / "cast_control.py"
-    # Always activate/diagnose the existing primary BEFORE checking the venv.
-    # Its environment may have been moved during an update, while it remains
-    # healthy and able to forward the caller's request.
+    # Always look for a running primary BEFORE checking the venv: an old GTK primary
+    # from before the cutover is activated and given the request; a running daemon is
+    # attached to below. Its environment may have moved during an update.
     if not prechecked:
         guarded = ensure_single_instance(args, app)
         if guarded is not None:
@@ -722,18 +705,13 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     except FileNotFoundError as exc:
         print(f"SmoothCast: {exc}", file=sys.stderr, flush=True)
         return _desktop_exit(1)
-    # GTK's process cwd is intentionally ROOT; preserve the caller's media
-    # paths before os.chdir/Windows subprocess cwd changes that reference.
-    media_args = media_arguments_from_caller(args, Path.cwd())
-    command = desktop_command([str(installed), str(app), *media_args])
     try:
         env = runtime_environment()
         if target is not None:
-            # Keep the launcher resident to acknowledge the new primary.
+            command = desktop_command([str(installed), str(app), *media_args])
             return _desktop_exit(run_managed(ROOT, command, env))
-        # Supervise the desktop instead of replacing the launcher: even an
-        # import error or native crash must leave a browser recovery path.
-        return _desktop_exit(subprocess.call(command, cwd=ROOT, env=env))
+        # A service that cannot start still leaves the browser recovery path.
+        return _desktop_exit(daemon_default.run(media_args, python=installed, root=ROOT, env=env))
     except (OSError, RuntimeError) as exc:
         print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
         return _desktop_exit(1)

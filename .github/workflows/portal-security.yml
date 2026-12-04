@@ -21,7 +21,6 @@ on:
       - 'src/mesh_acquisition_activity.py'
       - 'tests/test_mesh_acquisition_activity.py'
       - 'src/cast_mesh.py'
-      - 'src/preferences_ui.py'
       - 'tests/test_mesh_service.py'
       - 'src/portal_mesh_panel.py'
       - 'src/api_spec.py'
@@ -163,4 +162,3 @@ jobs:
           SMOOTHCAST_TEST_CONTEXT: '0'
         run: |
           .portal-gtk-venv/bin/python scripts/test_gui_isolated.py
-          .portal-gtk-venv/bin/python scripts/gui_checks.py thumbnail-strip room-recovery aspect-override

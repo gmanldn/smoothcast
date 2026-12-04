@@ -1,8 +1,9 @@
 """Default launch = supervised headless daemon + web UI in a browser (#2007 slice 9).
 
-GTK-free and import-light so ``launch.py`` can route here before any GUI startup.
-``DEFAULT_MODE`` flips to ``"daemon"`` in the cutover PR; until then the daemon launch
-is opt-in via ``SMOOTHCAST_LAUNCH=daemon`` or ``--web-daemon``.
+GTK-free and import-light so ``launch.py`` routes here before anything else. Since the
+cutover this is the only launch: there is no native window, no ``--gtk`` opt-in and no
+fallback (owner ruling, #2007). ``--web-daemon``/``--web`` and ``SMOOTHCAST_LAUNCH`` from
+older entries and scripts are accepted and ignored.
 """
 from __future__ import annotations
 
@@ -11,16 +12,14 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-DEFAULT_MODE = "native"  # cutover PR sets "daemon" (gated on tests/test_headless_e2e_fakecast.py)
-MODE_ENV = "SMOOTHCAST_LAUNCH"
+DEFAULT_MODE = "daemon"
+MODE_ENV = "SMOOTHCAST_LAUNCH"  # legacy; ignored since the cutover
 FLAG = "--web-daemon"
 
 
 def selected(args: list[str], env: Mapping[str, str] | None = None) -> bool:
-    source = os.environ if env is None else env
-    if FLAG in args:
-        return True
-    return (source.get(MODE_ENV) or DEFAULT_MODE) == "daemon"
+    """Always True: the daemon is the only launch since the GTK cutover (#2007)."""
+    return True
 
 
 def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
@@ -33,16 +32,7 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     import browser_open
     import daemon_launch
 
-    running = running or daemon_launch.core_running
-    start = start or daemon_launch.start
-    attach = attach or daemon_launch.attach
-    import start_minimised
-    opener = browser_open.make_opener()
-    # The updater's quiet restart (--minimised) must not raise a browser over the user's
-    # work (#2100): the URL is still printed and the daemon serves as usual.
-    quiet = start_minimised.requested(args)
-    if running():
-        return attach(opener=opener, quiet=quiet)
-    environment = dict(os.environ if env is None else env)
     command = [str(python or sys.executable), str(root / "src" / "sc_core_daemon.py")]
-    return start(command, cwd=root, env=environment, opener=opener, quiet=quiet)
+    return daemon_launch.main(args, root=root, command=command, env=env,
+                              opener=browser_open.make_opener(), running=running,
+                              start_daemon=start, attach_daemon=attach)

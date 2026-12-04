@@ -156,6 +156,36 @@ def claim(server: local_api_transport.LocalApiServer, path) -> bool:
     return True
 
 
+def sample_developer_commands() -> None:
+    """Per-drain command-trace sampler for the activity recorder (#2173); gated in persist()."""
+    import developer_command_telemetry
+    import install_store
+
+    developer_command_telemetry.persist(install_store.database_path())
+
+
+def initialize_install_store(_scope=None) -> None:
+    """Open the optional per-install database and start the activity recorder.
+
+    Every primary launch records ``application_start`` and keeps cast/transcode events
+    (#2402); storage failures never delay playback. The GTK app did this in
+    ``do_startup`` until the cutover (#2007).
+    """
+    try:
+        import install_store
+        install_store.initialize()
+        install_store.start_activity_recorder(after_drain=sample_developer_commands)
+    except Exception as exc:  # noqa: BLE001 - the optional install database must never delay playback
+        print(f"Install state database unavailable: {exc}", file=sys.stderr)
+
+
+def start_install_store() -> None:
+    """Primary only (after the socket claim): a refused second core records no start (#3349)."""
+    import task_runtime
+    runtime = task_runtime.shared()
+    runtime.submit("disk", runtime.scope(deadline=300.0), initialize_install_store)
+
+
 def shutdown(owner, hosted, server, core, checkpoint) -> None:
     """Signal exit: stop a live cast and save the queue, then drop the endpoint and stop
     MPRIS, portals, receiver, API and core."""

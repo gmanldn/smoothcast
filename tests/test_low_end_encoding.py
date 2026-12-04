@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import config_control  # noqa: E402
 import streamer  # noqa: E402
+from gui_source import requires_gui_modules
 
 SCALE_720 = ("scale=w=1280:h=720:force_original_aspect_ratio=decrease:"
              "force_divisible_by=2")
@@ -68,10 +69,17 @@ def test_existing_quality_preference_remains_manual_on_upgrade():
 
 
 def test_quality_ui_exposes_explicit_manual_override():
+    import settings_catalog
+    root = Path(__file__).resolve().parents[1] / "src"
+    assert settings_catalog.HOST_CONTROLS["quality_auto"]["title"] == "Automatically choose video quality"
+    content = "".join((root / name).read_text() for name in ("cast_session.py", "cast_path.py"))
+    assert content.count("low_end_policy.effective_quality(cfg, media)") == 2
+
+
+@requires_gui_modules("preferences_ui.py", "cast_control.py")
+def test_native_quality_override_and_probe_wiring():
     root = Path(__file__).resolve().parents[1] / "src"
     assert '"quality_auto", "Automatically choose video quality"' in (
         root / "preferences_ui.py").read_text()
     assert 'self.cfg["quality_auto"] = False' in (root / "cast_av.py").read_text().replace("w.cfg", "self.cfg")
     assert 'low_end_policy.schedule_probe(enabled=VideoSettings.from_config(window.cfg).quality_auto' in (root / "cast_control.py").read_text()
-    content = "".join((root / name).read_text() for name in ("cast_session.py", "cast_path.py"))
-    assert content.count("low_end_policy.effective_quality(cfg, media)") == 2

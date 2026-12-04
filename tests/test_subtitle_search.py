@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from gui_source import requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -92,6 +93,7 @@ def test_auto_resolution_consults_search_folders_before_embedded():
     assert "Found next to video:" not in av
 
 
+@requires_gui_modules("preferences_ui.py", "preferences_tracks_ui.py")
 def test_preferences_expose_bounded_search_folders():
     prefs = (ROOT / "src" / "preferences_ui.py").read_text(encoding="utf-8")
     tracks = (ROOT / "src" / "preferences_tracks_ui.py").read_text(encoding="utf-8")

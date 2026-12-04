@@ -27,8 +27,9 @@ def _codes(path: Path) -> set[str]:
 
 
 def test_cast_control_sites_use_catalogued_codes():
+    # runtime.glib_callback_failed went with the GTK window's GLib callbacks (#2007).
     used = {c for p in SRC_DIR.glob("*.py") for c in _codes(p)}
-    for code in ("runtime.glib_callback_failed", "runtime.service_restart_failed"):
+    for code in ("runtime.service_restart_failed",):
         assert code in errors.CATALOGUE
         assert code in used, f"{code} is no longer used by any src module"
 

@@ -60,8 +60,8 @@ class NaturalOrderTests(unittest.TestCase):
     def test_queue_uses_it_for_batches_but_playlists_keep_authored_order(self):
         source = (ROOT / "src/cast_queue.py").read_text("utf-8")
         self.assertEqual(source.count("playlist_control.natural_order("), 2)
-        loader = (ROOT / "src/playlist_ui.py").read_text("utf-8")
-        self.assertNotIn("natural_order", loader)
+        # The GTK playlist loader (playlist_ui.py) that had to keep authored order was
+        # deleted at the cutover (#2007); playlist_control keeps authored order itself.
 
 
 if __name__ == "__main__":
