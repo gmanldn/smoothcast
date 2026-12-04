@@ -525,3 +525,17 @@ def test_slow_callback_does_not_leak_outbound_admission(rpc):
     with pytest.raises(RuntimeError):
         loop.drain()
     assert seen and set(seen) == {"unreachable"}
+
+
+def test_routine_timer_refusal_returns_busy_and_releases_every_admission(rpc, monkeypatch):
+    transport, loop = rpc
+    calls = []
+    transport.set_handler(lambda *args: calls.append(args) or b"ok")
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
+    for _ in range(3 * mesh_http.MAX_INBOUND_PENDING):
+        with pytest.raises(mesh_http._InboundBusy):
+            transport._call("127.0.0.1", b"sync\n{}")
+    assert not calls and not transport._peer_pending
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: (run(), True)[1])
+    assert transport._call("127.0.0.1", b"sync\n{}") == b"ok"
+    assert len(calls) == 1 and not transport._peer_pending
