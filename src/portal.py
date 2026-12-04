@@ -47,6 +47,7 @@ import paths
 import portal_room
 import portal_host_receivers
 import portal_live_poster
+import portal_toasts
 import portal_page_css
 import portal_page_js
 import portal_update_reload
@@ -2455,7 +2456,7 @@ _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                   + portal_room_access.panel_html() + portal_host_receivers.panel_html())
          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
-         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html())
+         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
