@@ -42,6 +42,9 @@ class Choice:
 
 
 def default_cache_root(target: str, *, home: Path | None = None, env=None) -> Path:
+    # Rebuilds the XDG fallback on purpose: sc.py imports this module with only setup/ on
+    # sys.path, before src/paths.py is importable. It is counted in XDG_ALLOWLIST in
+    # tests/test_paths_lint.py; do not add more XDG/home fallbacks here.
     home = Path.home() if home is None else Path(home)
     env = os.environ if env is None else env
     if target == "windows":
