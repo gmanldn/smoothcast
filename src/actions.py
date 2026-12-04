@@ -3,7 +3,7 @@
 GTK-free and import-light. Each action is defined once with its id, label,
 accessible description, icon, capability predicate and the permission needed to
 invoke it, plus the identifier it has on every surface: the web room
-(``/api/action``), the desktop (shortcut map and app actions), MPRIS (D-Bus
+(``/api/action``), MPRIS (D-Bus
 methods) and the headless CLI. An empty tuple means the surface does not offer
 the action; ``tests/test_action_parity.py`` keeps this table equal to the real
 surfaces and lists every intentional gap, so surfaces cannot drift apart
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SURFACES = ("web", "desktop", "mpris", "cli")
+SURFACES = ("web", "mpris", "cli")
 
 # Room roles, weakest first. Only ``participant`` is used today; the field exists
 # so a future host-only action is declared here rather than in each surface.
@@ -32,7 +32,6 @@ class Action:
     description: str
     icon: str
     web: tuple[str, ...] = ()
-    desktop: tuple[str, ...] = ()
     mpris: tuple[str, ...] = ()
     cli: tuple[str, ...] = ()
     capability: str = ""  # action_state predicate that gates availability, "" when none
@@ -45,35 +44,35 @@ class Action:
 
 REGISTRY: tuple[Action, ...] = (
     Action("play_pause", "Play or pause", "Play or pause playback on the chosen receiver.",
-           "media-playback-start-symbolic", web=("play_pause",), desktop=("play_pause",),
+           "media-playback-start-symbolic", web=("play_pause",),
            mpris=("Play", "Pause", "PlayPause"), cli=("pause", "resume"),
            capability="can_play_pause", envelope=True),
     Action("stop", "Stop", "Stop playback on the chosen receiver.",
-           "media-playback-stop-symbolic", web=("stop",), desktop=("stop-stream",),
+           "media-playback-stop-symbolic", web=("stop",),
            mpris=("Stop",), cli=("stop",), capability="can_stop", envelope=True),
     Action("seek", "Seek", "Seek within the current stream by a relative amount.",
-           "media-seek-forward-symbolic", web=("seek",), desktop=("seek_back", "seek_forward"),
+           "media-seek-forward-symbolic", web=("seek",),
            mpris=("Seek", "SetPosition"), cli=("seek",), capability="can_seek", envelope=True),
     Action("audio_track", "Audio track", "Select the soundtrack for the current media.",
-           "audio-volume-high-symbolic", web=("audio_track",), desktop=("audio_track_dropdown",),
+           "audio-volume-high-symbolic", web=("audio_track",),
            capability="can_select_audio_track", envelope=True),
     Action("subtitle_track", "Subtitle track",
            "Select the embedded subtitle track for the current film.",
-           "media-subtitles-icon", web=("subtitle_track",), desktop=("embedded_dropdown",),
+           "media-subtitles-icon", web=("subtitle_track",),
            capability="can_select_subtitle_track", envelope=True),
     Action("picture", "Picture", "Adjust brightness, contrast, saturation or hue.",
            "applications-graphics-symbolic", web=("picture",),
            capability="can_adjust_picture", envelope=True),
     Action("volume", "Volume", "Change the receiver volume.",
-           "audio-volume-high-symbolic", web=("volume",), desktop=("volume_up", "volume_down"),
+           "audio-volume-high-symbolic", web=("volume",),
            capability="can_volume", envelope=True),
     Action("mute", "Mute", "Mute or unmute the receiver.",
-           "audio-volume-muted-symbolic", web=("mute",), desktop=("mute",),
+           "audio-volume-muted-symbolic", web=("mute",),
            capability="can_volume", envelope=True),
     Action("next", "Next in queue", "Play the next item in Up Next.",
-           "media-skip-forward-symbolic", web=("next",), desktop=("next",), mpris=("Next",)),
+           "media-skip-forward-symbolic", web=("next",), mpris=("Next",)),
     Action("previous", "Previous in queue", "Play the previous item in Up Next.",
-           "media-skip-backward-symbolic", web=("previous",), desktop=("previous",),
+           "media-skip-backward-symbolic", web=("previous",),
            mpris=("Previous",)),
     Action("queue_play", "Play a queue item now", "Play a specific Up Next item now.",
            "media-playback-start-symbolic", web=("queue_play",)),
