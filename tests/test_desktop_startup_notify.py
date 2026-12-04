@@ -27,6 +27,14 @@ def test_unreadable_mode_fails_to_the_current_behaviour(tmp_path):
     assert b"StartupNotify=true\n" in desktop.desktop_entry(_tree(tmp_path, None))
 
 
+def _repository_mode() -> str:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("daemon_default_under_test", ROOT / "setup" / "daemon_default.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.DEFAULT_MODE
+
+
 def test_repository_default_matches_its_entry():
-    expected = "false" if 'DEFAULT_MODE = "daemon"' in (ROOT / "setup" / "daemon_default.py").read_text() else "true"
+    expected = "false" if _repository_mode() == "daemon" else "true"
     assert f"StartupNotify={expected}\n".encode() in desktop.desktop_entry(ROOT / "sc.py")
