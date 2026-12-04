@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Install FFmpeg in GitHub CI without depending on one slow Ubuntu mirror.
+"""Provision and verify FFmpeg/ffprobe on GitHub CI runners.
 
 Primary path uses the signed official Ubuntu archive; bounded fallback uses
-the runner's configured mirrors. Never skip actual decoder/caption tests.
+the runner's configured mirrors. macOS/Windows use their native runner package
+managers only if needed. Never skip actual decoder/caption tests.
 No external Python dependencies. Injectable functions support offline tests.
 """
 from __future__ import annotations
@@ -101,9 +102,47 @@ def ensure_ffmpeg(
     return chosen
 
 
+def ensure_host_ffmpeg(
+    *, system: str | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> str:
+    """Provision the hosted CI runner, not the customer's installation.
+
+    Keep already-installed tools; use the runner's native package manager only
+    when one is missing. A partial install or non-executable tool is a red
+    preflight, never a skipped media test.
+    """
+    system = system or platform.system()
+    if system == "Linux":
+        method = ensure_ffmpeg(which=which, run=run)
+    elif which("ffmpeg") and which("ffprobe"):
+        method = "preinstalled"
+    else:
+        commands = {
+            "Darwin": ["brew", "install", "ffmpeg"],
+            "Windows": ["choco", "install", "ffmpeg", "--yes", "--no-progress",
+                        "--execution-timeout=300"],
+        }
+        command = commands.get(system)
+        if command is None:
+            raise RuntimeError(f"Unsupported CI platform for FFmpeg: {system}")
+        manager = which(command[0])
+        if not manager:
+            raise RuntimeError(f"Missing CI package manager: {command[0]}")
+        run([manager, *command[1:]], check=True, timeout=360)
+        method = command[0]
+    for name in ("ffmpeg", "ffprobe"):
+        executable = which(name)
+        if not executable:
+            raise RuntimeError(f"{name} missing from CI PATH after {method}")
+        run([executable, "-version"], check=True, timeout=15)
+    return method
+
+
 if __name__ == "__main__":
     try:
-        ensure_ffmpeg()
+        ensure_host_ffmpeg()
     except (RuntimeError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"::error::FFmpeg CI installation failed: {exc}", file=sys.stderr)
         sys.exit(1)
