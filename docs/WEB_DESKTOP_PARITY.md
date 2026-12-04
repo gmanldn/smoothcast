@@ -24,6 +24,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Timing and seek | `src/cast_ui.py::SeekBar(` | `#seek` `#progress` `#elapsed` | present |
 | Picture and video adjustments | `src/preferences_picture_ui.py` | `#pictureOpen` | present |
 | Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | present |
+| Music folder import and order review | `src/music_import_ui.py::_show_music_import_preview` | `#musicFolderPick` `#musicOrderReview` `#musicOrderList` `#musicOrderAdd` | present |
 | Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | present |
 | A–B loop | `src/cast_ab_repeat_ui.py::_mark_ab_start` | `#abMarkA` `#abMarkB` `#abClear` | present |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
