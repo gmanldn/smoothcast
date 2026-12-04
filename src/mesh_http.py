@@ -110,6 +110,7 @@ class HttpRpc:
         self._client_scopes: dict[Future, task_runtime.Scope] = {}
         self._pending_client_scopes: set[task_runtime.Scope] = set()
         self._closed = False
+        self.completion_refused = 0
         # How long an admitted request waits before it runs, per lane (#1230). Urgent is the
         # reserved probe lane; routine shares the loop with everything else.
         self.queue_delay = HandlerTimes()
@@ -273,7 +274,19 @@ class HttpRpc:
                 return
             # Preserve the result if the urgent queue is full. Its admission
             # remains charged until this ordinary callback retires.
-            self._loop.call_soon_threadsafe(deliver)
+            if self._loop.call_soon_threadsafe(deliver) is not False:
+                return
+            # A charged completion already occupies one of the single
+            # transport's 12 client/probe slots. The independent 16-slot
+            # overflow lane can retain all such results under timer pressure.
+            if retire is not None and self._loop.call_soon_completion(deliver):
+                return
+            # Closed generation or unadmitted overload reply. Never call
+            # mesh state from a network worker, or report retryable busy
+            # for an operation that may already have reached the peer.
+            release()
+            with self._client_lock:
+                self.completion_refused += 1
         except Exception:  # noqa: BLE001 - release the admission charge on any delivery failure, then re-raise
             release()
             raise
@@ -356,8 +369,7 @@ class HttpRpc:
             with self._client_lock:
                 self._pending_client_scopes.discard(scope)
             scope.cancel()
-            slots.release()
-            self._post_result(callback, None, "closed")
+            self._post_result(callback, None, "closed", urgent=probe, retire=slots.release)
         else:
             with self._client_lock:
                 self._pending_client_scopes.discard(scope)

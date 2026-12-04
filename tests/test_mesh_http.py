@@ -25,6 +25,10 @@ class QueuedLoop:
         self.call_soon_threadsafe(callback)
         return True
 
+    def call_soon_completion(self, callback):
+        self.callbacks.append(callback)
+        return True
+
     def drain(self):
         while self.callbacks:
             self.callbacks.pop(0)()
@@ -539,3 +543,35 @@ def test_routine_timer_refusal_returns_busy_and_releases_every_admission(rpc, mo
     monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: (run(), True)[1])
     assert transport._call("127.0.0.1", b"sync\n{}") == b"ok"
     assert len(calls) == 1 and not transport._peer_pending
+
+
+def test_charged_rpc_receipts_survive_both_full_timer_and_urgent_lanes(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda run: False)
+    for lane, payload, count in (("network", b"sync\n{}", mesh_http.MAX_CLIENT_PENDING),
+                                 ("network_probe", b"ping\n{}", mesh_http.MAX_PROBE_PENDING)):
+        for _ in range(count):
+            transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
+        for _, future, _ in transport._runtime.tasks[lane]:
+            future.set_result((b"ok", None))
+    assert len(loop.callbacks) == mesh_http.MAX_CLIENT_PENDING + mesh_http.MAX_PROBE_PENDING
+    assert not seen
+    loop.drain()
+    assert seen == [(b"ok", None)] * (mesh_http.MAX_CLIENT_PENDING + mesh_http.MAX_PROBE_PENDING)
+    assert transport.completion_refused == 0
+    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *a: None)
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING + 1
+
+
+def test_completion_refusal_retires_charge_without_worker_callback(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
+    monkeypatch.setattr(loop, "call_soon_completion", lambda run: False)
+    for i in range(mesh_http.MAX_CLIENT_PENDING * 2):
+        transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+        transport._runtime.tasks["network"][i][1].set_result((b"ok", None))
+    assert not seen and not loop.callbacks
+    assert transport.completion_refused == mesh_http.MAX_CLIENT_PENDING * 2
