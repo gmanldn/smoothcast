@@ -71,10 +71,9 @@ def install(notices: FailureNotices | None = None):
         target = notices or _SHARED
 
         def log(message: str, exc_info=None) -> None:
-            try:
-                error_log.log(message, exc_info=exc_info or False)
-            except Exception:  # noqa: BLE001 - logging is best-effort
-                pass
+            # DesktopFailureBridge already guards every log call, so a failing
+            # logger never masks the original failure.
+            error_log.log(message, exc_info=exc_info or False)
 
         _bridge = desktop_failure_notice.DesktopFailureBridge(
             schedule=lambda deliver: deliver(), present=target.present,
