@@ -12,6 +12,10 @@ on:
       - 'tests/test_agent*'
       - 'tests/test_version*'
       - tests/test_integration_lease.py
+      - tests/test_install_integration_service.py
+      - tests/test_integration_queue_conflicts.py
+      - tests/test_integration_queue_json.py
+      - tests/test_batch_certify.py
       - tests/test_fleet_flow.py
       - tests/test_control_plane_scope.py
       - tests/conftest.py
@@ -122,6 +126,10 @@ jobs:
           tests/test_version_integrity.py
           tests/test_stale_runtime_notice.py
           tests/test_integration_lease.py
+          tests/test_install_integration_service.py
+          tests/test_integration_queue_conflicts.py
+          tests/test_integration_queue_json.py
+          tests/test_batch_certify.py
           tests/test_fleet_flow.py
           tests/test_control_plane_scope.py
           tests/test_agent_gate_priority.py
