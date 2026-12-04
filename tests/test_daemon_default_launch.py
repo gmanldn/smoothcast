@@ -105,6 +105,7 @@ def test_modules_never_import_gi():
     (["--portable", "--web-daemon"], "native"),
     (["--portable"], "daemon"),
     (["--portable", "--boot"], "native"),
+    (["--portable", "--boot", "--foreground"], "native"),
 ])
 def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch, args, mode):
     import importlib.util
@@ -169,6 +170,23 @@ def test_boot_refuses_older_installed_launcher(monkeypatch, tmp_path):
     (tmp_path / "setup").mkdir()
     (tmp_path / "setup" / "daemon_default.py").write_text('BOOT_FLAG = "--boot"\n')
     assert sc._supports_boot(tmp_path)
+    assert not sc._supports_boot(tmp_path, ["--boot", "--foreground"])
+    (tmp_path / "setup" / "daemon_default.py").write_text(
+        'BOOT_FLAG = "--boot"\nFOREGROUND_FLAG = "--foreground"\n')
+    assert sc._supports_boot(tmp_path, ["--boot", "--foreground"])
+
+
+@pytest.mark.parametrize("args", [["--boot", "--foreground", "--foreground"],
+                                  ["--foreground", "--portable"], ["--boot", "--demo"]])
+def test_sc_rejects_boot_flag_combinations_beyond_portable_and_foreground(args, capsys):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    if "--boot" in args:
+        assert sc.main(args) == 2
+        assert "--boot must be used alone" in capsys.readouterr().err
 
 
 
