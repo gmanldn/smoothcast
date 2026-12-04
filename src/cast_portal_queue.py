@@ -30,6 +30,18 @@ def portal_queue_id(path: str) -> str:
     return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
+ALREADY_PLAYING = "That item is already the current one; its position is unchanged."
+
+
+def playing_queue_id(queue, current) -> str | None:
+    """The opaque Up Next id of the item now playing, or None when it is not queued (#324).
+
+    The room page marks that row as playing instead of offering Play now (which would
+    restart it) or Play next (which the host refuses) on it.
+    """
+    return portal_queue_id(current) if current is not None and current in queue else None
+
+
 def _fetch_message(error: object, title: str) -> str:
     """User-presentable text for a failed copy (house_fetch errors are written for users)."""
     text = error.args[0] if getattr(error, "args", None) and isinstance(error.args[0], str) else ""
@@ -435,6 +447,9 @@ class PortalQueueController:
             return "Playback requested; waiting for the room receiver."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
+            # Idempotent: a double tap or an old page never restarts the current item (#324).
+            if w.now_playing is not None and w.queue[index] == w.now_playing:
+                return ALREADY_PLAYING
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
