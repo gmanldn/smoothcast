@@ -87,6 +87,7 @@ py-modules = [
     "bookmark_ui",
     "bookmarks",
     "bootstrap_plan",
+    "browser_open",
     "browser_range_source",
     "browser_range_transport",
     "buffer_health",
