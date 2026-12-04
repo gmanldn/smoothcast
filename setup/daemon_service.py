@@ -84,11 +84,17 @@ def supervise(command, *, cwd, env, opener, quiet, root, pending=None):
             return 0 if stopping else (result if result >= 0 else 128 - result)
         finally:
             if child is not None and child.poll() is None:
-                child.terminate()
+                try:
+                    child.terminate()
+                except ProcessLookupError:
+                    pass
                 try:
                     child.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    child.kill()
+                    try:
+                        child.kill()
+                    except ProcessLookupError:
+                        pass
                     child.wait(timeout=5)
 
 
