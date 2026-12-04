@@ -3490,12 +3490,15 @@ def qualification_run(sha: str) -> str | None:
         if not isinstance(rows, list) or len(rows) >= 100:
             continue
         results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
-        suites = [result for name, result in results.items()
-                  if name.startswith("Regressions / Regression suite")]
-        if (results.get(QUALIFY_PROMOTE_JOB) == "success" and len(suites) >= 3
-                and all(result == "success" for result in suites)
+        portable = {f"Regressions / Regression suite ({runner})"
+                    for runner in closure_evidence.PLATFORMS.values()}
+        optional_gtk = "Regressions / Regression suite (isolated GTK)"
+        if (results.get(QUALIFY_PROMOTE_JOB) == "success"
+                and all(results.get(name) == "success" for name in portable)
+                and results.get(optional_gtk) in (None, "success", "skipped")
                 and not any(result in ("failure", "cancelled", "timed_out")
-                            for result in results.values())):
+                            for name, result in results.items()
+                            if name != "Close verified tickets (advisory)")):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
     return None
 
@@ -3581,7 +3584,10 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     if not numbers:
         print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
         return 0
-    run = regression_run(tested)
+    # A lightweight PATCH gate may be green with no JUnit. Prefer the
+    # fully qualified test tip for automated closure, not the newest
+    # identity-only success on a busy develop.
+    run = qualification_run(tested) if close_tested and not a.tested_sha else regression_run(tested)
     if not run and not a.tested_sha:
         # A busy trunk advances faster than CI. A green ancestor is valid
         # for closure only if it includes the latest implementation of that

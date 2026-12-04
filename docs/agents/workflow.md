@@ -62,7 +62,13 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Keep coding while tests run; never hold leases just to poll CI.
+Keep coding while tests run; never hold leases just to poll CI. The qualification
+workflow runs a bounded automatic closure sweep against the previous completed
+`test` tip in parallel with the next full qualification. It never equates a
+merged PR, a PATCH identity-only check or a red run with acceptance. With no
+new qualifying push, run `agent.py reconcile --close-tested --limit 30`
+manually on a trusted host. Record full acceptance and named tests with
+`finish --defer-close` rather than leaving finished work in the active backlog.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
 - Fully implemented and acceptance already tested: `finish --close` with
