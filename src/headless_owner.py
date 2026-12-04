@@ -88,6 +88,12 @@ class HeadlessOwner:
     def handle(self, command: str, args: dict) -> dict:
         if command == "queue.add":
             return self._queue_add(args["media"])
+        if command != "play":
+            # Let a pending LOAD settle outside the lock: holding it here would queue every
+            # other command (play, stop, detach) behind one slow LOAD (#3343).
+            wait_loaded = getattr(self._port, "wait_loaded", None)
+            if wait_loaded is not None:
+                wait_loaded()
         with self._lock:
             port = self._port
             if port is None:

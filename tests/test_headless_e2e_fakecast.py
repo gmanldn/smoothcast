@@ -39,10 +39,10 @@ pytestmark = pytest.mark.integration
 DAEMON = ROOT / "src" / "sc_core_daemon.py"
 ALREADY_RUNNING = 3
 # A first LOAD runs CONNECT, ffprobe, the HLS transcode, its verification and the cast
-# helper subprocess: 9-44 s measured on a 4-core host at load ~50, so bound it well above.
-LOAD_WAIT = 90.0
-# A transport command right after play waits (bounded at 60 s in CastReceiverPort) for that
-# LOAD to settle before it replies, so the client must outwait that hold.
+# helper subprocess: 9-44 s measured on a 4-core host at load 40-50 (``until`` returns early).
+LOAD_WAIT = 60.0
+# A transport command right after play waits (CastReceiverPort.LOAD_SETTLE_TIMEOUT, 60 s) for
+# that LOAD to settle before it replies, so the client must outwait that hold (#3343).
 TRANSPORT_WAIT = 75.0
 STEP_ERRORS = (AssertionError, OSError, http.client.HTTPException, KeyError, TypeError)
 NS_CONNECTION = "urn:x-cast:com.google.cast.tp.connection"
@@ -78,7 +78,11 @@ class Service:
                  bare: bool = False) -> None:
         self.bare = bare  # True: no SMOOTHCAST_RECEIVER, so the daemon has no receiver owner
         self.sandbox = sandbox or e2e.Sandbox()
-        self.receiver = FakeCastReceiver(port=0).start()
+        self.receiver = FakeCastReceiver(port=0)
+        # Several daemons transcode at once here; give the fake's HLS client a real
+        # player's patience, not the 2 s unit-test default (a timeout read as "network").
+        self.receiver.fetch_timeout = 10.0
+        self.receiver.start()
         self.extra_env = extra_env or {}
         self.media = [e2e.tiny_wav(self.sandbox.media / f"clip{i}.wav", 0.2 + i / 10)
                       for i in range(3)]
