@@ -10,7 +10,8 @@ above Now Playing and walks through the three things a first cast needs:
 3. optionally, inviting people (always available, never "done").
 
 It is driven only by the status document the page already polls
-(``shortcutState``), links to existing page sections, and promises nothing the
+(``shortcutState``), is synced by that same render
+(``window.scSyncGetStarted``), links to existing page sections, and promises nothing the
 running service cannot do (no scan button: discovery belongs to the screens and
 settings panels). It hides itself once a TV or speaker is chosen and something
 is waiting or playing, while anything plays, and for good after "Hide" (kept in
@@ -74,6 +75,8 @@ const sync=()=>{
   else mark(media,false,"Nothing yet","Upload a file from this device, or find something in the house library.");
 };
 hide.addEventListener("click",()=>{try{localStorage.setItem(HIDE_KEY,"1")}catch(_){}card.hidden=true;painted=""});
-setInterval(sync,1000);sync();
+// The status render calls this right after it stores shortcutState, so the card
+// changes in the same frame as the player (no timer to lag it, #3396).
+window.scSyncGetStarted=sync;sync();
 })();
 """.replace("__HIDE_KEY__", HIDE_KEY)

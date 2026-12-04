@@ -213,6 +213,30 @@ def _arrow_walk(page, roving: list[str]) -> None:
             page.keyboard.press("ArrowRight")
 
 
+def test_get_started_card_hides_in_the_same_render_that_shows_playback():
+    # The walks above start as soon as #title shows the playing track. A card that lagged
+    # the status it is drawn from (a 1 s timer) was still shown then, so its links were
+    # marked as controls, then vanished mid-walk under load (#3396).
+    room = _playing_room()
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            page = ann.page
+            ann.open("homePanel")
+            page.locator("#getStarted").wait_for(state="visible", timeout=8000)
+            page.evaluate("""(() => { window.__cardAtTitle = null;
+              const title = document.getElementById('title');
+              new MutationObserver(() => { if (window.__cardAtTitle === null && /track1/.test(title.textContent))
+                window.__cardAtTitle = document.getElementById('getStarted').hidden; })
+                .observe(title, {childList: true, characterData: true, subtree: true}); })()""")
+            _start(room, ann)
+            assert page.evaluate("window.__cardAtTitle") is True, \
+                "Get started card still shown when the page first showed the playing title"
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
 def test_checkers_catch_planted_failures():
     room = Room([])
     try:
