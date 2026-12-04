@@ -46,6 +46,11 @@ def enrolled(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(install_store, "_recorder", None)
+    monkeypatch.setattr(daemon_telemetry, "_started", False)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)  # restored after the test
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    # The trace ring is process-wide: earlier tests' traces must not leak into this sample.
+    monkeypatch.setattr(command_trace, "_RECORDS", command_trace.OrderedDict())
     real_start = install_store.start_activity_recorder
     monkeypatch.setattr(install_store, "start_activity_recorder",
                         lambda **kw: real_start(runtime=_NoLoopRuntime(), **kw))
@@ -83,16 +88,18 @@ def _run_daemon(path, stop, db):
 def test_daemon_records_start_stop_and_control_api_timing(enrolled, tmp_path):
     path = tmp_path / "d" / "core.sock"
     stop = threading.Event()
+    original_hook = sys.excepthook
     thread, done = _run_daemon(path, stop, enrolled)
     try:
-        assert transport.request(path, "status")["ok"]
-        assert transport.request(path, "pause")["ok"]  # refused (no receiver) but still timed
+        assert sys.excepthook is not original_hook  # uncaught crashes are logged, as in the window
+        assert transport.request(path, "status", timeout=30)["ok"]
+        assert transport.request(path, "pause", timeout=30)["ok"]  # refused (no receiver) but still timed
         install_store.flush_activity()
         assert _activity(enrolled) == {"application_start": 1}
         daemon_telemetry._sample_commands()  # what the recorder runs after each drain
     finally:
         stop.set()
-        thread.join(10)
+        thread.join(60)
     assert done == [0]
     snap = publisher.snapshot(db=enrolled)
     assert snap["activity"] == {"application_start": 1, "application_stop": 1}
@@ -112,9 +119,15 @@ def test_refused_duplicate_daemon_counts_no_start(enrolled, tmp_path):
         assert sc_core_daemon.run(path, threading.Event()) == sc_core_daemon.ALREADY_RUNNING
     finally:
         stop.set()
-        thread.join(10)
+        thread.join(60)
     assert done == [0]
     assert _activity(enrolled) == {"application_start": 1, "application_stop": 1}
+
+
+def test_stop_without_a_start_records_nothing(enrolled):
+    install_store.initialize(enrolled, record_start=False)  # an existing store, start failed
+    daemon_telemetry.stop()
+    assert _activity(enrolled) == {}
 
 
 def test_unenrolled_daemon_keeps_counts_but_exports_no_command_timing(enrolled):

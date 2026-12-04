@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import sys
 
+_started = False  # this process counted a start, so its stop is owed
+
 
 def _sample_commands() -> None:
     """Per-drain command-trace sampler; ``persist`` is gated on the enrolment marker."""
@@ -20,10 +22,18 @@ def _sample_commands() -> None:
 
 def start() -> bool:
     """Record one start and run the recorder; False (after saying why) when unavailable."""
+    global _started
+    try:
+        import error_log
+
+        error_log.install_excepthook()  # uncaught crashes reach the error counts, as in the window
+    except Exception:  # noqa: BLE001 - the error log is optional diagnostics
+        pass
     try:
         import install_store
 
         install_store.initialize()  # the one application_start of this process
+        _started = True
         install_store.start_activity_recorder(after_drain=_sample_commands)
         return True
     except Exception as exc:  # noqa: BLE001 - the optional store must never stop the core
@@ -32,7 +42,9 @@ def start() -> bool:
 
 
 def stop() -> None:
-    """Flush queued events and record the stop; never raises."""
+    """Flush queued events and record the stop owed by a counted start; never raises."""
+    if not _started:
+        return
     try:
         import install_store
 
