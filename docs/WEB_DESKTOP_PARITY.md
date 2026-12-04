@@ -26,6 +26,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | present |
 | Music folder import and order review | `src/music_import_ui.py::_show_music_import_preview` | `#musicFolderPick` `#musicOrderReview` `#musicOrderList` `#musicOrderAdd` | present |
 | Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | present |
+| One-click failure recovery (retry, convert, try other receiver) | `src/cast_retry_ui.py::RetryController` | `#recoverCast` `#recoveryBanner` | present |
 | A–B loop | `src/cast_ab_repeat_ui.py::_mark_ab_start` | `#abMarkA` `#abMarkB` `#abClear` | present |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
 | Queue / Up Next | `src/cast_ui.py::queue_list` | `#queuePanel` `#queue` | present |
