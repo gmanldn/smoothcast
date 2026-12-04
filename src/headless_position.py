@@ -1,71 +1,52 @@
-"""Source-timeline position of the daemon's one HLS stream (#3631, #3062, #2007). GTK-free leaf.
-
-The desktop's rule, reused unchanged: a transcode stream starts at source
-``offset`` (ffmpeg ``-ss``) but its receiver clock restarts at zero, so
-``playback_state.absolute_encoded_position`` maps receiver ``current_time``
-back to the source and ``PositionTracker`` holds the last *confirmed* second
-(as ``cast_discovery`` feeds ``window.tracker``). Recovery retries resume there.
-"""
+"""Translate receiver time into source seconds for headless HLS recovery."""
 from __future__ import annotations
 
 import math
 import threading
 
-import castctl
 import playback_state
-from position_tracker import PositionTracker
+
 
 class StreamClock:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._tracker = PositionTracker()
-        self._live = False
-        self.offset = 0.0
-        self._speed = 1.0
+        self.clear()
 
     def start(self, offset: float, duration: float, speed: float = 1.0) -> None:
-        """A new stream began at source ``offset``; nothing is confirmed until it plays."""
         offset = max(0.0, offset) if math.isfinite(offset) else 0.0
-        speed = speed if math.isfinite(speed) and speed > 0 else 1.0
         with self._lock:
-            self.offset, self._speed, self._live = offset, speed, True
-            self._tracker.start(offset, duration, playing=False, rate=speed)
+            self._offset = self._position = offset
+            self._duration = duration if math.isfinite(duration) and duration > 0 else None
+            self._speed = speed if math.isfinite(speed) and speed > 0 else 1.0
 
     def clear(self) -> None:
         with self._lock:
-            self._live, self.offset, self._speed = False, 0.0, 1.0
-            self._tracker.clear()
+            self._offset, self._speed = 0.0, 1.0
+            self._position = self._duration = None
 
     def observe(self, info: dict | None, active: bool) -> None:
-        """One status sample of *our* stream. Inactive samples (idle, offline) freeze
-        the clock at the last confirmed second instead of extrapolating past it."""
+        """Keep the latest confirmed position when playback goes idle or offline."""
+        current = (info or {}).get("current_time")
+        if not active or isinstance(current, bool) or not isinstance(current, (int, float)):
+            return
         with self._lock:
-            if not self._live:
+            if self._position is None:
                 return
-            if not active:
-                self._tracker.set_state(False)
-                return
-            current = (info or {}).get("current_time")
-            if isinstance(current, bool) or not isinstance(current, (int, float)):
-                return  # never invent a position the receiver did not report
-            absolute = playback_state.absolute_encoded_position(
-                self.offset, float(current), self._tracker.duration, speed=self._speed)
-            if absolute is None:
-                return
-            self._tracker.device_update(absolute, self._tracker.duration or None, rate=self._speed)
-            self._tracker.set_state(castctl.player_state(info) == "PLAYING")
+            position = playback_state.absolute_encoded_position(
+                self._offset, float(current), self._duration or 0.0, speed=self._speed)
+            if position is not None:
+                self._position = position
 
     def value(self) -> float | None:
-        """Last confirmed source second (extrapolated only while playing), or None."""
         with self._lock:
-            return self._tracker.value() if self._live else None
+            return self._position
 
     def duration(self) -> float | None:
         with self._lock:
-            return (self._tracker.duration or None) if self._live else None
+            return self._duration
 
     def stream_time(self, source: float) -> float | None:
-        """Receiver seconds for source second ``source``; None before the stream's start."""
+        """Receiver seconds for source second ``source``, if the HLS stream contains it."""
         with self._lock:
-            elapsed = (source - self.offset) / self._speed
+            elapsed = (source - self._offset) / self._speed
         return elapsed if elapsed >= 0 else None

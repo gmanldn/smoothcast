@@ -58,7 +58,7 @@ def test_receiver_time_maps_back_to_source_time_and_freezes_when_not_playing(mon
     port, _, _ = make_port(monkeypatch)
     port.load("a.mkv", 754.0)
     port.observe(playing(10.0), True)
-    assert 764.0 <= port.position() < 765.0
+    assert port.position() == 764.0
     port.observe({"player_state": "OFFLINE"}, False)  # link gone: last confirmed second
     frozen = port.position()
     time.sleep(0.05)
@@ -75,6 +75,14 @@ def test_a_sample_without_a_position_is_ignored(monkeypatch):
     port.observe({"player_state": "PLAYING"}, True)
     port.observe(playing(float("nan")), True)
     assert port.position() == 100.0
+
+
+def test_missing_duration_does_not_prevent_recovery_position(monkeypatch):
+    port, _, _ = make_port(monkeypatch, duration=0.0)
+    assert port.load("a.mkv", 100.0)
+    port.observe(playing(10.0), True)
+    assert port.position() == 110.0
+    assert port.duration() is None
 
 
 def test_seek_is_source_time_on_a_resumed_stream(monkeypatch):
@@ -162,11 +170,11 @@ def test_a_lost_stream_is_retried_at_its_last_confirmed_second():
 
 def test_a_failed_resume_offers_the_same_place_again():
     r = ResumingReceiver()
-    o = ho.HeadlessOwner(port=r)
+    made = []
+    o = ho.HeadlessOwner(port=r, status=lambda cb: made.append(Status(cb)) or made[-1])
     o.handle("play", {"media": "a"})
     r.place = 300.0
-    o.last_error = "The receiver stopped answering."
-    o._offer_recovery(r, "a")
+    made[0].on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
     r.ok, r.place = False, None  # the retried stream never started: nothing confirmed
     planned, real = [], o.recovery.failed
     o.recovery.failed = lambda *a, **k: planned.append(k["position"]) or real(*a, **k)
@@ -183,7 +191,21 @@ def test_status_samples_reach_the_current_port():
     assert seen == [({"current_time": 5.0}, True)]
 
 
-def test_next_and_autonext_start_at_zero():
+def test_async_recover_queues_an_offset_for_only_the_failed_item():
+    r, made, work = ResumingReceiver(), [], []
+    o = ho.HeadlessOwner(port=r, spawn=work.append,
+                         status=lambda cb: made.append(Status(cb)) or made[-1])
+    assert o.handle("play", {"media": "a"})["accepted"]
+    work.pop(0)()
+    r.place = 321.0
+    made[0].on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
+    work.pop(0)()
+    assert o.recover(o.recovery_offer()["token"]) is None
+    work.pop(0)()
+    assert r.calls == [("load", "a", 0.0), ("load", "a", 321.0)]
+
+
+def test_next_starts_at_zero():
     r = ResumingReceiver()
     o = ho.HeadlessOwner(port=r)
     for item in ("a", "b"):
@@ -192,3 +214,11 @@ def test_next_and_autonext_start_at_zero():
     r.place = 900.0  # a position on the old item never carries to the next one
     assert o.step(1)["accepted"]
     assert r.calls[-1] == ("load", "b", 0.0)
+
+
+
+def test_explicit_start_reaches_the_load():
+    receiver = ResumingReceiver()
+    owner = ho.HeadlessOwner(port=receiver)
+    assert owner.handle("play", {"media": "resume.mkv", "start": 420.0})["accepted"]
+    assert receiver.calls == [("load", "resume.mkv", 420.0)]

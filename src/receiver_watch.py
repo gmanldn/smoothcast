@@ -110,8 +110,8 @@ class ReceiverWatch:
             ours = armed and self._ours is not None and (event is not None or (
                 state != "UNKNOWN" and (not content or not self._ours or content == self._ours)))
             active = ours and event is None and state in ("PLAYING", "PAUSED", "BUFFERING")
-        if ours and self.on_sample is not None:
-            self.on_sample(info, active)
+            if ours and self.on_sample is not None:
+                self.on_sample(info, active)
         if event is not None:
             self._on_event(event)
         return event

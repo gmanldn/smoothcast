@@ -253,7 +253,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         state = self.room.snapshot()["playback"]
         mine = state["owner"] == OWNER_ID
         if command == "play":
-            return self._play(port, args["media"])
+            return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("seek", "volume"):
             if command == "seek" and (not mine or args["position"] < 0):
                 return _refuse("not_playing" if not mine else "bad_arguments", command)

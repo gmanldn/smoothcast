@@ -61,13 +61,13 @@ class DlnaReceiverPort:
     def begin_load(self) -> None:
         self._loaded.clear()
 
-    def load(self, media: str) -> bool:
+    def load(self, media: str, start: float = 0.0) -> bool:
         try:
-            return self._load(media)
+            return self._load(media, start)
         finally:
             self._loaded.set()
 
-    def _load(self, media: str) -> bool:
+    def _load(self, media: str, start: float) -> bool:
         self.last_error = ""
         path = pathlib.Path(media)
         session = None
@@ -81,7 +81,7 @@ class DlnaReceiverPort:
             session = self._session_factory()
             session.start(
                 info, renderer=self.renderer, local_ip=self._local_ip(self.renderer.host),
-                offset=0.0, title=path.stem, audio_profile=self._cfg["audio"],
+                offset=start, title=path.stem, audio_profile=self._cfg["audio"],
                 media_type=media_type)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             code = getattr(exc, "code", None) or "dlna.load_failed"
