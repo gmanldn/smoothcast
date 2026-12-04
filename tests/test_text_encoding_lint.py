@@ -11,8 +11,8 @@ import re
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
 CALL = re.compile(r"\.(read_text|write_text)\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
 BASELINE = {
-    "mesh_service.py": 3, "streamer.py": 2, "link_sandbox_probe.py": 2,  # config reads: fix with their owners
-    "server.py": 2, "thumb_strip.py": 1, "photo_slideshow.py": 1, "startup_cleanup.py": 1,  # ASCII markers, /proc
+    "mesh_service.py": 2, "streamer.py": 2, "link_sandbox_probe.py": 2,  # config reads: fix with their owners
+    "server.py": 2, "thumb_strip.py": 1, "startup_cleanup.py": 1,  # ASCII markers, /proc
 }
 
 
