@@ -211,3 +211,45 @@ def test_elided_dicts_must_agree_on_the_keys_both_show():
     conflicting = (_HEAD[0], "FAILED assert not {'a.py': (1, 0), 'c.py': (5, 1), ...}")
     assert not ra.same_failure(conflicting, _BASE)
     assert not ra.same_failure(("FAILED x {'a': 1} y",), ("FAILED x {'a': 1} z",))
+
+
+# --- baseline-improved: a partial fix of a red ratchet does not block (#3492) --
+_RATCHET = "FAILED AssertionError: new raw thread (found, allowed): {%s}"
+_BASE_RED = (_RATCHET % "'a.py': (1, 0), 'b.py': (2, 0), 'c.py': (1, 0)",
+             "FAILED assert not {'a.py': (1, 0), 'b.py': (2, 0), ...}")
+
+
+def test_fewer_or_lower_entries_are_an_improvement():
+    fewer = (_RATCHET % "'b.py': (2, 0), 'a.py': (1, 0)", "FAILED assert not {'b.py': (2, 0), 'a.py': (1, 0)}")
+    lower = (_RATCHET % "'a.py': (1, 0), 'b.py': (1, 0), 'c.py': (1, 0)",
+             "FAILED assert not {'a.py': (1, 0), 'b.py': (1, 0), ...}")
+    assert ra.improved_failure(fewer, _BASE_RED)
+    assert ra.improved_failure(lower, _BASE_RED)
+
+
+def test_new_key_higher_count_or_other_text_is_not_an_improvement():
+    new_key = (_RATCHET % "'a.py': (1, 0), 'd.py': (1, 0)", "FAILED assert not {'a.py': (1, 0), 'd.py': (1, 0)}")
+    higher = (_RATCHET % "'a.py': (1, 0), 'b.py': (3, 0)", "FAILED assert not {'a.py': (1, 0), 'b.py': (3, 0)}")
+    other = (_RATCHET.replace("thread", "pool") % "'a.py': (1, 0)", "FAILED assert not {'a.py': (1, 0)}")
+    for head in (new_key, higher, other, _BASE_RED, ()):
+        assert not ra.improved_failure(head, _BASE_RED)
+    assert not ra.improved_failure(("FAILED assert 60 <= 59",), ("FAILED assert 61 <= 59",))
+
+
+def test_elided_only_proof_is_not_enough():
+    head = (_RATCHET % "'a.py': (1, 0), 'b.py': (2, 0), 'c.py': (1, 0)",
+            "FAILED assert not {'a.py': (1, 0), ...}")
+    assert not ra.improved_failure(head, _BASE_RED)
+
+
+def test_attribute_records_an_improvement_as_nonblocking_baseline(tmp_path):
+    base = "b" * 40
+    cache = tmp_path / "cache.json"
+    node = "tests/test_x.py::test_r"
+    cache.write_text(json.dumps({base: {"tests": {node: {"status": "failed", "signature": list(_BASE_RED)}}}}))
+    head_output = (f"___ test_r ___\nE   AssertionError: new raw thread (found, allowed): {{'a.py': (1, 0)}}\n"
+                   f"E   assert not {{'a.py': (1, 0)}}\nFAILED {node} - AssertionError\n")
+    verdict = ra.attribute([node], head_output, base, tmp_path, cache=cache)[node]
+    assert verdict["verdict"] == "baseline" and verdict.get("improved") is True
+    worse = head_output.replace("(1, 0)", "(4, 0)")
+    assert ra.attribute([node], worse, base, tmp_path, cache=cache)[node]["verdict"] == "new"
