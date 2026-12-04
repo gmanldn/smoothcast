@@ -125,21 +125,51 @@ def ledger_path(root: Path = ROOT) -> Path | None:
     return cache.with_name("sc-certify-ledger.json") if cache else None
 
 
-def _load(path: Path | None) -> dict:
+def _load(path: Path | None, *, strict: bool = False) -> dict:
+    if path is None:
+        return {}
     try:
-        return json.loads(path.read_text()) if path else {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or any(not isinstance(v, dict) for v in data.values()):
+            raise ValueError("invalid verification ledger shape")
+        return data
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 
 def _store(path: Path | None, updates: dict[str, dict]) -> None:
     if path is None:
         return
-    data = _load(path)
-    data.update(updates)
-    tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
-    os.replace(tmp, path)
+    # Worktrees share this ledger. Serialize only the short read/merge/write,
+    # never the expensive test run. The kernel releases the lock on crash.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with process_budget.acquire(slots=1, wait=10, root=path.with_name(path.name + ".lock")):
+        data = _load(path, strict=True)
+        for sha, entry in updates.items():
+            previous = data.get(sha, {})
+            if entry["verdict"] == previous.get("verdict") == "deferred":
+                entry = {**entry, "tests": sorted(set(entry["tests"]) | set(previous["tests"]))}
+            data[sha] = entry
+        # Named temporary file avoids same-PID collisions between threads.
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=path.name + ".",
+                                         suffix=".tmp", delete=False, encoding="utf-8") as handle:
+            tmp = Path(handle.name)
+            try:
+                json.dump(data, handle, indent=1, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            except BaseException:
+                handle.close()
+                tmp.unlink(missing_ok=True)
+                raise
+        try:
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def record_deferral(sha: str, tests: list[str], ledger: Path | None = None, files: list[str] | None = None) -> None:
@@ -284,9 +314,14 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("sha")
     args = parser.parse_args(argv)
     if args.cmd == "status":
-        entry = next((v for k, v in _load(ledger_path()).items() if k.startswith(args.sha)), None)
-        print(json.dumps(entry) if entry else "no verdict")
-        return 0 if entry and entry["verdict"] == "certified" else 1
+        records = _load(ledger_path())
+        matches = [args.sha] if args.sha in records else [k for k in records if k.startswith(args.sha)]
+        if not args.sha or len(matches) != 1:
+            print("ambiguous SHA prefix; use full SHA" if len(matches) > 1 else "no verdict")
+            return 1
+        entry = records[matches[0]]
+        print(json.dumps({"sha": matches[0], **entry}))
+        return 0 if entry["verdict"] == "certified" else 1
     if args.cmd == "consume":
         return _consume_cli(args)
     tip = _git("rev-parse", args.tip).strip()

@@ -43,6 +43,8 @@ class CastReceiverPort:
         self._device = ""
         self._session: Any = None
         self._lock = threading.RLock()
+        self._loaded = threading.Event()  # clear while an accepted play is still loading
+        self._loaded.set()
 
     # -- connection -------------------------------------------------------
     def _connect(self) -> str:
@@ -72,7 +74,18 @@ class CastReceiverPort:
             return self._device
 
     # -- ReceiverPort -------------------------------------------------------
+    def begin_load(self) -> None:
+        """The owner accepted a play whose LOAD runs on a worker: hold transport commands
+        until it settles, so an immediate pause is ordered after the LOAD, not refused."""
+        self._loaded.clear()
+
     def load(self, media: str) -> bool:
+        try:
+            return self._load(media)
+        finally:
+            self._loaded.set()
+
+    def _load(self, media: str) -> bool:
         try:
             device = self._connect()
             info = streamer.ffprobe(pathlib.Path(media))
@@ -92,6 +105,7 @@ class CastReceiverPort:
         return True
 
     def _command(self, *args: str) -> bool:
+        self._loaded.wait(60)  # bounded: a wedged LOAD must not wedge the owner forever
         if not self._device:
             return False
         return bool(castctl.command(self._device, *args)[0])
