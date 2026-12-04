@@ -87,5 +87,7 @@ def test_install_button_script_is_inline_and_never_carries_room_data(rig):
     html = body.decode()
     assert "beforeinstallprompt" in html and 'id="installApp"' in html.replace("r.id=\"installApp\"", 'id="installApp"')
     assert "script-src 'unsafe-inline'" in headers["Content-Security-Policy"]
+    # Whole words: the standard "appinstalled" event name contains the letters "pin" (#3457).
+    import re
     for secret in ("pin", "token", "session"):
-        assert secret not in portal_pwa.INSTALL_SCRIPT.lower()
+        assert not re.search(rf"\b{secret}\b", portal_pwa.INSTALL_SCRIPT.lower()), secret
