@@ -18,7 +18,7 @@ from preferences_update_ui import UpdatePreferencesMixin
 from preferences_link_ui import LinkSetupMixin
 from preferences_diagnose_ui import DiagnosePreferencesMixin
 from preferences_room_ui import RoomPreferencesMixin
-from cast_widgets import save_config
+from config_persistence import save_config
 
 
 class PreferencesWindow(PicturePreferencesMixin, TrackPreferencesMixin, UpdatePreferencesMixin, LinkSetupMixin, DiagnosePreferencesMixin, RoomPreferencesMixin, Adw.PreferencesWindow):

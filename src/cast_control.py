@@ -49,7 +49,12 @@ import paths
 import restart_intent
 import start_minimised
 import startup_cleanup
-from cast_widgets import APP_ID, APP_NAME, ICON_NAME, CSS, load_config, save_config, LevelMeter, PreviewScreen, Async
+# cast_widgets still configures the GLib dispatchers and profile path on import, and owns
+# the drawing widgets and CSS that die with GTK; the aliases come from their GTK-free homes.
+from cast_widgets import CSS, load_config, LevelMeter, PreviewScreen
+from config_persistence import save_config
+from smoothcast_assets import APP_ID, APP_NAME, ICON_NAME
+from ui_async import Async
 from cast_ui import UiMixin
 from cast_settings import SettingsCardController
 from cast_discovery import DeviceDiscoveryController
