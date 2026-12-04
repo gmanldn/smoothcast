@@ -3,11 +3,12 @@
 In-process (the daemon subprocess cannot reach loopback renderers: the DLNA client only
 talks to RFC 1918 hosts, and that guard is not relaxed for tests). ``gi`` is blocked for the
 module; the receiver is selected through ``receiver_ports.make_receiver_port`` from a
-discovery-catalogue entry, exactly as the daemon will once discovery lands. Fake renderer
-only: UNVERIFIED against a real TV.
+scanned Receivers panel (``POST /api/receivers`` list then select), as the daemon does.
+Fake renderer only: UNVERIFIED against a real TV.
 """
 from __future__ import annotations
 
+import importlib
 import sys
 import time
 from pathlib import Path
@@ -43,8 +44,12 @@ def service(tmp_path, monkeypatch):
             mock.patch.object(dlna_receiver_port.streamer, "ffprobe", return_value=media), \
             mock.patch.object(dlna_receiver_port.streamer, "host_ip", return_value="127.0.0.1"):
         owner = HeadlessOwner(spawn=run_in_thread)
+        monkeypatch.setitem(sys.modules, "gi", None)  # the headless core must never need GTK
         host = headless_portal.HeadlessPortalHost(
-            owner, cfg=dict(config_defaults.DEFAULTS), save=lambda _cfg: None)
+            owner, cfg=dict(config_defaults.DEFAULTS), save=lambda _cfg: None,
+            scan_source=lambda: ([], [tv.renderer()]))
+        host.receivers.refresh()
+        assert until(lambda: host.receivers.rows() != [])
         portal = headless_portal.HostedPortal(host, ("127.0.0.1", 0), e2e.PIN)
         client = e2e.PortalClient(portal.port)
         try:
@@ -73,8 +78,14 @@ def test_select_a_dlna_renderer_then_play_pause_seek_stop_through_the_portal(ser
     assert owner.handle("play", {"media": clip})["reason"] == "no_receiver_owner"
 
     renderer = tv.renderer()
-    port = receiver_ports.make_receiver_port(renderer.key, dlna_by_key={renderer.key: renderer})
-    assert owner.attach(port)
+    with pytest.raises(ImportError):
+        importlib.import_module("gi")
+    status, listed, _ = client.request("POST", "/api/receivers", {"op": "list"})
+    row = next(r for r in listed["receivers"] if r["kind"] == "dlna")
+    assert status == 200 and row["selectable"] and not row["selected"]
+    status, chosen, _ = client.request("POST", "/api/receivers", {"op": "select", "id": row["id"]})
+    assert status == 200 and chosen["selected"] == renderer.name
+    assert owner.has_receiver
     assert owner.handle("queue.add", {"media": clip})["accepted"]
     publish()  # the daemon publishes after every local-API command
     queued = client.queue_ids()[0]
