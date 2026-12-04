@@ -60,6 +60,7 @@ import portal_library_http
 import portal_mesh_http
 import portal_update_http
 import portal_pwa
+import portal_host_welcome
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
@@ -191,7 +192,8 @@ def page_build() -> str:
     ).hexdigest()[:12]
 
 
-def _page(*, room_name: object = None, pin_required: bool | None = None) -> bytes:
+def _page(*, room_name: object = None, pin_required: bool | None = None,
+          host_client: bool = False) -> bytes:
     # Keep optional panels inside #dashboard: their grid placement and login
     # visibility must follow the rest of the authenticated room controls.
     dashboard_close = '</div>\n<dialog id="shortcutsHelp"'
@@ -209,6 +211,9 @@ def _page(*, room_name: object = None, pin_required: bool | None = None) -> byte
             )
     if pin_required is not None:
         markup = markup.replace("__PIN_REQUIRED__", "1" if pin_required else "0")
+    # Copy only: the same address check login() uses picks the owner's first-run screen (#3421).
+    # With a House PIN the owner keeps the PIN form: this page cannot show them the PIN.
+    markup = portal_host_welcome.apply(markup, host_client=bool(host_client and not pin_required))
     # Insert user text last, after build/PIN substitutions. It is text in HTML,
     # never script source, an attribute, or a DNS identity.
     from html import escape
@@ -1301,7 +1306,8 @@ class _Handler(BaseHTTPRequestHandler):
         return False
 
     def _public_page(self) -> None:
-        page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required)
+        page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
+                     host_client=self.server.is_host_client(self.client_address[0]))
         return self._send(200, page, content_type="text/html; charset=utf-8")
 
     def _public_config(self) -> None:
