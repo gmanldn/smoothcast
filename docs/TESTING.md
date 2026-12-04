@@ -188,3 +188,27 @@ an exclusive mode-0600 file; do not bypass it when persisting private media
 paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
+
+## Host test permits (#3271, #3444)
+
+- A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
+  `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
+- Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
+- Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
+  static, because any conftest change makes `impact_select` run the full suite.
+
+**Micro lane (#3444).** `agent.py ship` runs compile, `ruff check` and serial pytest over 1-3 files
+(`process_budget.micro_eligible`) on a separate micro permit pool (`<budget dir>/micro`,
+its own FIFO queue), so they no longer wait behind a batch or bare pytest session that
+holds every heavy slot. Capacity is `min(4, CPUs, (MemAvailable - 600 MiB) // 320 MiB)`
+with no floor: at 0 (low memory, or no Linux `/proc`) the ordinary heavy permit is used.
+Every micro process tree, including descendants that start their own session, is sampled
+every 0.2 s and killed above 320 MiB (`memory-cap`); that check reruns once under a heavy
+permit, so a cap kill is never a pass. Evidence (4-CPU/8 GiB host, peak process-tree RSS):
+1-3 file pytest p50 90 MiB, p95 97, max 196 (n=30); 8-file batch groups max 261. In a
+4-ship simulation with one of two heavy slots held, UNVERIFIED checks fell from 3/12 to
+0/12; with both held, from 18/18 to 4/18 (the remaining ones were pytest waits).
+
+## Conflict-marker guard (#3441)
+
+`agent.py ship` scans the files changed against develop with `scripts/ci/conflict_markers.py`. The scan takes no permit and also runs under `--skip-checks` and on the queue path. It exits 1 naming each file and line for a column-0 `<<<<<<< ` or `>>>>>>> ` line, or for `=======` / `|||||||` inside an open block. The fast CI lane runs the same check over the tracked tree. When a parse failure forces `impact_select` to select the full suite, it prints a `WARNING` naming the file.
