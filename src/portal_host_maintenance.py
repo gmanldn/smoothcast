@@ -13,16 +13,14 @@ import os
 import pathlib
 import threading
 
+import portal_host_session
+
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _write_lock = threading.Lock()
 
 
 def _is_host(handler) -> bool:
-    server = handler.server
-    try:
-        return bool(server.session_key_is_host(server._session_key(handler._cookie_token() or "")))
-    except Exception:  # noqa: BLE001 - an unreadable session is never the host
-        return False
+    return portal_host_session.is_host(handler)
 
 
 def write_diagnostics() -> dict:
