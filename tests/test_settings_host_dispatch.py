@@ -113,24 +113,14 @@ def test_host_settings_owner_dispatch_rejects_guest_and_unknown_key_without_muta
     assert invalid.value.status == 400 and window.cfg == before
 
 
-def test_host_control_choices_and_defaults_match_desktop_preferences():
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
-                 + [root / "src/cast_settings.py", root / "src/join_slate_ui.py"])
-    gtk_preferences = "\n".join(
-        node.value
-        for path in gtk_paths
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    )
+def test_host_control_choices_and_defaults_match_the_catalogue():
+    # The native Preferences pages this compared titles against were deleted with the GTK
+    # window (#2007 cutover); the catalogue is now the only description of each control.
     html = settings_catalog.host_controls_html()
     for key, descriptor in settings_catalog.HOST_CONTROLS.items():
         if not descriptor.get("web_only"):
             assert config_defaults.DEFAULTS[key] == descriptor["default"]
-            assert descriptor["title"] in gtk_preferences
-            assert descriptor["description"] in gtk_preferences
+            assert descriptor["title"] and descriptor["description"]
         assert descriptor["group"] in {group for page, groups in settings_catalog.PREFERENCES
                                         for group, _summary in groups}
         assert descriptor["apply_timing"]
@@ -174,7 +164,9 @@ def _desktop_preference_keys() -> set[str]:
                     root / "src/library_folders_ui.py"])
     literals: set[str] = set()
     indirect_modules: set[str] = set()
-    for path in gtk_paths:
+    # The native pages were deleted at the GTK cutover (#2007); parity ratchets never fail on
+    # deletion, so only pages that still exist are scanned.
+    for path in (path for path in gtk_paths if path.is_file()):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 literals.add(node.value)
