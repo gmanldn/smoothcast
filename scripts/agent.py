@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -4123,7 +4123,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return args.fn(args)
+        return ship_telemetry.run(args.cmd, globals(), args.fn, args)
     except td.DigestError as exc:
         print(f"GitHub unavailable: {exc}")
         return 6
