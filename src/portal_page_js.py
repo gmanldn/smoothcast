@@ -1024,10 +1024,28 @@ function renderSharedQueue(s){
   if(clear.disabled!==empty)clear.disabled=empty;
   renderGlanceQueue(rows,total);
 }
+function renderStreamHealth(measured){
+  const h=measured&&typeof measured==="object"?measured:{};
+  const missing="Not measured",valid=n=>typeof n==="number"&&Number.isFinite(n)&&n>=0;
+  const count=n=>valid(n)&&Number.isSafeInteger(n);
+  const stat=(value,scale,unit,digits)=>{
+    if(!value||!valid(value.last)||!valid(value.median)||!valid(value.p95)||!count(value.samples)||!value.samples)return missing;
+    const fmt=n=>(n/scale).toFixed(digits);
+    return fmt(value.last)+" "+unit+" (median "+fmt(value.median)+", p95 "+fmt(value.p95)+", n="+value.samples+")";
+  };
+  monitorText("healthThroughput",stat(h.throughput_kbps,1000,"Mbit/s",1));
+  monitorText("healthLatency",stat(h.latency_ms,1,"ms",0));
+  const decoder=["idle","buffering","playing","paused","error"].includes(h.decoder)?h.decoder:missing;
+  monitorText("healthDecoder",decoder);
+  const segments=count(h.segments_ok)&&count(h.segments_failed)&&(h.segments_ok||h.segments_failed);
+  monitorText("healthSegments",segments?h.segments_ok+" served / "+h.segments_failed+" failed":missing);
+  monitorText("healthRecoveries",count(h.recoveries)?String(h.recoveries):missing);
+}
 function applyStatus(d){
   if(!matchingBuild(d))return false;
   if(!acceptRoomSnapshot(d))return true;
     const s=d.state||{};
+    renderStreamHealth(s.stream_health);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     // Queue and contribution progress are independent of pending transport commands.
