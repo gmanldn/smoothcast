@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import threading
 
+import config_persistence
 import lifecycle_core
 import shutdown_plan
 from headless_owner import OWNER_ID
@@ -92,6 +93,9 @@ def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
     try:
         lifecycle_core.shutdown(host, lifecycle_core.ShutdownPorts(
             confirm=confirm, save_config=lambda _cfg: save_state(),
+            # Web settings go through the debounced writer (headless_portal); flush it
+            # in the ordered exit like every other host, not only at portal close.
+            flush_config=config_persistence.flush_config,
             bounce_granted=lambda: False, bounce_pending=lambda: False), reason=reason)
     except Exception as exc:  # noqa: BLE001 - the daemon's own teardown must still run
         _log(f"Shutdown sequence failed: {type(exc).__name__}: {exc}")
