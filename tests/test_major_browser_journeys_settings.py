@@ -226,6 +226,102 @@ def _fail(page, path, method, status, message):
     page.route(lambda url: url.split("?", 1)[0].endswith(path), handle)
 
 
+def _fail_op(page, path, method, match, message):
+    """Fail only the request whose JSON body carries *match* (one panel's op on a shared route)."""
+    def handle(route):
+        req = route.request
+        if req.method != method:
+            return route.fallback()
+        if match:
+            try:
+                body = req.post_data_json or {}
+            except ValueError:
+                body = {}
+            if any(body.get(key) != value for key, value in match.items()):
+                return route.fallback()
+        route.fulfill(status=500, content_type="application/json",
+                      body='{"ok":false,"error":"%s"}' % message)
+    page.route(lambda url: url.split("?", 1)[0].endswith(path), handle)
+
+
+def _confirm(page):
+    page.on("dialog", lambda dialog: dialog.accept())  # confirm() is auto-dismissed otherwise
+
+
+# One write per host panel, failed at its own route and op, must say so in that panel (#3587).
+WRITE_FAILURES = {
+    "folders": ("/api/update", {"action": "folders", "op": "screenshot_reset"},
+                "() => { const b = document.getElementById('hostScreenshotFolderReset'); b.disabled = false; b.click(); }",
+                "#hostFoldersStatus"),
+    "maintenance": ("/api/update", {"action": "playback", "op": "screenshot"},
+                    "() => document.getElementById('hostScreenshot').click()", "#hostHousekeepStatus"),
+    "transfer": ("/api/export", None, "() => document.getElementById('hostExportRun').click()", "#hostExportFiles"),
+    "room-access": ("/api/room/access", {"op": "sign_out_all"},
+                    "() => document.getElementById('roomAccessSignOutAll').click()", "#roomAccessStatus"),
+    "room-lock": ("/api/room/access", {"op": "lock"},
+                  "() => document.getElementById('roomLockToggle').click()", "#roomLockStatus"),
+    "receivers": ("/api/receivers", {"op": "add"},
+                  "() => { document.getElementById('hostReceiverAddress').value = '192.168.1.40';"
+                  " document.getElementById('hostReceiverAdd').click(); }", "#hostReceiverStatus"),
+}
+
+
+@pytest.mark.parametrize("panel", sorted(WRITE_FAILURES))
+def test_every_host_panel_shows_its_failed_write(panel):
+    path, match, trigger, status = WRITE_FAILURES[panel]
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (1280, 900))
+            page = host.page
+            if panel == "room-lock":  # the toggle is usable only once the lock state is known
+                page.locator("#roomLockToggle:enabled").wait_for(timeout=8000)
+            _confirm(page)
+            _fail_op(page, path, "GET" if path == "/api/export" else "POST", match, "Injected failure (test)")
+            page.evaluate(trigger)
+            page.wait_for_function("sel => /Injected failure \\(test\\)/.test(document.querySelector(sel).textContent)",
+                                   arg=status, timeout=8000)
+    finally:
+        room.close()
+
+
+# Panels that load their own state: a failed load is shown, and nothing claims a state it never read.
+LOAD_FAILURES = {
+    "folders": ("/api/update", "POST", {"action": "folders", "op": "state"}, "#hostFoldersStatus"),
+    "maintenance": ("/api/update", "GET", None, "#hostUpdateStatus"),
+    "room-lock": ("/api/room/access", "POST", {"op": "status"}, "#roomLockStatus"),
+}
+
+
+@pytest.mark.parametrize("panel", sorted(LOAD_FAILURES))
+def test_host_panels_that_cannot_load_say_so(panel):
+    path, method, match, status = LOAD_FAILURES[panel]
+    room = Room([])
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: True
+            context = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
+            page = context.new_page()
+            _fail_op(page, path, method, match, "Unavailable here (test)")
+            page.goto(room.origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Host")
+            page.locator("#loginForm button").click()
+            page.locator("#playbackHeading").wait_for(state="attached")
+            page.locator('nav a[href="#advancedPanel"]').first.click()
+            page.wait_for_function("sel => /Unavailable here \\(test\\)/.test(document.querySelector(sel).textContent)",
+                                   arg=status, timeout=8000)
+            if panel == "room-lock":
+                toggle = page.locator("#roomLockToggle")
+                assert toggle.is_disabled(), "the lock toggle acts on a state it never read"
+                assert "open to new guests" not in page.locator("#roomLockState").text_content()
+                page.unroute_all()
+                page.locator("#roomLockToggle:enabled").wait_for(timeout=30000)  # retried by itself
+                page.wait_for_function("() => !/test/.test(document.getElementById('roomLockStatus').textContent)")
+                assert "open to new guests" in page.locator("#roomLockState").text_content()
+    finally:
+        room.close()
+
+
 def test_a_failed_settings_save_is_shown_and_the_control_stays_usable():
     room = Room([])
     try:
