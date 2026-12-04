@@ -180,7 +180,8 @@ class InstallLocationTests(unittest.TestCase):
                  mock.patch.object(install_location, "installed_sources") as copy, \
                  mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})), \
                  mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as repair, \
-                 mock.patch.object(bootstrap.native_runtime, "save"):
+                 mock.patch.object(bootstrap, "install_link_search_tools"), \
+                 mock.patch.object(bootstrap.native_runtime, "save"):  # never sudo apt from pytest
                 self.assertEqual(bootstrap.main(["--target", "linux", "--yes", "--no-shortcuts"]), 0)
                 repair.assert_called_once()
                 copy.assert_not_called()
