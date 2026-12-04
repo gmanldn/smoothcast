@@ -17,6 +17,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -417,7 +418,7 @@ def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(ma
 
 # -- 9: MPRIS ------------------------------------------------------------------------------
 
-def test_scenario9_mpris_name_is_owned_on_the_private_bus(fleet):
+def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
     """Wired since 73898eea (``headless_portal.start_mpris``). The daemon runs on this
     interpreter, so it can publish only where the declared Linux dependency dbus-fast is
     installed (CI's ``.[dev]`` lanes); elsewhere the daemon logs one line and runs on."""
@@ -432,4 +433,41 @@ def test_scenario9_mpris_name_is_owned_on_the_private_bus(fleet):
         env={**service.sandbox.env(), "DBUS_SESSION_BUS_ADDRESS": address},
         capture_output=True, text=True, timeout=10).stdout, 5)
     assert names, "daemon never claimed the MPRIS name"
+
+    player = "org.mpris.MediaPlayer2.Player"
+
+    def request(method, *args):
+        result = subprocess.run(
+            ["dbus-send", f"--bus={address}", "--print-reply", f"--dest={MPRIS_NAME}",
+             "/org/mpris/MediaPlayer2", method, *args],
+            env=service.sandbox.env(), capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    def property_value(name):
+        return request("org.freedesktop.DBus.Properties.Get", f"string:{player}", f"string:{name}")
+
+    def command(method, wire, *args):
+        before = len(service.calls(wire))
+        request(f"{player}.{method}", *args)
+        assert until(lambda: len(service.calls(wire)) > before, TRANSPORT_WAIT), f"no receiver {wire}"
+
+    service.receiver.slow_segments(30)
+    assert service.play(service.media[0])["accepted"] is True
+    assert until(lambda: service.calls("LOAD"), LOAD_WAIT), "fake never received LOAD"
+    assert until(lambda: "boolean true" in property_value("CanSeek"), LOAD_WAIT), "loaded track cannot seek"
+    command("Pause", "PAUSE")
+    assert until(lambda: '"Paused"' in property_value("PlaybackStatus"))
+    command("Seek", "SEEK", "int64:100000")
+    assert service.calls("SEEK")[-1]["currentTime"] == pytest.approx(0.1)
+    metadata = property_value("Metadata")
+    track = re.search(r'object path "(/org/mpris/MediaPlayer2/Track/[^\"]+)"', metadata)
+    assert track is not None, metadata
+    command("SetPosition", "SEEK", f"objpath:{track[1]}", "int64:50000")
+    assert service.calls("SEEK")[-1]["currentTime"] == pytest.approx(0.05)
+    request(f"{player}.OpenUri", "string:file:///unused")
+    command("Play", "PLAY")
+    command("Stop", "STOP")
+    assert until(lambda: '"Stopped"' in property_value("PlaybackStatus"))
+    assert "boolean false" in property_value("CanSeek")
 

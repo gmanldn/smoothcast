@@ -527,9 +527,9 @@ def _build_interfaces(dbus_fast, service: "MprisService", types: dict, post):
         "Raise": call("Raise", ROOT_INTERFACE), "Quit": call("Quit", ROOT_INTERFACE)})
     player_methods = {name: call(name, PLAYER_INTERFACE) for name in (
         "Play", "Pause", "PlayPause", "Stop", "Next", "Previous")}
-    player_methods["Seek"] = method()(seek)
-    player_methods["SetPosition"] = method()(set_position)
-    player_methods["OpenUri"] = method()(open_uri)
+    player_methods["Seek"] = method(name="Seek")(seek)
+    player_methods["SetPosition"] = method(name="SetPosition")(set_position)
+    player_methods["OpenUri"] = method(name="OpenUri")(open_uri)
     player = make(PLAYER_INTERFACE, "MprisPlayer", player_methods)
     return root(), player(), plain
 
