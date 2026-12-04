@@ -44,10 +44,11 @@ def _record(event_type: str) -> None:
     install_store.record_event(event_type)
 
 
-def run_in_thread(work: Callable[[], None]) -> None:
-    """One runtime-owned daemon per LOAD (#696): named, its errors recorded, joined at shutdown."""
+def run_in_thread(work: Callable[[], None]) -> bool:
+    """Runtime-owned work; report refusal during shutdown."""
     runtime = task_runtime.shared()
-    runtime.spawn_daemon("owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load")
+    return runtime.spawn_daemon(
+        "owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load") is not None
 
 
 class HeadlessOwner(ReceiverStatusMixin):
@@ -55,7 +56,7 @@ class HeadlessOwner(ReceiverStatusMixin):
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
 
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
-                 spawn: Callable[[Callable[[], None]], None] | None = None, *,
+                 spawn: Callable[[Callable[[], None]], bool | None] | None = None, *,
                  status: Callable[[Callable[[object], None]], object] | None = None,
                  settings: Callable[[], dict] | None = None) -> None:
         self.room = room if room is not None else RoomService()
@@ -63,6 +64,12 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._spawn = spawn
         self.last_error = ""
         self._lock = threading.Lock()
+        self._load_generation = 0
+        self._load_idle = threading.Event()
+        self._load_idle.set()
+        self._queued_load: tuple[ReceiverPort, str, int] | None = None
+        self._pending_status = None
+        self._detaching = False
         self._init_status(status, settings)  # receiver status watch (#3369)
 
     @property
@@ -72,7 +79,7 @@ class HeadlessOwner(ReceiverStatusMixin):
     def attach(self, port: ReceiverPort) -> bool:
         """Bind a receiver; refused while another is bound (never two owners)."""
         with self._lock:
-            if self._port is not None:
+            if self._port is not None or self._detaching or not self._load_idle.is_set():
                 return False
             self._port = port
             return True
@@ -80,10 +87,20 @@ class HeadlessOwner(ReceiverStatusMixin):
     def detach(self) -> None:
         """Drop the receiver and release ownership; the queue is kept."""
         with self._lock:
+            if self._detaching:
+                return
+            self._detaching = True
             port, self._port = self._port, None
-        self._close_status()
-        if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
-            self._send("release")
+            self._load_generation += 1
+            self._queued_load = self._pending_status = None
+            self._disarm()
+            if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
+                self._send("release")
+        try:
+            self._close_status()
+        finally:
+            with self._lock:
+                self._detaching = False
 
     def snapshot(self) -> dict:
         snap = self.room.snapshot()
@@ -103,6 +120,9 @@ class HeadlessOwner(ReceiverStatusMixin):
         if command == "queue.add":
             return self._queue_add(args["media"])
         observed = self._port
+        generation = self._load_generation
+        if command != "play" and not self._load_idle.wait(60):
+            return _refuse("loading", command)
         wait_loaded = getattr(observed, "wait_loaded", None) if command != "play" else None
         # Wait outside the owner lock, and never execute after an expired wait.
         if wait_loaded is not None and not wait_loaded():
@@ -111,8 +131,9 @@ class HeadlessOwner(ReceiverStatusMixin):
             port = self._port
             if port is None:
                 return _refuse("no_receiver_owner", command)
-            if command != "play" and (port is not observed or
-                                      (wait_loaded is not None and not wait_loaded(0))):
+            if command != "play" and (port is not observed or not self._load_idle.is_set()
+                                      or (self._spawn is not None and generation != self._load_generation)
+                                      or (wait_loaded is not None and not wait_loaded(0))):
                 return _refuse("loading", command)
             return self._receiver_command(port, command, args)
 
@@ -132,7 +153,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
             wait_loaded = getattr(port, "wait_loaded", None)
-            if wait_loaded is not None and not wait_loaded(0):
+            if not self._load_idle.is_set() or (wait_loaded is not None and not wait_loaded(0)):
                 return _refuse("loading", command)
             # Same async LOAD, ownership and failure/recovery path as play.
             return {**self._play(port, items[index]), "command": command}
@@ -167,6 +188,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._disarm()  # our own stop is not an outcome to report
             ok = port.stop()
             if ok:
+                self._load_generation += 1
                 _record("cast_stop")
                 self._send("stop")
                 self._send("release")
@@ -191,12 +213,23 @@ class HeadlessOwner(ReceiverStatusMixin):
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
-        self._arm(media)  # before the LOAD: a short item can finish before load() returns
+        self._load_generation += 1
         if self._spawn is not None:
-            self._send("play", item=media)  # accepted now; a failed LOAD releases below
-            getattr(port, "begin_load", lambda: None)()
-            self._spawn(lambda: self._finish_load(port, media))
+            self._disarm()
+            self.recovery.clear()
+            self._pending_status = None
+            self._send("play", item=media)
+            self._queued_load = (port, media, self._load_generation)
+            if self._load_idle.is_set():
+                self._load_idle.clear()
+                if self._spawn(self._drain_loads) is False:
+                    self._queued_load = None
+                    self._load_idle.set()
+                    self._send("release")
+                    _record("cast_failed")
+                    return _refuse("closing", "play")
             return {"accepted": True, "command": "play"}
+        self._arm(media)
         self._start_status(port)
         if port.load(media):
             self._send("play", item=media)
@@ -207,16 +240,44 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._offer_recovery(port, media)
         return _refuse("receiver_rejected", "play")
 
-    def _finish_load(self, port: ReceiverPort, media: str) -> None:
-        self._start_status(port)
+    def _drain_loads(self) -> None:
+        """One worker per owner, one replaceable pending intent; no concurrent LOADs."""
+        while True:
+            with self._lock:
+                request, self._queued_load = self._queued_load, None
+                if request is None:
+                    event, self._pending_status = self._pending_status, None
+                    self._load_idle.set()
+                    break
+            self._finish_load(*request)
+        if event is not None:
+            self._apply_status(*event)
+
+    def _finish_load(self, port: ReceiverPort, media: str, generation: int) -> None:
+        # Connect outside the scheduler; newer requests can supersede this
+        # preparation before the actual LOAD is dispatched.
         try:
+            self._start_status(port)
+            with self._lock:
+                if port is not self._port or generation != self._load_generation:
+                    return
+                self._arm(media)
+                getattr(port, "begin_load", lambda: None)()
             ok = port.load(media)
-        except Exception:  # noqa: BLE001 - a port failure is a refused LOAD, never a crashed worker
+        except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         if not ok:
             _record("cast_failed")
-        state = self.room.snapshot()["playback"]
-        if not ok and state["owner"] == OWNER_ID and state["item"] == media:
+        with self._lock:
+            if port is not self._port or generation != self._load_generation:
+                return
+            state = self.room.snapshot()["playback"]
+            if ok or state["owner"] != OWNER_ID or state["item"] != media:
+                return
+            self._disarm()
+            self._pending_status = None
             self.last_error = "The receiver did not accept the media."
             self._send("release")
-            self._load_failed(port, media)
+            self._offer_recovery(port, media)
+        if self.on_change is not None:
+            self.on_change()

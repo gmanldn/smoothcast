@@ -221,3 +221,13 @@ def status_dict(state, content=OURS, **extra):
 
 def test_the_feed_uses_the_task_runtime_not_a_raw_thread():
     assert "threading.Thread(" not in Path(rw.__file__).read_text(encoding="utf-8")
+
+
+def test_status_outcome_keeps_generation_at_classification():
+    events = []
+    w = rw.ReceiverWatch(events.append)
+    w.arm("a", generation=41)
+    w.feed(status("PLAYING"))
+    assert w.feed(status("IDLE", idle_reason="FINISHED")).generation == 41
+    w.arm("a", generation=42)
+    assert events[0].generation == 41

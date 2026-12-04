@@ -46,7 +46,7 @@ class ReceiverStatusMixin:
     def _arm(self, item: str) -> None:
         self.recovery.clear()  # a new play supersedes the failed one
         if self._status is not None:
-            self._status.arm(item)
+            self._status.arm(item, generation=self._load_generation)
 
     def _disarm(self) -> None:
         if self._status is not None:
@@ -67,13 +67,21 @@ class ReceiverStatusMixin:
 
     def _on_status_event(self, event) -> None:
         """Called on the status feed's thread: act on the owner's worker, never there."""
-        (self._spawn or (lambda work: work()))(lambda: self._apply_status(event))
+        generation = getattr(event, "generation", None)
+        if generation is None:
+            generation = self._load_generation
+        (self._spawn or (lambda work: work()))(lambda: self._apply_status(event, generation))
 
-    def _apply_status(self, event) -> None:
+    def _apply_status(self, event, generation: int) -> None:
         """finished: the desktop's finish plan (next item, repeat) or idle with the
         receiver kept; failed / lost: report, release, retire the stream."""
         import receiver_watch  # deferred: engine imports stay out of a receiver-less daemon
         with self._lock:
+            if generation != self._load_generation:
+                return
+            if not self._load_idle.is_set():
+                self._pending_status = (event, generation)
+                return  # retire/advance only after the current LOAD has settled
             port = self._port
             snap = self.room.snapshot()
             state = snap["playback"]
@@ -95,9 +103,11 @@ class ReceiverStatusMixin:
                 self._send("stop")
                 self._send("release")
                 self._offer_recovery(port, event.item)
-        retire = getattr(port, "retire", None)
-        if retire is not None:
-            retire()
+            # Keep cleanup ordered with the next LOAD: Session.stop clears
+            # shared HLS state, so retiring outside this fence could erase it.
+            retire = getattr(port, "retire", None)
+            if retire is not None:
+                retire()
         if self.on_change is not None:
             self.on_change()
 
