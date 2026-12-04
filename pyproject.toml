@@ -208,6 +208,7 @@ py-modules = [
     "handoff_prewarm",
     "hdr_tonemap",
     "headless_owner",
+    "headless_portal",
     "hls_cache_migration",
     "hls_copy_plan",
     "hls_pause_recovery",

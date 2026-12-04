@@ -1,0 +1,201 @@
+"""GTK-free web-portal host for the windowless core (#2007 step 3, #1232).
+
+``HeadlessPortalHost`` is the state ``portal_dispatch`` and the queue mixin
+expect of a window (``queue``, ``cfg``, ``_portal_handle``, a published
+status), backed by ``HeadlessOwner``'s ``RoomService`` so the local socket and
+the browser see one queue. Writes run on an injected single owner scheduler
+(never GLib). ``serve`` binds the real ``portal`` HTTP server to a loopback or
+private-LAN address from the harness env contract (``SMOOTHCAST_PORTAL_*``).
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+import secrets
+import sys
+import threading
+from collections.abc import Callable, Mapping
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+import guest_messages
+import portal
+import portal_commands
+import portal_dispatch
+import portal_host_ops
+import portal_status
+import portal_uploads
+from cast_portal_queue import PortalQueueMixin
+import config_defaults
+import paths
+from config_persistence import configure, flush_config, load_config, save_config
+from headless_owner import HeadlessOwner
+from portal_errors import PortalRequestError
+
+NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
+
+
+class HeadlessPortalHost(PortalQueueMixin):
+    """The portal-facing state of a windowless owner (attribute contract of ``MainWindow``)."""
+
+    if TYPE_CHECKING:  # bound at runtime by PortalQueueMixin's delegating methods
+        _portal_queue_status: Callable[[], list[dict]]
+        _portal_observe_queue: Callable[[], int]
+        _portal_queue_action: Callable[[str, dict], object]
+
+    busy = False
+    selected_index = None
+    now_playing: str | None = None
+
+    def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
+                 save: Callable[[dict], object] = save_config) -> None:
+        self.owner = owner
+        if cfg is None:  # production: the same profile file the desktop window uses
+            configure(paths.config_dir() / "config.json", config_defaults.DEFAULTS,
+                      lambda message: print(message, file=sys.stderr))
+            cfg = load_config()
+        self.cfg = cfg
+        self._save = save
+        self._room_service = owner.room
+        self._closing = False
+        self._portal: object | None = None
+        self.queue_durations: dict = {}
+        self._portal_status = portal_status.PublishedStatus()
+        self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
+        self._lock = threading.RLock()
+
+    # -- queue, backed by the shared RoomService ----------------------------
+    @property
+    def queue(self) -> list[str]:
+        return [row["item"] for row in self.owner.room.snapshot()["queue"]["items"]]
+
+    def _queue_command(self, kind: str, **fields) -> bool:
+        return bool(self.owner.room.command(
+            {"kind": kind, "key": secrets.token_hex(8), **fields})["ok"])
+
+    def _rebuild_queue(self) -> None:
+        self._publish_portal_status()
+
+    def _enqueue(self, paths: list[str]) -> None:
+        for path in paths:
+            self._queue_command("add", item=path)
+        self._publish_portal_status()
+
+    def _remove_queue(self, index: int, expected_revision: int | None = None) -> bool:
+        items = self.queue
+        if not 0 <= index < len(items):
+            return False
+        extra = {} if expected_revision is None else {"base_revision": expected_revision}
+        return self._queue_command("remove", item=items[index], **extra)
+
+    def clear_queue(self, expected_revision: int | None = None) -> bool:
+        extra = {} if expected_revision is None else {"base_revision": expected_revision}
+        return self._queue_command("clear", **extra)
+
+    # -- playback: refused until a receiver is attached ---------------------
+    def _cast_path(self, path, start: float) -> str | None:
+        return NO_RECEIVER_REASON
+
+    def on_next(self) -> None:
+        raise PortalRequestError(409, NO_RECEIVER_REASON)
+
+    on_prev = on_next
+
+    # -- status ---------------------------------------------------------------
+    def status(self) -> dict:
+        room = self.owner.room.snapshot()["playback"]
+        active = room["owner"] == "core" and room["status"] != "idle"
+        queue = self._portal_queue_status()
+        session_id, revision, _owner = self.fence.snapshot()
+        return {"session_id": session_id, "revision": revision,
+                "title": os.path.basename(room["item"] or ""), "state": room["status"].upper(),
+                "state_label": room["status"].title(), "active": active,
+                "receiver": self.owner.snapshot()["receiver"] or "",
+                "position": room["position"], "queue": queue, "queue_total": len(queue),
+                "queue_revision": self._portal_observe_queue()}
+
+    def _publish_portal_status(self) -> None:
+        self._portal_status.publish(self.status())
+
+    # -- portal operations ------------------------------------------------------
+    def dispatch(self, scheduler) -> Callable[[str, dict], object]:
+        def run(operation: str, payload: dict) -> object:
+            return portal_dispatch.dispatch(self, operation, payload, scheduler=scheduler)
+        return run
+
+    def _portal_handle(self, operation: str, payload: dict) -> object:
+        if self._closing:
+            raise PortalRequestError(503, "SmoothCast is shutting down")
+        key = payload.get("_portal_auth_key")
+        server = getattr(self._portal, "server", None)
+        if key is not None and (server is None or not server.session_key_active(key)):
+            raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
+        if operation in {"settings_read", "settings_update", "room_rename"}:
+            portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
+            if operation == "settings_read":
+                return portal_host_ops.settings_read(self.cfg)
+            if operation == "room_rename":
+                return portal_host_ops.room_rename(self.cfg, payload, save=self._save)
+            return portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+        if operation == "music_autogain":
+            return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+        if operation == "upload_target":
+            raise PortalRequestError(409, portal_host_ops.NO_RECEIVER)
+        if operation == "status":
+            return self.status()
+        handled = self._portal_queue_action(operation, payload)
+        if handled is None:
+            raise PortalRequestError(400, "Unsupported action")
+        return handled
+
+
+def bind_address(env: Mapping[str, str]) -> tuple[str, int] | None:
+    """Where to serve, from ``SMOOTHCAST_PORTAL_BIND``/``_PORT``; None means do not host.
+
+    Only loopback or a private IPv4 is accepted; hosting stays opt-in until cutover.
+    """
+    host = env.get("SMOOTHCAST_PORTAL_BIND", "").strip()
+    if not host:
+        return None
+    address = ipaddress.IPv4Address(host)
+    if not (address.is_loopback or address.is_private):
+        raise portal.PortalError("Refusing to host the portal on a non-private interface")
+    port = int(env.get("SMOOTHCAST_PORTAL_PORT", "0") or 0)
+    return str(address), port
+
+
+class HostedPortal:
+    """A running portal HTTP server plus its owner scheduler; ``close`` stops both."""
+
+    def __init__(self, host: HeadlessPortalHost, address: tuple[str, int], pin: str) -> None:
+        self.host = host
+        self.scheduler = portal_dispatch.BoundedOwnerScheduler()
+        self.publish = host._publish_portal_status
+        self.publish()
+        self.server, _fallback = portal.bind_room_server(
+            address, pin, host.dispatch(self.scheduler),
+            uploads=portal_uploads.UploadManager(), status_snapshot=host._portal_status.read,
+            fence=host.fence, pin_required=True)
+        self.server.status_peek = host._portal_status.peek
+        host._portal = SimpleNamespace(server=self.server)
+        self.port = int(self.server.server_address[1])
+        self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
+                                       kwargs={"poll_interval": 0.1}, daemon=True)
+        self.thread.start()
+
+    def close(self) -> None:
+        self.host._closing = True
+        self.server.stopping.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.scheduler.shutdown()
+        flush_config()
+
+
+def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
+    """Host the portal over *owner* when the env asks for it (else touch nothing)."""
+    address = bind_address(env)
+    if address is None:
+        return None
+    return HostedPortal(HeadlessPortalHost(owner), address,
+                        env.get("SMOOTHCAST_PIN") or portal.new_pin())

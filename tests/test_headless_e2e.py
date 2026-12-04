@@ -80,16 +80,15 @@ def test_queue_add_works_over_the_local_api(service):
     assert status["result"]["room"]["queue"]["items"]
 
 
-@ratchet(NO_HOST)
 def test_step_login(service):
     service.client.login()
 
 
-@ratchet(NO_HOST)
 def test_step_add_three_media_to_queue(service):
+    before = len(service.client.queue_ids())  # the module-scoped daemon already holds the local-socket add
     for path in service.media:
         service.client.upload(path)
-    assert len(service.client.queue_ids()) == 3
+    assert len(service.client.queue_ids()) == before + 3
 
 
 @ratchet(NO_OWNER)
@@ -99,28 +98,24 @@ def test_step_play(service):
     assert service.client.state()["active"] is True
 
 
-@ratchet(NO_HOST)
 def test_step_reorder(service):
     before = service.client.queue_ids()
     service.client.queue_edit("queue_move", id=before[-1], position=0)
     assert service.client.queue_ids()[0] == before[-1]
 
 
-@ratchet(NO_HOST)
 def test_step_remove(service):
     before = service.client.queue_ids()
     service.client.queue_edit("queue_remove", id=before[-1])
     assert service.client.queue_ids() == before[:-1]
 
 
-@ratchet(NO_HOST)
 def test_step_change_setting(service):
     service.client.set_setting("density", "compact")
     status, data, _ = service.client.request("GET", "/api/settings")
     assert status == 200 and data["settings"]["density"] == "compact"
 
 
-@ratchet(NO_HOST)
 def test_step_read_status(service):
     assert "queue" in service.client.state()
 

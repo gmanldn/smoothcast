@@ -171,6 +171,8 @@ blocked, isolated HOME/XDG, loopback ports and a fakecast receiver, then drives 
 real portal over HTTP (helpers: `scripts/headless_e2e.py`). Passing today: `gi`
 blocked, daemon runs isolated, `queue.add` over the local socket, and the driver
 against an in-process portal host. Strict xfail ratchets (delete the marker when one
-XPASSes): login, add three, reorder, remove, setting, status (no portal in the daemon,
-step 3 / #1232); play and fake-receiver media reads (no receiver owner, step 3 / #1232).
+XPASSes): play and fake-receiver media reads (no receiver owner, step 3 / #1232). The
+daemon now hosts the real portal (`src/headless_portal.py`, env contract
+`SMOOTHCAST_PORTAL_BIND/PORT/PIN`, owner scheduler, no GLib): login, add three, reorder,
+remove, setting and status pass. A long `XDG_RUNTIME_DIR` falls back to `/tmp/smoothcast-<uid>`.
 The daemon contract it expects is `Sandbox.service_env`.
