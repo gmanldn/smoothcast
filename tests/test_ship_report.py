@@ -61,3 +61,28 @@ def test_report_percentiles_and_sinks():
     assert s["refusals"][0] == ("local HEAD is not on develop", 1)
     assert s["phases"]["pr.open_to_merge"]["p95"] == 600
     assert "top time sinks" in ship_report.render(s)
+
+
+def test_report_summarizes_lease_conflicts_and_waits():
+    rows = [
+        {"cmd": "ship", "total": 5, "phases": {"checks": 1}, "lease": {
+            "attempts": 1, "conflicts": 0, "waited": 0.0, "acquired": True}},
+        {"cmd": "ship", "total": 40, "phases": {"checks": 1}, "exit": 3, "lease": {
+            "attempts": 3, "conflicts": 3, "waited": 30.0, "acquired": False}},
+        {"cmd": "ship", "total": 20, "phases": {"checks": 1}},
+    ]
+    lease = ship_report.summarize(rows)["lease"]
+    assert lease["runs"] == 2 and lease["conflicted"] == 1 and lease["gave_up"] == 1
+    assert lease["wait_p95"] == 30.0 and lease["wait_total"] == 30.0
+    assert "1 hit a conflict, 1 gave up" in ship_report.render(ship_report.summarize(rows))
+
+
+def test_session_records_lease_stats_in_the_ring(tmp_path):
+    ns = {"agent_leases": type("M", (), {"LAST_STATS": {"attempts": 2, "conflicts": 1,
+                                                        "waited": 15.0, "acquired": True}})}
+    ns["agent_leases"].LAST_STATS.clear()
+    ring = tmp_path / "ring.jsonl"
+    with tel.session("ship", ns, ring):
+        ns["agent_leases"].LAST_STATS.update(attempts=2, conflicts=1, waited=15.0, acquired=True)
+    row = json.loads(ring.read_text().splitlines()[-1])
+    assert row["lease"] == {"attempts": 2, "conflicts": 1, "waited": 15.0, "acquired": True}
