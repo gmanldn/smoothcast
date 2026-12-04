@@ -213,6 +213,19 @@ terminates the process there). UNVERIFIED on a real Windows 10/11 host (tests fa
 `terminate()` is a hard kill with no state save (no graceful stop yet); macOS peer credentials
 and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to other tickets.
 
+### Foreground Linux supervision (pre-service milestone)
+
+`python3 setup/daemon_service.py` is the internal foreground entry for a
+future user service, not an installed boot registration. It uses the verified
+managed-generation selector, owns a non-detached daemon child, waits for that
+child's endpoint and pending activation receipt, forwards SIGTERM/SIGINT,
+and stays resident until the child exits. Another daemon owning the profile
+is a refusal, never a successful service start. No GUI or browser starts.
+It does not fetch or install updates itself. Do not register a restarting
+systemd unit until updater restart ownership is coordinated; an independent
+restart during an update could race the activation transaction. Native
+service lifecycle and reboot qualification remain required.
+
 ### Unattended boot (before the default cutover)
 
 The launcher selects a verified daemon entry from the current or previous
