@@ -32,6 +32,9 @@ import time
 import pytest
 
 import process_budget
+import temp_base
+
+temp_base.activate()  # test temp on the root disk, not the RAM tmpfs (inherited by every child)
 
 HELD = "SMOOTHCAST_PERMIT_HELD"
 OPT_OUT = "SMOOTHCAST_PYTEST_PERMIT"

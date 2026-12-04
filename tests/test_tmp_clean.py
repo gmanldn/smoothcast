@@ -98,12 +98,13 @@ def test_disk_hint_names_top_consumers_and_the_exact_command(tmp_path):
 
 def test_coordinator_stand_down_reason_carries_the_hint(tmp_path, monkeypatch):
     import integration_queue
-    monkeypatch.setattr(tmp_clean.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setenv("SMOOTHCAST_TMPDIR", str(tmp_path))
     _mk(tmp_path / "hog", size=5000)
     reason = integration_queue.pressure(
         meminfo=str(tmp_path / "nomem"), load=lambda: (0.0, 0.0, 0.0),
         disk=lambda _p: type("U", (), {"free": 1024})())
-    assert reason.startswith("temp disk below 1024 MiB") and "agent.py tmp-clean" in reason
+    assert reason.startswith("temp disk below 1024 MiB at " + str(tmp_path))
+    assert "root disk has" in reason and "agent.py tmp-clean" in reason
 
 
 def test_pytest_keeps_only_failed_tmp_paths():
@@ -112,3 +113,11 @@ def test_pytest_keeps_only_failed_tmp_paths():
     root = Path(__file__).resolve().parents[1]
     cfg = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
     assert cfg["tmp_path_retention_policy"] == "failed"
+
+
+def test_tmp_clean_scans_the_configured_base_and_system_tmp(tmp_path, monkeypatch):
+    base = tmp_path / "disk"
+    base.mkdir()
+    monkeypatch.setenv("SMOOTHCAST_TMPDIR", str(base))
+    roots = tmp_clean.temp_roots()
+    assert roots[0] == base and len(set(roots)) == len(roots)
