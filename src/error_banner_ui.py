@@ -37,3 +37,12 @@ def show_details(window, failure, *, retry=None) -> None:
 
     dialog.connect("response", answered)
     dialog.present(window)
+
+
+def announce_store_notice(window) -> None:
+    """Desktop toast for the ``.future``/``.corrupt`` set-asides; the room banner is
+    ``portal_host_store_notice``. Lives here so ``store_notice`` stays GTK-free (#3384)."""
+    import store_notice
+    failure = store_notice.set_aside_failure()
+    if failure:
+        present(window, failure)

@@ -1,6 +1,6 @@
 """Host-only room banner for data files set aside at start-up (#2094, #701).
 
-Web counterpart of ``store_notice.announce(window)``: when a damaged or
+Web counterpart of the desktop toast (``error_banner_ui.announce_store_notice``): when a damaged or
 newer-schema record was set aside and defaults were used, the host session sees
 the same catalogued banner (message, ordered fix steps, code) at the top of the
 room. Guests never receive it, because the notice names host-local files.
