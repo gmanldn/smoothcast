@@ -181,3 +181,102 @@ def test_deleted_python_path_fails_closed_and_nested_tests_are_included(tmp_path
     result = imp.select(["src/deleted.py"], repo, idx=idx)
     assert result.full
     assert result.tests == idx.tests
+
+
+# --- config-only pyproject.toml edits (#3444 follow-up) --------------------------------
+
+PYPROJECT = """[project]
+name = "x"
+dependencies = ["a"]
+
+[tool.setuptools]
+py-modules = ["leaf", "mid"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+files = ["src/leaf.py"]
+
+[tool.coverage.report]
+fail_under = 38
+
+[tool.coverage.run]
+branch = true
+"""
+
+needs_tomllib = __import__("pytest").mark.skipif(sys.version_info < (3, 11), reason="tomllib is 3.11+")
+
+
+def _edit(old: str, new: str) -> str:
+    assert old in PYPROJECT
+    return PYPROJECT.replace(old, new)
+
+
+@needs_tomllib
+def test_tool_config_only_edits_narrow_to_pyproject_readers():
+    for edited in (_edit('files = ["src/leaf.py"]', 'files = ["src/leaf.py", "src/mid.py"]'),
+                   _edit("line-length = 100", "line-length = 120"),
+                   _edit("fail_under = 38", "fail_under = 40")):
+        assert imp.pyproject_narrowing(PYPROJECT, edited) == [imp.PYPROJECT_CONFIG]
+
+
+@needs_tomllib
+def test_py_modules_addition_only_adds_the_module_to_the_import_graph_selection():
+    new = _edit('["leaf", "mid"]', '["leaf", "mid", "top"]')
+    assert imp.pyproject_narrowing(PYPROJECT, new) == [imp.PYPROJECT_CONFIG, "src/top.py"]
+    reordered_and_added = _edit('["leaf", "mid"]', '["top", "mid", "leaf"]')
+    assert imp.pyproject_narrowing(PYPROJECT, reordered_and_added) == [imp.PYPROJECT_CONFIG, "src/top.py"]
+
+
+@needs_tomllib
+def test_removal_duplicate_mixed_or_any_other_section_stays_fail_closed():
+    closed = [
+        _edit('["leaf", "mid"]', '["leaf"]'),                                  # removal
+        _edit('["leaf", "mid"]', '["leaf", "top"]'),                           # swap = removal + add
+        _edit('["leaf", "mid"]', '["leaf", "mid", "mid"]'),                    # duplicate
+        _edit('["leaf", "mid"]', '["leaf", "mid", "top"]').replace('"a"', '"b"'),  # add + deps
+        _edit('["leaf", "mid"]', '["leaf", "mid", "top"]\nzip-safe = false'),  # other setuptools key
+        _edit('dependencies = ["a"]', 'dependencies = ["a", "b"]'),            # [project]
+        _edit('addopts = "-q"', 'addopts = "-q -x"'),                          # pytest config
+        _edit("branch = true", "branch = false"),                              # coverage.run
+        PYPROJECT + "\n[build-system]\nrequires = []\n",                      # new section
+        PYPROJECT + "\n[tool.unknown]\nx = 1\n",                              # unknown section
+        _edit("line-length = 100", "line-length = 120").replace('"a"', '"b"'),  # config + deps
+        "not = [toml",                                                        # unparsable
+    ]
+    for new in closed:
+        assert imp.pyproject_narrowing(PYPROJECT, new) is None, new
+    assert imp.pyproject_narrowing("not = [toml", PYPROJECT) is None
+
+
+def test_without_tomllib_pyproject_stays_fail_closed(monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def no_tomllib(name, *args, **kwargs):
+        if name == "tomllib":
+            raise ImportError(name)
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_tomllib)
+    assert imp.pyproject_narrowing(PYPROJECT, PYPROJECT) is None
+
+
+@needs_tomllib
+def test_narrowed_selection_runs_pyproject_readers_packaging_and_added_module_tests(tmp_path):
+    root = _repo(tmp_path, {**BASE, "tests/test_reads_config.py": "def test(): assert 'pyproject.toml'\n",
+                            "tests/test_wheel_packaging.py": "def test(): pass\n"})
+    new = _edit('["leaf", "mid"]', '["leaf", "mid", "top"]')
+    changed = imp.narrow_pyproject(["pyproject.toml", "src/top.py"], PYPROJECT, new)
+    assert changed == ["src/top.py", imp.PYPROJECT_CONFIG]
+    sel = imp.select(changed, root)
+    assert not sel.full
+    assert set(sel.tests) == {"tests/test_reads_config.py", "tests/test_wheel_packaging.py", "tests/test_top.py"}
+    # unproven edits keep the plain name, which stays a full-suite trigger
+    unchanged = imp.narrow_pyproject(["pyproject.toml"], PYPROJECT, _edit('"a"', '"b"'))
+    assert unchanged == ["pyproject.toml"] and imp.select(unchanged, root).full
+    assert imp.narrow_pyproject(["pyproject.toml"], None, PYPROJECT) == ["pyproject.toml"]

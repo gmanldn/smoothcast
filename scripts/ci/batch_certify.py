@@ -291,6 +291,11 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=120, check=True).stdout
 
 
+def _show(spec: str) -> str | None:
+    res = subprocess.run(["git", "show", spec], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    return res.stdout if res.returncode == 0 else None
+
+
 def _consume_cli(args) -> int:
     ledger = ledger_path()
     if pending_deferrals(ledger):
@@ -350,6 +355,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     commits = _git("rev-list", "--reverse", "--no-merges", f"{args.base}..{tip}").split()
     changed = {c: _git("diff-tree", "--no-commit-id", "--name-only", "-r", c).split() for c in commits}
+    for c in commits:  # a provably config-only pyproject.toml edit is not a suite-wide change
+        if "pyproject.toml" in changed[c]:
+            changed[c] = imp.narrow_pyproject(changed[c], _show(f"{c}^:pyproject.toml"), _show(f"{c}:pyproject.toml"))
     stamps = {c for c in commits if imp.version_stamp_only(_git("show", "-U0", "--format=", c))}
     cache_path = imp.default_cache_path()
     cache = rc.ResultCache(cache_path.with_name("sc-result-cache.json") if cache_path else None)

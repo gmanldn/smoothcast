@@ -81,3 +81,23 @@ def test_timer_units_run_consume_and_are_bounded():
     service, tmr = timer.units(Path("/r"), interval_min=30)
     assert "batch_certify.py consume" in service and "Nice=19" in service
     assert "OnUnitActiveSec=30min" in tmr and "Persistent=true" in tmr
+
+
+def test_config_only_pyproject_edit_is_narrowed_at_ship_and_in_the_deferral(tmp_path):
+    import pytest
+    if sys.version_info < (3, 11):
+        pytest.skip("tomllib is 3.11+")
+    repo, ledger = _repo(tmp_path), tmp_path / "l.json"
+    (repo / "tests/test_cfg.py").write_text("import top\ndef test(): assert 'pyproject.toml'\n")
+    old = '[tool.setuptools]\npy-modules = ["leaf"]\n[tool.ruff]\nline-length = 100\n'
+    narrowed = old.replace("100", "120")
+    extra, _ = si.extra_tests(["pyproject.toml"], [], root=repo, sha="abc", ledger=ledger, texts=(old, narrowed))
+    assert extra == ["tests/test_cfg.py"]  # the pyproject reader, not the whole suite
+    assert not ledger.exists()  # nothing farther away is owed
+    added = old.replace('["leaf"]', '["leaf", "top"]')
+    extra, _ = si.extra_tests(["pyproject.toml"], [], root=repo, sha="def", ledger=ledger, texts=(old, added))
+    assert extra == ["tests/test_cfg.py", "tests/test_top.py"]
+    deps = old + '[project]\ndependencies = ["a"]\n'
+    extra, _ = si.extra_tests(["pyproject.toml"], [], root=repo, sha="ghi", ledger=ledger, texts=(old, deps))
+    entry = json.loads(ledger.read_text())["ghi"]
+    assert extra == [] and entry["files"] == ["pyproject.toml"] and len(entry["tests"]) == 4  # fail-closed

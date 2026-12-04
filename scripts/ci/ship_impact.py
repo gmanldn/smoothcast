@@ -24,10 +24,30 @@ def _head(root: Path) -> str:
                           timeout=30, check=True).stdout.strip()
 
 
-def extra_tests(changed: list[str], chosen: list[str], root: Path = imp.ROOT, sha: str | None = None,
-                ledger: Path | None = None) -> tuple[list[str], str]:
-    """Additional tests to run now, plus a one-line note. Defers (and records) everything else."""
+def pyproject_texts(root: Path) -> tuple[str | None, str | None]:
+    """(pyproject.toml at the merge base with origin/develop, the checkout's file); None if unknown."""
     try:
+        base = subprocess.run(["git", "merge-base", "HEAD", "origin/develop"], cwd=root, capture_output=True,
+                              text=True, timeout=30).stdout.strip()
+        old = subprocess.run(["git", "show", f"{base}:pyproject.toml"], cwd=root, capture_output=True,
+                             text=True, timeout=30) if base else None
+        new = (root / "pyproject.toml").read_text(encoding="utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return None, None
+    return (old.stdout if old is not None and old.returncode == 0 else None), new
+
+
+def extra_tests(changed: list[str], chosen: list[str], root: Path = imp.ROOT, sha: str | None = None,
+                ledger: Path | None = None, texts: tuple[str | None, str | None] | None = None
+                ) -> tuple[list[str], str]:
+    """Additional tests to run now, plus a one-line note. Defers (and records) everything else.
+
+    A provably config-only pyproject.toml edit is narrowed first (impact_select.narrow_pyproject),
+    and the deferral records the narrowed paths so the batch certifier selects the same set.
+    """
+    try:
+        if "pyproject.toml" in changed:
+            changed = imp.narrow_pyproject(changed, *(texts or pyproject_texts(root)))
         sel = imp.select(changed, root, imp.default_cache_path(root) if root == imp.ROOT else None, max_depth=1)
         near = [] if sel.full else [t for t in sel.tests if t not in chosen]
         owed = sorted(t for t in (sel.tests if sel.full else sel.deferred) if t not in chosen and t not in near)
