@@ -57,3 +57,23 @@ def extra_tests(changed: list[str], chosen: list[str], root: Path = imp.ROOT, sh
         return near, note
     except Exception as exc:  # never break ship, never hide it either
         return [], f"impact selection UNVERIFIED ({type(exc).__name__}: {exc})"
+
+
+def defer_unverified(files: list[str], changed: list[str], *, issue: int | None = None,
+                     root: Path = imp.ROOT, sha: str | None = None, ledger: Path | None = None) -> str | None:
+    """Record ship-selected test files that could not run (permit wait or budget) for batch_certify.
+
+    Returns the ledger id (short head SHA), or None when nothing could be recorded. The caller
+    still reports the step as UNVERIFIED: a deferral is owed work, never a pass (#3539).
+    """
+    tests = sorted({f for f in files if f.startswith("tests/") and f.endswith(".py")})
+    if not tests:
+        return None
+    try:
+        if "pyproject.toml" in changed:
+            changed = imp.narrow_pyproject(changed, *pyproject_texts(root))
+        head = sha or _head(root)
+        bc.record_deferral(head, tests, ledger, files=changed, issue=issue, unverified=tests)
+        return head[:12]
+    except Exception:  # noqa: BLE001 - the step is already UNVERIFIED; the caller says no ledger id
+        return None
