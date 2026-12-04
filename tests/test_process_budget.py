@@ -484,3 +484,52 @@ def test_busy_tiny_lane_falls_through_without_a_second_full_wait(tmp_path, monke
         assert pb.run_micro(cmd, timeout=30, wait=1.0, root=tmp_path, slots=1).status == "budget-wait"
         assert time.monotonic() - started < 2.5
     assert pb.run_micro(cmd, timeout=30, wait=1.0, root=tmp_path, slots=1).status == "ok"
+
+
+def _reaper_wins_the_create_lock_window(monkeypatch, *, keep_lock: bool):
+    """Run a concurrent is_head()'s reaping on a ticket between its open() and its lock (#3598)."""
+    real = pb._try_lock
+    raced: list = []
+
+    def racing(handle):
+        name = Path(handle.name).name
+        if name.startswith("q-") and not raced:
+            probe = open(handle.name, "a+b")  # what is_head() does to an unlocked q-* file
+            assert real(probe)
+            os.unlink(handle.name)
+            raced.append(probe)
+            if not keep_lock:
+                pb._unlock(probe)
+        return real(handle)
+
+    monkeypatch.setattr(pb, "_try_lock", racing)
+    return raced
+
+
+@pytest.mark.parametrize("keep_lock", [True, False], ids=["reaper-holds-lock", "reaper-already-unlinked"])
+def test_a_ticket_reaped_before_its_creator_locks_it_is_replaced(tmp_path, monkeypatch, keep_lock):
+    raced = _reaper_wins_the_create_lock_window(monkeypatch, keep_lock=keep_lock)
+    ticket = pb._Ticket(tmp_path)  # was: OSError "cannot lock ticket", or a queue spot on an unlinked file
+    try:
+        assert raced, "the race was not exercised"
+        assert ticket.path.exists() and [p for p in tmp_path.glob("q-*")] == [ticket.path]
+        probe = open(ticket.path, "a+b")
+        assert not pb._try_lock(probe), "the ticket a waiter queues on must be locked"
+        probe.close()
+        assert ticket.is_head(tmp_path)
+    finally:
+        ticket.drop()
+        if keep_lock:
+            pb._unlock(raced[0])
+
+
+def test_concurrent_tickets_never_fail_or_queue_on_a_reaped_file(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def take(_):
+        with pb.acquire(slots=1, wait=60, root=tmp_path):
+            pass
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        list(pool.map(take, range(200)))
+    assert not list(tmp_path.glob("q-*"))
