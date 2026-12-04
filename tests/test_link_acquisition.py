@@ -801,7 +801,8 @@ def test_youtube_find_browser_selects_and_retries_same_queue_request():
         pytest.skip("Node.js required for YouTube Find browser regression")
     markup = portal._HTML
     start = markup.index('(()=>{\n  const input=$("findInput"),search=$("youtubeSearch")')
-    script = markup[start:markup.index("</script>", start)]
+    # Only the YouTube Find IIFE: later page modules need a full DOM this stub does not model.
+    script = markup[start:markup.index("\n})();", start) + len("\n})();")]
     harness = r"""
 const assert=require("node:assert/strict");
 class Element{
