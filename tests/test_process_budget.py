@@ -300,3 +300,14 @@ def test_children_see_permit_held(tmp_path):
     code = "import os;print(os.environ.get('SMOOTHCAST_PERMIT_HELD'))"
     own = pb.run_bounded([sys.executable, "-c", code], timeout=10, wait=2, slots=1, root=tmp_path)
     assert own.output.strip() == "1"
+
+
+def test_children_see_permit_held_when_the_caller_passed_the_permit(tmp_path):
+    code = "import os;print(os.environ.get('SMOOTHCAST_PERMIT_HELD'))"
+    held = pb.acquire(slots=1, wait=2, root=tmp_path)
+    try:
+        res = pb.run_bounded([sys.executable, "-c", code], timeout=10, wait=0, slots=1,
+                             root=tmp_path, permit=held)
+    finally:
+        held.release()
+    assert res.output.strip() == "1"
