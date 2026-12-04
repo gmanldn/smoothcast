@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import error_log
 import guest_messages
 import headless_portal_room
+import media_names
 import portal
 import portal_cast_upload
 import portal_commands
@@ -140,7 +141,9 @@ class HeadlessPortalHost(PortalQueueMixin):
         queue = self._portal_queue_status()
         session_id, revision, _owner = self.fence.snapshot()
         return {"session_id": session_id, "revision": revision,
-                "title": os.path.basename(room["item"] or ""), "state": room["status"].upper(),
+                # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
+                "title": media_names.clean_title(os.path.basename(room["item"] or "")),
+                "state": room["status"].upper(),
                 "state_label": room["status"].title(), "active": active,
                 "receiver": self.owner.snapshot()["receiver"] or "",
                 "busy": False, "last_error": self.owner.last_error,

@@ -26,10 +26,10 @@ def test_a_queued_regular_file_resolves_with_title_and_duration(tmp_path):
     media.write_bytes(b"x")
     host = Host([media])
     info = host._portal_queue_action("media_path", {"id": portal_queue_id(str(media))})
-    assert info == {"path": str(media), "title": "Film Night.mp4", "duration": 61.0}
+    assert info == {"path": str(media), "title": "Film Night", "duration": 61.0}  # cleaned as Media shows it (#3568)
     host._portal_queue_display_names = {str(media): "Uploaded name.mp4"}
     assert host._portal_media_info({"id": portal_queue_id(str(media))})["title"] == \
-        "Uploaded name.mp4"
+        "Uploaded name"
 
 
 def test_only_queued_items_can_be_streamed(tmp_path):

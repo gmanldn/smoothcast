@@ -178,6 +178,10 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
         time.sleep(1.0)
     go(host, "Queue")
     assert until(lambda: all(t in host.locator("#queuePanel").inner_text() for t in ("Beta Tune", "Gamma Beat")), 10)
+    # Up Next names them as Media does, never the file name (#3568).
+    queue_text = host.locator("#queuePanel").inner_text()
+    assert ".wav" not in queue_text, f"Up Next shows raw file names: {queue_text[:300]!r}"
+    assert host.locator("#queuePanel button[aria-label='Play Beta Tune now']").count() == 1
 
     # 6. A guest joins with the PIN and adds an upload.
     guest_ctx = j.browser.new_context(viewport={"width": 420, "height": 860}, service_workers="block")
