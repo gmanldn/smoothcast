@@ -80,11 +80,13 @@ def bind_settings(owner: headless_owner.HeadlessOwner, portal_host) -> None:
 
 
 def make_receiver(receiver: str):
-    """The named receiver's port, lazy (no I/O until the first LOAD); None when none is named."""
+    """The named receiver's port; None when none is named. ``host:port`` is Cast (lazy, no
+    I/O until the first LOAD); ``http://host:port/desc.xml`` is a DLNA renderer, whose
+    description is fetched here. A malformed spec raises ``ValueError``."""
     if not receiver:
         return None
-    import cast_receiver_port  # engine imports stay out of a receiver-less daemon
-    return cast_receiver_port.CastReceiverPort(receiver)
+    import receiver_ports  # engine imports stay lazy inside it
+    return receiver_ports.make_receiver_port(receiver)
 
 
 class ProfileCheckpoint:
