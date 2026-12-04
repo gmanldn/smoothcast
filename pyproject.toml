@@ -16,6 +16,7 @@ dependencies = [
     "psutil>=5.9,<8",  # Verified process identity and native LAN discovery
     "segno>=1.6,<2",
     "zeroconf>=0.132,<1",  # Friendly LAN dashboard hostname advertisement
+    "dbus-fast>=2,<6",  # GLib-free MPRIS2 for the headless daemon
 ]
 
 [project.optional-dependencies]
@@ -208,6 +209,7 @@ py-modules = [
     "handoff_prewarm",
     "hdr_tonemap",
     "headless_owner",
+    "headless_portal",
     "hls_cache_migration",
     "hls_copy_plan",
     "hls_pause_recovery",
@@ -356,6 +358,7 @@ py-modules = [
     "portal_commands",
     "portal_dispatch",
     "portal_errors",
+    "portal_host_core",
     "portal_host_folders",
     "portal_host_folders_panel",
     "portal_host_maintenance",
@@ -382,6 +385,7 @@ py-modules = [
     "portal_receiver_diagnostics",
     "portal_room",
     "portal_room_access",
+    "portal_room_core",
     "portal_room_lock",
     "portal_routing",
     "portal_screen_page",

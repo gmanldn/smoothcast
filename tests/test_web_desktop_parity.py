@@ -105,20 +105,21 @@ def test_the_matrix_is_the_only_parity_document():
 
 
 def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
-    source = (ROOT / "src" / "cast_portal_room.py").read_text(encoding="utf-8")
+    # The publish logic moved to the GTK-free portal_room_core (#3070); same checks.
+    source = (ROOT / "src" / "portal_room_core.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     method = next(node for node in ast.walk(tree)
-                  if isinstance(node, ast.FunctionDef) and node.name == "_publish_portal_status")
+                  if isinstance(node, ast.FunctionDef) and node.name == "publish_status")
     code = textwrap.dedent(ast.get_source_segment(source, method))
     import settings
     scope = {
         "RoomSettings": settings.RoomSettings,
         "paths": SimpleNamespace(cache_dir=lambda: tmp_path),
         "portal_room": SimpleNamespace(clean_room_name=lambda value: str(value or "Room")),
+        "Async": SimpleNamespace(run=lambda *_args, **_kw: None),
     }
-    exec(compile("class Controller:\n" + textwrap.indent(code, "    "),
-                 "<chapter-status-test>", "exec"), scope)
-    controller = scope["Controller"]()
+    exec(compile(code, "<chapter-status-test>", "exec"), scope)
+    publish = scope["publish_status"]
     published = []
     chapters = tuple(SimpleNamespace(start=float(index), title="t" * 100)
                      for index in range(140))
@@ -129,17 +130,15 @@ def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
         _portal_handle=lambda *_args: {"active": True, "can_seek": True},
         _portal_status=SimpleNamespace(publish=lambda state: published.append(state)),
     )
-    window.w = window
-    controller.w = window
     health = SimpleNamespace(
         SnapshotReader=lambda: SimpleNamespace(get=lambda *_args: None))
     with patch.dict(sys.modules, {"stream_health": health}):
-        controller._publish_portal_status()
+        publish(window)
         assert len(published[-1]["chapters"]) == 128
         assert published[-1]["chapters"][-1] == {"start": 127.0, "title": "t" * 80}
 
         window.external = True
-        controller._publish_portal_status()
+        publish(window)
         assert "chapters" not in published[-1]
 
 

@@ -60,8 +60,9 @@ Supersedes any earlier opt-in or soak wording:
 Status: SHIPPED = on develop; TARGET = not started.
 
 1. SHIPPED: docs and ratchets (this file, `tests/test_gtk_retirement.py`,
-   `tests/test_headless_gi_static_ratchet.py`). Later: ratchet that fails if this file
-   names a module that no longer exists.
+   `tests/test_headless_gi_static_ratchet.py`). The exact deletion inventory (modules,
+   tests, scripts, CI, packaging, PR order, risks) is `docs/GTK_DELETION_MANIFEST.md`,
+   kept truthful by `tests/test_gtk_deletion_manifest.py`.
 2. TARGET: daemon receiver owner, as a re-hosting of the same engine, not a new one.
    Already shipped: `HeadlessOwner` (ReceiverPort), `RoomService`, per-user flock
    singleton for sc-core (duplicate launch refused). Still stubs: `make_ports`; no port
@@ -170,6 +171,8 @@ blocked, isolated HOME/XDG, loopback ports and a fakecast receiver, then drives 
 real portal over HTTP (helpers: `scripts/headless_e2e.py`). Passing today: `gi`
 blocked, daemon runs isolated, `queue.add` over the local socket, and the driver
 against an in-process portal host. Strict xfail ratchets (delete the marker when one
-XPASSes): login, add three, reorder, remove, setting, status (no portal in the daemon,
-step 3 / #1232); play and fake-receiver media reads (no receiver owner, step 3 / #1232).
+XPASSes): play and fake-receiver media reads (no receiver owner, step 3 / #1232). The
+daemon now hosts the real portal (`src/headless_portal.py`, env contract
+`SMOOTHCAST_PORTAL_BIND/PORT/PIN`, owner scheduler, no GLib): login, add three, reorder,
+remove, setting and status pass. A long `XDG_RUNTIME_DIR` falls back to `/tmp/smoothcast-<uid>`.
 The daemon contract it expects is `Sandbox.service_env`.
