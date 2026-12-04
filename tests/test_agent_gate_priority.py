@@ -36,7 +36,7 @@ def test_shipping_checks_use_shared_budget(monkeypatch):
         calls.append((cmd, kwargs))
         return agent.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x")
 
-    monkeypatch.setattr(agent.process_budget, "run_bounded", run)
+    monkeypatch.setattr(agent.process_budget, "run_micro", run)  # micro lane, heavy fallback inside
     cmd = [sys.executable, "-m", "pytest", "-q", "tests/test_a.py"]
     result, reason = agent._run_once(cmd, 40)
     assert result.returncode == 1 and "FAILED" in result.stdout and reason == ""
