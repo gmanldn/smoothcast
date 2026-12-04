@@ -215,6 +215,15 @@ and Windows MPRIS/`ps` discovery in `setup/launch.py` (`ps -U getuid`) belong to
 
 ### Unattended boot (before the default cutover)
 
+The launcher selects a verified daemon entry from the current or previous
+managed generation, pairing its source root with the verified interpreter.
+An unacknowledged switch requires the matching generation and a fresh
+private receipt from the child it spawns; attaching to an existing daemon
+does not acknowledge an activation. An unconfirmed newly started child is
+stopped and normal journal recovery remains authoritative. The standalone
+boot command still detaches: persistent foreground OS-service supervision
+is a separate remaining step.
+
 `python3 sc.py --boot` explicitly selects the headless daemon even if the
 legacy launch preference is native. It starts or attaches to the singleton,
 serves the configured web room and prints its URL without opening a browser
