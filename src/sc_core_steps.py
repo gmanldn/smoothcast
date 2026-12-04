@@ -23,11 +23,18 @@ import owner_arbitration
 import sc_core
 
 
-def make_ports(stop) -> sc_core.CorePorts:
+def make_ports(stop, hosted: list | None = None) -> sc_core.CorePorts:
+    """Core ports; with *hosted* (the daemon's room list) each tick keeps its mesh alive."""
+    rooms = hosted if hosted is not None else []
+
+    def ensure_mesh(address: str) -> None:
+        for room in list(rooms):
+            room.mesh.ensure(address)
+
     return sc_core.CorePorts(
         closing=stop.is_set,
-        ensure_mesh=lambda address: None,
-        mesh_summary=lambda: {},
+        ensure_mesh=ensure_mesh,
+        mesh_summary=lambda: sc_core._mesh_summary(rooms[0].mesh.service) if rooms else {},
         cast_summary=lambda: {},
     )
 
