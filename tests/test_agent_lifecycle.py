@@ -664,7 +664,8 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
 
     monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [("pytest (1 files)", ["pytest"])])
     monkeypatch.setattr(agent, "run_headless_check", check)
-    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: set())  # the failure is ours
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {  # the failure is ours
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
     args = agent.build_parser().parse_args(["ship", "--next", "none"])
 
     commit(worker, "feature.txt", "needs a fix\n")
@@ -1528,8 +1529,17 @@ def test_reconcile_closes_only_after_review_and_recheck(monkeypatch):
     assert calls == ["claim", "release"]
 
 
-def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path):
+def _ship_with_head_red(monkeypatch, tmp_path, base_run):
+    """Ship a commit whose selected test fails at head; *base_run* fakes the exact-base pytest run.
+
+    Only the base pytest process is faked: the merge-base, the temporary base
+    worktree, the per-test classification and the cache are all real (#3449).
+    """
     remote, _first, worker = seed_git(tmp_path)
+    node = "tests/test_x.py::test_existing"
+    commit(worker, "tests/test_x.py", "def test_existing():\n    assert False\n")
+    run(worker, "push", "-q", "origin", "develop")
+    base = run(worker, "rev-parse", "HEAD")
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
@@ -1539,16 +1549,60 @@ def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: handovers.append(args) or True)
     github_pr(monkeypatch, worker, remote)
-    node = "tests/test_x.py::test_existing"
     monkeypatch.setattr(agent, "plan_checks", lambda *args: [("pytest (1 files)", ["pytest"])])
-    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (
-        subprocess.CompletedProcess(["pytest"], 1, stdout=f"FAILED {node}\n", stderr=""), ""))
-    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: {node})
+    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (subprocess.CompletedProcess(
+        ["pytest"], 1, stdout=f"FAILED {node} - assert False\n", stderr=""), ""))
     monkeypatch.setattr(agent, "unquarantined", lambda ids: ids)
+    seen = []
+
+    def runner(cmd, cwd):
+        seen.append(run(Path(cwd), "rev-parse", "HEAD"))
+        return base_run(node)
+
+    monkeypatch.setattr(agent.regression_attribution, "_default_runner", runner)
     commit(worker, "feature.txt", "independent improvement\n")
-    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"])) == 0
+    code = agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"]))
+    return code, worker, handovers, node, base, seen
+
+
+def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path, capsys):
+    code, worker, handovers, node, base, seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (1, f"FAILED {node} - assert False\n", ""))
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert seen == [base]  # ran at the exact base commit, not a moving ref
     assert run(worker, "show", "origin/develop:feature.txt") == "independent improvement"
     assert "baseline red" in handovers[-1][3] and node in handovers[-1][3]
+    assert base[:12] in handovers[-1][3]
+    assert f"baseline red (nonblocking, recorded): {node}" in out
+    assert "YOUR failures" not in out
+
+
+def test_test_passing_at_base_but_red_at_head_blocks(monkeypatch, tmp_path, capsys):
+    code, worker, handovers, node, base, seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (0, f"PASSED {node}\n", ""))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert f"{node}: passes at base {base[:12]}" in out and "YOUR failures" in out
+    assert subprocess.run(["git", "-C", str(worker), "cat-file", "-e", "origin/develop:feature.txt"],
+                          capture_output=True).returncode  # nothing integrated
+
+
+def test_changed_failure_at_head_blocks_even_when_base_is_red(monkeypatch, tmp_path, capsys):
+    code, _worker, handovers, node, _base, _seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (1, f"FAILED {node} - assert 3 > 2\n", ""))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert "the failure changed" in out and "assert 3 > 2" in out
+
+
+def test_unestablished_base_result_fails_closed_naming_tests_and_reason(monkeypatch, tmp_path, capsys):
+    code, _worker, handovers, node, _base, _seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (None, "", "no host test permit within 600s"))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert "BASELINE UNPROVEN" in out and f"{node}: no host test permit within 600s" in out
+    assert "YOUR failures" not in out
 
 
 @pytest.mark.parametrize("base,head", [("main", "a"*40), ("develop", "b"*40)])
