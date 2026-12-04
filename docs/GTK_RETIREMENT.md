@@ -184,8 +184,15 @@ Step 2 progress (GTK-free services, all in `SERVICE_CORE`; no module has left
 required) in the runtime dir after the portal binds, persists `portal_port`, and writes the
 live-build and activation receipts the updater waits for. `portal_environment` derives bind
 address, port and `house_pin_enabled` from the profile; `start`/`attach` are the launcher side.
-BLOCKER for the default flip: the daemon has no receiver discovery or selection (only
-`SMOOTHCAST_RECEIVER`).
+Receiver discovery and selection (`src/headless_discovery.py`, #3247): `ReceiverDirectory` runs a
+bounded background scan (Cast mDNS plus DLNA/SSDP via `device_discovery_core`, one in flight),
+publishes `receivers` in the portal status and serves host ops `list`/`select` on
+`POST /api/receivers`. `select` switches the owner (refused while casting)
+and persists `device`/`device_uuid`; a restart reconnects (saved IPv4 at once, named after the scan).
+`SMOOTHCAST_RECEIVER` stays an explicit override. DLNA rows are listed but not selectable: there is
+no headless DLNA port yet. UNVERIFIED on a real LAN/TV (tests inject the scan source; the harness
+fixture env is honoured only under `SMOOTHCAST_TEST_CONTEXT`).
+BLOCKER for the default flip: DLNA playback in the daemon (no Windows gap any more, see #3249).
 
 ## Windows daemon (#3249)
 
