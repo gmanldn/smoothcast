@@ -16,8 +16,8 @@ drag-drop are dropped; cutover is one step once `tests/test_headless_e2e.py` is 
 
 | Measure | Value |
 |---|---|
-| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 3) | 43 modules, 11908 lines, plus `gi_lazy` (63); 29 modules import `gi_lazy` |
-| Verdicts in A1 | DELETE 34, KEEP-EDIT 1, MOVE-FIRST 8 |
+| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 3) | 43 modules, 11281 lines, plus `gi_lazy` (63); 29 modules import `gi_lazy` |
+| Verdicts in A1 | DELETE 35, KEEP-EDIT 1, MOVE-FIRST 7 |
 | Engine/helper modules only reachable through `cast_control` (A2) | 62 |
 | Tests importing `gi`, a doomed module or `gui_source` (section B) | 152 files (65 import gi/doomed modules, 60 import `gui_source`, overlap counted once) |
 | Tests using `gui_source` (reads GUI source text) | 60; these all break on deletion unless `GUI_MODULES` is cut first (risk 1) |
@@ -41,21 +41,21 @@ land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Ou
 
 | Module | Lines | Verdict | Outside importers | Test files importing | Disposition / what to move |
 |---|---|---|---|---|---|
-| `bookmark_ui` | 199 | DELETE | none | 1 | BookmarkUiMixin dialogs and seek callbacks; the GTK-free `bookmarks` model and portal bookmark commands stay |
+| `bookmark_ui` | 168 | DELETE | none | 1 | BookmarkUiMixin dialogs and seek callbacks; the GTK-free `bookmarks` model and portal bookmark commands stay |
 | `cast_app_lifecycle` | 248 | MOVE-FIRST | none | 4 | move `AppLifecycleMixin.run`, `_publish_live_build`, `_publish_activation_ready`, `_record_activation_success`, `_open_web_ui_when_ready`, `_sample_developer_commands` to the daemon lifecycle (#3057 holds src/cast_app_lifecycle.py and src/sc.py); `_StaleRuntimeWindow`/`_show_stale_runtime_notice`/`_present_update_notice` need a portal banner; `_mpris_tick`/`_restart_mpris` go to the MPRIS HostAdapter |
-| `cast_av` | 979 | MOVE-FIRST | none | 1 | keep volume (`_commit_volume`, `_nudge_volume`, `_reject_volume`, `_on_mute`), track/subtitle/picture choice (`_apply_*_choice`; `av_track_choice`/`av_picture_choice` are already GTK-free) and `_resolve_subs`/`_cached_subs` in the host; local preview and meter (`_start_preview`, `_start_local_meter`, `_play_locally`, `_local_stream`) are Gtk/Gst-only and die |
-| `cast_control` | 985 | DELETE | `scripts/gui_checks_child.py:30` | 2 | delete last: `main` (51 lines) and `_initialize_install_store` (15) become the daemon entry; `smoothcast_assets` already owns APP_ID/APP_NAME/ICON_NAME; scripts/install_desktop.py:16 and setup/managed_probe.py:17 (`APP_ENTRY`) name this file |
-| `cast_discovery` | 563 | MOVE-FIRST | none | 0 | `DeviceDiscoveryController` scan/poll/`_observe_room_status`/`_add_cast_target`/`_device`/`_dlna_renderer`/`_volume_control_available` move to `device_discovery_core` (in flight under #2007, agent-887bbf8d) on top of `device_catalog_state` |
+| `cast_av` | 981 | MOVE-FIRST | none | 1 | keep volume (`_commit_volume`, `_nudge_volume`, `_reject_volume`, `_on_mute`), track/subtitle/picture choice (`_apply_*_choice`; `av_track_choice`/`av_picture_choice` are already GTK-free) and `_resolve_subs`/`_cached_subs` in the host; local preview and meter (`_start_preview`, `_start_local_meter`, `_play_locally`, `_local_stream`) are Gtk/Gst-only and die |
+| `cast_control` | 1005 | DELETE | `scripts/gui_checks_child.py:30` | 2 | delete last: `main` (51 lines) and `_initialize_install_store` (15) become the daemon entry; `smoothcast_assets` already owns APP_ID/APP_NAME/ICON_NAME; scripts/install_desktop.py:16 and setup/managed_probe.py:17 (`APP_ENTRY`) name this file |
+| `cast_discovery` | 482 | MOVE-FIRST | none | 0 | `DeviceDiscoveryController` scan/poll/`_observe_room_status`/`_add_cast_target`/`_device`/`_dlna_renderer`/`_volume_control_available` move to `device_discovery_core` (in flight under #2007, agent-887bbf8d) on top of `device_catalog_state` |
 | `cast_lifecycle_actions` | 163 | DELETE | none | 2 | GTK menu actions only; `MainWindow` (`cast_control`) installs `LifecycleActionsController` beside the GTK-free `LifecycleController`, which no longer inherits it (#3339); `desktop_shortcuts` data is superseded by `shortcut_map` |
-| `cast_portal` | 351 | MOVE-FIRST | none | 4 | `PortalController._portal_handle`/`_portal_dispatch`/`_refresh_portal`/`_stop_portal` bind to `HeadlessHost` (step 2.5; #3041 holds src/cast_portal.py); `_WindowSettingsEffects` (colour scheme, accent, density) is GTK theming and dies |
-| `cast_portal_host` | 394 | MOVE-FIRST | none | 5 | `_shutdown_plan`/`_finish_shutdown`/`_stop_house_services` go to `lifecycle_core` (landed #3121); `_ensure_library_indexer`/`_ensure_mesh_library`/`_library_handles`/`_library_busy`/`on_library_folders_changed`/`_sync_portal_guest_roster`/`_apply_portal_activity` go to `new:src/portal_host_core.py`; `_sync_room_lock` uses `portal_room_lock`; widget sync dies |
-| `cast_portal_room` | 198 | MOVE-FIRST | none | 5 | `_portal_apply_command`, `_rename_portal_room`, `_publish_portal_status`, `_portal_upload_target`, `reload_house_services`, `_sync_portal_activity_timer`, `_portal_apply_music_autogain` go to `new:src/portal_room_core.py`; `_show_portal_qr`/`_copy_portal_link`/`_refresh_portal_qr` die (QR becomes a portal endpoint) |
-| `cast_queue` | 460 | MOVE-FIRST | none | 2 | `QueueController` submit/enqueue/remove/clear/`_save_room_checkpoint`/recents/`_pin_upload_paths` go to `new:src/queue_core.py` behind QueuePorts, moving code verbatim to keep `expected_revision` CAS; file choosers (`add_files`, `_files_chosen`, `open_video`) die |
-| `cast_remote_url` | 102 | MOVE-FIRST | `src/cast_session.py:10` | 0 | imported by `cast_session` (line 10, `RemoteUrlCastMixin`). Moved (#3400): URL validation with catalogue copy (`url_control.checked_media_url`) and the Cast send with timeout reconciliation (`url_control.send_remote_url`); the YouTube core is `src/link_add.py`. Left: the window-state handoff in `_cast_remote_url` (release the old session and local audio, mark the stream external) needs a home on the headless host, and `cast_session` must stop inheriting the mixin; `_open_url`/`_add_youtube`/`_add_youtube_link` are GTK dialog glue |
+| `cast_portal` | 305 | MOVE-FIRST | none | 4 | `PortalController._portal_handle`/`_portal_dispatch`/`_refresh_portal`/`_stop_portal` bind to `HeadlessHost` (step 2.5; #3041 holds src/cast_portal.py); `_WindowSettingsEffects` (colour scheme, accent, density) is GTK theming and dies |
+| `cast_portal_host` | 273 | MOVE-FIRST | none | 5 | `_shutdown_plan`/`_finish_shutdown`/`_stop_house_services` go to `lifecycle_core` (landed #3121); `_ensure_library_indexer`/`_ensure_mesh_library`/`_library_handles`/`_library_busy`/`on_library_folders_changed`/`_sync_portal_guest_roster`/`_apply_portal_activity` go to `new:src/portal_host_core.py`; `_sync_room_lock` uses `portal_room_lock`; widget sync dies |
+| `cast_portal_room` | 112 | MOVE-FIRST | none | 5 | `_portal_apply_command`, `_rename_portal_room`, `_publish_portal_status`, `_portal_upload_target`, `reload_house_services`, `_sync_portal_activity_timer`, `_portal_apply_music_autogain` go to `new:src/portal_room_core.py`; `_show_portal_qr`/`_copy_portal_link`/`_refresh_portal_qr` die (QR becomes a portal endpoint) |
+| `cast_queue` | 383 | MOVE-FIRST | none | 2 | `QueueController` submit/enqueue/remove/clear/`_save_room_checkpoint`/recents/`_pin_upload_paths` go to `new:src/queue_core.py` behind QueuePorts, moving code verbatim to keep `expected_revision` CAS; file choosers (`add_files`, `_files_chosen`, `open_video`) die |
+| `cast_remote_url` | 33 | DELETE | none | 0 | only the GTK dialog glue remains (`_open_url`, `_add_youtube`, `_add_youtube_link`; `MainWindow` mixes it in). Moved: URL validation and the Cast send (`url_control`, #3400); the YouTube core (`src/link_add.py`, #3328); the window-state handoff `_cast_remote_url` (release the old session and local audio, mark the stream external) into the GTK-free `src/remote_url_handoff.py` (`RemoteUrlHandoffMixin`, which `SessionMixin` inherits, so `cast_session` no longer imports this module; the headless host adopts that mixin) |
 | `cast_settings` | 235 | DELETE | none | 0 | `SettingsCardController` (`_on_loudness`, `_on_music_autogain`, `_sleep_fade_tick`): web settings catalogue and `sleep_fade` already own the logic; confirm `_sleep_fade_tick` has a host timer |
-| `cast_ui` | 1651 | DELETE | none | 5 | UiMixin: the GTK window (1651 lines); no non-GTK importers |
+| `cast_ui` | 1655 | DELETE | none | 5 | UiMixin: the GTK window (1651 lines); no non-GTK importers |
 | `cast_widgets` | 807 | DELETE | none | 10 | aliases only: `save_config`/`refresh_config`/`flush_config` -> `config_persistence`, `Async` -> `ui_async`, `fmt_time` -> `castctl.fmt_time`, `CONFIG_FILE`/`CONFIG_DIR` -> `paths`/`cast_path`, `ROOM_CHECKPOINT_FILE` -> `room_checkpoint_ui`; custom widgets SeekBar/BufferHealthGraph/LevelMeter/PreviewScreen die. Alias callers are rewired (`cast_portal_room` earlier; `cast_control`, `mesh_ui`, `preferences_ui` and `tests/test_mesh_ui_refresh.py` in #3395); only `cast_control` (CSS, `load_config`, import-time dispatcher and profile configuration) and the `cast_ui` widget imports remain, and both die with it |
-| `cli` | 144 | KEEP-EDIT | `src/frozen_entry.py:8` | 12 | GTK-free dispatcher that must stay: drop the `import gi` package-check branch (lines 42-53), the `--self-test` guard (133-137) and replace the final `from cast_control import main` fall-through (139-140) with the daemon start; `frozen_entry.py` imports `cli.main` |
+| `cli` | 150 | KEEP-EDIT | `src/frozen_entry.py:8` | 12 | GTK-free dispatcher that must stay: drop the `import gi` package-check branch (lines 42-53), the `--self-test` guard (133-137) and replace the final `from cast_control import main` fall-through (139-140) with the daemon start; `frozen_entry.py` imports `cli.main` |
 | `error_banner_ui` | 48 | DELETE | none | 1 | importers: `cast_app_lifecycle`:17, `cast_control`:40; the set-aside notice has a host room banner (`src/portal_host_store_notice.py`, #3403) and its desktop toast glue moved here (`announce_store_notice`, #3384), so `store_notice` is GTK-free; the `error_banner` model stays |
 | `find_ui` | 144 | DELETE | none | 0 | FindController window; `find_results` and the portal find route stay |
 | `gui_link_add` | 82 | DELETE | none | 0 | GTK dialog glue only (`add_link`/`_prefill`/`show_dialog`); the GTK-free core (`is_youtube`, `attach`, `submit`, `describe`, `unavailable_message`, `Submission`) moved to `src/link_add.py` (#3328); imported by `cast_remote_url` |
@@ -66,7 +66,7 @@ land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Ou
 | `mesh_heartbeat_ui` | 65 | DELETE | none | 0 | GTK Info card text; `mesh_heartbeat` model stays |
 | `mesh_ui` | 328 | DELETE | `scripts/gui_checks_child.py:756` | 2 | NetworkPopover; models `node_profile`, `mesh_diagram` stay (web pane), `mesh_view_model` becomes second-order |
 | `mpris` | 216 | DELETE | none | 1 | pure layer already moved to GTK-free `mpris_service` (re-exported here, with `DbusFastBus` and `start`/`stop`); what remains is `GioBus` (line 55), `WindowAdapter` (line 104) and `start(window)` (line 199): delete after the daemon starts `mpris_service` through a host adapter and `tests/test_mpris.py` imports `mpris_service`; `cast_app_lifecycle` is the only importer (`_mpris_tick`, `_restart_mpris`) |
-| `music_import_ui` | 298 | DELETE | none | 0 | import dialog; `music_import` scanner is GTK-free (second-order) |
+| `music_import_ui` | 296 | DELETE | none | 0 | import dialog; `music_import` scanner is GTK-free (second-order) |
 | `network_activity_ui` | 122 | DELETE | none | 1 | widget; `network_activity` model stays (used by `portal_status_view`) |
 | `panel_ui` | 416 | DELETE | `scripts/gui_checks_child.py:686` | 1 | PanelMixin; `text_fit` and `update_button` are only used from here |
 | `peer_discovery_ui` | 64 | DELETE | none | 1 | mesh peer link rows |
@@ -80,7 +80,7 @@ land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Ou
 | `preferences_ui` | 309 | DELETE | none | 1 | PreferencesWindow; `settings_catalog` is the shared description |
 | `preferences_update_ui` | 172 | DELETE | none | 0 | native Preferences page |
 | `queue_row_ui` | 276 | DELETE | none | 0 | QueueRowController; second-order: `queue_row_accessibility`, `queue_prewarm_ui` |
-| `queue_selection` | 201 | DELETE | none | 1 | after `cast_queue` moves (its only importer); QueueSelectionController is pre-cast preview selection |
+| `queue_selection` | 46 | DELETE | none | 1 | after `cast_queue` moves (its only importer); QueueSelectionController is pre-cast preview selection |
 | `selftest_hold` | 104 | DELETE | none | 2 | GUI self-test hold; `clipped_labels` is only for tests/test_selftest_hold_clipping.py |
 | `text_fit` | 41 | DELETE | `scripts/gui_checks_child.py:613` | 0 | Gtk.Label shrink pass; used by `panel_ui` and scripts/gui_checks_child.py:613 |
 | `update_button` | 299 | DELETE | none | 3 | UpdateButton; pure helpers (`should_check`, `label_for`, `available_label`, `next_badge_text`) overlap `update_status`/`portal_update_status`, keep the write/read identity tests (test_next_identity_badge) |
@@ -89,11 +89,11 @@ land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Ou
 Headless destinations already exist or are claimed: `lifecycle_core` (landed, #3121), `portal_status_view`,
 `portal_host_ops`, `portal_room_lock`, `room_service`, `headless_owner`, `owner_loop`, `sc_core_daemon`; in
 flight: #3041 (cast_portal), #3057 (cast_app_lifecycle, sc.py), #3070 (lifecycle_core), #3111 (mpris_dbus,
-native_runtime), #2007 agent-887bbf8d (`device_discovery_core`). Not started: `new:src/queue_core.py`,
-`new:src/portal_host_core.py`, `new:src/portal_room_core.py`, `new:src/cast_host.py`.
+native_runtime), #2007 agent-887bbf8d (`device_discovery_core`). Landed since: `src/queue_core.py`, `src/portal_host_core.py`,
+`src/portal_room_core.py`, `src/cast_host.py`, `src/device_discovery_core.py`; the remaining GTK modules delegate to them and shed code as they move.
 
-Outside importers that block a plain delete today (the readiness ratchet in the test pins these):
-`cast_session` -> `cast_remote_url`; `frozen_entry` -> `cli` (KEEP); `scripts/gui_checks_child.py` -> 4 modules (script is deleted).
+Outside importers that block a plain delete today (the readiness ratchet in the test pins these; `cast_session` -> `cast_remote_url` was removed by the `remote_url_handoff` move):
+`frozen_entry` -> `cli` (KEEP); `scripts/gui_checks_child.py` -> 4 modules (script is deleted).
 
 ### A2. GTK-free modules reachable only through the doomed set
 
@@ -162,7 +162,7 @@ desktop-only, delete with the window. **REVIEW** = decide per row at cutover.
 | `subtitle_restart` | ENGINE | `cast_session` |
 | `ui_dispatcher` | UI | `cast_widgets` |
 | `ui_theme` | UI | `cast_ui`, `cast_widgets` |
-| `url_control` | ENGINE | `cast_remote_url` |
+| `url_control` | ENGINE | `remote_url_handoff` |
 | `utils` | ENGINE | `cast_path`, `cast_ui` |
 | `video_settings` | ENGINE | `cast_av`, `cast_control` |
 | `web_recovery` | REVIEW | `cast_retry_ui` |
@@ -441,7 +441,7 @@ tooling, CI and packaging PRs. Each core PR retargets the B tests listed for its
 |---|---|---|---|
 | 0 | this manifest + `tests/test_gtk_deletion_manifest.py` | none | manifest ratchet |
 | 1 | SHIPPED (#3170): `tests/gui_source.py` tolerates missing GUI modules (`requires_gui_modules`, `SMOOTHCAST_GUI_ABSENT=doomed` simulation, `tests/test_gui_source_tolerance.py` ratchet); `GUI_MODULES` itself stays whole so every assertion still runs while a module exists. See the B3 result below | none | 60 reader files declare tolerance: 48 skip with a reason, 12 read only surviving engine modules (risk 1) |
-| 2 | Move-first logic with no owner yet: `store_notice` portal banner (SHIPPED #3403, GTK glue moved out #3384); `cast_remote_url` logic into session/`url_control` (validation and send SHIPPED #3400; window handoff left); `gui_link_add` logic into `src/link_add.py` (SHIPPED #3328); `cast_widgets` alias callers (`cast_portal_room` 28/154/169, `cast_ui`, `mesh_ui`, `preferences_ui`) onto `config_persistence`/`ui_async`/`castctl` (SHIPPED #3395); `cast_lifecycle` drops `LifecycleActionsController` (SHIPPED #3339) | none | outside-importer allowlist in `tests/test_gtk_deletion_manifest.py` shrinks; `tests/test_link_add.py` and `test_mesh_acquisition_app.py` (retargeted to `link_add`), `test_store_notice.py` |
+| 2 | Move-first logic with no owner yet: `store_notice` portal banner (SHIPPED #3403, GTK glue moved out #3384); `cast_remote_url` logic into session/`url_control` (validation and send SHIPPED #3400; window handoff SHIPPED as `src/remote_url_handoff.py`, `cast_session` no longer imports `cast_remote_url`); `gui_link_add` logic into `src/link_add.py` (SHIPPED #3328); `cast_widgets` alias callers (`cast_portal_room` 28/154/169, `cast_ui`, `mesh_ui`, `preferences_ui`) onto `config_persistence`/`ui_async`/`castctl` (SHIPPED #3395); `cast_lifecycle` drops `LifecycleActionsController` (SHIPPED #3339) | none | outside-importer allowlist in `tests/test_gtk_deletion_manifest.py` shrinks; `tests/test_link_add.py` and `test_mesh_acquisition_app.py` (retargeted to `link_add`), `test_store_notice.py` |
 | 3 | Core re-hosting already planned (steps 2.1-2.7 of GTK_RETIREMENT): `queue_core`, `lifecycle_core` (landed), `portal_host_core`, `portal_room_core`, `PortalController` on `HeadlessHost`, `device_discovery_core`, real `make_ports` | #3041, #3057, #3070, #2007 agent-887bbf8d | B1 PORT rows (`test_queue_port`, `test_cast_shutdown`, `test_portal*`, `test_settings_host_dispatch`, `test_playhead_projection`, `test_service_reload`, `test_install_store`, `test_volume_feedback`); `tests/test_headless_gi_static_ratchet.py` `ENTRIES` grow |
 | 4 | MPRIS on dbus-fast: `mpris_service` landed (#3120); remaining: host adapter in the daemon, `dbus-fast` (optional extra `mpris`) carried by `pyproject.toml`, `python3-deps.json`, spec hidden imports, bootstrap; `mpris.py` then DELETE | #3111 / #3120 | `tests/test_mpris.py` (retarget to `mpris_service`), `tests/test_action_parity.py` MPRIS column; Linux-only import guard |
 | 5 | Gate: `tests/test_headless_e2e.py` has no `xfail` and passes on a runner without PyGObject | none | strict-xfail ratchet in that file |

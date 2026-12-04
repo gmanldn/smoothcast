@@ -100,7 +100,7 @@ class HistoricalFeatureTests(unittest.TestCase):
         self.assertFalse(playback_state.timer_expired(200.0, 100.0))
         self.assertFalse(playback_state.timer_expired(0.0, 100.0))
 
-    @requires_gui_modules("cast_remote_url.py")
+    @requires_gui_modules("remote_url_handoff.py")
     def test_url_cast_validates_and_is_wired(self):
         self.assertEqual(
             url_control.validate_media_url("https://example.com/film.mp4"),

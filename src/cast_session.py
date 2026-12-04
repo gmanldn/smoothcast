@@ -7,7 +7,7 @@ import pathlib
 
 from cast_ab_repeat_ui import AbRepeatUiMixin
 from cast_path import CastPathMixin
-from cast_remote_url import RemoteUrlCastMixin
+from remote_url_handoff import RemoteUrlHandoffMixin
 from cast_session_controls import SessionControlsMixin
 
 import secrets
@@ -48,7 +48,7 @@ from config_persistence import save_config
 from ui_async import Async
 
 
-class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
+class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlHandoffMixin):
     # Engine-owned state, not a host dependency: a GTK-free HeadlessHost inherits this default.
     _supervised_encoder_session = None
 

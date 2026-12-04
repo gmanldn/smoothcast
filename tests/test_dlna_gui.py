@@ -92,7 +92,7 @@ class DlnaGuiContracts(unittest.TestCase):
         dlna = SimpleNamespace(mode="dlna")
         self.assertTrue(lifecycle_core.wants_session_stop(dlna, True, lambda: True))
 
-    @requires_gui_modules("doomed")
+    @requires_gui_modules("remote_url_handoff.py")
     def test_remote_url_does_not_send_catt_command_to_dlna_target(self):
         remote = METHODS["_cast_remote_url"]
         self.assertIn("if self._dlna_renderer() is not None:", remote)
