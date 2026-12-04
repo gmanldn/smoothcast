@@ -16,6 +16,7 @@ import time
 import uuid
 
 from check_pr_identity import validate
+from tmp_clean import disk_hint
 from ship_patch import MARKER, VERSION_PATH, shipment_source
 
 REPO = "gmanldn/smoothcast"
@@ -480,7 +481,7 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic
         import shutil
         free = (disk or shutil.disk_usage)(tempfile.gettempdir()).free
         if free // (1024 * 1024) < MIN_FREE_DISK_MIB:
-            return f"temp disk below {MIN_FREE_DISK_MIB} MiB"
+            return f"temp disk below {MIN_FREE_DISK_MIB} MiB ({disk_hint()})"
     except OSError:
         pass
     return ""
