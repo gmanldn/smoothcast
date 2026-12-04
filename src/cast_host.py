@@ -9,7 +9,7 @@ mesh refresh) lands on a ``UiSink`` port. ``RecordingSink`` keeps a state
 snapshot plus a bounded event log that the portal or MPRIS can read.
 
 Nothing here changes engine behaviour. The existing GTK-free controllers
-(``cast_portal_queue``, ``cast_queue``, ``queue_selection``, ``queue_prewarm_ui``,
+(``cast_portal_queue``, ``cast_queue``, ``queue_preview``, ``queue_prewarm_ui``,
 ``cast_lifecycle``, ``cast_av``, ``cast_portal``) are bound to the host through
 thin adapters; only their dialog and widget halves are replaced by the sink.
 
@@ -49,7 +49,6 @@ from position_tracker import PositionTracker
 from room_service import RoomService
 from ui_async import Async
 
-import bookmark_ui
 import cast_av
 import cast_lifecycle
 import cast_portal
@@ -58,7 +57,8 @@ import cast_queue
 import cast_retry_ui
 import portal_upload_recovery
 import queue_prewarm_ui
-import queue_selection
+import queue_preview
+import watch_recorder
 from cast_session import SessionMixin
 
 
@@ -307,7 +307,7 @@ class HeadlessHost(SessionMixin):
         cast_portal_queue.PortalQueueController.install(self)
         queue_controller = cast_queue.QueueController(self)
         _bind(self, queue_controller, _QUEUE_METHODS)
-        _bind(self, queue_selection.QueueSelectionController(self), _SELECTION_METHODS)
+        _bind(self, queue_preview.QueuePreviewController(self), _SELECTION_METHODS)
         queue_prewarm_ui.QueuePrewarmController.install(self)
         _bind(self, cast_lifecycle.LifecycleController(self), _LIFECYCLE_METHODS)
         _bind(self, cast_av.AvController(self), _AV_METHODS)
@@ -572,7 +572,7 @@ class HeadlessHost(SessionMixin):
         config_persistence.save_config(self.cfg)
 
     def _record_watch(self, event: str) -> None:
-        bookmark_ui.BookmarkUiMixin._record_watch(self, event)
+        watch_recorder.WatchRecorder._record_watch(self, event)
 
     def open_video(self) -> None:
         self.ui.toast("Add media from the web page; there is no file dialog here", error=True)
