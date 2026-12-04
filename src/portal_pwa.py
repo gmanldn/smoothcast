@@ -12,6 +12,7 @@ import zlib
 from functools import lru_cache
 
 import pwa_manifest
+import pwa_offline
 
 # Registered over HTTPS or on this computer's own loopback address (a secure context, so the
 # headless daemon's http://127.0.0.1 page is installable); plain-HTTP LAN pages never register.
@@ -41,11 +42,7 @@ REGISTER_HEAD = ('<link rel="manifest" href="/manifest.webmanifest">'
                  'addEventListener("load",function(){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){})});'
                  + INSTALL_SCRIPT + '</script>')
 
-OFFLINE_HTML = (b'<!doctype html><html lang="en"><head><meta charset="utf-8">'
-                b'<meta name="viewport" content="width=device-width,initial-scale=1"><title>SmoothCast offline</title></head>'
-                b'<body style="font:16px system-ui,sans-serif;background:#101418;color:#eee;padding:24px">'
-                b'<h1>SmoothCast is not reachable</h1><p>Check that this phone is on the same Wi-Fi as the computer, '
-                b'then reload. Playback controls and room status are not available offline.</p></body></html>')
+OFFLINE_HTML = pwa_offline.OFFLINE_HTML
 
 
 def _chunk(kind: bytes, data: bytes) -> bytes:
@@ -68,14 +65,16 @@ def icon_png(size: int) -> bytes:
             + _chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + _chunk(b"IEND", b""))
 
 
+@lru_cache(maxsize=1)
 def _files() -> dict[str, tuple[bytes, str]]:
-    return {
-        "/manifest.webmanifest": (pwa_manifest.manifest().encode(), "application/manifest+json"),
-        "/sw.js": (pwa_manifest.service_worker().encode(), "text/javascript; charset=utf-8"),
-        "/offline.html": (OFFLINE_HTML, "text/html; charset=utf-8"),
-        "/static/icon-192.png": (icon_png(192), "image/png"),
-        "/static/icon-512.png": (icon_png(512), "image/png"),
-    }
+    shell = {"/offline.html": (OFFLINE_HTML, "text/html; charset=utf-8"),
+             "/static/icon-192.png": (icon_png(192), "image/png"),
+             "/static/icon-512.png": (icon_png(512), "image/png")}
+    # The worker names its cache after the shell bytes, so a changed offline page or icon
+    # changes sw.js, the browser installs the new worker and installed apps drop the old copy.
+    worker = pwa_manifest.service_worker(pwa_manifest.shell_digest(body for body, _ in shell.values()))
+    return {"/manifest.webmanifest": (pwa_manifest.manifest().encode(), "application/manifest+json"),
+            "/sw.js": (worker.encode(), "text/javascript; charset=utf-8"), **shell}
 
 
 def route(handler, method: str, path: str) -> bool:
