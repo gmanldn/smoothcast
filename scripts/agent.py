@@ -36,7 +36,7 @@ import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -3136,6 +3136,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
             recheck = bool(incoming & (set(changed) | SHARED))
             if not recheck:
                 print(f"  {len(incoming)} incoming file(s) do not touch yours; reusing the earlier checks")
+        marked = conflict_markers.scan(changed, ROOT)  # always on: no permit, not skippable
+        if marked:
+            print("CONFLICT MARKERS; refusing to ship. Resolve the merge in: " + conflict_markers.describe(marked))
+            return abandon_generated(remote_before, 1)
         if not a.skip_checks and recheck:
             tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
