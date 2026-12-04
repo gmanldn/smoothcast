@@ -30,7 +30,6 @@ VERDICTS = {"DELETE", "MOVE-FIRST", "KEEP-EDIT"}
 # Shrink-only: (importer, doomed module with verdict DELETE). Each pair is a blocker that
 # the move-first PRs (manifest section E, PR 2) remove; nothing new may join.
 ALLOWED_OUTSIDE_IMPORTERS = frozenset({
-    ("src/cast_lifecycle.py", "cast_lifecycle_actions"),
     ("src/store_notice.py", "error_banner_ui"),
     ("scripts/gui_checks_child.py", "cast_control"),
     ("scripts/gui_checks_child.py", "mesh_ui"),
