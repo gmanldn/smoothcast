@@ -294,8 +294,10 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     # Unset keeps the harness contract (PIN required); the launcher sets "0" for no house PIN.
     required = env.get("SMOOTHCAST_PORTAL_PIN_REQUIRED", "1") != "0"
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env))
-    return HostedPortal(host, address,
-                        env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
+    hosted = HostedPortal(host, address,
+                          env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
+    host.receivers.restore()  # a no-op while SMOOTHCAST_RECEIVER already attached a receiver
+    return hosted
 
 
 def start_mpris(hosted: HostedPortal, *, bus=None):

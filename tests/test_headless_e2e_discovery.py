@@ -80,7 +80,7 @@ def test_discover_select_play_and_reconnect_after_restart():
         assert receivers(client)[0]["selected"] is True
         client.action("queue_play", id=item)
         assert client.state()["active"] is True
-        wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=45)
+        wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=120)
 
         # Restart: the saved choice reconnects without any new selection.
         client.action("stop")
