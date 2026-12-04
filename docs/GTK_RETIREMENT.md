@@ -91,6 +91,11 @@ Status: SHIPPED = on develop; TARGET = not started.
       (QR becomes a portal endpoint).
    5. `cast_portal.PortalController` binds to `HeadlessHost`; `web_launch.host_url`
       unchanged.
+   5 (landed with `src/cast_host.py`): `HeadlessHost(SessionMixin)` satisfies `HOST_CONTRACT`;
+      `UiSink`/`RecordingSink` absorb view calls; `PortalController` binds to it
+      (`host.settings_effects`, `host.ui.peer_links`). Queue logic reuses `QueueController`
+      methods by adapter until `queue_core` lands. Gap for slice 7: `_poll_device`/`_poll_done`
+      (widget-heavy in `cast_discovery`) is the `poll_port` hook.
    6. Characterisation tests for the session engine with fakecast (cast, pause, seek,
       stop, next, finish, failed LOAD, receiver drop/adopt). This is the safety net
       before any `cast_session` edit, which then needs its own plan-mode PR.
@@ -178,8 +183,15 @@ blocked, isolated HOME/XDG, loopback ports and a fakecast receiver, then drives 
 real portal over HTTP (helpers: `scripts/headless_e2e.py`). Passing today: `gi`
 blocked, daemon runs isolated, `queue.add` over the local socket, and the driver
 against an in-process portal host. Strict xfail ratchets (delete the marker when one
-XPASSes): play and fake-receiver media reads (no receiver owner, step 3 / #1232). The
+XPASSes): only fake-receiver media reads remains (see below). The
 daemon now hosts the real portal (`src/headless_portal.py`, env contract
 `SMOOTHCAST_PORTAL_BIND/PORT/PIN`, owner scheduler, no GLib): login, add three, reorder,
 remove, setting and status pass. A long `XDG_RUNTIME_DIR` falls back to `/tmp/smoothcast-<uid>`.
-The daemon contract it expects is `Sandbox.service_env`.
+The daemon owns a receiver when `SMOOTHCAST_RECEIVER=host:port` is set (`src/cast_receiver_port.py`:
+`ReceiverPort` over `PyChromecastBackend` plus `streamer.Session`; LOAD goes through
+`src/headless_cast_helper.py` via `castctl.set_cast_helper`, because `catt` only reaches port 8009).
+Play is accepted at once and loaded on a worker. The media-read step is blocked: the engine
+advertises the LAN address to a loopback receiver (`streamer.host_ip`), which the fake refuses;
+needs a loopback branch in that protected file. MPRIS is published by the daemon (`headless_portal.start_mpris`, a logged no-op without
+dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is in flight
+separately (`owner_arbitration`). The daemon contract it expects is `Sandbox.service_env`.
