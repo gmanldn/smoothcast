@@ -13,8 +13,14 @@ async function scReloadWhenBack(gaveUp){
   let down=false;
   for(let i=0;i<90;i++){
     await new Promise(r=>setTimeout(r,1000));
-    try{await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});if(down)return location.reload()}
-    catch(_){down=true}
+    try{
+      const response=await fetch("/api/session",{credentials:"same-origin",cache:"no-store"});
+      if(!response.ok&&response.status!==401){down=true;continue}
+      if(down){
+        if(typeof window!=="undefined"&&window.scReloadAfterUpdate)return window.scReloadAfterUpdate();
+        return location.reload();
+      }
+    }catch(_){down=true}
     if(!down&&i>=20)break;
   }
   if(gaveUp)gaveUp();
