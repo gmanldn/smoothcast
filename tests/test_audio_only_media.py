@@ -21,7 +21,10 @@ import server as hls_server
 import streamer
 from fakecast.receiver import CastMessage, FakeCastReceiver, NS_MEDIA
 from playback_state import next_media
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
