@@ -49,6 +49,9 @@ from ui_async import Async
 
 
 class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
+    # Engine-owned state, not a host dependency: a GTK-free HeadlessHost inherits this default.
+    _supervised_encoder_session = None
+
     def _sync_encoder_supervision(self, session) -> None:
         """Expose the current HLS encoder to the app supervisor (#2901).
 
