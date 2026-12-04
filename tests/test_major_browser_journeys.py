@@ -479,3 +479,85 @@ def test_audio_signal_meter_panel_shows_levels_then_idles_when_the_feed_stops():
             host.assert_clean()
     finally:
         room.close()
+
+
+class _LinkCounters:
+    """psutil's view of one Wi-Fi interface: 8 Mb/s down and 1 Mb/s up between samples."""
+
+    def __init__(self) -> None:
+        self.samples = 0
+
+    def net_if_addrs(self):
+        return {"wlan0": [SimpleNamespace(address="127.0.0.1", netmask="255.0.0.0")]}
+
+    def net_if_stats(self):
+        return {"wlan0": SimpleNamespace(isup=True, speed=300)}
+
+    def net_io_counters(self, pernic=True):
+        self.samples += 1
+        return {"wlan0": SimpleNamespace(bytes_recv=self.samples * 5_000_000, bytes_sent=self.samples * 625_000,
+                                         errin=0, errout=0, dropin=0, dropout=0)}
+
+
+def test_network_pane_shows_the_measured_link_and_found_computers_and_drops_one_that_leaves():
+    import network_conditions
+    import peer_discovery
+
+    hostile = '<img src=x onerror="window.__pwned=1">Attic'
+    peers = [peer_discovery.Peer("a" * 32, "Den PC", "192.168.1.20", 8080, peer_discovery.PROTOCOL_VERSION,
+                                 ("room", "screens"), 1.0),
+             peer_discovery.Peer("b" * 32, hostile, "192.168.1.30", 8080, peer_discovery.PROTOCOL_VERSION + 1,
+                                 ("room",), 1.0)]
+    room = Room(TRACKS[:2])
+    scratch = pathlib.Path(room.scratch)
+    (scratch / "wireless").write_text("Inter-| sta-|   Quality\n face | tus | link level\n"
+                                      " wlan0: 0000   50.  -58.  -256        0      0      0\n")
+    (scratch / "arp").write_text("IP address HW type Flags HW address Mask Device\n"
+                                 "192.168.1.1 0x1 0x2 aa:bb:cc:dd:ee:01 * wlan0\n"
+                                 "192.168.1.20 0x1 0x2 aa:bb:cc:dd:ee:02 * wlan0\n"
+                                 "192.168.1.40 0x1 0x0 00:00:00:00:00:00 * wlan0\n")
+    ticks = iter(range(0, 10**6, 5))  # every poll reads fresh counters 5 s after the last
+    sampler = network_conditions.Sampler(psutil=_LinkCounters(), clock=lambda: float(next(ticks)),
+                                         wireless=scratch / "wireless", arp=scratch / "arp")
+    asked: list[str] = []
+    room.server.network_sampler = SimpleNamespace(sample=lambda address: asked.append(address) or sampler.sample(address))
+    room.server.peer_directory = SimpleNamespace(snapshot=lambda: [peer.public() for peer in peers])
+    room.app._cast_path(TRACKS[0], 0.0)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ann.open("meshPanel")
+            text = lambda id_: ann.page.locator(f"#{id_}").text_content().strip()  # noqa: E731
+            ann.page.locator("#netVerdict").filter(has_text="Wi-Fi signal is strong.").wait_for(timeout=8000)
+            assert text("netKind") == "Wi-Fi · 300 Mb/s"
+            assert text("netAddress") == "127.0.0.1\n127.0.0.0/8"
+            assert text("netSignal") == "71% · -58 dBm"
+            assert text("netNeighbours") == "2"
+            assert text("netLiveText") == "Live · mesh service off, showing this room and discovery"
+            # Traffic needs two readings; the pane polls again by itself while it stays open.
+            ann.page.locator("#netDown").filter(has_text="8.0 Mb/s").wait_for(timeout=15000)
+            assert text("netUp") == "1.0 Mb/s"
+
+            rows = ann.page.locator("#netMachines li")
+            ann.page.locator("#netMachineCount").filter(has_text="4 machines · 2 not joined").wait_for(timeout=8000)
+            assert "Casting" in rows.filter(has_text="This computer").inner_text()
+            assert "Wi-Fi wlan0 · 127.0.0.1" in rows.filter(has_text="This computer").inner_text()
+            den = rows.filter(has_text="Den PC")
+            assert "Found · not joined" in den.inner_text() and "Can join" in den.inner_text()
+            assert den.get_by_role("link", name="Open its room").get_attribute("href") == "http://192.168.1.20:8080/"
+            attic = rows.filter(has_text="onerror")
+            assert attic.locator(".nm-n").evaluate("n => n.firstChild.textContent") == hostile
+            assert "Needs an update" in attic.inner_text()
+            assert ann.page.locator("#netPanel img").count() == 0
+            assert ann.page.evaluate("window.__pwned === undefined")
+            tv = rows.filter(has_text=room.app.receiver)
+            assert "Playing" in tv.inner_text() and "track0.mp3" in tv.inner_text()
+
+            peers.pop(0)
+            ann.page.locator("#netMachineCount").filter(has_text="3 machines · 1 not joined").wait_for(timeout=15000)
+            assert rows.filter(has_text="Den PC").count() == 0
+            assert set(asked) == {"127.0.0.1"}, "the pane may only read the room's own loopback link"
+            assert room.app.queue == TRACKS[:2], "viewing the network must not edit Up Next"
+            ann.assert_clean()
+    finally:
+        room.close()
