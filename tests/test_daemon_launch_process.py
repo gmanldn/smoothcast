@@ -17,6 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import headless_e2e as e2e  # noqa: E402
+from daemon_isolation import guarded  # noqa: E402
 
 pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux process test")]
@@ -34,7 +35,8 @@ DRIVER = textwrap.dedent('''
 
 @pytest.fixture
 def sandbox():
-    box = e2e.Sandbox()
+    # The launcher's link-sandbox self-test (#588) opens a LAN listener; refused here, by design.
+    box = guarded(e2e.Sandbox(), tolerate=("src/link_sandbox_probe.py",))
     yield box
     box.close()
 

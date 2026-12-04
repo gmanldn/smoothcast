@@ -17,7 +17,7 @@ import portal_host_maintenance
 import portal_routing
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
 
-pytestmark = pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser, pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 PANELS = ("@#roomNameForm",  # Shared room: the section holding the rename form
           "#hostSettingsControls", "#hostFolders", "#hostMaintenance", "#hostTransfer",

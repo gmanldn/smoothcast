@@ -26,10 +26,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import headless_e2e as e2e  # noqa: E402
+from daemon_isolation import guarded  # noqa: E402
 from browser_journeys import OPT_IN, SKIP_REASON  # noqa: E402
 from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
-pytestmark = [pytest.mark.integration, pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+pytestmark = [pytest.mark.integration, pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 GUEST_SOURCE = "127.0.0.2"
 HOST_WORDS = ("host", "computer running")
@@ -153,7 +155,7 @@ def _watch(page, who: str, origin: str, allowed: set[str], problems: list[str]) 
 def test_browser_guest_from_another_address_sees_no_host_controls_and_gets_403():
     from playwright.sync_api import sync_playwright
 
-    sandbox = e2e.Sandbox()
+    sandbox = guarded(e2e.Sandbox())
     receiver = FakeCastReceiver(port=0)
     receiver.start()
     proc = sandbox.start_service(receiver.port)
