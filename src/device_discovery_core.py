@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import errors
+import settings
 from async_jobs import UserFacingError
 
 
@@ -138,9 +139,7 @@ def add_manual_target(cfg: dict, text: str, validate, save) -> str:
     Raises ValueError for an invalid address, leaving ``cfg`` untouched.
     """
     target = validate(text)
-    targets = cfg.get("cast_targets")
-    if not isinstance(targets, list):
-        targets = []
+    targets = list(settings.TargetSettings.from_config(cfg).cast_targets)
     if target not in targets:
         targets.append(target)
     cfg["cast_targets"] = targets[-32:]
