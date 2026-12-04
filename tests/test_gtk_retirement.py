@@ -37,11 +37,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 GTK_DEPENDENT: frozenset[str] = frozenset()  # emptied by the #2007 cutover
 
 # Shrink-only. Every module that still calls GTK at some point (see docstring).
-GTK_RUNTIME = GTK_DEPENDENT | frozenset({
-    "cast_app_lifecycle", "cast_discovery", "cast_lifecycle_actions",
-    "cast_portal_host", "cast_portal_room", "cast_remote_url",
-    "error_banner_ui", "gui_link_add", "mpris",
-})
+GTK_RUNTIME: frozenset[str] = GTK_DEPENDENT  # no src module touches gi after the #2007 cutover
 
 # Grow-only. The headless service path; none of these may need GTK.
 SERVICE_CORE = (
@@ -120,7 +116,7 @@ def test_service_core_never_needs_gtk_statically():
 # Desktop controllers whose logic now imports without GTK, so their tests can run on
 # GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
-GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_portal", "cast_lifecycle", "cast_lifecycle_actions", "cast_portal_host", "cast_remote_url", "cast_session", "cast_ui_timers", "gi_lazy")
+GI_FREE_CONTROLLERS = ("cast_av", "cast_portal", "cast_lifecycle", "cast_session", "cast_ui_timers", "gi_lazy")
 
 
 def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
@@ -160,7 +156,8 @@ def test_every_gi_lazy_module_outside_gtk_dependent_really_imports_without_gtk()
     lazy = sorted(path.stem for path in SRC.glob("*.py")
                   if path.stem != "gi_lazy" and path.stem not in GTK_DEPENDENT
                   and "from gi_lazy import" in path.read_text(encoding="utf-8"))
-    assert lazy
+    if not lazy:  # the #2007 cutover removed every gi_lazy user; the check is vacuous until gi_lazy is deleted
+        return
     result = _import_with_gi_blocked(lazy)
     assert result.returncode == 0, (
         "a module left GTK_DEPENDENT through gi_lazy but still needs GTK to import; "

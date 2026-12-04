@@ -16,7 +16,7 @@ drag-drop are dropped; cutover is one step once `tests/test_headless_e2e.py` is 
 
 | Measure | Value |
 |---|---|
-| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 3) | 43 modules, 11281 lines, plus `gi_lazy` (63); 29 modules import `gi_lazy` |
+| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 0) | 0 modules; `gi_lazy` (63 lines) remains with no importer |
 | Verdicts in A1 | DELETE 35, KEEP-EDIT 1, MOVE-FIRST 7 |
 | Engine/helper modules only reachable through `cast_control` (A2) | 62 |
 | Tests importing `gi`, a doomed module or `gui_source` (section B) | 152 files (65 import gi/doomed modules, 60 import `gui_source`, overlap counted once) |
@@ -32,9 +32,9 @@ lived in the deleted `cast_ui`, `music_import_ui` and `queue_row_ui` (queue reor
 queue command, `src/room_service.py:277`).
 
 Cutover status (draft branch, #2007 step 4): the window modules, the #2862 stopgap and the dropped
-integrations are deleted; their A1/A2 rows and B DELETE rows are gone. `src/cast_control.py` is now a
-GTK-free migration bridge (pre-cutover launchers and updaters still run that path) that starts the daemon.
-MOVE-FIRST rows below are unchanged and still hold logic that has not moved yet.
+integrations are deleted; their A1/A2 rows and B DELETE rows are gone. `cast_control` is deleted too
+(owner decision: no migration bridge); the daemon is the only launch. Only `gi_lazy` remains in A1: it has no
+users left and is the last GTK file to delete (step 6).
 
 ## A. Source modules
 
@@ -46,44 +46,8 @@ land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Ou
 
 | Module | Lines | Verdict | Outside importers | Test files importing | Disposition / what to move |
 |---|---|---|---|---|---|
-| `bookmark_ui` | 168 | DELETE | none | 1 | BookmarkUiMixin dialogs and seek callbacks; the GTK-free `bookmarks` model and portal bookmark commands stay |
-| `cast_app_lifecycle` | 248 | MOVE-FIRST | none | 4 | move `AppLifecycleMixin.run`, `_publish_live_build`, `_publish_activation_ready`, `_record_activation_success`, `_open_web_ui_when_ready`, `_sample_developer_commands` to the daemon lifecycle (#3057 holds src/cast_app_lifecycle.py and src/sc.py); `_StaleRuntimeWindow`/`_show_stale_runtime_notice`/`_present_update_notice` need a portal banner; `_mpris_tick`/`_restart_mpris` go to the MPRIS HostAdapter |
-| `cast_control` | 1005 | DELETE | `scripts/gui_checks_child.py:30` | 2 | delete last: `main` (51 lines) and `_initialize_install_store` (15) become the daemon entry; `smoothcast_assets` already owns APP_ID/APP_NAME/ICON_NAME; scripts/install_desktop.py:16 and setup/managed_probe.py:17 (`APP_ENTRY`) name this file |
-| `cast_discovery` | 482 | MOVE-FIRST | none | 0 | `DeviceDiscoveryController` scan/poll/`_observe_room_status`/`_add_cast_target`/`_device`/`_dlna_renderer`/`_volume_control_available` move to `device_discovery_core` (in flight under #2007, agent-887bbf8d) on top of `device_catalog_state` |
-| `cast_lifecycle_actions` | 163 | DELETE | none | 2 | GTK menu actions only; `MainWindow` (`cast_control`) installs `LifecycleActionsController` beside the GTK-free `LifecycleController`, which no longer inherits it (#3339); `desktop_shortcuts` data is superseded by `shortcut_map` |
 | `cast_portal` | 305 | MOVE-FIRST | none | 4 | `PortalController._portal_handle`/`_portal_dispatch`/`_refresh_portal`/`_stop_portal` bind to `HeadlessHost` (step 2.5; #3041 holds src/cast_portal.py); `_WindowSettingsEffects` (GTK theming) deleted (landed #2007) |
-| `cast_portal_host` | 273 | MOVE-FIRST | none | 5 | `_shutdown_plan`/`_finish_shutdown`/`_stop_house_services` go to `lifecycle_core` (landed #3121); `_ensure_library_indexer`/`_ensure_mesh_library`/`_library_handles`/`_library_busy`/`on_library_folders_changed`/`_sync_portal_guest_roster`/`_apply_portal_activity` go to `new:src/portal_host_core.py`; `_sync_room_lock` uses `portal_room_lock`; widget sync dies |
-| `cast_portal_room` | 112 | MOVE-FIRST | none | 5 | `_portal_apply_command`, `_rename_portal_room`, `_publish_portal_status`, `_portal_upload_target`, `reload_house_services`, `_sync_portal_activity_timer`, `_portal_apply_music_autogain` go to `new:src/portal_room_core.py`; `_show_portal_qr`/`_copy_portal_link`/`_refresh_portal_qr` die (QR becomes a portal endpoint) |
-| `cast_remote_url` | 33 | DELETE | none | 0 | only the GTK dialog glue remains (`_open_url`, `_add_youtube`, `_add_youtube_link`; `MainWindow` mixes it in). Moved: URL validation and the Cast send (`url_control`, #3400); the YouTube core (`src/link_add.py`, #3328); the window-state handoff `_cast_remote_url` (release the old session and local audio, mark the stream external) into the GTK-free `src/remote_url_handoff.py` (`RemoteUrlHandoffMixin`, which `SessionMixin` inherits, so `cast_session` no longer imports this module; the headless host adopts that mixin) |
-| `cast_settings` | 235 | DELETE | none | 0 | `SettingsCardController` (`_on_loudness`, `_on_music_autogain`, `_sleep_fade_tick`): web settings catalogue and `sleep_fade` already own the logic; confirm `_sleep_fade_tick` has a host timer |
-| `cast_ui` | 1655 | DELETE | none | 5 | UiMixin: the GTK window (1651 lines); no non-GTK importers |
-| `cast_widgets` | 807 | DELETE | none | 10 | aliases only: `save_config`/`refresh_config`/`flush_config` -> `config_persistence`, `Async` -> `ui_async`, `fmt_time` -> `castctl.fmt_time`, `CONFIG_FILE`/`CONFIG_DIR` -> `paths`/`cast_path`, `ROOM_CHECKPOINT_FILE` -> `room_checkpoint_ui`; custom widgets SeekBar/BufferHealthGraph/LevelMeter/PreviewScreen die. Alias callers are rewired (`cast_portal_room` earlier; `cast_control`, `mesh_ui`, `preferences_ui` and `tests/test_mesh_ui_refresh.py` in #3395); only `cast_control` (CSS, `load_config`, import-time dispatcher and profile configuration) and the `cast_ui` widget imports remain, and both die with it |
 | `cli` | 150 | KEEP-EDIT | `src/frozen_entry.py:8` | 12 | GTK-free dispatcher that must stay: drop the `import gi` package-check branch (lines 42-53), the `--self-test` guard (133-137) and replace the final `from cast_control import main` fall-through (139-140) with the daemon start; `frozen_entry.py` imports `cli.main` |
-| `error_banner_ui` | 48 | DELETE | none | 1 | importers: `cast_app_lifecycle`:17, `cast_control`:40; the set-aside notice has a host room banner (`src/portal_host_store_notice.py`, #3403) and its desktop toast glue moved here (`announce_store_notice`, #3384), so `store_notice` is GTK-free; the `error_banner` model stays |
-| `gui_link_add` | 82 | DELETE | none | 0 | GTK dialog glue only (`add_link`/`_prefill`/`show_dialog`); the GTK-free core (`is_youtube`, `attach`, `submit`, `describe`, `unavailable_message`, `Submission`) moved to `src/link_add.py` (#3328); imported by `cast_remote_url` |
-| `idle_chrome` | 125 | DELETE | none | 1 | fullscreen idle auto-hide |
-| `interaction_benchmark` | 227 | DELETE | none | 1 | Xvfb driver (#627); also delete `interaction_probe`, scripts/interaction_latency_benchmark.py and its CI use (verify.yml:211) |
-| `jank_ui` | 176 | DELETE | none | 1 | GLib scheduling; second-order: `stall_diagnostics` (only importer is jank_ui); `jank_watchdog` core is GTK-free, keep if core_liveness does not cover it |
-| `library_folders_ui` | 118 | DELETE | none | 0 | folder-picker UI; `library_folders` model and portal folders panel stay |
-| `mesh_heartbeat_ui` | 65 | DELETE | none | 0 | GTK Info card text; `mesh_heartbeat` model stays |
-| `mesh_ui` | 328 | DELETE | `scripts/gui_checks_child.py:756` | 2 | NetworkPopover; models `node_profile`, `mesh_diagram` stay (web pane), `mesh_view_model` becomes second-order |
-| `mpris` | 216 | DELETE | none | 1 | pure layer already moved to GTK-free `mpris_service` (re-exported here, with `DbusFastBus` and `start`/`stop`); what remains is `GioBus` (line 55), `WindowAdapter` (line 104) and `start(window)` (line 199): delete after the daemon starts `mpris_service` through a host adapter and `tests/test_mpris.py` imports `mpris_service`; importers: `cast_app_lifecycle` (`_restart_mpris`) and `cast_control._start_optional_services` (`mpris.start(window)`, line 720), so deletion is blocked until the GTK entry stops starting `mpris`; every `tests/test_mpris.py` case exercises `WindowAdapter`/`GioBus`, so the retarget is a pure deletion at that time; scenario 9 (#3338) and `dbus-fast` as a Linux dependency (pyproject lines 19, 44) already hold |
-| `music_import_ui` | 296 | DELETE | none | 0 | import dialog; `music_import` scanner is GTK-free (second-order) |
-| `network_activity_ui` | 122 | DELETE | none | 1 | widget; `network_activity` model stays (used by `portal_status_view`) |
-| `panel_ui` | 416 | DELETE | `scripts/gui_checks_child.py:686` | 1 | PanelMixin; `text_fit` and `update_button` are only used from here |
-| `picture_check` | 48 | DELETE | none | 0 | dialog helper, imported only by `preferences_picture_ui` |
-| `playlist_ui` | 110 | DELETE | none | 0 | playlist chooser; `playlist_control` model stays |
-| `preferences_diagnose_ui` | 41 | DELETE | none | 0 | native Preferences page |
-| `preferences_link_ui` | 42 | DELETE | none | 0 | native Preferences page |
-| `preferences_picture_ui` | 106 | DELETE | none | 1 | native Preferences page |
-| `preferences_room_ui` | 131 | DELETE | none | 1 | native Preferences page |
-| `preferences_tracks_ui` | 129 | DELETE | none | 0 | native Preferences page |
-| `preferences_ui` | 309 | DELETE | none | 1 | PreferencesWindow; `settings_catalog` is the shared description |
-| `preferences_update_ui` | 172 | DELETE | none | 0 | native Preferences page |
-| `queue_row_ui` | 276 | DELETE | none | 0 | QueueRowController; second-order: `queue_row_accessibility`, `queue_prewarm_ui` |
-| `selftest_hold` | 104 | DELETE | none | 2 | GUI self-test hold; `clipped_labels` is only for tests/test_selftest_hold_clipping.py |
-| `text_fit` | 41 | DELETE | `scripts/gui_checks_child.py:613` | 0 | Gtk.Label shrink pass; used by `panel_ui` and scripts/gui_checks_child.py:613 |
-| `update_button` | 299 | DELETE | none | 3 | UpdateButton; pure helpers (`should_check`, `label_for`, `available_label`, `next_badge_text`) overlap `update_status`/`portal_update_status`, keep the write/read identity tests (test_next_identity_badge) |
 | `gi_lazy` | 63 | DELETE | none (29 doomed modules) | 1 | step 6: delete when `GTK_RUNTIME` is empty, with `GI_FREE_CONTROLLERS` and the lazy tests in tests/test_gtk_retirement.py |
 
 Headless destinations already exist or are claimed: `lifecycle_core` (landed, #3121), `portal_status_view`,
@@ -93,7 +57,7 @@ native_runtime), #2007 agent-887bbf8d (`device_discovery_core`). Landed since: `
 `src/portal_room_core.py`, `src/cast_host.py`, `src/device_discovery_core.py`; the remaining GTK modules delegate to them and shed code as they move.
 
 Outside importers that block a plain delete today (the readiness ratchet in the test pins these; `cast_session` -> `cast_remote_url` was removed by the `remote_url_handoff` move):
-`frozen_entry` -> `cli` (KEEP); `scripts/gui_checks_child.py` -> 4 modules (script is deleted).
+`frozen_entry` -> `cli` (KEEP); the GUI harness scripts are deleted.
 
 ### A2. GTK-free modules reachable only through the doomed set
 
@@ -173,7 +137,7 @@ start-up notice producer) left this table: the host room banner `portal_host_sto
 | Where | What |
 |---|---|
 | `pyproject.toml` | `py-modules` list lines 79-516 (every doomed module and A2 deletion); `[project.optional-dependencies] gtk` lines 34-38 (`PyGObject>=3.46`); `description` line 8; add `dbus-fast` to dependencies. Guarded by `tests/test_headless_import_smoke.py` and `tests/test_installed_artifact_contract.py` |
-| `docs/complexity-baseline.json` | per-file line counts for deleted modules (`cast_control.py` 987 at line 43); refresh with `scripts/ci/complexity_report.py --write-baseline` (the allowed refresh) |
+| `docs/complexity-baseline.json` | per-file line counts for deleted modules (`cast_control.py`); refresh with `scripts/ci/complexity_report.py --write-baseline` (the allowed refresh) |
 | `tests/gui_source.py` | `GUI_MODULES` (36 entries) and `MIXIN_CLASSES`: cut or tolerate missing files first (risk 1) |
 | `tests/source_text_baseline.json` | test file names only; remove deleted tests |
 | `scripts/ci/lint_silent_except.py:20-26`, `scripts/ci/control_plane_scope.py:17`, `scripts/ci/import_budget.py:29` | module lists / `ENTRY = "cast_control"`; retarget to the daemon |
@@ -325,11 +289,18 @@ verify by running each file after PR 1 of section E).
 | `tests/test_url_cast_ownership.py` | KEEP | no doomed module named; reads engine source via `gui_source`: retarget once `GUI_MODULES` is cut (static heuristic, not measured) |
 | `tests/test_verified_hls_adoption.py` | KEEP | no doomed module named; reads engine source via `gui_source`: retarget once `GUI_MODULES` is cut (static heuristic, not measured) |
 | `tests/test_version_integrity.py` | REVIEW | names doomed module(s) `cli`: delete the assertions on them, retarget the rest |
+| `tests/test_audio_delay.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
+| `tests/test_density.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
+| `tests/test_low_end_encoding.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
+| `tests/test_preferences_ui.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
+| `tests/test_sleep_fade.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
+| `tests/test_subtitle_search.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
+| `tests/test_video_policy.py` | KEEP | cutover marks the native-source assertions with `requires_gui_modules` (skip once the GUI source is gone); the packaging and per-file assertions run unconditionally |
 
 B3 totals: KEEP 35, REVIEW 14.
 
 B3 result (#3170, measured, not heuristic): all 60 files that import `gui_source` (49 here, 11 in B1/B2) now declare
-what happens when GUI modules are gone. `tests/test_gui_source_tolerance.py` failed any new reader without
+what happens when GUI modules are gone. the tolerance ratchet failed any new reader without
 `requires_gui_modules(...)` and capped the tolerance-skipped file count (48, only shrinks); it was deleted with the
 GTK code at the cutover (#3492 group 11). Verified by copying the tree,
 deleting every A1 DELETE/MOVE-FIRST module plus the GUI_MODULES UI rows, and running the 60 files: pass or skip with
@@ -360,7 +331,7 @@ read the native source files directly (B2) and must be deleted in the cutover PR
 | `scripts/ci/ux_copy_lint.py` | KEEP-EDIT | drop the `GTK_LABELS` table (lines 17-22) and Gtk call patterns; portal/message lint (`ERROR_TYPES`, `BANNED`) stays; `verify.yml:115` |
 | `scripts/visual_gallery.py` | KEEP | GTK-free web-room gallery (docstring lines 4-6), contrary to the brief; `tests/test_visual_gallery.py`, `test_visual_diff.py` stay |
 | `scripts/build_release.py` | KEEP-EDIT | lines 4-5 and 38-43 require importable `gi`/Gtk/Adw before building; line 89 HarfBuzz replacement |
-| `scripts/install_desktop.py` | KEEP-EDIT | line 5 and 16 (`APP_ID` "must equal src/cast_control.py:APP_ID"); desktop entry Exec already web-first (line 75) but must start the daemon |
+| `scripts/install_desktop.py` | KEEP-EDIT | line 5 and 16 (`APP_ID` comment naming the deleted `cast_control` module); desktop entry Exec already web-first (line 75) but must start the daemon |
 | `scripts/ci/import_budget.py` | KEEP-EDIT | `ENTRY = "cast_control"` (line 29): measure `sc_core_daemon`; `tests/test_import_budget.py` |
 | `scripts/ci/lint_silent_except.py`, `scripts/ci/control_plane_scope.py` | KEEP-EDIT | drop deleted modules from the lists (lines 20-26, 17) |
 | `scripts/ci/release_qualification.py` | KEEP-EDIT | remove the `"gtk-isolated"` lane (line 35); `tests/test_release_qualification.py` |
@@ -391,10 +362,10 @@ The per-platform replacement plan and the exact anchors per packaging file live 
 | `packaging/windows/Product.wxs` | only comment line 51 mentions the GTK4 runtime floor; the payload itself comes from the PyInstaller folder (`scripts/build_windows_msi.py` lines 4-5 require the MSYS2 UCRT64 Python with GTK4/libadwaita). `tests/test_windows_msi_authoring.py` |
 | `setup/native_runtime.py` | whole module persists the native GTK runtime (docstring 1-5); callers in setup; `tests/test_native_runtime_manifest.py`, `tests/test_setup_recovery_safety.py`. #3111 holds this file |
 | `setup/bootstrap.py` | `GUI_CHECK` lines 34-36; MSYS2 `mingw-w64-ucrt-x86_64-{python-gobject,gtk4,libadwaita,gstreamer}` lines 79-85; `LINUX_PACKAGES` lines 94-101 (`LINUX_CORE_PACKAGES` is already GTK-free); `gtk_required()` 113 (default off: `SMOOTHCAST_REQUIRE_GTK`), `gui_ok` 124, `linux_packages` 129, `linux_media_ready` 257 (`libgtk-4-media-gstreamer`), `install_linux` 282-288, `install_macos` 366 (brew `pygobject3 gtk4 libadwaita gstreamer`), `windows_env` 453-455 (`GI_TYPELIB_PATH`), `install_windows` 489, `ensure_venv` 650-693 and `main` 809; GTK is already an opt-in extra, so Linux/macOS become package-list edits. #3106 holds this file |
-| `setup/launch.py` | `runtime_ready` 57, `_runtime_environment_for` 74-122 (MSYS2 DLLs, `GI_TYPELIB_PATH`), `app_identity` 178 (D-Bus object path), `known_gui_script` 230 and `gui_instances` 290-303 (match `cast_control.py`), `activate_existing` 357 (`org.gtk.Application.Activate`), `main` 623-652 (the `--core` branch at 628 is the survivor; line 639 default `src/cast_control.py`, 652 comment). Cutover target; `#2862` `--native-window` lives in `src/web_launch.py` (`NATIVE_FLAGS` 18, `GIVE_UP_S` 23). #3106 holds this file |
+| `setup/launch.py` | `runtime_ready` 57, `_runtime_environment_for` 74-122 (MSYS2 DLLs, `GI_TYPELIB_PATH`), `app_identity` 178 (D-Bus object path), `known_gui_script` 230 and `gui_instances` 290-303 (match `cast_control.py`), `activate_existing` 357 (`org.gtk.Application.Activate`), `main` 623-652 (the `--core` branch at 628 is the survivor; line 639 default `cast_control.py`, 652 comment). Cutover target; `#2862` `--native-window` lives in `src/web_launch.py` (`NATIVE_FLAGS` 18, `GIVE_UP_S` 23). #3106 holds this file |
 | `sc.py` | docstring lines 5-6 (starts "the GTK application"); delegates to `setup/launch.py` |
-| `setup/auto_update.py` | `health_probe` 488-492 (requires `src/cast_control.py`), `launched_app` 1129-1133, `installation_primaries` 1146-1151, `request_primary_quit` 1774 (`org.gtk.Actions.Activate quit`): update restart must now address the daemon (`setup/restart_scope.py`); `tests/test_auto_update.py`, `tests/test_installed_update_e2e.py`, `tests/test_managed_startup.py` |
-| `setup/managed_probe.py` | `APP_ENTRY = "src/cast_control.py"` line 17; GTK check line 42 (`SMOOTHCAST_REQUIRE_GTK`); docstring 6-7; `tests/test_managed_probe.py`. `setup/managed_activation.py` (13, 122), `managed_archive.py`/`managed_generations.py`/`managed_source.py`: comments only |
+| `setup/auto_update.py` | `health_probe` 488-492 (required the deleted `cast_control` entry), `launched_app` 1129-1133, `installation_primaries` 1146-1151, `request_primary_quit` 1774 (`org.gtk.Actions.Activate quit`): update restart must now address the daemon (`setup/restart_scope.py`); `tests/test_auto_update.py`, `tests/test_installed_update_e2e.py`, `tests/test_managed_startup.py` |
+| `setup/managed_probe.py` | `APP_ENTRY` (now the daemon entry); GTK check line 42 (`SMOOTHCAST_REQUIRE_GTK`); docstring 6-7; `tests/test_managed_probe.py`. `setup/managed_activation.py` (13, 122), `managed_archive.py`/`managed_generations.py`/`managed_source.py`: comments only |
 | `setup/README.md` | lines 103-110, 158, 240, 248, 285, 303 describe GTK4/libadwaita/PyGObject prerequisites and the MSYS2 runtime; `tests/test_setup_readme_install_state.py` guards parts of it |
 | `src/cli.py`, `src/frozen_entry.py` | cli: see A1 `cli` row. `frozen_entry.py` needs no change (imports `cli.main`) |
 | Desktop entries | `packaging/flatpak/io.github.gmanldn.SmoothCast.desktop` (`Exec=smoothcast`, `StartupWMClass=local.cast-control`); the Linux `.desktop` is generated by `scripts/install_desktop.py:72` (`desktop_entry`), `APP_ID = "local.cast-control"` line 16; `tests/test_desktop_integration.py` |
@@ -410,7 +381,7 @@ tooling, CI and packaging PRs. Each core PR retargets the B tests listed for its
 | PR | Change | Blocked by / tickets | Ratchets and drift tests updated in the same PR |
 |---|---|---|---|
 | 0 | this manifest + `tests/test_gtk_deletion_manifest.py` | none | manifest ratchet |
-| 1 | SHIPPED (#3170): `tests/gui_source.py` tolerates missing GUI modules (`requires_gui_modules`, `SMOOTHCAST_GUI_ABSENT=doomed` simulation, `tests/test_gui_source_tolerance.py` ratchet); `GUI_MODULES` itself stays whole so every assertion still runs while a module exists. See the B3 result below | none | 60 reader files declare tolerance: 48 skip with a reason, 12 read only surviving engine modules (risk 1) |
+| 1 | SHIPPED (#3170): `tests/gui_source.py` tolerates missing GUI modules (`requires_gui_modules`, `SMOOTHCAST_GUI_ABSENT=doomed` simulation, tolerance ratchet deleted at the cutover); `GUI_MODULES` itself stays whole so every assertion still runs while a module exists. See the B3 result below | none | 60 reader files declare tolerance: 48 skip with a reason, 12 read only surviving engine modules (risk 1) |
 | 2 | Move-first logic with no owner yet: `store_notice` portal banner (SHIPPED #3403, GTK glue moved out #3384); `cast_remote_url` logic into session/`url_control` (validation and send SHIPPED #3400; window handoff SHIPPED as `src/remote_url_handoff.py`, `cast_session` no longer imports `cast_remote_url`); `gui_link_add` logic into `src/link_add.py` (SHIPPED #3328); `cast_widgets` alias callers (`cast_portal_room` 28/154/169, `cast_ui`, `mesh_ui`, `preferences_ui`) onto `config_persistence`/`ui_async`/`castctl` (SHIPPED #3395); `cast_lifecycle` drops `LifecycleActionsController` (SHIPPED #3339) | none | outside-importer allowlist in `tests/test_gtk_deletion_manifest.py` shrinks; `tests/test_link_add.py` and `test_mesh_acquisition_app.py` (retargeted to `link_add`), `test_store_notice.py` |
 | 3 | Core re-hosting already planned (steps 2.1-2.7 of GTK_RETIREMENT): `queue_core`, `lifecycle_core` (landed), `portal_host_core`, `portal_room_core`, `PortalController` on `HeadlessHost`, `device_discovery_core`, real `make_ports` | #3041, #3057, #3070, #2007 agent-887bbf8d | B1 PORT rows (`test_queue_port`, `test_cast_shutdown`, `test_portal*`, `test_settings_host_dispatch`, `test_playhead_projection`, `test_service_reload`, `test_install_store`, `test_volume_feedback`); `tests/test_headless_gi_static_ratchet.py` `ENTRIES` grow |
 | 4 | MPRIS on dbus-fast: `mpris_service` landed (#3120); remaining: host adapter in the daemon, `dbus-fast` (optional extra `mpris`) carried by `pyproject.toml`, `python3-deps.json`, spec hidden imports, bootstrap; `mpris.py` then DELETE | #3111 / #3120 | `tests/test_mpris.py` (retarget to `mpris_service`), `tests/test_action_parity.py` MPRIS column; Linux-only import guard |
@@ -429,9 +400,9 @@ a test that asserts GTK behaviour is deleted with its module, a test that assert
 
 ## F. Risks and native-only verification
 
-1. **`tests/gui_source.py` fan-out (mitigated by PR 1, #3170).** 60 test files read `GUI_MODULES` source text; each now skips with a reason when its module is gone, ratcheted by `tests/test_gui_source_tolerance.py`. Residual: a skip hides lost coverage, so port each behaviour to its GTK-free owner before the cutover and shrink the cap.
+1. **`tests/gui_source.py` fan-out (mitigated by PR 1, #3170).** 60 test files read `GUI_MODULES` source text; each now skips with a reason when its module is gone, ratcheted by a tolerance test (deleted at the cutover). Residual: a skip hides lost coverage, so port each behaviour to its GTK-free owner before the cutover and shrink the cap.
 2. **The engine is only reachable through `cast_control` today.** `cast_session`, `cast_lifecycle`, `cast_path` and the A2 ENGINE modules are GTK-free but imported only by `MainWindow`. Deleting `cast_control` without `HeadlessHost` (steps 2-3) orphans the session engine; the daemon refuses commands with `no_receiver_owner` until then.
-3. **Launch, update and single-instance coupling.** Auto-update health probe, restart and quit paths address `src/cast_control.py` and `org.gtk.Application` D-Bus actions (D table). A wrong restart path strands an installed user without a UI after an update. Coordinate with #1695/#580 and `setup/restart_scope.py`; two live leases (#3106, #3111) hold `setup/launch.py`, `setup/bootstrap.py`, `setup/native_runtime.py`.
+3. **Launch, update and single-instance coupling.** Auto-update health probe, restart and quit paths addressed the deleted `cast_control` entry and `org.gtk.Application` D-Bus actions (D table). A wrong restart path strands an installed user without a UI after an update. Coordinate with #1695/#580 and `setup/restart_scope.py`; two live leases (#3106, #3111) hold `setup/launch.py`, `setup/bootstrap.py`, `setup/native_runtime.py`.
 4. **Frozen payload.** Removing the `gi` hooks changes the PyInstaller payload on three OSes; `scripts/ci/verify_frozen_artifact.py`, `windows_payload.py` markers and the MSI footprint checks may encode the old size or DLL set. Only a native Windows build (UCRT64 and a plain CPython alternative), a macOS build with DMG, and a Flatpak build can verify this; the headless suite cannot.
 5. **Windows toolchain.** `package.yml` builds with MSYS2 UCRT64 Python only because GTK needs it. Moving to python.org Python would change PyInstaller, Pillow and zeroconf wheels and the MSI prerequisites check (`scripts/build_windows_msi.py:139`). Treat as a separate native-verified PR (9c).
 6. **dbus-fast.** New runtime dependency: Linux-only behaviour, must be absent-safe on Windows/macOS and with no session bus (one log line, per the plan), and must be carried by the spec, the Flatpak lock and bootstrap.
