@@ -1,7 +1,6 @@
 """Host-side resolution of an opaque queue ID to a streamable file (GTK owner)."""
 from __future__ import annotations
 
-import inspect
 import os
 from pathlib import Path
 import sys
@@ -88,4 +87,9 @@ def test_desktop_wiring_for_screens_is_present():
 
 def test_activity_line_lists_ready_screens():
     import portal_host_core
-    assert "row.get(\"ready\")" in inspect.getsource(portal_host_core)   # moved out of the window
+    view = portal_host_core.activity_view((
+        {}, {"name": "Den", "participants": [{"name": "Ann"}]},
+        [{"name": "Lounge", "state": "playing", "ready": True},
+         {"name": "Hall", "state": "idle", "ready": False}], [], True))
+    assert view.text.endswith(" · Screens: Lounge (playing)"), view.text
+    assert "Hall" not in view.text

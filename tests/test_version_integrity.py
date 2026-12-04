@@ -21,8 +21,10 @@ class CanonicalVersionTests(unittest.TestCase):
     def test_parser_lives_outside_release_metadata(self):
         self.assertIs(version.parse_version_text, version_parse.parse_version_text)
         self.assertEqual(version_parse.parse_version_text.__module__, "version_parse")
-        self.assertNotIn("def parse_version_text",
-                         (ROOT / "src" / "version.py").read_text(encoding="utf-8"))
+        # version.py only re-exports it: nothing named parse_version_text is defined there.
+        self.assertNotIn("parse_version_text", {
+            name for name, value in vars(version).items()
+            if callable(value) and getattr(value, "__module__", None) == "version"})
 
     def test_single_semantic_version_source(self):
         self.assertEqual(
