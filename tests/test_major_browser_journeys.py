@@ -609,3 +609,59 @@ def test_a_file_dropped_outside_the_upload_panels_keeps_the_room_and_opens_uploa
             fresh.close()
     finally:
         room.close()
+
+
+_PHONE_PROBE = r"""(panel) => {
+  const root = document.getElementById(panel), vw = innerWidth, out = [];
+  const shown = el => el.offsetParent !== null && getComputedStyle(el).visibility !== "hidden";
+  const what = el => (el.id ? "#" + el.id : el.tagName.toLowerCase())
+    + " '" + (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30) + "'";
+  for (const el of root.querySelectorAll(
+      "button, select, input:not([type=hidden]), textarea, summary, a[href], [role=button]")) {
+    if (!shown(el)) continue;
+    const r = el.getBoundingClientRect();
+    let w = r.width, h = r.height;
+    if (el.type === "checkbox" || el.type === "radio") {
+      const label = el.closest("label") || (el.id && document.querySelector(`label[for="${el.id}"]`));
+      if (label) { const b = label.getBoundingClientRect(); w = Math.max(w, b.width); h = Math.max(h, b.height); }
+    }
+    // Links inside running text are exempt from the target size (WCAG 2.5.5 "inline").
+    const inline = el.tagName === "A" && getComputedStyle(el).display === "inline" && el.closest("p, li");
+    if (!inline && (w < 44 || h < 44)) out.push(`${Math.round(w)}x${Math.round(h)} target ${what(el)}`);
+    if (r.right > vw + 0.5 || r.left < -0.5) out.push(`off-screen ${what(el)}`);
+    if (["BUTTON", "SELECT", "A", "SUMMARY"].includes(el.tagName) && el.scrollWidth > el.clientWidth + 1
+        && getComputedStyle(el).overflowX !== "visible") out.push(`clipped ${what(el)}`);
+  }
+  return out;
+}"""
+
+
+@pytest.mark.parametrize("width", [320, 360, 390, 414])
+def test_phone_widths_give_every_room_control_a_44px_target_and_nothing_clipped(width):
+    """#3442: Home, Queue, Media, Screens, People and the host Settings panels on a phone.
+
+    Find has its own layout ticket (#2070). The host browser is used so host-only
+    panels are shown; every <details> is opened so folded controls are measured too.
+    """
+    room = Room(TRACKS[:4])
+    try:
+        with chromium() as browser:
+            host = Guest(browser, room, "Host", (width, 800))
+            panels = [p for p in host.page.evaluate(
+                "[...document.querySelectorAll('nav a[href^=\"#\"]')].map(a => a.getAttribute('href').slice(1))")
+                if p != "findPanel"]
+            assert {"homePanel", "queuePanel", "advancedPanel"} <= set(panels), panels
+            host.open("advancedPanel")
+            host.page.locator("#hostSettingsControls select").first.wait_for(state="visible")
+            problems = []
+            for panel in panels:
+                host.open(panel)
+                host.page.evaluate(f"document.querySelectorAll('#{panel} details').forEach(d => d.open = true)")
+                problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
+                wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+                if wide > inner:
+                    problems.append(f"{panel}: page is {wide}px wide in {inner}px")
+            assert not problems, problems
+            host.assert_clean()
+    finally:
+        room.close()
