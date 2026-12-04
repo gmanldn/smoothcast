@@ -91,6 +91,11 @@ Status: SHIPPED = on develop; TARGET = not started.
       (QR becomes a portal endpoint).
    5. `cast_portal.PortalController` binds to `HeadlessHost`; `web_launch.host_url`
       unchanged.
+   5 (landed with `src/cast_host.py`): `HeadlessHost(SessionMixin)` satisfies `HOST_CONTRACT`;
+      `UiSink`/`RecordingSink` absorb view calls; `PortalController` binds to it
+      (`host.settings_effects`, `host.ui.peer_links`). Queue logic reuses `QueueController`
+      methods by adapter until `queue_core` lands. Gap for slice 7: `_poll_device`/`_poll_done`
+      (widget-heavy in `cast_discovery`) is the `poll_port` hook.
    6. Characterisation tests for the session engine with fakecast (cast, pause, seek,
       stop, next, finish, failed LOAD, receiver drop/adopt). This is the safety net
       before any `cast_session` edit, which then needs its own plan-mode PR.
