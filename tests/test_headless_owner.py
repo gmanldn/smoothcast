@@ -74,3 +74,14 @@ def test_seek_requires_ownership_and_other_owner_blocks_play():
     o.room.command({"kind": "claim", "key": "x", "owner": "gui", "receiver": "tv"})
     assert o.handle("play", {"media": "a"})["reason"] == "receiver_busy"
     assert r.calls == []
+
+
+def test_playing_other_media_while_owning_the_receiver_switches_instead_of_refusing():
+    class P:
+        name = "r"
+        load = pause = resume = stop = lambda self, *a: True
+        seek = set_volume = lambda self, v: True
+    owner = ho.HeadlessOwner(port=P())
+    assert owner.handle("play", {"media": "a"})["accepted"]
+    assert owner.handle("play", {"media": "b"})["accepted"]
+    assert owner.room.snapshot()["playback"]["item"] == "b"
