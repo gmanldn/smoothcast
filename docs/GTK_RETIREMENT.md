@@ -281,9 +281,9 @@ does not acknowledge an activation. An unconfirmed newly started child is
 stopped and normal journal recovery remains authoritative. Plain `--boot`
 still detaches; an OS service uses the foreground mode below.
 
-**Foreground (service) mode.** `SMOOTHCAST_BOOT_FOREGROUND=1 python3 sc.py --boot`
-(or `launch.py --boot --foreground`; `sc.py` accepts only `--boot`, hence the
-variable, which the child never inherits) runs the same verified-generation
+**Foreground (service) mode.** `python3 sc.py --boot --foreground`
+(`SMOOTHCAST_BOOT_FOREGROUND=1` with `--boot` still works; the child never
+inherits the variable; generated service units use the flag) runs the same verified-generation
 launch and receipt, then stays attached: the child keeps the service's process
 group and journal output, SIGTERM/SIGINT/SIGBREAK is forwarded once (the
 daemon's `lifecycle_core` exit saves state and stops a live cast, #3284) with a

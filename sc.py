@@ -150,18 +150,19 @@ def _installed_version(root: Path) -> str | None:
         return None
 
 
-def _supports_boot(root: Path) -> bool:
+def _supports_boot(root: Path, args: list[str] | None = None) -> bool:
     """Fail closed when handing boot intent to an older installed/cache tree."""
     try:
-        return 'BOOT_FLAG = "--boot"' in (
-            root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        text = (root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        return 'BOOT_FLAG = "--boot"' in text and (
+            "--foreground" not in (args or []) or 'FOREGROUND_FLAG = "--foreground"' in text)
     except (OSError, UnicodeError):
         return False
 
 
 def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> int:
     """Hand off once, preserving caller cwd, args and the installed runtime."""
-    if "--boot" in args and not _supports_boot(root):
+    if "--boot" in args and not _supports_boot(root, args):
         print("SmoothCast: installed build lacks unattended boot support; update first.", file=sys.stderr)
         return 1
     script = root / "sc.py"
@@ -207,7 +208,7 @@ def _run_portable_cache(target: str, args: list[str]) -> int | None:
         print(f"SmoothCast: running this copy as it is ({choice.reason or 'no newer build'}).",
               file=sys.stderr, flush=True)
         return None
-    if "--boot" in args and not _supports_boot(choice.tree):
+    if "--boot" in args and not _supports_boot(choice.tree, args):
         print("SmoothCast: cached build lacks unattended boot support; update first.", file=sys.stderr)
         return 1
     if choice.reason:
@@ -250,8 +251,10 @@ def _main(argv: list[str] | None = None) -> int:
     import fresh_start
 
     fresh, args = fresh_start.take_flag(args)  # consumed before every other mode
-    if "--boot" in args and (fresh or args not in (["--boot"], ["--portable", "--boot"])):
-        print("SmoothCast: --boot must be used alone (optional --portable).", file=sys.stderr)
+    if "--boot" in args and (fresh or sorted(set(args) - {"--portable", "--foreground"}) != ["--boot"]
+                              or len(set(args)) != len(args)):
+        print("SmoothCast: --boot must be used alone (optional --portable, --foreground).",
+              file=sys.stderr)
         return 2
 
     # Demo runs the app against loopback-only fake receivers in a throwaway

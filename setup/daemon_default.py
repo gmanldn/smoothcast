@@ -15,7 +15,7 @@ DEFAULT_MODE = "native"  # cutover PR sets "daemon" (gated on tests/test_headles
 MODE_ENV = "SMOOTHCAST_LAUNCH"
 FLAG = "--web-daemon"
 BOOT_FLAG = "--boot"
-FOREGROUND_FLAG = "--foreground"  # with --boot; sc.py allows only --boot, so services use the env
+FOREGROUND_FLAG = "--foreground"  # with --boot; SMOOTHCAST_BOOT_FOREGROUND=1 still works
 
 
 def selected(args: list[str], env: Mapping[str, str] | None = None) -> bool:
