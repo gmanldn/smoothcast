@@ -667,7 +667,7 @@ def test_scope_narrows_remote_claim_and_private_journal(monkeypatch):
     persisted = []
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "git", lambda *args: "")
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "cmd_claim", lambda args: renewed.append(args) or 0)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: persisted.append(task) or True)
     args = agent.build_parser().parse_args(["scope", "--files", "src/keep.py"])
