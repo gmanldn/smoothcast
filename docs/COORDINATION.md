@@ -107,7 +107,8 @@ per sweep with `--check-tests` (mandatory with `--close`). Required selectors
 are whitespace-separated pytest paths/node IDs; quote parameterised IDs if
 needed. All three platforms are required by default; prefix a selector with
 `linux:`, `macos:` or `windows:` only when acceptance explicitly permits that
-platform restriction. Missing, skipped, ambiguous or failed cases prevent
+platform restriction (opt-in browser journeys need `linux:`; see
+[TESTING](TESTING.md#browser-journey-closure-evidence-3595)). Missing, skipped, ambiguous or failed cases prevent
 closure. The reviewer still confirms the full acceptance checklist; the
 command never infers feature completeness from CI alone. It requires a
 successful public exact-SHA run containing the latest ticket commit. It rechecks under a short

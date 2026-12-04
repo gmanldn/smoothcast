@@ -73,6 +73,44 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           if [ "$status" != 0 ]; then echo "::warning::closure sweep incomplete (exit $status)"; fi
 
+  # Exact-SHA evidence for the opt-in real-browser journeys (#3595, #2354). The portable
+  # lanes always skip them; reconcile checks this JUnit only for receipts that scope a
+  # journey to linux:. Advisory: it never gates promotion or disqualifies the run.
+  browser-journeys:
+    name: Browser journeys (advisory evidence)
+    needs: plan
+    if: needs.plan.outputs.qualify == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the application, test dependencies and headless Chromium
+        run: |
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' -e '.[dev]'
+          python -m playwright install --with-deps chromium
+      - name: Run every browser journey (skips and failures are recorded, never passed)
+        run: |
+          set -euo pipefail
+          python scripts/ci/major_browser_smoke.py --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Preserve browser-journey evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/browser-journeys.xml
+          if-no-files-found: warn
+          retention-days: 30
+
   # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
   # version history and Windows artifact qualification, forced for every class.
   regressions:

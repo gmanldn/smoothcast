@@ -2136,6 +2136,21 @@ def test_optional_skipped_gtk_and_advisory_sweep_do_not_hide_portable_green(monk
     assert agent.qualification_run(sha) is None
 
 
+def test_advisory_browser_journeys_job_never_disqualifies_the_run(monkeypatch):
+    """#3595: the browser-journeys evidence lane is advisory; its red cannot hide portable green."""
+    sha = "a" * 40
+    jobs = dict(GREEN_QUALIFY_JOBS, **{agent.closure_evidence.BROWSER_JOB: "failure"})
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+    assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
+    job = workflow.split("  browser-journeys:\n", 1)[1].split("\n\n", 1)[0]
+    assert f"name: {agent.closure_evidence.BROWSER_JOB}" in job
+    assert "continue-on-error: true" in job and "needs: plan\n" in job
+    assert "scripts/ci/major_browser_smoke.py --junit" in job
+    assert "name: browser-journeys-${{ github.sha }}" in job and "if: always()" in job
+    assert "browser-journeys" not in workflow.split("  promote:\n", 1)[1].split("\n    steps:", 1)[0]
+
+
 def test_automatic_closure_prefers_full_test_tip_over_identity_only_head(monkeypatch):
     head, promoted, source = "d" * 40, "c" * 40, "a" * 40
     calls = _sweep(monkeypatch, head=head, promoted=promoted,
