@@ -456,3 +456,26 @@ def test_find_shows_hostile_titles_as_text_and_disables_offline_media():
             ann.assert_clean()
     finally:
         room.close()
+
+
+def test_audio_signal_meter_panel_shows_levels_then_idles_when_the_feed_stops():
+    import signal_meter_log
+    meter = signal_meter_log.SignalMeter(clock=lambda: 1.0)  # frozen: never stale under load
+    room = Room(TRACKS[:1])
+    try:
+        with mock.patch.object(signal_meter_log, "_SHARED", meter), chromium() as browser:
+            host = Guest(browser, room, "Host", (1280, 900))
+            host.open("advancedPanel")
+            host.page.locator("#hostSignal").wait_for(state="attached")
+            host.page.evaluate("document.getElementById('hostSignal').open = true")
+            host.page.locator("#hostSignalHint").filter(has_text="becomes active").wait_for(timeout=8000)
+            meter.publish(SimpleNamespace(in_l=-30.0, in_r=-28.0, out_l=-12.0, out_r=-10.0), "Local preview")
+            host.page.locator("#hostSignalHint").filter(has_text="Local preview").wait_for(timeout=8000)
+            row = host.page.locator("#hostSignalBars [role=meter]").nth(3)
+            assert row.get_attribute("aria-valuenow") == "-10"
+            meter.publish(None)
+            host.page.locator("#hostSignalHint").filter(has_text="becomes active").wait_for(timeout=8000)
+            assert host.page.locator("#hostSignalBars [role=meter]").nth(3).get_attribute("aria-valuenow") == "-60"
+            host.assert_clean()
+    finally:
+        room.close()

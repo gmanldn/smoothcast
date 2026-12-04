@@ -362,6 +362,18 @@ verify by running each file after PR 1 of section E).
 
 B3 totals: KEEP 35, REVIEW 14.
 
+B3 result (#3170, measured, not heuristic): all 60 files that import `gui_source` (49 here, 11 in B1/B2) now declare
+what happens when GUI modules are gone. `tests/test_gui_source_tolerance.py` fails any new reader without
+`requires_gui_modules(...)` and caps the tolerance-skipped file count (48, only shrinks). Verified by copying the tree,
+deleting every A1 DELETE/MOVE-FIRST module plus the GUI_MODULES UI rows, and running the 60 files: pass or skip with
+reason `native GUI source X no longer exists`, never a silent pass. Classes: (a) retargeted at GTK-free owners
+(`lifecycle_core`, `portal_host_core`) with the same assertion strength: 8 assertions in `test_dlna_gui`,
+`test_cast_backend`, `test_portal`, `test_portal_media_info`; (b) tolerance-skipped, 48 files (245 tests or files,
+names taken from the keys each test reads; text-scanning tests use `"doomed"` = any doomed module); the 12 files that
+read only surviving ENGINE modules need no skip (`requires_gui_modules()` with no names). (c) uncertain: the 40
+`"doomed"` tests; retarget them when the module that owns their text moves. Later PRs that move a module must
+retarget its tests (preferred) and then shrink the cap.
+
 Also named: `tests/gui_source.py` (helper, retire with the last user), `tests/test_gtk_deletion_manifest.py`
 (this ratchet; keep). Parity ratchets named in GTK_RETIREMENT (`tests/test_web_desktop_parity.py`,
 `tests/test_prefs_row_inventory.py`, `tests/test_menu_item_inventory.py`,
@@ -430,7 +442,7 @@ tooling, CI and packaging PRs. Each core PR retargets the B tests listed for its
 | PR | Change | Blocked by / tickets | Ratchets and drift tests updated in the same PR |
 |---|---|---|---|
 | 0 | this manifest + `tests/test_gtk_deletion_manifest.py` | none | manifest ratchet |
-| 1 | `tests/gui_source.py`: skip missing files and drop UI modules from `GUI_MODULES`/`MIXIN_CLASSES`, keeping the 13 engine mixins | none | B3 KEEP rows keep passing; 60 files stop depending on deleted paths (risk 1) |
+| 1 | SHIPPED (#3170): `tests/gui_source.py` tolerates missing GUI modules (`requires_gui_modules`, `SMOOTHCAST_GUI_ABSENT=doomed` simulation, `tests/test_gui_source_tolerance.py` ratchet); `GUI_MODULES` itself stays whole so every assertion still runs while a module exists. See the B3 result below | none | 60 reader files declare tolerance: 48 skip with a reason, 12 read only surviving engine modules (risk 1) |
 | 2 | Move-first logic with no owner yet: `store_notice` portal banner; `cast_remote_url` logic into session/`url_control`; `gui_link_add` logic into `link_acquisition`; `cast_widgets` alias callers (`cast_portal_room` 28/154/169, `cast_ui`, `mesh_ui`, `preferences_ui`) onto `config_persistence`/`ui_async`/`castctl`; `cast_lifecycle` drops `LifecycleActionsController` | none | outside-importer allowlist in `tests/test_gtk_deletion_manifest.py` shrinks; `tests/test_gui_link_add.py`, `test_mesh_acquisition_app.py`, `test_store_notice.py` |
 | 3 | Core re-hosting already planned (steps 2.1-2.7 of GTK_RETIREMENT): `queue_core`, `lifecycle_core` (landed), `portal_host_core`, `portal_room_core`, `PortalController` on `HeadlessHost`, `device_discovery_core`, real `make_ports` | #3041, #3057, #3070, #2007 agent-887bbf8d | B1 PORT rows (`test_queue_port`, `test_cast_shutdown`, `test_portal*`, `test_settings_host_dispatch`, `test_playhead_projection`, `test_service_reload`, `test_install_store`, `test_volume_feedback`); `tests/test_headless_gi_static_ratchet.py` `ENTRIES` grow |
 | 4 | MPRIS on dbus-fast: `mpris_service` landed (#3120); remaining: host adapter in the daemon, `dbus-fast` (optional extra `mpris`) carried by `pyproject.toml`, `python3-deps.json`, spec hidden imports, bootstrap; `mpris.py` then DELETE | #3111 / #3120 | `tests/test_mpris.py` (retarget to `mpris_service`), `tests/test_action_parity.py` MPRIS column; Linux-only import guard |
@@ -449,7 +461,7 @@ a test that asserts GTK behaviour is deleted with its module, a test that assert
 
 ## F. Risks and native-only verification
 
-1. **`tests/gui_source.py` fan-out.** 60 test files read `GUI_MODULES` source text; deleting a listed file raises `FileNotFoundError` for all of them at once. PR 1 must land before PR 6. B3 lists them.
+1. **`tests/gui_source.py` fan-out (mitigated by PR 1, #3170).** 60 test files read `GUI_MODULES` source text; each now skips with a reason when its module is gone, ratcheted by `tests/test_gui_source_tolerance.py`. Residual: a skip hides lost coverage, so port each behaviour to its GTK-free owner before the cutover and shrink the cap.
 2. **The engine is only reachable through `cast_control` today.** `cast_session`, `cast_lifecycle`, `cast_path` and the A2 ENGINE modules are GTK-free but imported only by `MainWindow`. Deleting `cast_control` without `HeadlessHost` (steps 2-3) orphans the session engine; the daemon refuses commands with `no_receiver_owner` until then.
 3. **Launch, update and single-instance coupling.** Auto-update health probe, restart and quit paths address `src/cast_control.py` and `org.gtk.Application` D-Bus actions (D table). A wrong restart path strands an installed user without a UI after an update. Coordinate with #1695/#580 and `setup/restart_scope.py`; two live leases (#3106, #3111) hold `setup/launch.py`, `setup/bootstrap.py`, `setup/native_runtime.py`.
 4. **Frozen payload.** Removing the `gi` hooks changes the PyInstaller payload on three OSes; `scripts/ci/verify_frozen_artifact.py`, `windows_payload.py` markers and the MSI footprint checks may encode the old size or DLL set. Only a native Windows build (UCRT64 and a plain CPython alternative), a macOS build with DMG, and a Flatpak build can verify this; the headless suite cannot.

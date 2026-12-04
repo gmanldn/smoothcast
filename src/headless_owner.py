@@ -146,6 +146,7 @@ class HeadlessOwner:
         self.last_error = ""
         if self._spawn is not None:
             self._send("play", item=media)  # accepted now; a failed LOAD releases below
+            getattr(port, "begin_load", lambda: None)()
             self._spawn(lambda: self._finish_load(port, media))
             return {"accepted": True, "command": "play"}
         if port.load(media):

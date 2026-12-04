@@ -1,6 +1,7 @@
 """Host-side resolution of an opaque queue ID to a streamable file (GTK owner)."""
 from __future__ import annotations
 
+import inspect
 import os
 from pathlib import Path
 import sys
@@ -11,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import portal
 from cast_portal_queue import PortalQueueMixin, portal_queue_id
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 
 class Host(PortalQueueMixin):
@@ -76,10 +77,15 @@ def test_the_host_can_turn_screens_off(tmp_path):
     assert error.value.status == 403 and "turned off" in error.value.message
 
 
+@requires_gui_modules("doomed")
 def test_desktop_wiring_for_screens_is_present():
     source = combined_source()
     from config_defaults import DEFAULTS                    # defaults moved out of cast_widgets
     assert DEFAULTS["portal_screens"] is True               # on by default
     assert '"portal_screens"' in source.split("def _change_switch", 1)[1]
     assert "Let room browsers play the queue" in source
-    assert "row.get(\"ready\")" in source                    # activity line
+
+
+def test_activity_line_lists_ready_screens():
+    import portal_host_core
+    assert "row.get(\"ready\")" in inspect.getsource(portal_host_core)   # moved out of the window

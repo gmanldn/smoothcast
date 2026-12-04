@@ -20,13 +20,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_trace
 import media_source
+import portal_cast_upload
 import portal_commands
+from portal_errors import PortalRequestError
 import portal_dispatch
 import peer_discovery_ui
 import paths
 import portal_uploads
 import portal_status
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def test_stale_early_casts_ignores_starting_and_playing_casts():
@@ -56,13 +58,6 @@ def _require_usable_gi():
         pytest.skip("requires a working PyGObject (gi)")
 
 
-class _PortalRequestError(Exception):
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-
-
 @pytest.fixture(autouse=True)
 def _restore_portal_dispatch_globals():
     """_build_window points portal_dispatch at fakes; never leak them into later tests."""
@@ -85,9 +80,10 @@ def _build_window(tmp_path, *, idle_add=None):
         "_portal_dispatch"))
     idle: list = []
     namespace = {
-        "PortalRequestError": _PortalRequestError,
+        "PortalRequestError": PortalRequestError,
         "command_trace": command_trace,
         "media_source": media_source,
+        "portal_cast_upload": portal_cast_upload,
         "portal_commands": portal_commands,
         "portal_dispatch": portal_dispatch,
         "portal_uploads": portal_uploads,
@@ -99,9 +95,9 @@ def _build_window(tmp_path, *, idle_add=None):
             idle_add=idle_add or (lambda fn, *args: idle.append((fn, args)))),
     }
     # _portal_dispatch delegates to portal_dispatch.dispatch, which reads its own
-    # GLib/PortalRequestError globals; point them at this harness's fakes.
+    # GLib/PortalRequestError globals; point GLib at this harness's fake.
     portal_dispatch.GLib = namespace["GLib"]
-    portal_dispatch.PortalRequestError = _PortalRequestError
+    portal_dispatch.PortalRequestError = PortalRequestError
     exec(compile("class Window:\n" + code, "<portal-handle-test>", "exec"), namespace)
     window = namespace["Window"]()
     window.w = window
@@ -152,6 +148,7 @@ def _build_window(tmp_path, *, idle_add=None):
     return window, uploads, idle
 
 
+@requires_gui_modules("cast_portal.py")
 def test_phone_autogain_toggle_persists_and_reports_shared_setting(tmp_path):
     window, _uploads, _idle = _build_window(tmp_path)
     assert window._portal_handle("music_autogain", {"value": True}).startswith(
@@ -160,12 +157,13 @@ def test_phone_autogain_toggle_persists_and_reports_shared_setting(tmp_path):
     assert window.saved_configs == [{"music_autogain": True}]
     try:
         window._portal_handle("music_autogain", {"value": 1})
-    except _PortalRequestError as exc:
+    except PortalRequestError as exc:
         assert exc.status == 400
     else:
         raise AssertionError("non-boolean setting was accepted")
 
 
+@requires_gui_modules("cast_portal.py")
 def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     window, uploads, _ = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
@@ -185,6 +183,7 @@ def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     assert window.casts == [(str(partial), 0)]
 
 
+@requires_gui_modules("cast_portal.py")
 def test_failed_early_cast_is_not_resubmitted_on_finalize(tmp_path):
     window, uploads, idle = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
@@ -205,6 +204,7 @@ def test_failed_early_cast_is_not_resubmitted_on_finalize(tmp_path):
     assert window.early_flags == [True]
 
 
+@requires_gui_modules("cast_portal.py")
 def test_reconcile_keeps_a_playing_early_cast(tmp_path):
     window, uploads, idle = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
@@ -226,6 +226,7 @@ def test_cast_path_forces_transcode_for_an_early_portal_cast():
     assert 'and not getattr(self, "_portal_early", False)' in cast
 
 
+@requires_gui_modules("cast_portal.py")
 def test_command_branch_runs_fenced_mutation(tmp_path):
     window, _uploads, _idle = _build_window(tmp_path)
     session_id, revision, _owner = window._portal_fence.snapshot()
@@ -240,6 +241,7 @@ def test_command_branch_runs_fenced_mutation(tmp_path):
         window._portal_handle("command", {"envelope": envelope})
 
 
+@requires_gui_modules("cast_portal.py")
 def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     window, _uploads, idle = _build_window(tmp_path)
     window._portal_status = portal_status.PublishedStatus()
@@ -253,6 +255,7 @@ def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     assert idle == []
 
 
+@requires_gui_modules("cast_portal.py")
 @pytest.mark.parametrize(("info", "expected", "size"), [
     ({"duration": 3723.2, "stream_type": "BUFFERED", "size_bytes": 2048000}, "1:02:03", "2.05 MB"),
     ({"duration": 0, "stream_type": "LIVE"}, "Live", "Size unavailable"),
@@ -274,6 +277,7 @@ def test_published_external_status_has_explicit_length_and_reported_size(tmp_pat
         uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
     callbacks = Queue()
     window, uploads, _idle = _build_window(tmp_path, idle_add=callbacks.put)
@@ -385,6 +389,7 @@ def test_peer_links_open_only_compatible_hosts_and_keep_the_pin_boundary():
         "Peer discovery is unavailable"]
 
 
+@requires_gui_modules("cast_portal.py")
 def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     window, uploads, _ = _build_window(tmp_path)
     upload_id = uploads.create("owner", "film.mkv", 4)["id"]
@@ -394,7 +399,7 @@ def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     accepted_cast = window._cast_path
     window._cast_path = lambda *_args: "Choose a room receiver before casting"
 
-    with pytest.raises(_PortalRequestError, match="Choose a room receiver") as rejected:
+    with pytest.raises(PortalRequestError, match="Choose a room receiver") as rejected:
         window._portal_handle("cast_upload", {**payload, "early": True})
     assert rejected.value.status == 409
     assert upload_id not in window._portal_accepted_uploads
@@ -408,6 +413,7 @@ def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 def test_status_publication_failure_cannot_erase_command_receipt(tmp_path):
     def immediate_idle(callback):
         callback()
@@ -424,6 +430,7 @@ def test_status_publication_failure_cannot_erase_command_receipt(tmp_path):
     uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 @pytest.mark.parametrize("raises", [False, True])
 def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     window, uploads, _ = _build_window(tmp_path)

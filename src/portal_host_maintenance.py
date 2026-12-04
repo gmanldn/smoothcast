@@ -194,7 +194,22 @@ ACTIONS = {
     "browse": "browse_response",
     "folders": "folders_response",
     "console": "console_response",
+    "signal": "signal_response",
+    "music_order": "music_order_response",
+    "threads": "threads_response",
 }
+
+
+def threads_response(handler) -> None:
+    """``POST /api/update {action: threads}``: host-only thread liveness (#3187)."""
+    import portal_host_threads
+    portal_host_threads.threads_response(handler)
+
+
+def music_order_response(handler) -> None:
+    """``POST /api/update {action: music_order}``: pure ordering, any paired session (#3063)."""
+    import portal_music_folder
+    portal_music_folder.music_order_response(handler)
 
 
 def console_response(handler) -> None:
@@ -213,6 +228,18 @@ def console_response(handler) -> None:
     handler._send(200, {"ok": True, "revision": snap["revision"],
                         "lines": [{"seq": r["seq"], "at": r["at"], "count": r["count"],
                                    "text": console_log.format_line(r)} for r in snap["lines"]]})
+
+
+def signal_response(handler) -> None:
+    """Answer ``POST /api/update {action: signal}``: the live audio-signal meter (#3064).
+
+    Host session only and read-only. The page asks only while its panel is open.
+    """
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import signal_meter_log
+    handler._send(200, {"ok": True, **signal_meter_log.shared().snapshot()})
 
 
 def diagnostics_response(handler) -> None:
@@ -283,7 +310,10 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <ol id="hostConsoleLog" aria-label="Casting console" aria-live="off" tabindex="0" style="list-style:none;margin:6px 0;padding:6px 10px;max-height:12em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace"></ol>
 <button id="hostConsoleRefresh" type="button" class="secondary">Refresh</button>
 <span class="field-hint">Paths, links, addresses and tokens are hidden. Use Clear activity to empty it.</span></details>
-<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+<details id="hostSignal" class="host-setting"><summary><strong>Audio signal</strong> <span class="field-hint">Real-time input, processed output and headroom</span></summary>
+<p id="hostSignalHint" class="field-hint" role="status">Meter becomes active while analysing audio.</p>
+<div id="hostSignalBars" role="group" aria-label="Audio signal levels" style="display:grid;grid-template-columns:7em 1fr 5em;gap:4px 8px;align-items:center;margin:6px 0"></div></details>
+__THREADS_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
@@ -485,6 +515,28 @@ function addAbRepeat(){
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();
+function addRecoveryOffer(){
+  // One click runs the single recovery the host offered for the latest failed cast (#3062).
+  const banner=document.getElementById("recoveryBanner");
+  if(!banner||document.getElementById("castRecoverBtn"))return;
+  const btn=document.createElement("button");btn.id="castRecoverBtn";btn.type="button";btn.hidden=true;
+  btn.addEventListener("click",()=>{
+    const state=shortcutState,offer=state&&state.cast_recovery;
+    if(busy||stalePage||!csrf||!offer||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    btn.disabled=true;
+    void act("recover",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{token:offer.token}});
+  });
+  banner.after(btn);
+  const sync=()=>{const offer=shortcutState&&shortcutState.cast_recovery;
+    btn.hidden=!offer;
+    if(offer){const label=typeof offer.label==="string"&&offer.label?offer.label:"Try again";
+      if(btn.textContent!==label)btn.textContent=label;
+      const why=typeof offer.reason==="string"?offer.reason:"";if(btn.title!==why)btn.title=why;
+      btn.disabled=busy||stalePage}};
+  setInterval(sync,500);sync();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addRecoveryOffer);else addRecoveryOffer();
 function addSettingsSearch(){
   const heading=document.getElementById("hostSettingsHeading");
   if(!heading||document.getElementById("hostSettingsSearch"))return;
@@ -539,6 +591,39 @@ linkButton.addEventListener("click",async()=>{
   if(feed)new MutationObserver(()=>{if(box.open)soon()}).observe(feed,{childList:true});
   document.getElementById("hostActivityClear")?.addEventListener("click",()=>{revision=-1;setTimeout(load,300)});
 })();
+(()=>{
+  const box=document.getElementById("hostSignal"),bars=document.getElementById("hostSignalBars"),hint=document.getElementById("hostSignalHint");
+  if(!box||!bars||!hint)return;
+  const rows=[["in_l","Input L"],["in_r","Input R"],["out_l","Output L"],["out_r","Output R"],["master","Master / 0 dBFS"]];
+  const fills={},texts={};
+  for(const [key,label] of rows){
+    const name=document.createElement("span");name.textContent=label;
+    const track=document.createElement("div");track.setAttribute("role","meter");track.setAttribute("aria-label",label);
+    track.setAttribute("aria-valuemin","-60");track.setAttribute("aria-valuemax","6");
+    track.style.cssText="height:10px;background:rgba(127,127,127,.25);border-radius:5px;overflow:hidden";
+    const fill=document.createElement("div");fill.style.cssText="height:100%;width:0;background:#3dc75c";track.append(fill);
+    const text=document.createElement("span");text.className="field-hint";text.textContent="\u2212\u221e";
+    fills[key]=[fill,track];texts[key]=text;bars.append(name,track,text);
+  }
+  let timer=0,busy=false;
+  function paint(d){
+    for(const [key] of rows){
+      const v=d.levels?d.levels[key]:null,[fill,track]=fills[key];
+      const pct=v===null?0:Math.max(0,Math.min(100,(v+60)/66*100));
+      fill.style.width=pct+"%";fill.style.background=v!==null&&v>-1?"#ed473d":v!==null&&v>-12?"#facc29":"#3dc75c";
+      track.setAttribute("aria-valuenow",v===null?"-60":String(v));
+      texts[key].textContent=v===null?"\u2212\u221e":v.toFixed(1)+" dB";
+    }
+    hint.textContent=d.active?(d.hint||"Analysing audio."):"Meter becomes active while analysing audio.";
+  }
+  async function tick(){
+    clearTimeout(timer);if(!box.open||document.hidden)return;
+    if(!busy){busy=true;try{paint(await post("/api/update",{action:"signal"}))}catch(error){hint.textContent=error.message||"The meter is unavailable."}finally{busy=false}}
+    timer=setTimeout(tick,500);
+  }
+  box.addEventListener("toggle",()=>{if(box.open)void tick();else clearTimeout(timer)});
+  document.addEventListener("visibilitychange",()=>{if(box.open&&!document.hidden)void tick()});
+})();
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";
@@ -549,4 +634,13 @@ save.addEventListener("click",async()=>{
   finally{save.disabled=false}
 });
 })();
-</script></section>"""
+__THREADS_SCRIPT__</script></section>"""
+
+
+def _with_threads(html: str) -> str:
+    import portal_host_threads
+    return (html.replace("__THREADS_PANEL__", portal_host_threads.PANEL)
+                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
+
+
+_PANEL = _with_threads(_PANEL)

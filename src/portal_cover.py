@@ -1,0 +1,210 @@
+"""Cover art for the web live pane's preview window (#3254). GTK-free.
+
+When a local movie, show or track loads the control owner publishes only an
+opaque ``cover_id`` plus a parsed title and year. A background worker then
+looks the art up ON THE HOST'S OWN FILES (a poster beside the file, or the
+track's embedded picture) and the browser fetches it with ``POST /api/cover``.
+Nothing leaves the machine, no client path is accepted, one lookup runs per
+media change, and a miss is a normal answer (the page draws a bordered
+placeholder), never an error and never a playback delay.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import secrets
+from threading import Lock
+from typing import NamedTuple
+
+from portal_errors import PortalRequestError
+
+MAX_ART_BYTES = 1_572_864
+_STEMS = ("poster", "folder", "cover", "front", "movie", "thumb")
+_EXTS = (".jpg", ".jpeg", ".png")
+_NOISE = re.compile(
+    r"\b(?:\d{3,4}p|4k|uhd|hdr\d*|web[- .]?(?:rip|dl)|blu[- .]?ray|bdrip|brrip|dvdrip|hdtv|x26[45]|h[. ]?26[45]|"
+    r"hevc|aac\d*|ac3|dts|remux|proper|repack|extended|unrated)\b.*$", re.I)
+_EPISODE = re.compile(r"\bS(\d{1,3})E(\d{1,3})\b.*$", re.I)
+_YEAR = re.compile(r"[\s.(\[_-]((?:19|20)\d\d)(?=[\s.)\]_-]|$)")
+
+
+class Art(NamedTuple):
+    data: bytes
+    mime: str
+
+
+class Cover(NamedTuple):
+    path: Path
+    title: str
+    year: int | None
+    audio: bool
+    embedded: bool
+
+
+def parse_title(name: str) -> tuple[str, int | None]:
+    """Display title and release year from a file name: ``Heat.1995.1080p.mkv`` -> ``("Heat", 1995)``."""
+    stem = os.path.splitext(os.path.basename(str(name)))[0]
+    year = None
+    padded = " " + stem
+    # The release year is the last one that is not the title's first word ("2001.A.Space.Odyssey.1968").
+    found = [m for m in _YEAR.finditer(padded) if m.start() > 0]
+    if found:
+        year = int(found[-1].group(1))
+        stem = padded[:found[-1].start()].strip() or stem
+    stem = _EPISODE.sub(lambda m: f"S{int(m.group(1)):02d} E{int(m.group(2)):02d}", stem)
+    stem = _NOISE.sub("", stem)
+    text = re.sub(r"[._]+", " ", stem)
+    text = re.sub(r"\s+", " ", text).strip(" -")
+    return (text or str(name))[:120], year
+
+
+def _sniff(data: bytes) -> str | None:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    return None
+
+
+def _read(path: Path) -> Art | None:
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ART_BYTES:
+            return None
+        with path.open("rb") as handle:
+            data = handle.read(MAX_ART_BYTES + 1)
+    except OSError:
+        return None
+    mime = _sniff(data) if len(data) <= MAX_ART_BYTES else None
+    return Art(data, mime) if mime else None
+
+
+def find_art(cover: Cover, *, embedded=None) -> Art | None:
+    """A poster next to the file, else (audio only) its embedded picture; None when there is none."""
+    folder, stem = cover.path.parent, cover.path.stem
+    names = [f"{stem}-poster", stem] + list(_STEMS)
+    for name in names:
+        for ext in _EXTS:
+            art = _read(folder / (name + ext))
+            if art is not None:
+                return art
+    if cover.audio and cover.embedded and embedded is not None:
+        try:
+            data = embedded(cover.path)
+        except Exception:  # noqa: BLE001 - a miss is normal; never fail the room
+            return None
+        mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
+        return Art(data, mime) if mime else None
+    return None
+
+
+class CoverBridge:
+    """One lazy lookup per published media; HTTP workers see only the opaque token."""
+
+    def __init__(self, start, *, resolve=find_art):
+        self._start, self._resolve = start, resolve
+        self._lock = Lock()
+        self._cover: Cover | None = None
+        self._token: str | None = None
+        self._result: tuple[str, Art | None] | None = None
+
+    def publish(self, cover: Cover | None) -> str | None:
+        with self._lock:
+            if cover == self._cover:
+                return self._token
+            self._cover = cover
+            self._token = secrets.token_hex(16) if cover is not None else None
+            self._result = None
+            token = self._token
+        if cover is not None:
+            self._start(lambda: self._lookup(token, cover))
+        return token
+
+    def _lookup(self, token: str, cover: Cover) -> None:
+        try:
+            art = self._resolve(cover)
+        except Exception:  # noqa: BLE001
+            art = None
+        with self._lock:
+            if token == self._token:
+                self._result = (token, art)
+
+    def current(self, token) -> bool:
+        with self._lock:
+            return isinstance(token, str) and token == self._token and self._cover is not None
+
+    def request(self, token):
+        """``Art``, ``False`` (looked up, none found) or ``None`` (still looking)."""
+        with self._lock:
+            if not self.current_locked(token):
+                return None
+            if self._result is None:
+                return None
+            return self._result[1] if self._result[1] is not None else False
+
+    def current_locked(self, token) -> bool:
+        return isinstance(token, str) and token == self._token and self._cover is not None
+
+
+def eligible_cover(window, state) -> Cover | None:
+    """The owned local file now loaded; external streams have no file to look up."""
+    media = getattr(window, "media", None)
+    path = getattr(media, "path", None)
+    if (getattr(window, "external", True) or not state.get("active")
+            or getattr(window, "session", None) is None or not isinstance(path, Path)
+            or not path.is_absolute()):
+        return None
+    title, year = parse_title(path.name)
+    audio = bool(getattr(media, "is_audio_only", False))
+    cfg = getattr(window, "cfg", None) or {}
+    return Cover(path, title, year, audio, cfg.get("show_cover_art", True) is not False)
+
+
+def publish_room_cover(server, window, state, *, submit, embedded=None) -> None:
+    """Run on the control owner. Publishes the token and parsed title; never touches disk itself."""
+    cover = eligible_cover(window, state)
+    bridge = getattr(server, "cover_bridge", None)
+    if bridge is None and cover is not None:
+        def start(work):
+            submit(work, domain="background")  # no worker: the page keeps its placeholder
+        bridge = server.cover_bridge = CoverBridge(start, resolve=lambda c: find_art(c, embedded=embedded))
+    token = bridge.publish(cover) if bridge is not None else None
+    state["cover_id"] = token
+    state["cover_title"] = cover.title if cover is not None else None
+    state["cover_year"] = cover.year if cover is not None else None
+
+
+def route(handler, method, path) -> bool:
+    """POST /api/cover: 200 image, 202 still looking, 404 no art, 409 media changed."""
+    if path != "/api/cover":
+        return False
+    if method != "POST":
+        handler._error(405, "Method not allowed")
+        return True
+    if not handler._client_compatible():
+        return True
+    if not handler._authorized(path, method, csrf=True) or handler._throttle("read"):
+        return True
+    try:
+        body = handler._body()
+    except PortalRequestError as exc:
+        handler._exception_error(exc)
+        return True
+    token = body.get("cover_id")
+    if set(body) - {"cover_id"} or not isinstance(token, str) or len(token) != 32:
+        handler._error(400, "Invalid cover request")
+        return True
+    bridge = getattr(handler.server, "cover_bridge", None)
+    if bridge is None or not bridge.current(token):
+        handler._error(409, "Playback changed")
+        return True
+    found = bridge.request(token)
+    if not bridge.current(token):
+        handler._error(409, "Playback changed")
+    elif found is None:
+        handler._send(202, {"ok": True, "pending": True})
+    elif found is False:
+        handler._error(404, "No cover art")
+    else:
+        handler._send(200, found.data, content_type=found.mime)
+    return True

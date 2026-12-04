@@ -15,7 +15,7 @@ import cast_portal
 import lifecycle_core
 from cast_app_lifecycle import AppLifecycleMixin
 from entry_name import EntryName
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 from portal import Portal
 import reliability_metrics
 import shutdown_plan
@@ -145,6 +145,7 @@ def window(*, keep=False, mode="transcode"):
 
 
 class GuardTests(unittest.TestCase):
+    @requires_gui_modules("cast_portal.py")
     def test_monitor_stop_uses_scoped_media_task(self):
         monitor = mock.Mock()
         meter = mock.Mock()
@@ -177,6 +178,7 @@ class GuardTests(unittest.TestCase):
         runtime.fn(runtime.scope)
         monitor.stop.assert_called_once_with()
 
+    @requires_gui_modules("cast_portal.py")
     def test_close_while_starting_holds_app_and_hides_window(self):
         obj = window()
         self.assertTrue(obj._on_close(None))
@@ -188,6 +190,7 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(obj._on_close(None))
         self.assertEqual(obj.app.holds, 1)  # no double hold
 
+    @requires_gui_modules("cast_portal.py")
     def test_finished_startup_closes_once_and_stops_cast_when_keep_off(self):
         obj = window(keep=False)
         obj._on_close(None)
@@ -204,6 +207,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(obj.saved, 1)
         self.assertEqual(obj.cfg["window_width"], 1000)
 
+    @requires_gui_modules("cast_portal.py")
     def test_session_cleanup_starts_even_when_media_pool_is_saturated(self):
         runtime = task_runtime.Runtime(limits={"network": 1, "disk": 1, "cpu": 1, "media": 1})
         occupied, release, stopped = threading.Event(), threading.Event(), threading.Event()
@@ -224,6 +228,7 @@ class GuardTests(unittest.TestCase):
             self.assertTrue(runtime.shutdown(budget=1.0))
         session.stop.assert_called_once_with("Test TV")
 
+    @requires_gui_modules("cast_portal.py")
     def test_keep_streaming_preserves_cast_but_never_dlna_server(self):
         for mode, stopped in (("transcode", False), ("dlna", True)):
             with self.subTest(mode=mode):
@@ -243,6 +248,7 @@ class GuardTests(unittest.TestCase):
                 else:
                     session.stop.assert_not_called()
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_quit_overlaps_goodbyes_and_joins_worker(self):
         obj = window()
         obj._closing = True
@@ -263,6 +269,7 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(obj._entry_name)
         self.assertIsNone(obj._portal)
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_quit_runs_the_two_goodbyes_concurrently(self):
         entry_zeroconf, portal_zeroconf = mock.Mock(), mock.Mock()
         starts: list[float] = []
@@ -303,6 +310,7 @@ class GuardTests(unittest.TestCase):
         portal.server.shutdown.assert_called_once()
         portal.server.server_close.assert_called_once()
 
+    @requires_gui_modules("cast_portal.py")
     def test_entry_name_goodbye_is_admitted_without_a_wall_clock_deadline(self):
         """A busy runtime must not silently drop the goodbye (#2090).
 
@@ -352,6 +360,7 @@ class GuardTests(unittest.TestCase):
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.assert_called_once()
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_rebind_closes_entry_before_stopping_server(self):
         obj = window()
         order = []
@@ -363,6 +372,7 @@ class GuardTests(unittest.TestCase):
             obj._stop_portal()
         self.assertEqual(order, ["entry", "portal"])
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_shutdown_does_not_wait_for_hung_server(self):
         obj = window()
         obj._portal = mock.Mock()
@@ -377,6 +387,7 @@ class GuardTests(unittest.TestCase):
         finally:
             release.set()
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_quit_does_not_wait_indefinitely_for_entry(self):
         obj = window()
         obj._closing = True

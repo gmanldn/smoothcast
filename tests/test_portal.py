@@ -18,6 +18,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+from gui_source import requires_gui_modules
+import portal_cast_upload
 
 
 PIN = "234567"
@@ -260,10 +262,11 @@ const listeners = new Map(), timers = new Map();
 const elements = new Map();
 function element(id) {
   if(!elements.has(id)){
-    elements.set(id, {files: [], hidden: false, textContent: "", className: "",
+    elements.set(id, {files: [], hidden: false, textContent: "", className: "", dataset: {},
                       addEventListener(){}, focus(){this.focused=true},
                       getAttribute(){return null}, setAttribute(){}, removeAttribute(){},
                       contains(){return false}, querySelectorAll(){return []},
+                      getContext(){return {clearRect(){}, drawImage(){}}},
                       classList: {add(){}, remove(){}, toggle(){}},
                       querySelector(){return element("loginButton")}});
   }
@@ -271,10 +274,12 @@ function element(id) {
 }
 const document = {
   hidden: false,
-  addEventListener(name, handler){listeners.set(name, handler)},
+  // Several independent features register visibilitychange handlers: keep all of them.
+  addEventListener(name, handler){listeners.set(name, [...(listeners.get(name) || []), handler])},
   getElementById: element,
   querySelectorAll(){return []},
 };
+const fire = name => (listeners.get(name) || []).forEach(handler => handler());
 const window = {addEventListener(){}};
 const location = {origin:"http://127.0.0.1:4321", hash:"", pathname:"/",
                   search:"", reload(){}}; // Browser globals for room-share and blade controls.
@@ -284,9 +289,11 @@ const setTimeout = (callback, delay) => {
   return timerId;
 };
 const clearTimeout = id => timers.delete(id);
+const setInterval = () => 0; // background pollers must not keep the harness alive
 const fetch = (_url, {signal}) => {
   if(_url==="/api/session")return Promise.resolve({status:401,ok:false,
     json:async()=>({ok:false,error:"Session expired"})});
+  if(_url!=="/api/status")return Promise.resolve({status:404,ok:false,json:async()=>({})}); // other features' polls are not under test
   requests++;
   return new Promise((resolve, reject) => {
     respond = resolve;
@@ -310,10 +317,10 @@ const fetch = (_url, {signal}) => {
   const retry = [...timers.values()][0];
   assert.ok(retry.delay >= 4000 && retry.delay <= 4500);
   document.hidden = true;
-  listeners.get("visibilitychange")();
+  fire("visibilitychange");
   assert.equal(timers.size, 0);
   document.hidden = false;
-  listeners.get("visibilitychange")();
+  fire("visibilitychange");
   assert.equal(requests, 2);
   pendingUpload = {path:"/api/uploads/stale"};
   uploading = true;
@@ -753,14 +760,21 @@ def test_revocation_cancels_private_guest_upload_without_touching_playback(tmp_p
         manager.close()
 
 
+@requires_gui_modules("cast_ui.py")
 def test_desktop_wires_host_only_revoke_and_confirmed_end_access():
     from gui_source import main_window_methods
     methods = main_window_methods()
     assert "portal_guest_dropdown" in methods["_build_portal_card"]
     assert "portal_end_access_button" in methods["_build_portal_card"]
-    assert "revoke_guest" in methods["_portal_revoke_selected"]
+    # The desktop controller delegates to the shared host core, which owns the
+    # portal calls (the logic moved out of the GTK methods).
+    import inspect
+    import portal_host_core
+    assert "portal_host_core.revoke_selected_guest" in methods["_portal_revoke_selected"]
+    assert "current.revoke_guest(" in inspect.getsource(portal_host_core.revoke_selected_guest)
     assert "Adw.MessageDialog" in methods["_portal_confirm_end_access"]
-    assert "current.end_guest_access()" in methods["_portal_end_guest_access"]
+    assert "portal_host_core.end_guest_access" in methods["_portal_end_guest_access"]
+    assert "current.end_guest_access()" in inspect.getsource(portal_host_core.end_guest_access)
 
 
 def test_host_can_revoke_one_guest_without_stopping_playback_or_others(rig):
@@ -921,7 +935,13 @@ def test_profile_edit_only_changes_the_authenticated_participant(rig):
     assert people == {first["participant"]["id"]: hostile,
                       second["participant"]["id"]: "Alex"}
     assert "textContent=person.name" in portal._HTML
-    assert "innerHTML" not in portal._HTML
+    # innerHTML is only allowed for fixed markup: every assignment must be a
+    # concatenation of single-quoted literals, never a variable or template.
+    page = portal._HTML
+    assert "outerHTML" not in page and "insertAdjacentHTML" not in page
+    static = re.compile(r"""\.innerHTML\s*=\s*'[^'\\$]*'(?:\s*\+\s*'[^'\\$]*')*\s*;""")
+    for match in re.finditer(r"innerHTML", page):
+        assert static.match(page, match.start() - 1), page[match.start() - 40:match.start() + 80]
 
 
 def test_room_rename_is_visible_and_available_only_to_host_session(rig):
@@ -1264,6 +1284,7 @@ def test_copy_room_link_uses_only_the_current_listener_url():
     assert clipboard == ["http://192.168.1.20:8765/", "http://192.168.1.21:8766/"]
 
 
+@requires_gui_modules("cast_ui.py")
 def test_application_wires_portal_into_home_screen_and_closes_it():
     from gui_source import main_window_methods
     methods = main_window_methods()
@@ -1300,7 +1321,12 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
         assert operation in queue_actions
     assert "w.clear_queue()" in queue_actions
     assert "queue_revision" in queue_actions
-    assert "_portal_observe_queue()" in methods["_portal_handle"]
+    # Cast Now moved into the GTK-free portal_cast_upload service; the window's
+    # _portal_handle only delegates to it (#2007), so assert both ends.
+    assert "portal_cast_upload.cast_upload(" in methods["_portal_handle"]
+    assert "portal_cast_upload.command(" in methods["_portal_handle"]
+    cast_upload_src = (Path(__file__).resolve().parents[1] / "src/portal_cast_upload.py").read_text(encoding="utf-8")
+    assert "_portal_observe_queue()" in cast_upload_src
     assert "portal_queue_id" in methods["_portal_queue_status"]
     assert "queue_durations" in methods["_portal_queue_status"]
 
@@ -1919,13 +1945,14 @@ def test_upload_storage_failure_is_actionable_and_preserves_resume(
         uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     """A synchronous cast failure must not become an accepted upload."""
     from textwrap import dedent
 
     from gui_source import main_window_methods
 
-    namespace = {"portal": portal, "time": time}
+    namespace = {"portal": portal, "time": time, "portal_cast_upload": portal_cast_upload}
     exec(dedent(main_window_methods()["_portal_handle"]), namespace)
     handle = namespace["_portal_handle"]
     path = tmp_path / "clip.mkv"
@@ -1951,6 +1978,7 @@ def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     assert cast.call_count == 2
 
 
+@requires_gui_modules("cast_portal.py")
 def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     """A played upload joins the queue under the guest's filename, not the opaque id."""
     from textwrap import dedent
@@ -1958,7 +1986,7 @@ def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     from gui_source import main_window_methods
     import cast_portal_queue
 
-    namespace = {"portal": portal, "time": time}
+    namespace = {"portal": portal, "time": time, "portal_cast_upload": portal_cast_upload}
     exec(dedent(main_window_methods()["_portal_handle"]), namespace)
     handle = namespace["_portal_handle"]
     path = tmp_path / ("a" * 32 + ".mp4")     # the stored name is the upload id
@@ -2373,7 +2401,7 @@ mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestinat
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
-scRenderMeshRoom=noop,scRenderScreens=noop;
+scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop;
 """
     scenario = r"""
 const assert=require("node:assert/strict");

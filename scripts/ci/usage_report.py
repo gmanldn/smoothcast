@@ -18,6 +18,8 @@ are informational subsets and are never added again. Missing optional values
 report as unavailable (``null`` with a nonzero count), never as zero. No
 network, credentials, prompt contents or background collection.
 Outcome metrics describe supplied records, not independent closure evidence.
+Verified metrics require a completed attempt with its own qualified_date;
+all supplied attempt costs remain in the denominator.
 Multiple attempts may be legitimate collaboration; model-level issue counts
 can overlap and must not be summed as global completions.
 """
@@ -158,6 +160,13 @@ def _costs(records: list[dict]) -> tuple[dict[str, float], int]:
     return totals, sum(1 for record in records if "billed_cost" not in record)
 
 
+def _verified_issues(records: list[dict]) -> set[int]:
+    """Qualification belongs to the completed attempt, not another attempt."""
+    return {r["issue"] for r in records
+            if r["acceptance_state"] == "completed" and "qualified_date" in r
+            and ("date" not in r or r["qualified_date"] >= r["date"])}
+
+
 def _outcomes(records: list[dict]) -> dict:
     """Describe supplied attempts; never infer duplicate work or verified closure."""
     states = {state: {"attempts": 0, "billed_tokens": 0}
@@ -172,11 +181,15 @@ def _outcomes(records: list[dict]) -> dict:
         counts[issue] = counts.get(issue, 0) + 1
         if state == "completed":
             completed.add(issue)
+    verified = _verified_issues(records)
     billed = sum(s["billed_tokens"] for s in states.values())
     unsuccessful = states["failed"]["billed_tokens"] + states["abandoned"]["billed_tokens"]
     return {
         "by_state": states,
         "completed_tickets": len(completed),
+        "verified_tickets": len(verified),
+        "verified_tickets_per_million_tokens": len(verified) * 1_000_000 / billed if billed else None,
+        "tokens_per_verified_ticket": billed / len(verified) if verified else None,
         "completed_tickets_per_million_tokens": len(completed) * 1_000_000 / billed if billed else None,
         "failed_abandoned_token_share": unsuccessful / billed if billed else None,
         "multi_attempt_issues": sum(count > 1 for count in counts.values()),
@@ -216,7 +229,8 @@ def _qualification(records: list[dict]) -> dict:
             continue
         if "date" in record:
             done[record["issue"]] = min(done.get(record["issue"], record["date"]), record["date"])
-        if "qualified_date" in record:
+        if ("qualified_date" in record
+                and ("date" not in record or record["qualified_date"] >= record["date"])):
             qualified[record["issue"]] = min(
                 qualified.get(record["issue"], record["qualified_date"]), record["qualified_date"])
     lags = sorted((datetime.date.fromisoformat(qualified[i])
@@ -236,8 +250,7 @@ def _work_status(records: list[dict]) -> dict:
     some attempt blocked), open (the rest). Source-integrated = accepted + awaiting."""
     issues = {r["issue"] for r in records}
     done = {r["issue"] for r in records if r["acceptance_state"] == "completed"}
-    accepted = {r["issue"] for r in records
-                if r["issue"] in done and "qualified_date" in r}
+    accepted = _verified_issues(records)
     blocked = {r["issue"] for r in records
                if r["acceptance_state"] == "blocked"} - done
     return {
@@ -285,9 +298,14 @@ def _summary(records: list[dict]) -> dict:
 
 def aggregate(records: list[dict], cohort: str) -> dict:
     summary = _summary(records)
+    # One grouping pass instead of rescanning all records for every ticket/model.
+    issue_groups: dict[int, list[dict]] = {}
+    model_groups: dict[tuple[str, str], list[dict]] = {}
+    for record in records:
+        issue_groups.setdefault(record["issue"], []).append(record)
+        model_groups.setdefault((record["model"], record["provider"]), []).append(record)
     by_issue: list[dict] = []
-    for issue in sorted({record["issue"] for record in records}):
-        group = [record for record in records if record["issue"] == issue]
+    for issue, group in sorted(issue_groups.items()):
         costs, _ = _costs(group)
         by_issue.append({
             "issue": issue,
@@ -298,8 +316,7 @@ def aggregate(records: list[dict], cohort: str) -> dict:
             "billed_cost": costs or None,
         })
     by_model: list[dict] = []
-    for model, provider in sorted({(r["model"], r["provider"]) for r in records}):
-        group = [r for r in records if r["model"] == model and r["provider"] == provider]
+    for (model, provider), group in sorted(model_groups.items()):
         costs, _ = _costs(group)
         by_model.append({
             "model": model,
@@ -326,6 +343,9 @@ def _cohort_brief(report: dict) -> dict:
         "tokens_per_completed_ticket": ratio["value"],
         "completed_tickets_per_million_tokens":
             report["outcomes"]["completed_tickets_per_million_tokens"],
+        "verified_tickets": report["outcomes"]["verified_tickets"],
+        "tokens_per_verified_ticket": report["outcomes"]["tokens_per_verified_ticket"],
+        "verified_tickets_per_million_tokens": report["outcomes"]["verified_tickets_per_million_tokens"],
         "unavailable": report["unavailable"],
     }
 
@@ -343,6 +363,8 @@ def compare(baseline: dict, candidate: dict) -> dict:
     ratio_delta = None if base_ratio is None or cand_ratio is None else cand_ratio - base_ratio
     base_rate = baseline["outcomes"]["completed_tickets_per_million_tokens"]
     cand_rate = candidate["outcomes"]["completed_tickets_per_million_tokens"]
+    base_verified = baseline["outcomes"]["tokens_per_verified_ticket"]
+    cand_verified = candidate["outcomes"]["tokens_per_verified_ticket"]
     return {
         "baseline": _cohort_brief(baseline),
         "candidate": _cohort_brief(candidate),
@@ -352,7 +374,12 @@ def compare(baseline: dict, candidate: dict) -> dict:
             "completed_tickets": candidate["completed_tickets"] - baseline["completed_tickets"],
             "billed_tokens": candidate["billed_tokens"] - baseline["billed_tokens"],
             "tokens_per_completed_ticket": ratio_delta,
-            "tokens_per_completed_ticket_ratio": (cand_ratio / base_ratio) if base_ratio else None,
+            "tokens_per_completed_ticket_ratio": (cand_ratio / base_ratio)
+            if base_ratio and cand_ratio is not None else None,
+            "tokens_per_verified_ticket": None if base_verified is None or cand_verified is None
+            else cand_verified - base_verified,
+            "tokens_per_verified_ticket_ratio": (cand_verified / base_verified)
+            if base_verified and cand_verified is not None else None,
             "completed_tickets_per_million_tokens":
                 None if base_rate is None or cand_rate is None else cand_rate - base_rate,
         },
@@ -401,7 +428,9 @@ def _human(report: dict) -> str:
     work = report["work_status"]
     lines.append(f"work status: {work['source_integrated']} source-integrated "
                  f"({work['accepted']} accepted, {work['awaiting_verification']} "
-                 f"awaiting verification); {work['blocked']} blocked; {work['open']} open")
+                 f"awaiting verification); {work['blocked']} blocked; {work['open']} open; "
+                 f"tokens/verified ticket: {outcomes['tokens_per_verified_ticket']}; "
+                 f"verified/million tokens: {outcomes['verified_tickets_per_million_tokens']}")
 
     comparison = report.get("comparison")
     if comparison is not None:

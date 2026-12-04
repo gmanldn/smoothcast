@@ -123,6 +123,14 @@ def test_no_session_closes_without_prompt():
     assert run(host, core.deny_confirm) is False and host.finished == 1
 
 
+def test_close_saves_then_flushes_the_debounced_config_writer():
+    host = make_host(session=False)
+    calls = []
+    assert run(host, core.deny_confirm, save_config=lambda cfg: calls.append(("save", cfg)),
+               flush_config=lambda: calls.append("flush")) is False
+    assert calls == [("save", host.cfg), "flush"]
+
+
 def test_cast_starting_defers_close_via_view_hook():
     host = make_host(session=False, starting=True, keep=True)
     view = mock.Mock()

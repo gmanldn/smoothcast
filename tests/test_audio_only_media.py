@@ -21,7 +21,10 @@ import server as hls_server
 import streamer
 from fakecast.receiver import CastMessage, FakeCastReceiver, NS_MEDIA
 from playback_state import next_media
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
@@ -280,6 +283,7 @@ class AudioOnlyMediaTests(unittest.TestCase):
         namespace = {
             "pathlib": pathlib,
             "playback_state": __import__("playback_state"),
+            "session_plan": __import__("session_plan"),
             "settings": __import__("settings"),
             "reliability_metrics": reliability_metrics,
             "Async": type("Async", (), {
@@ -305,6 +309,7 @@ class AudioOnlyMediaTests(unittest.TestCase):
         window._device = lambda: "Cast fake"
         window._record_watch = lambda *_args: None
         window._stop_monitor = lambda: None
+        window._sync_encoder_supervision = lambda *_args: None
         window._set_levels_hint = lambda *_args: None
         window._refresh_controls = lambda: None
         window._rebuild_queue = lambda: None

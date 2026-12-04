@@ -157,6 +157,7 @@ function renderPeers(p,a){observed.push(["peers",p,a])}
 const window={scRenderMeshRoom:s=>observed.push(["mesh",s.mesh_link_activity])};
 function renderNetworkActivity(n){observed.push(["streams",n])}
 function syncScrubPreview(s){}
+function monitorText(){}
 """
     scenario = r"""
 assert.equal(applyStatus({state:{snapshot_version:4,queue_revision:8,queue:[{id:"new"}],link_jobs:[{kind:"youtube"},{kind:"magnet"}],room:{participants:[]},peers:[],peer_discovery_available:true,mesh_link_activity:{nodes:[{name:"pnode"}]},network_activity:[{title:"Local video"}]}}),true);

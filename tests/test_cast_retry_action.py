@@ -17,7 +17,8 @@ import cast_recovery
 import cast_retry_ui
 import install_store
 import retry_component
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
+import session_plan
 
 NAMES = ("_cast_failed",)
 
@@ -29,6 +30,7 @@ def make_window(*, session=None, busy=False, closing=False, plan_kwargs=None):
           "cast_failure_code": cast_failure_code, "LABELS": {
               "retry": "Try again", "alternate_encoding": "Convert and retry"},
           "fmt_time": cast_recovery.format_position,
+          "session_plan": session_plan,
           "reliability_metrics": SimpleNamespace(fail_attempt=lambda *_a: None,
                                                  finish_active=lambda *_a: None),
           "install_store": SimpleNamespace(record_event=lambda *_a, **_k: None),
@@ -164,6 +166,7 @@ def test_inactive_leftover_session_does_not_block_a_retry():
     w._cast_path.assert_called_once()
 
 
+@requires_gui_modules("cast_ui.py")
 def test_toast_api_builds_one_button_and_callback_without_gtk():
     source = main_window_methods()["toast"]
     assert 'toast.set_button_label(label)' in source and '"button-clicked"' in source
@@ -223,7 +226,18 @@ def test_history_is_recorded_per_failure_and_bounded():
     w = make_window()
     for _ in range(40):
         run_failure(w)
-    assert len(w._cast_tried) <= 16
+    assert len(w._cast_tried) == session_plan.ATTEMPT_HISTORY == 16
+    assert set(w._cast_tried) == {("Living Room", "direct")}
+
+
+def test_each_failure_really_records_its_receiver_and_mode():
+    # _cast_failed swallows bookkeeping errors (a NameError for a missing
+    # exec-namespace global would pass silently), so assert the record itself.
+    w = make_window()
+    run_failure(w, mode="transcode")
+    assert w._cast_tried == [("Living Room", "transcode")]
+    run_failure(w, mode="direct")
+    assert w._cast_tried == [("Living Room", "transcode"), ("Living Room", "direct")]
 
 
 def test_cast_path_forces_hls_once_and_resets_history_for_fresh_user_casts():
@@ -236,6 +250,7 @@ def test_cast_path_forces_hls_once_and_resets_history_for_fresh_user_casts():
     assert body.index("self._cast_tried = []") < body.index("self._retry_in_flight = False")
 
 
+@requires_gui_modules("cast_control.py")
 def test_retry_controller_is_composed_not_a_main_window_base():
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text("utf-8")
     assert "from cast_retry_ui import RetryController" in control
