@@ -273,8 +273,13 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
     ready = next((p for p in candidates
                   if python_ok(p) and gui_ok(p)), None)
     manager = manager_for_linux()
+    installed = venv_python()
+    # A repair can reuse this runtime. Probe venv creation only if setup may
+    # need to build a replacement, since ensurepip is slow on a busy host.
     venv_ready = bool(ready) and (
-        manager != "apt-get" or venv_supported(ready)
+        manager != "apt-get"
+        or (installed.is_file() and python_ok(installed) and gui_ok(installed))
+        or venv_supported(ready)
     )
     if check:
         if not ready or missing or not venv_ready:
