@@ -579,7 +579,7 @@ class DbusFastBus:
                 command()
             except Exception:  # noqa: BLE001 - a refused command is not a bus failure
                 error_log.log_throttled("mpris.command", "MPRIS command failed",
-                                        code="mpris.command_failed")
+                                        code="runtime.mpris_command_failed")
         try:
             executor.submit(guarded)
         except RuntimeError:  # shut down
@@ -603,7 +603,7 @@ class DbusFastBus:
                        for name, value in changed.items()}
             iface.emit_properties_changed(payload)
         except Exception:  # noqa: BLE001 - a signal failure must not stop the loop
-            error_log.log_throttled("mpris.emit", "MPRIS signal failed", code="mpris.emit_failed")
+            error_log.log_throttled("mpris.emit", "MPRIS signal failed", code="runtime.mpris_emit_failed")
 
     def close(self) -> None:
         loop, stop = self._loop, self._stop
@@ -666,7 +666,7 @@ class DbusFastBus:
                         service.refresh()
                     except Exception:  # noqa: BLE001 - a bad snapshot must not end the loop
                         error_log.log_throttled("mpris.refresh", "MPRIS refresh failed",
-                                                code="mpris.refresh_failed")
+                                                code="runtime.mpris_refresh_failed")
         finally:
             self.connected.clear()
             try:
