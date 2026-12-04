@@ -112,9 +112,13 @@ changelog in a ticket PR; generate the journal with
 
 ### Serial integration and required identity
 
-An opt-in single-writer integration lane and the strict fresh-base release
-identity gate are documented in the [release flow](../RELEASE_FLOW.md);
-ordinary parallel `ship` remains the default.
+The single-writer integration lane and strict fresh-base release identity gate
+are documented in the [release flow](../RELEASE_FLOW.md). Once a clone observes
+a valid coordinator lease, `ship` keeps submitting source-only work even during
+coordinator outages. Pending delivery is not a request to redo source or
+allocate a PATCH. Use `SC_INTEGRATION_QUEUE=1` on new fleet clones if the
+coordinator is configured but temporarily unavailable. Classic shipping is an
+unenrolled fallback or explicit emergency override only.
 
 ## Main — manual owner action only
 
