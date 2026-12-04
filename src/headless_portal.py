@@ -265,8 +265,8 @@ class HostedPortal:
             active_playback_path=lambda: host.now_playing)
         self.server, self.port_fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),
-            uploads=uploads, status_snapshot=host._portal_status.read,
-            fence=host.fence, pin_required=pin_required)
+            uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
+            pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         self.server.status_peek = host._portal_status.peek
         # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
         self.on_pin_rotated: Callable[[str], object] | None = None
