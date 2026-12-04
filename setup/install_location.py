@@ -304,7 +304,7 @@ def _installed_sources(source: Path, destination: Path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if first:
         # Do not adopt a directory created by another installer after our check.
-        destination.mkdir()
+        destination.mkdir(mode=0o700)  # Managed staging requires a private root.
     backup = Path(tempfile.mkdtemp(prefix=".smoothcast-install-backup-",
                                    dir=destination.parent))
     saved: list[str] = []

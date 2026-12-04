@@ -1,58 +1,144 @@
-"""Refresh splash timing, one-shot behavior and offline escape."""
+"""Splash readiness contract: cold loads, stale recovery, no premature login."""
 import shutil
 import subprocess
 
-import pytest
-import portal
+from pathlib import Path
+import unittest
 
+ROOT = Path(__file__).resolve().parents[1]
+HTML = (ROOT / "src/portal.py").read_text(encoding="utf-8")
+JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
 
-@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
-@pytest.mark.parametrize("navigation", ["reload", "navigate", "back_forward"])
-def test_refresh_splash(navigation):
-    script = portal._HTML.split('<script id="scBootInit">', 1)[1].split("</script>", 1)[0]
-    harness = r"""
-const assert = require("node:assert/strict");
-let now=0, next=0, routes=0;
-const timers=new Map(), classes=new Set();
-const nodes={scBoot:{hidden:false},login:{hidden:true},dashboard:{hidden:true},error:{textContent:""}};
+HARNESS = r"""
+const assert=require("node:assert/strict");
+let now=0,next=0,routes=0,reduced=false;
+const timers=new Map(),classes=new Set(),fade=new Set();
+const nodes={scBoot:{hidden:true,classList:{add:x=>fade.add(x),remove:x=>fade.delete(x)}},
+ scBootHint:{hidden:true,textContent:""},scBootRetry:{hidden:true},login:{hidden:true}};
 const document={documentElement:{classList:{add:x=>classes.add(x),remove:x=>classes.delete(x)}},getElementById:id=>nodes[id]};
 const window={scBootRoute:()=>routes++};
-const performance={now:()=>now,getEntriesByType:()=>[{type:process.argv[2]}]};
+const matchMedia=()=>({matches:reduced});
 function setTimeout(fn,ms){const id=++next;timers.set(id,{fn,at:now+ms});return id}
 function clearTimeout(id){timers.delete(id)}
 function tick(at){while(true){const due=[...timers].filter(([,t])=>t.at<=at).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;now=due[1].at;timers.delete(due[0]);due[1].fn()}now=at}
 """
-    scenario = r"""
-if(process.argv[2]!=="reload"){
-  assert.equal(classes.size,0);assert.equal(timers.size,0);assert.equal(window.scBootReady,undefined);
-}else{
-  assert(classes.has("sc-boot"));assert(window.scBootPending());
-  tick(200);window.scBootReady();window.scBootReady();
-  tick(999);assert(classes.has("sc-boot"));
-  tick(1000);assert.equal(classes.size,0);assert(nodes.scBoot.hidden);assert.equal(routes,1);
-  window.scBootReady();tick(9000);assert.equal(routes,1);assert.equal(timers.size,0);
-}
-"""
-    subprocess.run(["node", "-", navigation], input=harness + script + scenario,
+
+
+def _run(scenario):
+    if not shutil.which("node"):
+        raise unittest.SkipTest("requires Node.js")
+    script = HTML.split('<script id="scBootInit">', 1)[1].split("</script>", 1)[0]
+    subprocess.run(["node", "-"], input=HARNESS + script + scenario,
                    text=True, check=True, timeout=30)
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
-def test_refresh_splash_watchdog():
-    script = portal._HTML.split('<script id="scBootInit">', 1)[1].split("</script>", 1)[0]
+def test_splash_is_immediate_on_all_navigation_and_ready_has_no_minimum():
+    _run(r"""
+assert(classes.has("sc-boot"));assert(window.scBootPending());assert(!nodes.scBoot.hidden);
+tick(20);window.scBootReady();window.scBootReady();
+assert(!classes.has("sc-boot"));assert(!window.scBootPending());assert(fade.has("sc-boot-fade"));
+assert.equal(routes,1);
+tick(169);assert(!nodes.scBoot.hidden);tick(170);assert(nodes.scBoot.hidden);
+tick(30001);assert(nodes.scBootHint.hidden);assert(nodes.scBootRetry.hidden);
+assert.equal(timers.size,0);
+""")
+
+
+def test_recovery_stays_masked_then_offers_retry_without_exposing_join():
+    _run(r"""
+tick(2999);assert(nodes.scBootHint.hidden);
+tick(3000);assert(!nodes.scBootHint.hidden);assert(nodes.scBootRetry.hidden);
+tick(30000);assert(!nodes.scBootRetry.hidden);assert(window.scBootPending());
+assert(nodes.login.hidden);assert(classes.has("sc-boot"));assert(!nodes.scBoot.hidden);
+window.scBootReady();tick(30150);assert(nodes.scBoot.hidden);
+window.scBootShow();assert(window.scBootPending());assert(!nodes.scBoot.hidden);
+assert(nodes.scBootHint.hidden);assert(nodes.scBootRetry.hidden);
+reduced=true;window.scBootReady();assert(nodes.scBoot.hidden);assert.equal(routes,1);
+""")
+
+
+def test_new_recovery_cancels_previous_fade():
+    _run(r"""
+window.scBootReady();tick(50);window.scBootShow();tick(150);
+assert(!nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));assert(window.scBootPending());
+""")
+
+
+def test_status_failure_does_not_claim_joined_or_reveal_splash():
+    refresh = JS.split("async function refresh(){", 1)[1].split("function initials", 1)[0]
+    assert "showJoinedRoom()" not in refresh
+    assert "window.scBootShow?.()" in refresh
+    assert "Date.now()-lastRoomStatusAt>15000" in JS
+    assert "window.scRestoreDrafts?.()" in JS
+
+
+def test_reload_guard_preserves_unsaved_work():
+    if not shutil.which("node"):
+        raise unittest.SkipTest("requires Node.js")
+    source = JS[JS.index("function showUpdateNotice(){"):JS.index("const clientHeaders=")]
     harness = r"""
 const assert=require("node:assert/strict");
-const window={}, performance={now:()=>0,getEntriesByType:()=>[{type:"reload"}]};
-let active=false, watchdog;
-const nodes={scBoot:{hidden:false},login:{hidden:true},dashboard:{hidden:true},error:{textContent:""}};
-const document={documentElement:{classList:{add:()=>active=true,remove:()=>active=false}},getElementById:id=>nodes[id]};
-function setTimeout(fn,ms){assert.equal(ms,8000);watchdog=fn;return 1}
-function clearTimeout(){}
+let stalePage=false,uploading=false,casting=false,reloads=0,saved=0,shows=0,ready=0,dirty=false;
+const PAGE_BUILD="old",CLIENT_SCHEMA=1;
+const elements={};
+const document={getElementById:id=>elements[id]||(elements[id]={hidden:false,files:[],focus(){},addEventListener(){}})};
+const location={reload(){reloads++}};
+const window={scHasDrafts:()=>dirty,scSaveDrafts:()=>saved++,scBootShow:()=>shows++,scBootReady:()=>ready++};
+const roomEvents={stop(){}};
+function stopPlayhead(){}
+function syncRemoteWakeLock(){}
 """
-    scenario = r"""
-assert(active);watchdog();assert(!active);assert(nodes.scBoot.hidden);
-assert(!nodes.login.hidden);assert(nodes.error.textContent.includes("Reload"));
-assert(!window.scBootPending());
+    checks = r"""
+dirty=true;showUpdateNotice();
+assert.equal(reloads,0);assert.equal(saved,0);assert.equal(ready,1);
+assert(!document.getElementById("dashboard").hidden);
+stalePage=false;dirty=false;document.getElementById("videoFile").files=[{}];showUpdateNotice();
+assert.equal(reloads,0);assert.equal(ready,2);
+stalePage=false;document.getElementById("videoFile").files=[];showUpdateNotice();
+assert.equal(reloads,1);assert.equal(saved,1);assert.equal(shows,1);
 """
-    subprocess.run(["node", "-"], input=harness + script + scenario,
-                   text=True, check=True, timeout=30)
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
+def test_session_restore_never_treats_transient_failure_as_expiry():
+    if not shutil.which("node"):
+        raise unittest.SkipTest("requires Node.js")
+    start = JS.index("  async function restoreSession(){")
+    end = JS.index("  function restore(){", start)
+    source = JS[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+const SESSION_RESTORE_RETRY_MS=[500,1000,2000,3000];
+let calls=0,lastRestoreEpoch="",replies=[],joined=0;
+function setTimeout(fn){fn()}
+function reloadForChangedBuild(){return false}
+function matchingBuild(){return true}
+function enterRoom(){joined++}
+async function fetchSession(){
+  calls++;
+  const reply=replies.shift();
+  if(!reply)throw Error("offline");
+  return reply;
+}
+const response=(status,data)=>({response:{status,ok:status===200},data});
+"""
+    checks = r"""
+(async()=>{
+  replies=[null,response(503,{}),response(200,{ok:true,csrf:"session",participant:{name:"Member"}})];
+  assert.equal(await restoreSession(),true);assert.equal(joined,1);assert.equal(calls,3);
+  replies=[response(401,{stream_epoch:"new"})];
+  assert.equal(await restoreSession(),false);assert.equal(lastRestoreEpoch,"new");
+  calls=0;assert.equal(await restoreSession(),null);assert.equal(calls,5);assert.equal(joined,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
+if __name__ == "__main__":
+    # Fast dependency-free release gate; missing Node is a hard error here.
+    if not shutil.which("node"):
+        raise SystemExit("Node.js is required for mandatory splash qualification")
+    tests = [value for name, value in globals().items() if name.startswith("test_") and callable(value)]
+    for test in tests:
+        test()
+    print(f"Splash readiness: {len(tests)} regression checks passed")

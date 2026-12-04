@@ -375,7 +375,8 @@ const entered=[];let probeEpoch="bbbb",probeOk=false,loginBody=null;
 function enterRoom(d){csrf=d.csrf;entered.push(d.participant.name)}
 function matchingBuild(){return true}
 async function post(path,body){loginBody=[path,body];return {csrf:"new",participant:{name:body.name}}}
-async function fetch(){return {ok:probeOk,json:async()=>({stream_epoch:probeEpoch})}}
+function reloadForChangedBuild(){return false}
+async function fetchSession(){return {response:{ok:probeOk,status:probeOk?200:401},data:{stream_epoch:probeEpoch}}}
 """
     scenario = r"""
 (async()=>{
@@ -399,7 +400,7 @@ async function fetch(){return {ok:probeOk,json:async()=>({stream_epoch:probeEpoc
 
 
 def test_fresh_load_retries_a_restarting_server_behind_the_splash_then_gives_up():
-    """A load that lands mid-restart retries with bounded backoff before the join panel (#2279)."""
+    """A transient outage must not be interpreted as expired membership (#3155)."""
     import re
     import shutil
     import subprocess
@@ -420,12 +421,12 @@ def test_fresh_load_retries_a_restarting_server_behind_the_splash_then_gives_up(
         pytest.skip("Node.js required to run the page script")
     harness = "const SESSION_RESTORE_RETRY_MS=" + delays + ";\n" + r"""
 const assert=require("node:assert/strict");
-let replies=[],calls=0;const waited=[],entered=[];
+let replies=[],calls=0,lastRestoreEpoch="";const waited=[],entered=[];
 function setTimeout(fn,ms){waited.push(ms);fn()}
 function reloadForChangedBuild(){return false}
 function matchingBuild(){return true}
 function enterRoom(d){entered.push(d.participant)}
-async function fetch(){calls++;const r=replies.shift();if(r==="down")throw new TypeError("Failed to fetch");return r}
+async function fetchSession(){calls++;const r=replies.shift();if(r==="down")throw new TypeError("Failed to fetch");return {response:r,data:await r.json()}}
 const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>body});
 """
     scenario = r"""
@@ -437,12 +438,12 @@ const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>bod
   assert.equal(await restoreSession(),false,"a real 401 shows the panel at once");
   assert.equal(calls,1);assert.deepEqual(waited,[]);
   calls=0;replies=Array(20).fill("down");
-  assert.equal(await restoreSession(),false,"a server that stays down gives up");
+  assert.equal(await restoreSession(),null,"a server that stays down is not a membership denial");
   assert.equal(calls,5,"bounded: no request storm");
-  assert.ok(waited.reduce((a,b)=>a+b,0)<8000,"stays inside the 8s splash watchdog");
-  calls=0;replies=[{status:200,ok:true,json:async()=>{throw new SyntaxError("bad")}}];
-  assert.equal(await restoreSession(),false,"a non-JSON answer from a live server is not retried");
-  assert.equal(calls,1);
+  assert.ok(waited.reduce((a,b)=>a+b,0)<8000,"bounded backoff per retry cycle");
+  calls=0;replies=Array(5).fill({status:200,ok:true,json:async()=>{throw new SyntaxError("bad")}});
+  assert.equal(await restoreSession(),null,"malformed answers never prove loss of room access");
+  assert.equal(calls,5);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + restore + scenario, check=True, text=True, timeout=30)
