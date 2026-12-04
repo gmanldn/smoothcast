@@ -1309,6 +1309,8 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "ticket_commits", lambda n: ["a" * 40])
     monkeypatch.setattr(agent, "owner_checkout", lambda: None)  # #2342: no real git here
+    # Hermetic identity: agent_id() otherwise reads the git dir (#3270 handover marker).
+    monkeypatch.setenv("SC_AGENT", "agent-test584")
     def fake_subprocess(args, **kwargs):
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             return SimpleNamespace(returncode=0)
@@ -1334,6 +1336,7 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
         ["finish", "--done", "implementation", "--next", "still testing"])
     assert agent.cmd_finish(partial) == 0
     assert len(state) == 1 and "sc-close v1" not in state[0]
+    assert "<!-- sc-handover v1 agent=agent-test584 empty=0 -->" in state[0]
     complete = agent.build_parser().parse_args(
         ["finish", "--done", "completed", "--next", "none",
          "--verification", "tests: 10 passed", "--checklist", "all criteria", "--close"])
