@@ -1,0 +1,94 @@
+"""Short ship-time leases (#3048): real-diff conflicts, short TTL, release on every exit, dead sweep."""
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import agent
+import agent_leases as L
+agent_leases = L
+from test_agent_coordination import NOW, comment
+
+
+def claim(cid, issue, who, files, phase, ttl, ago=0):
+    body = agent.claim_marker(who, files, ttl, (NOW - timedelta(minutes=ago)).timestamp(), phase=phase)
+    return comment(cid, issue, ago, "Claim\n" + body)
+
+
+def live(*comments):
+    return agent.active_claims(agent.parse_events(list(comments)), NOW)
+
+
+def test_ship_ttl_is_short_and_bounded():
+    assert L.clamp_ship_ttl(None) == 8 and L.clamp_ship_ttl(1) == 3 and L.clamp_ship_ttl(90) == 15
+    assert L.clamp_ship_ttl("junk") == 15
+
+
+def test_parse_events_keeps_short_ship_ttl_and_expires_it():
+    c = claim(1, 5, "a", ["src/x.py"], "ship", 8, ago=0)
+    assert live(c)[0]["ttl"] == 8 and live(c)[0]["phase"] == "ship"
+    assert not live(claim(2, 5, "a", ["src/x.py"], "ship", 8, ago=9))
+
+
+def test_work_scope_never_blocks_only_real_diff_vs_ship_lease():
+    work = claim(1, 1, "w", ["src/stale_scope.py"], "work", 30)
+    ship = claim(2, 2, "s", ["src/hot.py"], "ship", 8)
+    claims = live(work, ship)
+    lp = agent.lease_paths
+    assert L.ship_conflicts(["src/stale_scope.py"], claims, "me", 9, lp) == []
+    assert L.ship_conflicts(["src/other.py", "tests/t.py"], claims, "me", 9, lp) == []
+    assert "src/hot.py" in L.ship_conflicts(["src/hot.py"], claims, "me", 9, lp)[0]
+    assert L.ship_conflicts(["src/hot.py"], claims, "s", 9, lp) == []
+
+
+def test_lifecycle_retries_then_releases_once_even_on_repeat_end():
+    calls, rel = [], []
+    results = iter([False, True])
+    lease = L.ShipLease(lambda f, r: calls.append((f, r)) or next(results), lambda: rel.append(1),
+                        sleep=lambda s: None, beat=0)
+    assert lease.begin(["src/a.py"]) and lease.held
+    lease.end(); lease.end()
+    assert rel == [1] and len(calls) == 2
+
+
+def test_lifecycle_refuses_when_always_conflicted_and_skips_empty_diff():
+    lease = L.ShipLease(lambda f, r: False, lambda: None, sleep=lambda s: None, beat=0)
+    assert lease.begin(["src/a.py"]) is False and not lease.held
+    assert lease.begin([]) is True and not lease.held
+
+
+def test_dead_owner_sweep_only_judges_local_pid_records(tmp_path):
+    claims = live(claim(1, 1, "dead", ["src/a.py"], "ship", 8), claim(2, 2, "alive", ["src/b.py"], "ship", 8),
+                  claim(3, 3, "foreign", ["src/c.py"], "ship", 8), claim(4, 4, "wk", ["src/d.py"], "work", 30))
+    for name, pid in (("dead", 111), ("alive", 222), ("wk", 111)):
+        (tmp_path / f"{name}.json").write_text(f'{{"pid": {pid}}}')
+    got = L.dead_ship_leases(claims, tmp_path, alive=lambda pid, started=None: pid == 222)
+    assert [c["agent"] for c in got] == ["dead"]
+
+
+def test_pid_alive_real_process_and_dead_pid():
+    import os
+    assert L.pid_alive(os.getpid())
+    assert not L.pid_alive(2 ** 22 + 12345)
+
+
+def test_ship_hook_claims_only_diff_lease_paths_with_short_ttl_and_releases(monkeypatch, tmp_path):
+    seen, rel = [], []
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "git", lambda *a, **k: str(tmp_path))
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "cmd_claim", lambda ns: seen.append(ns) or 0)
+    monkeypatch.setattr(agent, "release", lambda n, note, as_agent=None: rel.append((n, as_agent)))
+    monkeypatch.setattr(agent, "_SHIP_LEASE", None)
+    monkeypatch.setattr(agent_leases, "SHIP_BEAT", 0)
+    assert agent.begin_ship_lease({"issue": 7}, ["src/a.py", "tests/t.py", "docs/x.md"])
+    assert seen[0].phase == "ship" and seen[0].files == "src/a.py" and seen[0].ttl == 8
+    agent.end_ship_lease(); agent.end_ship_lease()
+    assert rel == [(7, "me")]
+    assert not (tmp_path / "sc-ship-pids" / "me.json").exists()
+    # docs/tests-only diff needs no lease at all
+    seen.clear()
+    monkeypatch.setattr(agent, "_SHIP_LEASE", None)
+    assert agent.begin_ship_lease({"issue": 8}, ["docs/x.md"]) and not seen
