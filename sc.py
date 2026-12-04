@@ -295,6 +295,19 @@ def _main(argv: list[str] | None = None) -> int:
         if label:
             print(f"SmoothCast v{label}")
             return 0
+    # A new operator launch must not delegate freshness to a stale installed
+    # updater or reactivate the old primary before selecting the remote build.
+    # Internal activation/handoff children must never repeat this transaction.
+    if (installed is not None and not portable and not _headless(args)
+            and not os.environ.get("SMOOTHCAST_HANDOFF")
+            and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+        import explicit_launch
+
+        outcome = explicit_launch.refresh(installed, target, ROOT)
+        if outcome is not None:
+            if outcome:
+                return outcome
+            return _launch_installed(installed, args, updated=True)
     if installed is not None and installed != ROOT.resolve():
         if not _headless(args) and not portable and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED"):
             import checkout_refresh

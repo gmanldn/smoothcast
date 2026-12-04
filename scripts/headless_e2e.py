@@ -17,6 +17,7 @@ import http.client
 import json
 import os
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -37,7 +38,7 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def tiny_wav(path: Path, seconds: float = 0.2, rate: int = 8000) -> Path:
+def tiny_wav(path: Path, seconds: float = 0.2, rate: int = 48000) -> Path:
     """A real, valid, silent WAV (a few KB) so ffprobe accepts it."""
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
@@ -72,6 +73,7 @@ class Sandbox:
             "XDG_CACHE_HOME": str(self.root / "cache"),
             "XDG_STATE_HOME": str(self.root / "state"),
             "PYTHONPATH": str(self.block),  # the blocker comes first; src is added by the entry point
+            "PYTHONUSERBASE": site.getuserbase(),  # HOME is isolated: keep the user's installed deps
             "PYTHONDONTWRITEBYTECODE": "1",
             "SMOOTHCAST_TEST_CONTEXT": "1",
         }

@@ -1,0 +1,131 @@
+"""Explicit operator launch: refresh from official develop before restarting (#3003).
+
+This is distinct from the non-disruptive background updater. An explicit launch
+may stop the old primary and repair its installation; an internal handoff never
+re-enters this path. Do not install from the invoking checkout, even on failure.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def _say(message: str) -> None:
+    print(f"SmoothCast: {message}", file=sys.stderr, flush=True)
+
+
+def _env() -> dict:
+    excluded = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "SMOOTHCAST_LAUNCH_SOURCE",
+                "SMOOTHCAST_HANDOFF", "SMOOTHCAST_UPDATE_APPLIED",
+                "SMOOTHCAST_ACTIVATION_READY", "SMOOTHCAST_LATEST_DEVELOP_TIP"}
+    return {k: v for k, v in os.environ.items()
+            if k not in excluded and not k.startswith("GIT_")}
+
+
+def _stop(installed: Path, stage: Path) -> bool:
+    """Use a runtime with psutil; scan/clean in the same interpreter on all OSes."""
+    import fresh_start
+
+    candidates = [Path(sys.executable)] if fresh_start.psutil is not None else []
+    candidates += [installed / ".venv" / p for p in
+                   ("bin/python", "bin/python3", "Scripts/python.exe")]
+    python = next((p for p in candidates if p.is_file()), None)
+    if python is None:
+        _say("cannot safely enumerate old processes: runtime unavailable")
+        return False
+    code = (
+        "import sys; sys.path[:0] = sys.argv[1:3]; "
+        "import fresh_start, launch; "
+        "sys.exit(0 if fresh_start.psutil is not None and "
+        "fresh_start.reset(launch.gui_instances(all_installations=True), "
+        "__import__('pathlib').Path(sys.argv[2])) and "
+        "not launch.gui_instances(all_installations=True) else 1)"
+    )
+    try:
+        result = subprocess.run([str(python), "-c", code, str(stage / "setup"),
+                                 str(stage / "src")], env=_env(), cwd=stage,
+                                timeout=150, check=False)
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _install(installed: Path, stage: Path, target: str, tip: str) -> None:
+    """Use the normal transactional source-copy installer, preserving user data."""
+    import checkout_refresh
+    import install_location
+    import managed_fetch
+
+    managed_fetch.verify_stage(stage, tip)
+    with install_location.installed_sources(stage, installed):
+        # The normal copier deliberately excludes provenance markers; restore
+        # only this explicitly selected official archive's marker, transactionally.
+        marker = (stage / managed_fetch.MARKER).read_bytes()
+        if len(marker) > 128 or marker.splitlines()[:1] != [tip.encode("ascii")]:
+            raise ValueError("invalid cached build marker")
+        (installed / managed_fetch.MARKER).write_bytes(marker)
+        result = subprocess.run(
+            [sys.executable, str(installed / "setup" / "bootstrap.py"),
+             "--target", target, "--in-place", "--yes"],
+            cwd=installed, env=_env(), timeout=1800, check=False)
+        if result.returncode or checkout_refresh.installed_revision(installed) != tip:
+            raise RuntimeError("installer failed or installed revision did not match")
+        install_location.remember_directory(target, installed)
+
+
+def refresh(installed: Path, target: str, launcher_root: Path) -> int | None:
+    """None: no eligible cache, use existing installed path; 0: reinstalled; 1: failed."""
+    import portable_cache
+
+    if not portable_cache.enabled():
+        return None
+    try:
+        choice = portable_cache.resolve(portable_cache.default_cache_root(target), launcher_root)
+        if choice.source == "checkout" or not choice.sha:
+            _say(f"official develop cache unavailable ({choice.reason}); keeping installed build")
+            return None
+        stage, tip = choice.tree.resolve(), choice.sha
+        if choice.reason:
+            _say(f"using last downloaded develop build ({choice.reason})")
+        if stage == installed.resolve() or not (stage / "setup" / "bootstrap.py").is_file():
+            _say("cached develop installer unavailable; keeping installed build")
+            return None
+        # These are pure updater helpers from the new launcher, not the old
+        # installed updater. The cache is downloaded before stopping anything.
+        sys.path.insert(0, str(launcher_root / "src"))
+        import auto_update
+        import checkout_refresh
+        import install_location
+        import managed_fetch
+
+        with install_location.update_lock(installed):
+            managed_fetch.verify_stage(stage, tip)
+            previous = auto_update.selected_revision(installed)
+            if previous != tip:
+                if previous and not managed_fetch.is_forward(previous, tip):
+                    _say("cached develop is not a proven forward update; keeping installed build")
+                    return None
+                if not previous:
+                    old = checkout_refresh.read_version(installed)
+                    new = checkout_refresh.read_version(stage)
+                    if old is None or new is None or new <= old:
+                        _say("cannot prove cached develop is newer than installed build")
+                        return None
+                if not auto_update.update_eligible(installed, tip):
+                    _say("develop candidate has not passed required release checks; keeping installed build")
+                    return None
+            _say(f"cached develop {tip[:12]} selected; stopping old SmoothCast processes")
+            if not _stop(installed, stage):
+                _say("old SmoothCast processes could not be safely stopped; installation unchanged")
+                return 1
+            _say("running platform installer from verified develop cache")
+            _install(installed, stage, target, tip)
+            if auto_update.selected_revision(installed) != tip:
+                raise RuntimeError("installed launcher still selects a different build")
+            _say(f"installed develop {tip[:12]}; starting clean runtime")
+            return 0
+    except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
+        _say(f"explicit develop installation failed ({type(exc).__name__}: {exc})")
+        return 1
