@@ -27,6 +27,7 @@ import portal_dispatch
 import portal_host_ops
 import portal_status
 import portal_uploads
+import room_presence
 from cast_portal_queue import PortalQueueMixin
 import config_defaults
 import paths
@@ -48,6 +49,7 @@ class HeadlessPortalHost(PortalQueueMixin):
 
     busy = False
     selected_index = None
+    _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config) -> None:
@@ -249,6 +251,10 @@ class HostedPortal:
         self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
                                        kwargs={"poll_interval": 0.1}, daemon=True)
         self.thread.start()
+        # mDNS, peer directory and entry name, as portal.Portal and cast_portal give the desktop room.
+        self.presence = room_presence.RoomPresence(self.server, self.server.server_address[0], self.port)
+        self.presence.start()
+        host._entry_name = self.presence.entry  # one house-name claim: the mesh reuses it (cast_mesh)
 
     def persist_port(self) -> None:
         """Remember the bound port (as the window did) so the URL stays stable."""
@@ -258,6 +264,8 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
+        self.presence.close()
+        self.host._entry_name = None
         self.server.stopping.set()
         self.links.close()
         self.library.close()

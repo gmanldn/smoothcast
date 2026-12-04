@@ -53,6 +53,7 @@ import portal_page_js
 import portal_update_reload
 import portal_room_access
 import activity_feed
+import room_presence
 import room_activity
 import room_event_replay
 import portal_screen_page
@@ -2112,47 +2113,13 @@ class Portal:
         return self.pin
 
     def _advertise(self) -> None:
-        """Best-effort mDNS advertisement so the friendly name resolves."""
-        try:
-            from zeroconf import ServiceInfo, Zeroconf
-        except ImportError:
-            return
-        zeroconf = None
-        try:
-            info = ServiceInfo(
-                "_http._tcp.local.",
-                f"SmoothCast on {self.name}._http._tcp.local.",
-                addresses=[socket.inet_aton(self.bind_ip)],
-                port=self.port,
-                properties={"path": "/", "name": self.name},
-                server=f"{self.name}.local.",
-            )
-            zeroconf = Zeroconf(interfaces=[self.bind_ip])
-            zeroconf.register_service(info)
-        except Exception:  # noqa: BLE001 - service registration is optional; close what opened
-            if zeroconf is not None:
-                try:
-                    zeroconf.close()
-                except Exception:  # noqa: BLE001 - best-effort close
-                    pass
-            return
-        self._zeroconf = zeroconf
-        self._service_info = info
+        """Best-effort mDNS advertisement so the friendly name resolves (``room_presence``)."""
+        self._zeroconf, self._service_info = room_presence.advertise(self.name, self.bind_ip, self.port)
 
     def _unadvertise(self) -> None:
         zeroconf, info = self._zeroconf, self._service_info
         self._zeroconf = self._service_info = None
-        if zeroconf is None:
-            return
-        try:
-            if info is not None:
-                zeroconf.unregister_service(info)
-        except Exception:  # noqa: BLE001 - best-effort unregister
-            pass
-        try:
-            zeroconf.close()
-        except Exception:  # noqa: BLE001 - best-effort close
-            pass
+        room_presence.unadvertise(zeroconf, info)
 
     def stop(self) -> None:
         peers, self.peers = self.peers, None
