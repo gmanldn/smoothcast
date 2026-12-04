@@ -703,13 +703,13 @@ function updateLinkControls(){
   function linkWorkerExplanation(kind){
     const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
     const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
-    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in desktop Preferences → Queue.";
+    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
     const local=prerequisites?.[kind],missing=[];
     if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
     if(local?.probe===false)missing.push("FFprobe");
     if(local?.isolation===false)missing.push("isolated worker launcher");
-    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to check desktop Preferences → Queue and restart after repair.";
-    return "Ask the host to check the acquisition worker in desktop Preferences → Queue. You can keep the link here.";
+    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
+    return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
   }
   const search=$("youtubeSearch"),availability=$("youtubeAvailability");
   if(search&&availability){
@@ -780,7 +780,7 @@ function updateLinkControls(){
   }else if(kind){
     label.textContent=sourceName+" recognised. "+(consent.checked?"Ready to request download; playback will not be interrupted.":"Confirm permission to download and add to Up Next.");
   }else{
-    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable or check the acquisition worker in desktop Preferences → Queue. You can still add files or use shared libraries.";
+    label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
   }
   return !button.disabled;
 }
