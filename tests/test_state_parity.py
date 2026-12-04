@@ -112,6 +112,7 @@ DESKTOP_STATE = {
                        "picture_saturation": [0.0, 2.0], "picture_hue": [-180.0, 180.0]},
     "can_adjust_picture": True,
     "can_adjust_audio_delay": True,
+    "cast_recovery": None,
     "ab_repeat": {"a": None, "b": None, "a_label": "Mark A", "b_label": "Mark B"},
     "rate": 1.0,
     "volume": 42,
