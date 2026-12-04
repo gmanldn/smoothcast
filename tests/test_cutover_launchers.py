@@ -1,6 +1,6 @@
 """Every packaging entry (desktop entry, Start Menu via SmoothCast.bat, macOS app) is web-first (#2007)."""
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
@@ -23,9 +23,11 @@ def test_windows_batch_launcher_sees_the_flag():
 
 
 def test_macos_app_launcher_passes_web_flag():
-    script = shortcuts.app_launcher(Path("/py"), Path("/r/sc.py"), web=["--web"])
+    # The launcher targets macOS even when this test runs on Windows.
+    python, launcher = PurePosixPath("/py"), PurePosixPath("/r/sc.py")
+    script = shortcuts.app_launcher(python, launcher, web=["--web"])
     assert script.endswith('/r/sc.py --web "$@"\n')
-    assert "--web" not in shortcuts.app_launcher(Path("/py"), Path("/r/sc.py"))
+    assert "--web" not in shortcuts.app_launcher(python, launcher)
 
 
 def test_web_flag_is_stripped_before_daemon_start(monkeypatch):
