@@ -142,9 +142,35 @@ def _store(path: Path | None, updates: dict[str, dict]) -> None:
     os.replace(tmp, path)
 
 
-def record_deferral(sha: str, tests: list[str], ledger: Path | None = None) -> None:
+def record_deferral(sha: str, tests: list[str], ledger: Path | None = None, files: list[str] | None = None) -> None:
     """Durable note that a cheap ship check left *tests* for the batch certifier."""
-    _store(ledger or ledger_path(), {sha: {"verdict": "deferred", "tests": sorted(tests), "ts": int(time.time())}})
+    _store(ledger or ledger_path(), {sha: {"verdict": "deferred", "tests": sorted(tests),
+                                            "files": sorted(files or []), "ts": int(time.time())}})
+
+
+def pending_deferrals(ledger: Path | None) -> dict[str, dict]:
+    return {k: v for k, v in _load(ledger).items() if isinstance(v, dict) and v.get("verdict") == "deferred"}
+
+
+def stale_deferrals(ledger: Path | None, max_age: float) -> list[str]:
+    now = time.time()
+    return sorted(k for k, v in pending_deferrals(ledger).items() if now - v.get("ts", 0) > max_age)
+
+
+def consume(*, repo: Path = ROOT, tip: str, ledger: Path | None, runner=None,
+            cache: rc.ResultCache | None = None, fails_at=None) -> dict[str, dict]:
+    """Certify every pending deferral in ONE batch at *tip* (the checkout in *repo*)."""
+    pending = pending_deferrals(ledger)
+    if not pending:
+        return {}
+    shas = sorted(pending, key=lambda k: pending[k].get("ts", 0))
+    changed = {k: pending[k].get("files") or [] for k in shas}
+    # A deferral with no recorded files cannot be mapped: fail closed to the whole suite.
+    for k in shas:
+        if not changed[k]:
+            changed[k] = ["pyproject.toml"]
+    return certify(shas, changed, tip=tip, repo=repo, runner=runner, ledger=ledger, cache=cache,
+                   fails_at=fails_at)
 
 
 def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo: Path = ROOT,
@@ -215,6 +241,31 @@ def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=120, check=True).stdout
 
 
+def _consume_cli(args) -> int:
+    ledger = ledger_path()
+    if pending_deferrals(ledger):
+        subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
+        tip = _git("rev-parse", "origin/develop").strip()
+        with tempfile.TemporaryDirectory(prefix="sc-consume-") as tmp:
+            wt = Path(tmp) / "wt"
+            subprocess.run(["git", "worktree", "add", "--detach", str(wt), tip], cwd=ROOT,
+                           capture_output=True, check=True, timeout=120)
+            try:
+                cache_path = imp.default_cache_path()
+                cache = rc.ResultCache(cache_path.with_name("sc-result-cache.json") if cache_path else None)
+                out = consume(repo=wt, tip=tip, ledger=ledger, cache=cache,
+                              runner=pytest_runner(wt, args.shards, args.timeout, args.wait))
+            finally:
+                subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=ROOT,
+                               capture_output=True, check=False, timeout=120)
+        for sha, v in out.items():
+            print(f"{sha[:12]} {v['verdict']}")
+    still = stale_deferrals(ledger, args.max_age)
+    if still:
+        print(f"STALE deferrals (> {args.max_age:g}s): {', '.join(k[:12] for k in still)}", file=sys.stderr)
+    return 1 if still else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -224,6 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--shards", type=int, default=DEFAULT_SHARDS)
     run.add_argument("--timeout", type=float, default=600.0, help="execution seconds per pytest process")
     run.add_argument("--wait", type=float, default=600.0, help="permit queue seconds (not test budget)")
+    con = sub.add_parser("consume", help="certify every pending ship deferral at origin/develop")
+    con.add_argument("--shards", type=int, default=DEFAULT_SHARDS)
+    con.add_argument("--timeout", type=float, default=600.0)
+    con.add_argument("--wait", type=float, default=600.0)
+    con.add_argument("--max-age", type=float, default=7200.0, help="seconds before a deferral counts as stale")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
@@ -231,6 +287,8 @@ def main(argv: list[str] | None = None) -> int:
         entry = next((v for k, v in _load(ledger_path()).items() if k.startswith(args.sha)), None)
         print(json.dumps(entry) if entry else "no verdict")
         return 0 if entry and entry["verdict"] == "certified" else 1
+    if args.cmd == "consume":
+        return _consume_cli(args)
     tip = _git("rev-parse", args.tip).strip()
     if tip != _git("rev-parse", "HEAD").strip() or _git("status", "--porcelain").strip():
         print("UNVERIFIED: batch requires a clean checkout of the exact requested tip", file=sys.stderr)
