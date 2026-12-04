@@ -1,0 +1,195 @@
+"""Receiver status watcher for the windowless owner (#3369, #2007). GTK-free.
+
+The desktop learns that an item finished, failed or lost its receiver in
+``cast_discovery._poll_done``/``cast_session._maybe_finished``, which are widget-bound.
+This module re-hosts those decisions for ``HeadlessOwner`` from the engine's pure
+pieces: ``castctl.player_state`` (status -> state), ``playback_state.PLAYING_STATES``
+and ``playback_state.next_media`` (what plays next, as ``session_plan.finish_plan``).
+
+``ReceiverWatch`` is pure: status in, at most one outcome per armed item out. It is
+armed when a play is *accepted*, before its LOAD, because a short item can reach IDLE
+before ``load()`` returns (measured against fakecast: PLAYING and IDLE/FINISHED 10 ms
+apart, around ``load()``'s return). The last status seen before arming is the baseline; our
+media is the first playing state that is new against it (other content, or a start
+after an IDLE). Only our media can finish, fail or be cancelled, so stale status, the
+previous item's INTERRUPTED and a cached replay never end the new item. Unlike the
+desktop, IDLE/ERROR is a failure, not a finish, and another sender's media replacing
+ours is a loss, so the owner never auto-advances over someone else's cast.
+
+``StatusFeed`` delivers status: push when the backend has it (reads are polled only to
+confirm a suspected loss, never alongside push), else a poll while armed.
+"""
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+import castctl
+import config_defaults
+import playback_state
+import settings
+
+FINISHED, FAILED, LOST = "finished", "failed", "lost"
+MISS_LIMIT = 3          # consecutive unavailable reads before the receiver counts as lost
+POLL_INTERVAL = 1.0     # status poll while armed, only when the backend has no push
+CONFIRM_INTERVAL = 0.5  # reads that confirm a pushed loss (about 1.5 s to report)
+
+
+@dataclass(frozen=True)
+class WatchEvent:
+    kind: str  # FINISHED, FAILED or LOST
+    item: str
+    detail: str = ""
+
+
+def next_item(item: str, queue: Sequence[str], cfg: dict) -> str | None:
+    """The desktop's finish plan for a headless queue: autonext, loop, loop_all."""
+    loops = settings.PlaybackSettings.from_config(cfg)
+    return playback_state.next_media(
+        item, list(queue), repeat_current=loops.loop,
+        auto_next=bool(cfg.get("autonext", config_defaults.DEFAULTS["autonext"])),
+        repeat_all=loops.loop_all)
+
+
+class ReceiverWatch:
+    """Classify status for one armed item; reports each outcome at most once."""
+
+    def __init__(self, on_event: Callable[[WatchEvent], None], *,
+                 miss_limit: int = MISS_LIMIT) -> None:
+        self._on_event = on_event
+        self._miss_limit = miss_limit
+        self._lock = threading.Lock()
+        self._item: str | None = None
+        self._last: tuple[str, str] | None = None  # latest (state, content), armed or not
+        self._reset()
+
+    def _reset(self) -> None:
+        # The baseline is what the receiver showed *before* our LOAD; with none known,
+        # any playing state is ours (the feed starts once the LOAD has connected).
+        self._baseline = self._last
+        self._idle_since_arm = (self._baseline is None
+                                or self._baseline[0] not in playback_state.PLAYING_STATES)
+        self._ours: str | None = None  # our media's content id, once it plays
+        self._misses = 0
+
+    @property
+    def item(self) -> str | None:
+        return self._item
+
+    def arm(self, item: str) -> None:
+        """Watch *item*; call when its play is accepted, before the LOAD is sent."""
+        with self._lock:
+            self._item = item
+            self._reset()
+
+    def disarm(self) -> None:
+        """Stop watching (our own stop, release, detach): no outcome is reported."""
+        with self._lock:
+            self._item = None
+
+    def feed(self, info: dict | None) -> WatchEvent | None:
+        """One status read; returns (and reports) the outcome it settled, if any."""
+        with self._lock:
+            event = self._classify(info) if self._item is not None else None
+            if event is not None:
+                self._item = None
+            state = castctl.player_state(info)
+            if state not in ("OFFLINE", "UNKNOWN"):
+                self._last = (state, str((info or {}).get("content_id") or ""))
+        if event is not None:
+            self._on_event(event)
+        return event
+
+    def _classify(self, info: dict | None) -> WatchEvent | None:
+        item = self._item
+        state = castctl.player_state(info)
+        if state == "OFFLINE":
+            self._misses += 1
+            return (WatchEvent(LOST, item, "The receiver stopped answering.")
+                    if self._misses >= self._miss_limit else None)
+        if state == "UNKNOWN":
+            return None  # a partial payload proves neither life nor an outcome
+        self._misses = 0
+        content = str((info or {}).get("content_id") or "")
+        if self._ours is None:
+            if state == "IDLE":
+                self._idle_since_arm = True
+            elif self._idle_since_arm or content != self._baseline[1]:
+                self._ours = content  # our LOAD is playing
+            return None
+        if content and self._ours and content != self._ours:
+            return WatchEvent(LOST, item, "Another app took over the receiver.")
+        if state != "IDLE":
+            return None
+        reason = str((info or {}).get("idle_reason") or "").upper()
+        if reason == "ERROR":
+            code = (info or {}).get("error_code")
+            return WatchEvent(FAILED, item, "The receiver stopped the media"
+                              + (f" (error {code})." if code else "."))
+        if reason in ("CANCELLED", "INTERRUPTED"):
+            return WatchEvent(LOST, item, "Playback was stopped on the receiver.")
+        return WatchEvent(FINISHED, item)
+
+
+class StatusFeed:
+    """Deliver one device's status to a ``ReceiverWatch`` until ``close``."""
+
+    def __init__(self, watch: ReceiverWatch, *, interval: float = POLL_INTERVAL,
+                 confirm_interval: float = CONFIRM_INTERVAL,
+                 info: Callable[[str], dict | None] | None = None) -> None:
+        self._watch = watch
+        self._interval = interval
+        self._confirm_interval = confirm_interval
+        self._info = info or (lambda device: castctl.info(device, timeout=2))
+        self._stop = threading.Event()
+        self._suspect = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._push: castctl.CastStatusWatch | None = None
+
+    def start(self, device: str) -> None:
+        if self._thread is not None:
+            return
+        if castctl.supports_push_status():
+            push = castctl.CastStatusWatch(self._pushed)
+            if push.select(device, True):
+                self._push = push
+        self._thread = threading.Thread(target=self._run, args=(device,),
+                                        name="sc-receiver-watch", daemon=True)
+        self._thread.start()
+
+    def _pushed(self, info: dict | None) -> None:
+        self._watch.feed(info)
+        if castctl.player_state(info) == "OFFLINE":
+            self._suspect.set()  # push goes quiet once the link is gone: confirm by reads
+
+    def _read(self, device: str) -> dict | None:
+        try:
+            return self._info(device)
+        except Exception:  # noqa: BLE001 - a failed read is an unavailable read
+            return None
+
+    def _run(self, device: str) -> None:
+        while not self._stop.is_set():
+            if self._push is None:
+                if not self._stop.wait(self._interval) and self._watch.item is not None:
+                    self._watch.feed(self._read(device))
+                continue
+            if not self._suspect.wait(0.5):
+                continue
+            self._suspect.clear()
+            while not self._stop.wait(self._confirm_interval) and self._watch.item is not None:
+                info = self._read(device)
+                self._watch.feed(info)
+                if castctl.player_state(info) != "OFFLINE":
+                    break  # alive again (or settled): back to push
+
+    def close(self) -> None:
+        self._stop.set()
+        self._suspect.set()
+        push, self._push = self._push, None
+        if push is not None:
+            push.close()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=3)

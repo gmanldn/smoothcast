@@ -469,6 +469,7 @@ py-modules = [
     "receiver_ports",
     "receiver_profiles",
     "receiver_sessions",
+    "receiver_watch",
     "recovery_view",
     "reliability_metrics",
     "remote_affordances",
