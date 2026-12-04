@@ -1446,12 +1446,27 @@ def test_deferred_closure_receipt_requires_owner_and_no_newer_work():
     assert agent.acceptance_digest(dict(issue, body="New acceptance")) != digest
 
 
+GATE_SUITES_RAN = {"Classify release bump": "success", "Regression suite (ubuntu-24.04)": "success",
+                   "Regression suite (macos-15)": "success", "Regression suite (windows-2025)": "success",
+                   "Regression suite (isolated GTK)": "skipped",
+                   "Windows artifact qualification (native and Wine)": "success",
+                   "Exact-SHA regression verdict": "success"}
+
+
+def _gate_gh(payload, jobs):
+    def gh(endpoint, *rest):
+        if endpoint.endswith("/jobs?per_page=100"):
+            return {"jobs": [{"name": n, "conclusion": c} for n, c in jobs.items()]}
+        return payload
+    return gh
+
+
 def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypatch):
     sha = "a" * 40
     run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
            "status": "completed", "conclusion": "success"}
     payload = {"workflow_runs": [run], "total_count": 1}
-    monkeypatch.setattr(agent, "gh", lambda *args: payload)
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, GATE_SUITES_RAN))
     assert agent.regression_run(sha).endswith("/actions/runs/10")
     for change in ({"status": "in_progress"}, {"conclusion": "failure"},
                    {"head_sha": "b" * 40}, {"event": "pull_request"}):
@@ -1460,6 +1475,28 @@ def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypat
     payload["workflow_runs"] = [run]
     payload["total_count"] = 2
     assert agent.regression_run(sha) is None
+
+
+def test_patch_free_pass_gate_run_with_every_suite_skipped_is_not_evidence(monkeypatch):
+    """#3551: run 47261795791 (a1f46daad19f) concluded success while every suite was skipped."""
+    sha = "a" * 40
+    run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
+           "status": "completed", "conclusion": "success"}
+    payload = {"workflow_runs": [run], "total_count": 1}
+    free_pass = {"Classify release bump": "success", "Regression suite (${{ matrix.os }})": "skipped",
+                 "Regression suite (isolated GTK)": "skipped",
+                 "Windows artifact qualification (native and Wine)": "skipped",
+                 "Exact-SHA regression verdict": "success"}
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, free_pass))
+    assert agent.regression_run(sha) is None
+    one_skipped = dict(GATE_SUITES_RAN, **{"Regression suite (macos-15)": "skipped"})
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, one_skipped))
+    assert agent.regression_run(sha) is None
+    gtk_failed = dict(GATE_SUITES_RAN, **{"Regression suite (isolated GTK)": "failure"})
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, gtk_failed))
+    assert agent.regression_run(sha) is None
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, GATE_SUITES_RAN))
+    assert agent.regression_run(sha).endswith("/actions/runs/10")
 
 
 def test_deferred_closure_refuses_new_source_or_active_claim(monkeypatch):

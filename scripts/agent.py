@@ -3757,16 +3757,7 @@ def qualification_run(sha: str) -> str | None:
         rows = jobs.get("jobs") if isinstance(jobs, dict) else None
         if not isinstance(rows, list) or len(rows) >= 100:
             continue
-        results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
-        portable = {f"Regressions / Regression suite ({runner})"
-                    for runner in closure_evidence.PLATFORMS.values()}
-        optional_gtk = "Regressions / Regression suite (isolated GTK)"
-        if (results.get(QUALIFY_PROMOTE_JOB) == "success"
-                and all(results.get(name) == "success" for name in portable)
-                and results.get(optional_gtk) in (None, "success", "skipped")
-                and not any(result in ("failure", "cancelled", "timed_out")
-                            for name, result in results.items()
-                            if name != "Close verified tickets (advisory)")):
+        if results_pass(rows, "Regressions / ", promote=True):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
     return None
 
@@ -3783,7 +3774,33 @@ def _gate_run(sha: str) -> str | None:
                and run.get("status") == "completed" and run.get("conclusion") == "success"
                and type(run.get("id")) is int for run in runs):
         return None
-    return f"https://github.com/{REPO}/actions/runs/{max(run['id'] for run in runs)}"
+    newest = max(run["id"] for run in runs)
+    # A PATCH-class push gate ends "success" with every suite skipped and no JUnit
+    # (#3551): only a run whose suites really ran and passed is exact-run evidence.
+    return f"https://github.com/{REPO}/actions/runs/{newest}" if _suites_ran(newest) else None
+
+
+def _suites_ran(run_id: int) -> bool:
+    jobs = gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+    rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+    return isinstance(rows, list) and len(rows) < 100 and results_pass(rows, "")
+
+
+def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
+    """Every portable regression suite job ran and passed, and nothing failed (#3551).
+
+    *prefix* is the reusable-workflow job prefix ("Regressions / " in qualify-test).
+    The optional isolated GTK lane may be skipped (#3313). *promote* also requires
+    qualify-test's promotion job.
+    """
+    results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+    portable = {f"{prefix}Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()}
+    return ((not promote or results.get(QUALIFY_PROMOTE_JOB) == "success")
+            and all(results.get(name) == "success" for name in portable)
+            and results.get(f"{prefix}Regression suite (isolated GTK)") in (None, "success", "skipped")
+            and not any(result in ("failure", "cancelled", "timed_out")
+                        for name, result in results.items()
+                        if name != "Close verified tickets (advisory)"))
 
 
 def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
