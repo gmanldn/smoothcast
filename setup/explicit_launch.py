@@ -81,6 +81,8 @@ def refresh(installed: Path, target: str, launcher_root: Path) -> int | None:
     """None: no eligible cache, use existing installed path; 0: reinstalled; 1: failed."""
     import portable_cache
 
+    # Never inherit a previous successful check into a new launch attempt.
+    os.environ.pop("SMOOTHCAST_LATEST_DEVELOP_TIP", None)
     if not portable_cache.enabled():
         return None
     try:
@@ -126,7 +128,11 @@ def refresh(installed: Path, target: str, launcher_root: Path) -> int | None:
             _install(installed, stage, target, tip)
             if auto_update.selected_revision(installed) != tip:
                 raise RuntimeError("installed launcher still selects a different build")
-            _say(f"installed develop {tip[:12]}; starting clean runtime")
+            if choice.source == "fresh":
+                os.environ["SMOOTHCAST_LATEST_DEVELOP_TIP"] = tip
+                _say(f"installed develop {tip[:12]}; latest develop confirmed")
+            else:
+                _say(f"installed cached develop {tip[:12]}; remote freshness unavailable")
             return 0
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         _say(f"explicit develop installation failed ({type(exc).__name__}: {exc})")
