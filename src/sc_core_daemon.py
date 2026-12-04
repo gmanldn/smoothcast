@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 import daemon_launch
+import daemon_telemetry
 import portal
 import headless_portal
 import headless_state
@@ -46,6 +47,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
     owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
+    daemon_telemetry.start()  # only a claimed core counts a start (#3330)
     try:
         checkpoint.restore()  # only the profile owner reads the queue a previous run saved
         try:
@@ -66,6 +68,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             pass
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
+        daemon_telemetry.stop()
         owner_arbitration.release(owner_fd)
     return 0
 

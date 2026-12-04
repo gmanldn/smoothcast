@@ -36,6 +36,12 @@ def _refuse(reason: str, command: str) -> dict:
     return {"accepted": False, "reason": reason, "command": command}
 
 
+def _record(event_type: str) -> None:
+    """Count a cast event in the activity store as the GTK app does (#3330); never raises."""
+    import install_store  # deferred: keeps the owner importable without the store
+    install_store.record_event(event_type)
+
+
 def run_in_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="sc-owner-load", daemon=True).start()
 
@@ -115,7 +121,9 @@ class HeadlessOwner:
             index = items.index(state["item"]) + delta if state["item"] in items else -1
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
+            _record("cast_start")
             if not port.load(items[index]):
+                _record("cast_failed")
                 return _refuse("receiver_rejected", command)
             self._send("play", item=items[index])
             return {"accepted": True, "command": command}
@@ -149,6 +157,7 @@ class HeadlessOwner:
         if command == "stop":
             ok = port.stop()
             if ok:
+                _record("cast_stop")
                 self._send("stop")
                 self._send("release")
         elif command == "pause":
@@ -164,10 +173,12 @@ class HeadlessOwner:
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _play(self, port: ReceiverPort, media: str) -> dict:
+        _record("cast_start")
         if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
             self._send("release")  # switching media: we already own the receiver
         claim = self._send("claim", receiver=getattr(port, "name", ""))
         if not claim["ok"]:
+            _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
         if self._spawn is not None:
@@ -179,6 +190,7 @@ class HeadlessOwner:
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
+        _record("cast_failed")
         return _refuse("receiver_rejected", "play")
 
     def _finish_load(self, port: ReceiverPort, media: str) -> None:
@@ -186,6 +198,8 @@ class HeadlessOwner:
             ok = port.load(media)
         except Exception:  # noqa: BLE001 - a port failure is a refused LOAD, never a crashed worker
             ok = False
+        if not ok:
+            _record("cast_failed")
         state = self.room.snapshot()["playback"]
         if not ok and state["owner"] == OWNER_ID and state["item"] == media:
             self.last_error = "The receiver did not accept the media."
