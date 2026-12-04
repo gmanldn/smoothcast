@@ -351,3 +351,45 @@ def test_8_trap_is_live(decoy):
         (decoy / "setup").iterdir().__next__()
     assert any("os.listdir" in h or "os.scandir" in h for h in _TRAP.hits), _TRAP.hits
     _TRAP.hits.clear()
+
+
+def test_9_git_ignores_user_and_system_config(monkeypatch):
+    """#3057: url.insteadOf in ~/.gitconfig must not be able to redirect origin."""
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(env=kw["env"])
+        return type("Done", (), {"stdout": "x\n"})()
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/somewhere/else")
+    auto_update._git("--version", run=fake_run)
+    env = seen["env"]
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert env["GIT_CONFIG_SYSTEM"] == os.devnull
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+
+
+def test_10_installer_records_no_checkout_path_in_installed_src(tmp_path):
+    """#3057: the installed src/ never carries the path of the checkout it was copied from."""
+    import shutil
+    import subprocess
+
+    import install_location  # noqa: E402
+
+    if not shutil.which("git"):
+        pytest.skip("requires local Git")
+    source = tmp_path / "DECOY-source-checkout"
+    (source / "src").mkdir(parents=True)
+    (source / "src" / "player.py").write_text("x\n")
+    for args in (("init", "-q"), ("config", "user.email", "t@example.invalid"),
+                 ("config", "user.name", "t"), ("add", "."), ("commit", "-qm", "i")):
+        subprocess.run(["git", "-C", str(source), *args], check=True)
+    target = tmp_path / "installed"
+    with install_location.installed_sources(source, target):
+        pass
+    assert (target / "src" / ".smoothcast-build").is_file()   # revision is still recorded
+    assert not (target / "src" / install_location.SOURCE_MARKER).exists()
+    for path in target.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert str(source).encode() not in data and source.name.encode() not in data, path
