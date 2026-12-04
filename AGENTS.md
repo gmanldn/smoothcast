@@ -28,7 +28,7 @@ and ship only the ticket branch (exit 5/7: rerun). See
 [workflow](docs/agents/workflow.md) and [coordination](docs/COORDINATION.md);
 close only on demonstrated acceptance (`finish --defer-close` if only tests
 remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next`
-is not claim-aware. `agent.py fleet` is an advisory snapshot; do not race
+skips claimed work. `agent.py fleet` is an advisory snapshot; do not race
 other slots. Recover pending PRs; never hold a lease waiting for optional CI.
 
 ## Version and journal (P0)
