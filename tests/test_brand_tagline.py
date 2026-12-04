@@ -5,7 +5,7 @@ import portal
 import smoothcast_assets
 
 ROOT = Path(__file__).resolve().parents[1]
-TAGLINE = "Media Engineered Beautifully - Automatically"
+TAGLINE = "Media — Seamless & Beautiful Through Design"
 
 
 def test_canonical_tagline_in_splash_and_web_room():
