@@ -105,7 +105,8 @@ def test_setup_records_only_after_successful_verification():
                                return_value=(chosen, {"PATH": "/usr/bin"})), \
              mock.patch.object(bootstrap, "ensure_venv",
                                return_value=venv / "bin" / "python"), \
-             mock.patch.object(bootstrap.platform, "system", return_value="Linux"):
+             mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+             mock.patch.object(bootstrap, "install_link_search_tools"):  # never sudo apt from pytest
             assert bootstrap.main([
                 "--target", "linux", "--in-place", "--no-shortcuts", "--check",
             ]) == 0
