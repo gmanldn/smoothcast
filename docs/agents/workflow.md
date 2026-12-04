@@ -8,22 +8,19 @@ push to `develop`.
 
 ## Start and work
 
-1. `python3 scripts/agent.py start [ISSUE]` leases the specified or highest-ranked
-   ready ticket (exclusive issue, advisory file scope), creates a private
-   worktree from current `origin/develop` and writes a scoped brief. Use a unique `start --worker-slot N` (1–40) for
-   preferentially disjoint scopes from the top 120 ready candidates. Fill spare
-   slots with distinct overlapping known-scope tickets before idling, with at
-   most one unknown-scope lane. Set a concrete advisory scope before editing. `agent.py fleet` previews all 40 slots.
-   Workers share a 10-second ranking snapshot; claims, pending PRs and
-   shipment fences stay live. Explicit issue or `--files` overrides slot advice.
-   `start --files a,b` without an issue number claims only the best-ranked
-   ticket with matching predicted paths. If none matches, it prints
-   `start --new "title" --files a,b` and exits 3.
-   Read-only `agent.py scope-check a,b` lists held and free paths, exiting 1
-   for exclusive overlap (legacy/manual claims). Advisory work scopes never
-   block different tickets. Docs and tests are shared. Definite contention retries only
-   its assigned lane (up to three attempts); uncertain claims stop. Leases
-   default to 30/45/60 minutes; `--ttl` permits 30–180.
+1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
+   a private worktree from current `origin/develop`. Use unique
+   `start --worker-slot N` (1–40): disjoint scopes first, distinct overlapping
+   tickets next, at most one unknown-scope lane. Set concrete advisory scope
+   before editing. `agent.py fleet` previews slots. A shared 10-second ranking
+   snapshot never replaces live claim, pending PR and shipment fences.
+   Explicit issue or `--files` overrides advice; unmatched paths suggest
+   `start --new "title" --files a,b` (exit 3).
+   `agent.py scope-check a,b` is read-only; exit 1 means exclusive overlap.
+   Legacy/manual exclusive locks are respected; advisory scopes never block
+   distinct tickets. Retry definite contention in the assigned lane at most
+   three times; stop on uncertainty. Work leases default 30/45/60 minutes;
+   `--ttl` permits 30–180.
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
@@ -41,15 +38,13 @@ push to `develop`.
    rebase source and allocate the next PATCH. A current PR waiting for checks
    retains its exact head. Genuine source conflicts or uncertain ancestry stop
    with the worktree preserved; rerun `ship` after resolving the blocker.
-4. On ticket pickup, a clean managed worktree with a pending delivery receipt
-   takes precedence over a new branch. `start` retains its receipt and uses
-   the current coordinator to resume delivery after winning the lease. `finish`
-   also refreshes a stale pending PATCH through `ship`. A blocked retry keeps
-   the original worktree and PR; never use `--fresh` to escape a version conflict.
-   Open same-repository `sc/issue-N-*` PRs to develop are excluded from automatic
-   coding, including `--include-skipped`. Fleet reports pending delivery; recover
-   on the original host with explicit `start N` or the serial integration lane.
-   The PR feed is rechecked under the lease; ambiguous ownership stops work.
+4. Resume a clean pending-delivery worktree before creating another. Recover
+   its exact receipt after winning the claim; `finish` retries stale PATCH via
+   `ship`. Never use `--fresh` to escape a conflict. Open same-repo
+   `sc/issue-N-*` PRs to develop exclude automatic coding (even
+   `--include-skipped`). Recover on the original host with `start N` or via
+   serial integration. Recheck PR feed under the lease; ambiguous ownership
+   stops work.
 5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
@@ -62,13 +57,10 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Keep coding while tests run; never hold leases just to poll CI. The qualification
-workflow runs a bounded automatic closure sweep against the previous completed
-`test` tip in parallel with the next full qualification. It never equates a
-merged PR, a PATCH identity-only check or a red run with acceptance. With no
-new qualifying push, run `agent.py reconcile --close-tested --limit 30`
-manually on a trusted host. Record full acceptance and named tests with
-`finish --defer-close` rather than leaving finished work in the active backlog.
+Never hold leases to poll CI. Half-hour qualification sweeps deferred closure
+receipts against the prior completed `test` tip. Merged PRs, lightweight PATCH
+checks and red runs are not acceptance. On idle cycles use
+`agent.py reconcile --close-tested --limit 30`.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
 - Fully implemented and acceptance already tested: `finish --close` with
@@ -118,18 +110,12 @@ changelog in a ticket PR; generate the journal with
 
 ### Serial integration and required identity
 
-The single-writer integration lane and strict fresh-base release identity gate
-are documented in the [release flow](../RELEASE_FLOW.md). Once a clone observes
-a valid coordinator lease, `ship` keeps submitting source-only work even during
-coordinator outages. Pending delivery is not a request to redo source or
-allocate a PATCH. Use `SC_INTEGRATION_QUEUE=1` on new fleet clones if the
-coordinator is configured but temporarily unavailable. Classic shipping is an
-unenrolled fallback or explicit emergency override only.
-New source-only submissions retain their exact committed source SHA even when
-`develop` advances. Checks run against that source tree; integrated results
-remain UNVERIFIED until qualified. The coordinator alone merges current
-develop and allocates the PATCH. Previously published classic allocations
-continue through legacy recovery, never masquerade as source-only receipts.
+See [release flow](../RELEASE_FLOW.md) for serial integration and identity.
+Enrolled clones submit source-only PRs through outages; set
+`SC_INTEGRATION_QUEUE=1` on new clones. Preserve pending receipts; never redo
+source or allocate a competing PATCH. The coordinator alone reconciles develop
+and allocates PATCH. Source checks do not qualify the integrated tree. Classic
+allocations retain legacy recovery; emergency override is for new shipments only.
 
 ## Main — manual owner action only
 
