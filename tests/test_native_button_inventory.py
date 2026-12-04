@@ -37,6 +37,8 @@ WEB = {
     "Reset picture": 'reset.id="pictureReset"', "Run benchmark": 'id="hostBenchmarkRun"',
     "Save": 'id="hostDiagnosticsSave"', "Set up": 'id="hostLinkSetup"',
     "Lock room": 'id="roomLockToggle"',
+    "Mark A": 'markA.id="abMarkA"', "Mark B": 'markB.id="abMarkB"',
+    "Clear A–B": 'clear.id="abClear"',  # A–B loop shipped in #3060
     "Stop TV": 'data-action="stop"', "Update and restart": 'id="hostUpdateApply"',
     "icon: Back to start (Home)": 'key==="Home")seekBy(0,0)',
     "icon: Previous in queue (P)": 'data-action="previous"',
@@ -65,9 +67,6 @@ KNOWN_GAPS = {}
 
 # Newly inventoried helper buttons track their feature tickets separately.
 HELPER_GAPS = {
-    "Mark A": "#3060",
-    "Mark B": "#3060",
-    "Clear A–B": "#3060",
     "icon: Copy stream URL": "#3058",
 }
 
