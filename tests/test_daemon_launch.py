@@ -160,3 +160,53 @@ def test_no_browser_env_suppresses_open(endpoint, monkeypatch):
     opened = []
     dl.announce({"url": "http://127.0.0.1:1/"}, out=io.StringIO(), opener=opened.append)
     assert opened == []
+
+
+def test_start_passes_the_profile_portal_bind_so_the_daemon_serves(endpoint, monkeypatch, tmp_path):
+    # #3334 (Refs #3274): without SMOOTHCAST_PORTAL_BIND the daemon hosts no portal,
+    # publishes no endpoint and start() terminates it after READY_TIMEOUT_S. The real
+    # daemon_default.run -> start path must hand the profile's bind/port/PIN over.
+    import functools
+
+    import config_persistence
+    import headless_portal
+    import lan_interfaces
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+    import daemon_default
+
+    monkeypatch.setattr(config_persistence, "load_config",
+                        lambda *a, **k: {"portal_port": 8765, "house_pin_enabled": False})
+    monkeypatch.setattr(lan_interfaces, "select_private_lan_ip", lambda: "192.168.1.20")
+    seen = {}
+
+    def popen(command, *, cwd, env):
+        seen["env"] = env
+        return FakeProc(pid=os.getpid() + 9, code=1), tmp_path / "core.log"
+
+    start = functools.partial(dl.start, out=io.StringIO(), timeout=0, popen=popen)
+    daemon_default.run([], python="/py", root=tmp_path, env={"A": "1"},
+                       running=lambda: False, start=start, attach=lambda **k: 99)
+    env = seen["env"]
+    assert env["A"] == "1"
+    assert headless_portal.bind_address(env) == ("192.168.1.20", 8765)
+    assert env["SMOOTHCAST_PORTAL_PIN_REQUIRED"] == "0"
+
+
+def test_start_keeps_portal_values_the_caller_already_set(endpoint, monkeypatch, tmp_path):
+    import config_persistence
+    import lan_interfaces
+
+    monkeypatch.setattr(config_persistence, "load_config", lambda *a, **k: {})
+    monkeypatch.setattr(lan_interfaces, "select_private_lan_ip", lambda: "192.168.1.20")
+    seen = {}
+
+    def popen(command, *, cwd, env):
+        seen["env"] = env
+        return FakeProc(pid=os.getpid() + 9, code=1), tmp_path / "core.log"
+
+    dl.start(["x"], cwd=tmp_path, out=io.StringIO(), timeout=0, popen=popen,
+             env={"SMOOTHCAST_PORTAL_BIND": "127.0.0.1", "SMOOTHCAST_PORTAL_PORT": "0"})
+    assert seen["env"]["SMOOTHCAST_PORTAL_BIND"] == "127.0.0.1"
+    assert seen["env"]["SMOOTHCAST_PORTAL_PORT"] == "0"
+
