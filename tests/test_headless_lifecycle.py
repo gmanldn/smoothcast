@@ -103,3 +103,54 @@ def test_a_failed_shutdown_sequence_leaves_the_run_unclean(tmp_path, monkeypatch
     owner, _rx = _playing()
     _run(owner, reason="signal")
     assert ledger.begin() == "unclean"
+
+
+def test_signal_fences_new_commands_and_discards_undispatched_load():
+    work = []
+    rx = Rx()
+    owner = headless_owner.HeadlessOwner(port=rx, spawn=work.append)
+    assert owner.handle("play", {"media": "a"})["accepted"]
+    owner.begin_shutdown()
+    assert owner.handle("play", {"media": "b"})["reason"] == "closing"
+    assert owner.handle("queue.add", {"media": "b"})["reason"] == "closing"
+    assert owner.step(1)["reason"] == "closing"
+    work.pop()()
+    assert owner.stop_for_shutdown(0)
+    assert rx.calls == []
+    assert owner.snapshot()["playback"]["owner"] is None
+
+
+def test_shutdown_discards_replacement_but_stops_previously_dispatched_cast():
+    work = []
+    rx = Rx()
+    owner = headless_owner.HeadlessOwner(port=rx, spawn=work.append)
+    owner.handle("play", {"media": "a"})
+    work.pop()()
+    owner.handle("play", {"media": "b"})
+    owner.begin_shutdown()
+    work.pop()()
+    assert owner.stop_for_shutdown(0)
+    assert rx.calls == ["load", "stop"]
+
+
+def test_refused_receiver_stop_leaves_shutdown_ledger_unclean(tmp_path, monkeypatch):
+    import shutdown_plan
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ledger = shutdown_plan.ShutdownLedger()
+    ledger.begin()
+    owner, rx = _playing()
+    rx.stop = lambda: False
+    host, _events = _run(owner, reason="signal")
+    assert not host.complete and ledger.begin() == "unclean"
+
+
+def test_deferred_clean_record_only_written_after_explicit_finalisation(tmp_path, monkeypatch):
+    import shutdown_plan
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ledger = shutdown_plan.ShutdownLedger()
+    ledger.begin()
+    owner, _rx = _playing()
+    host, _events = _run(owner, reason="signal", defer_ledger=True)
+    assert host.complete and ledger._read()["state"] == "running"
+    host.record_clean()
+    assert ledger._read()["state"] == "clean"

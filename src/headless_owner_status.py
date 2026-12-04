@@ -77,7 +77,7 @@ class ReceiverStatusMixin:
         receiver kept; failed / lost: report, release, retire the stream."""
         import receiver_watch  # deferred: engine imports stay out of a receiver-less daemon
         with self._lock:
-            if generation != self._load_generation:
+            if self._closing or generation != self._load_generation:
                 return
             if not self._load_idle.is_set():
                 self._pending_status = (event, generation)
@@ -108,6 +108,8 @@ class ReceiverStatusMixin:
             retire = getattr(port, "retire", None)
             if retire is not None:
                 retire()
+            if port is not None:
+                self._load_dispatched = False
         if self.on_change is not None:
             self.on_change()
 
@@ -129,7 +131,7 @@ class ReceiverStatusMixin:
         state = self.room.snapshot()["playback"]
         owner, status = state["owner"], state["status"]
         port = self._port
-        return {"closing": closing, "external": bool(owner) and owner != OWNER_ID,
+        return {"closing": closing or self._closing, "external": bool(owner) and owner != OWNER_ID,
                 "session_active": owner == OWNER_ID and status != "idle",
                 "current_selection": getattr(port, "name", "") or "",
                 "current_identity": _identity(port)}
