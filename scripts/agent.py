@@ -461,6 +461,10 @@ def cmd_board(_a: argparse.Namespace) -> int:
     except (OSError, subprocess.SubprocessError, SystemExit):
         print("  (stale-lease check skipped)")
     print("\n".join(queue_health.report(gh)))
+    try:
+        print("\n".join(ship_impact.bc.board_lines(ship_impact.bc.ledger_path())))
+    except Exception as exc:  # noqa: BLE001 - board stays fast and readable
+        print(f"batch certification: ledger unreadable ({type(exc).__name__})")
     hot = sorted(hot_files())
     print(f"hot files (develop, last {HOT_MINUTES}m): {', '.join(hot[:12]) or 'none'}")
     # CI is deliberately lazy. Running head_verdict here consumes multiple
@@ -3249,8 +3253,13 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 started = time.time()
                 res, unavailable = run_headless_check(cmd)
                 if res is None:
-                    unverified_checks.append(label)
-                    print(f"  {label}: UNVERIFIED ({unavailable})")
+                    owed = (ship_impact.defer_unverified([t for t in cmd if _TEST_FILE.match(t)], changed,
+                                                         issue=(task or {}).get("issue"))
+                            if label.startswith("pytest") else None)
+                    note = f"; deferred to batch_certify (ledger id {owed})" if owed else ""
+                    # Still UNVERIFIED: a deferral is owed work for the batch certifier, never a pass.
+                    unverified_checks.append(f"{label} (UNVERIFIED{note})" if note else label)
+                    print(f"  {label}: UNVERIFIED ({unavailable}){note}")
                     continue
                 print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} "
                       f"({time.time() - started:.1f}s)")
