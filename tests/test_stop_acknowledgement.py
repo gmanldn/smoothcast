@@ -105,6 +105,7 @@ def make_window(stop_result):
     window._finished_handled = False
     window._record_watch = mock.Mock()
     window._refresh_controls = mock.Mock()
+    window._sync_encoder_supervision = mock.Mock()   # encoder supervision has its own tests
     window._device = lambda: "TV"
     window._dlna_renderer = lambda _device=None: None
     window._stop_monitor = mock.Mock()

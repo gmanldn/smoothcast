@@ -84,6 +84,7 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False, real_resta
             self._preview_position = 0.0
             self._current_device = "TV A"
             self._refresh_controls = mock.Mock()
+            self._sync_encoder_supervision = mock.Mock()   # encoder supervision has its own tests
             self._poll_device = mock.Mock()
             self._resume_monitor = mock.Mock()
             self._stop_monitor = mock.Mock()
