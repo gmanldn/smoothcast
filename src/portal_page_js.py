@@ -1547,7 +1547,7 @@ for(const [id,action] of extraTransportControls){
 }
 window.addEventListener("keydown",event=>{
   if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
   if($("shortcutsHelp").open)return;
   const key=event.key.length===1?event.key.toLowerCase():event.key;
   const shortcut=shortcutMap.get(key);
@@ -3090,7 +3090,7 @@ function syncMediaSession(s){
       if(!current())return;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const results=(Array.isArray(response.results)?response.results.slice(0,8):[]).map((r,i)=>[r,i]).sort((a,b)=>(a[0]&&b[0]?seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
-      const groups={film:[],show:[],music:[],book:[],other:[]};
+      const groups={book:[],film:[],music:[],show:[],other:[]};
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
@@ -3129,7 +3129,7 @@ function syncMediaSession(s){
         });
         row.append(info,actions);(groups[result.kind]||groups.other).push(row);
       }
-      const heads={film:"Films",show:"TV shows",music:"Music",book:"Books",other:"Other"};
+      const heads={book:"Books",film:"Films",music:"Music",show:"TV Shows",other:"Other"};
       for(const kind of Object.keys(groups)){
         const rows=groups[kind];if(!rows.length)continue;
         const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");

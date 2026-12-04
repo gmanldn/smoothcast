@@ -37,7 +37,9 @@ def test_single_source_maps_all_required_keys_to_both_surfaces():
 
 def test_web_key_handler_protects_inputs_focus_permissions_and_busy_state():
     html = portal._HTML
-    assert 'event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]")' in html
+    assert 'event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]")' in html
+    # #2070: Space/Enter on a focused <summary> toggles its disclosure, never play/pause.
+    assert html.count(",summary,[contenteditable]") >= 2
     for guard in ("event.defaultPrevented", "event.repeat", "event.isComposing",
                   "event.ctrlKey", "event.metaKey", "event.altKey", "stalePage"):
         assert guard in html
