@@ -116,6 +116,17 @@ gates, delays or reverts a `develop` push:
   moves `test` to the tested commit with a non-forced ref update. GitHub records
   the PR as merged and `test` is byte-for-byte the tested commit. A tested
   commit is still promoted after `develop` has moved on.
+- **Bulk ticket transition (#3697).** After a promotion the `mark` job comments
+  once on every open ticket whose commits are in the promoted range (idempotent
+  marker, 100 tickets per run, `promote_test.py mark --dry-run` lists who would
+  be commented without writing). The next cycle's closure sweep
+  (`agent.py reconcile --close-tested`, 30 per run) closes finished tickets whose
+  named tests passed in the promoting run's exact-SHA JUnit; a baseline-promoted
+  run counts as that evidence, so a baseline-red test can never close a ticket.
+  Ship deferrals live in the owner host's ledger, not on CI: the periodic
+  consumer is not installed by default. Owner, once:
+  `python3 scripts/ci/install_batch_certify_timer.py --install` then
+  `systemctl --user enable --now smoothcast-batch-certify.timer`.
 - **Red is visible, not blocking.** A failed cycle rewrites one open
   `develop-not-promotable` issue in place; the next promotion closes it.
 - **Guard rails.** A ruleset blocks deletion and non-fast-forward updates of

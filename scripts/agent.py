@@ -3764,6 +3764,9 @@ _AWAIT_TESTS = re.compile(
 _TESTED_NOTICE = re.compile(r"(?m)^<!-- sc-tested v1 issue=\d+ sha=[0-9a-f]{40} -->$")
 QUALIFY_WORKFLOW = "qualify-test.yml"
 QUALIFY_PROMOTE_JOB = "Promote test or record red"
+# Runs only after test was fast-forwarded (promote output promoted=true), so a
+# non-skipped conclusion proves a promotion even when baseline-known lanes are red (#3697).
+QUALIFY_PROMOTED_JOB = "Mark covered tickets tested"
 
 
 def acceptance_digest(issue: dict) -> str:
@@ -3804,26 +3807,31 @@ def regression_run(sha: str) -> str | None:
 
 
 def qualification_run(sha: str) -> str | None:
-    """A qualify-test run at ``sha`` in which every lane really ran and passed.
+    """A qualify-test run at ``sha`` that really ran its lanes and promoted ``test``.
 
     A superseded or already-promoted head also ends "success" with its lanes
     skipped, so the run conclusion alone proves nothing: require the promote
-    job and every regression suite job to have succeeded.
+    job and every regression suite job to have succeeded, or (baseline-relative
+    promotion, #3697) every suite to have finished and the promotion marker job
+    to have run while the run itself is red only on baseline-known test ids.
     """
     payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
-                 f"?head_sha={sha}&branch=develop&status=success&per_page=20")
+                 f"?head_sha={sha}&branch=develop&status=completed&per_page=20")
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
     for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
                       key=lambda r: r["id"], reverse=True):
         if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
                 or run.get("event") not in ("push", "schedule", "workflow_dispatch")
-                or run.get("status") != "completed" or run.get("conclusion") != "success"):
+                or run.get("status") != "completed"
+                or run.get("conclusion") not in ("success", "failure")):
             continue
         jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
         rows = jobs.get("jobs") if isinstance(jobs, dict) else None
         if not isinstance(rows, list) or len(rows) >= 100:
             continue
-        if results_pass(rows, "Regressions / ", promote=True):
+        if run["conclusion"] == "success" and results_pass(rows, "Regressions / ", promote=True):
+            return f"https://github.com/{REPO}/actions/runs/{run['id']}"
+        if run["conclusion"] == "failure" and baseline_promoted(rows, "Regressions / "):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
     return None
 
@@ -3868,6 +3876,27 @@ def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
             and not any(result in ("failure", "cancelled", "timed_out")
                         for name, result in results.items()
                         if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
+
+
+def baseline_promoted(rows: list, prefix: str) -> bool:
+    """A run whose red lanes were all baseline-known and which then promoted test (#3697).
+
+    The promote step already proved "no new failing test id"; here only the shape
+    is re-checked: every portable suite finished (success or failure, never
+    cancelled, skipped or timed out), promotion and its marker job succeeded, and
+    nothing was cancelled. Closure still needs the ticket's own named tests to pass
+    in the exact-run JUnit, so a baseline-red test can never close a ticket.
+    """
+    results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+    portable = [f"{prefix}Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
+    return (results.get(QUALIFY_PROMOTE_JOB) == "success"
+            and results.get(QUALIFY_PROMOTED_JOB) == "success"
+            and all(results.get(name) in ("success", "failure") for name in portable)
+            and not any(result in ("cancelled", "timed_out") for name, result in results.items()
+                        if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB))
+            # A red run with no red job is not a baseline promotion: unexplained, so no evidence.
+            and any(result == "failure" for name, result in results.items()
+                    if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
 
 
 def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
