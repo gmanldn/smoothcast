@@ -389,7 +389,6 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"
 
 
-@LIFECYCLE
 def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(main):
     import restart_scope
     assert main.play(main.media[0])["accepted"] is True
