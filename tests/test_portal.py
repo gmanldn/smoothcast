@@ -17,9 +17,7 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import inspect
 import portal
-import portal_host_core
 from gui_source import requires_gui_modules
 import portal_cast_upload
 
