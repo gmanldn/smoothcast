@@ -80,3 +80,49 @@ def test_session_factory_failure_does_not_clean_up_a_nonexistent_candidate(monke
     port._session_factory = fail
     assert port.load("a.wav") is False
     assert log == [] and port._session is None and port.wait_loaded(0)
+
+
+def test_cancelled_probe_preserves_previous_session_for_ordered_stop(monkeypatch):
+    port, log = port_with(monkeypatch, [("one",)])
+    assert port.load("a.wav")
+    port.begin_load()
+    def probe(path, *, cancel):
+        assert cancel is port._load_cancel
+        port.cancel_load()
+        return object()
+
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", probe)
+    assert not port.load("b.wav")
+    assert port._session.name == "one" and port.wait_loaded(0)
+    assert log == [("start", "one")]
+
+
+def test_cancel_before_load_never_connects_or_probes(monkeypatch):
+    port, log = port_with(monkeypatch, [])
+    monkeypatch.setattr(port, "_connect", lambda: log.append("connect"))
+    port.begin_load()
+    port.cancel_load()
+    assert not port.load("a.wav")
+    assert log == [] and port.wait_loaded(0)
+
+
+def test_cancel_passed_to_encoder_and_uncertain_stop_never_sends_blind_command(monkeypatch):
+    port, log = port_with(monkeypatch, [])
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", lambda path, **kw: object())
+    sent = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *a: (sent.append(a) or True, ""))
+
+    class Cancelled(Session):
+        def start_transcode(self, *args, **kwargs):
+            assert kwargs["cancel"] is port._load_cancel
+            port.cancel_load()
+            raise RuntimeError("cancelled during preparation")
+
+    port._session_factory = lambda: Cancelled(log, "candidate")
+    port._device = "dev"
+    port.begin_load()
+    assert not port.load("a.wav")
+    assert log == [("stop", "candidate", False)]
+    assert port.wait_loaded(0) and port._session is None
+    assert not port.stop() and not sent

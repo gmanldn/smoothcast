@@ -154,3 +154,35 @@ def test_deferred_clean_record_only_written_after_explicit_finalisation(tmp_path
     assert host.complete and ledger._read()["state"] == "running"
     host.record_clean()
     assert ledger._read()["state"] == "clean"
+
+
+def test_shutdown_signals_inflight_preparation_without_waiting_for_load():
+    import threading
+
+    started, cancelled = threading.Event(), threading.Event()
+
+    class Cancellable(Rx):
+        def load(self, media):
+            self.calls.append("load")
+            started.set()
+            return cancelled.wait(3)
+
+        def cancel_load(self):
+            cancelled.set()
+
+    work = []
+    rx = Cancellable()
+    owner = headless_owner.HeadlessOwner(port=rx, spawn=work.append)
+    owner.handle("play", {"media": "a"})
+    thread = threading.Thread(target=work.pop())
+    thread.start()
+    try:
+        assert started.wait(2)
+        owner.begin_shutdown()
+        assert cancelled.is_set()
+        assert owner.stop_for_shutdown(2)
+    finally:
+        cancelled.set()
+        thread.join(4)
+    assert not thread.is_alive()
+    assert rx.calls == ["load", "stop"]
