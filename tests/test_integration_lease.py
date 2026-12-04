@@ -420,10 +420,14 @@ def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expect
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
     monkeypatch.setattr(q, "git", git)
     monkeypatch.setattr(q, "require_lease", lambda h: leases.append(h))
+    observed = []
+    monkeypatch.setattr(q, "hosted_identity_state",
+                        lambda sha: observed.append(sha) or "pass")
     monkeypatch.setattr(q, "gh", lambda *args: merges.append(args))
     monkeypatch.setattr(q, "refresh", lambda: "d" * 40)
     monkeypatch.setattr(q, "ancestor", lambda *args: True)
     assert q.integrate(42, True, "holder")
+    assert observed == [candidate]
     assert len(inspections) == expected_reads
     assert len(tips) == (2 if needs_push else 1)
     assert len(pushes) == int(needs_push)
