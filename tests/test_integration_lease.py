@@ -120,17 +120,28 @@ def test_starvation_cap_never_bypasses_memory_or_disk(tmp_path):
     assert "disk" in q.pressure(mem, busy, small, clock=lambda: 10**6)
 
 
-def test_calm_load_or_an_attempted_ticket_rearms_the_cap(tmp_path, monkeypatch):
+def test_cap_stays_open_while_work_is_queued_and_rearms_when_empty(tmp_path, monkeypatch):
     mem, big = _gates(tmp_path)
-    busy, calm = (lambda: (40.0, 0, 0)), (lambda: (0.1, 0, 0))
+
+    def busy():
+        return (40.0, 0, 0)
+
+    def calm():
+        return (0.1, 0, 0)
+
     q._cpu_since[0] = 0.0
     assert q.pressure(mem, calm, big, clock=lambda: 10**6) == ""
-    assert q._cpu_since[0] is None
-    q._cpu_since[0] = 0.0
-    monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 1}]')
+    assert q._cpu_since[0] is None  # calm load re-arms
     real = q.pressure
+    q._cpu_since[0] = 0.0
+    monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 1}, {"number": 2}]')
     monkeypatch.setattr(q, "pressure", lambda: "")
-    monkeypatch.setattr(q, "integrate", lambda n, a, h: True)
+    seen = []
+    monkeypatch.setattr(q, "integrate", lambda n, a, h: seen.append(n) or True)
+    q.sweep(True, 20, "host")
+    assert seen == [1, 2] and q._cpu_since[0] == 0.0  # backlog does not re-arm the timer
+    assert real(mem, busy, big, clock=lambda: 10**6) == ""  # still open for the next ticket
+    monkeypatch.setattr(q, "gh", lambda *a: "[]")
     q.sweep(True, 20, "host")
     assert q._cpu_since[0] is None
     assert "CPU" in real(mem, busy, big, clock=lambda: 10**6 + 1)

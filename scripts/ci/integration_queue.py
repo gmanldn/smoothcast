@@ -34,7 +34,8 @@ MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not star
 MAX_LOAD_PER_CPU = 1.5
 # The queue only moves git objects and calls gh, so sustained CPU load must not starve it
 # forever (a host at load 40 never merged anything). After this many seconds of continuous
-# CPU stand-down the gate opens; it re-arms after a ticket has been attempted. Memory and
+# CPU stand-down the gate opens and stays open until the queue is empty (or load calms), so a
+# backlog drains instead of merging one ticket per cap. Memory and
 # disk gates are never bypassed.
 CPU_STARVATION_CAP = 600.0
 _cpu_since: list = [None]  # monotonic time the CPU gate first stood down, or None
@@ -454,12 +455,13 @@ def integrate_with_retry(number, apply, holder=None):
 def sweep(apply, limit, holder=None):
     rows = queue_numbers(_json(gh("pr", "list", "--base", "develop", "--state", "open",
                                   "--label", LABEL, "--limit", "100", "--json", "number")))
+    if not rows:
+        _cpu_since[0] = None  # nothing queued: re-arm the CPU starvation cap
     for number in rows[:limit]:
         reason = pressure()
         if reason:
             print(f"standing down between tickets: {reason}", flush=True)
             break
-        _cpu_since[0] = None  # a ticket is being attempted: re-arm the starvation cap
         try:
             if not integrate_with_retry(number, apply, holder):
                 break  # keep the allocated head stable while required checks run
