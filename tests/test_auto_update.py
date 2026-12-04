@@ -2319,3 +2319,30 @@ def test_manual_lock_retries_only_acquisition(tmp_path, monkeypatch):
         with A.manual_update_lock(tmp_path, clock=lambda: now[0]):
             raise install_location.InstallBusy("body failure")
     assert len(attempts) == 4
+
+
+@pytest.mark.parametrize("bad_job", [None, "Regressions / Regression suite (windows-2025)",
+                                    "Regressions / Exact-SHA regression verdict",
+                                    "Promote test or record red"])
+def test_deferred_push_accepts_only_real_exact_batch_qualification(bad_job):
+    jobs = [{"name": name, "conclusion": "skipped" if name == bad_job else "success"}
+            for name in A.BATCH_JOB_NAMES]
+    jobs.append({"name": "Regressions / Regression suite (isolated GTK)", "conclusion": "skipped"})
+    def fetch(url):
+        if "/jobs?" in url:
+            return {"jobs": jobs, "total_count": len(jobs)}
+        if A.BATCH_WORKFLOW in url:
+            return _runs(id=123, head_branch="develop", event="schedule")
+        return _runs(conclusion="failure")
+    assert A.qualified_regression(TIP, fetch=fetch) is (bad_job is None)
+
+
+def test_green_idle_batch_is_not_deployment_evidence():
+    def fetch(url):
+        if "/jobs?" in url:
+            return {"jobs": [{"name": "Plan qualification", "conclusion": "success"}],
+                    "total_count": 1}
+        if A.BATCH_WORKFLOW in url:
+            return _runs(id=123, head_branch="develop", event="schedule")
+        return _runs(conclusion="failure")
+    assert not A.qualified_regression(TIP, fetch=fetch)
