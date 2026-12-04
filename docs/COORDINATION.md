@@ -177,6 +177,16 @@ Work needs no file lease: the worktree holds only an advisory `phase=work` scope
 
 At ship time `ensure_live_task_claim` is given the real diff (`git diff origin/develop...HEAD`) instead of the task's predicted scope: a foreign lease blocks only if it is unexpired (TTL from GitHub timestamps) and its files overlap that diff, so legacy claims with empty or stale scope never refuse a shipment. Foreign leases are never edited or released. Measured with `scripts/ci/ship_report.py` over 23 ships: `ship.total` p50 153 s, p95 430 s (that is now the lease hold, checks included) versus the previous 30-60 minute TTLs held for the whole worktree session.
 
+### Fair bounded wait for overlapping leases (#3513)
+
+On 4 Dec 2026, 55 of 426 ships on one host exited 3. In 49 of those, another ticket's live lease overlapped the real diff, and the worker then had to rerun. Now, before that claim check and again before taking its own ship lease, `ship` waits for other tickets' live exclusive or ship leases on its diff files to clear. Each time the set of leases in its way changes, it prints each holder and its remaining TTL.
+
+Waiters on one host queue in FIFO order per overlapping file in `<git common dir>/sc-ship-queue.json`. That file is lock-protected (flock), and entries whose process is dead, or that are older than 2 h, are pruned. A ship leaves the queue once it holds its own lease or exits for any reason.
+
+The wait is bounded by `SC_SHIP_LEASE_WAIT` seconds (default 600, max 3600; `0` restores the immediate exit). When the budget runs out, ship exits 3 and names every holder and waiter still in the way.
+
+The wait only reads the comment ledger. It never edits, extends or releases another agent's lease, same-ticket rivals still go to `ensure_live_task_claim`, and lease formats are unchanged.
+
 ## Advisory work leases and local lease table (#3269)
 
 `phase=work` claims are advisory with a 10-15 minute TTL (`agent_leases.clamp_work_ttl`; older 30-180 minute work claims are clamped when read). They lapse unless the worker's own `heartbeat` or ship renews them, and a lapsed claim is re-claimed by the normal race arbitration without a human release. On one host `cmd_claim` first takes a flock-serialised entry in `<git common dir>/sc-local-leases/issue-N.json` (`agent_leases.LocalLeaseTable`): a live foreign entry is an immediate conflict with no GitHub round trip, TTL expiry frees it, only the owner releases it, and any I/O trouble falls back to the comment protocol (the comment remains the cross-host record). `SC_LOCAL_LEASES=0` disables the table (tests set it).
