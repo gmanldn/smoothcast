@@ -405,7 +405,8 @@ class SetupContractTests(unittest.TestCase):
     def test_venv_probe_creates_only_disposable_environment(self):
         created = []
         def run(command, **kwargs):
-            self.assertIn("--system-site-packages", command)
+            # Web-only default: a clean venv that cannot see a system gi (#2007).
+            self.assertNotIn("--system-site-packages", command)
             target = Path(command[-1])
             created.append(target)
             target.mkdir(parents=True)
@@ -459,6 +460,16 @@ class SetupContractTests(unittest.TestCase):
                      "gst-plugins-base", "gst-plugins-good", "gst-libav"):
             self.assertIn("mingw-w64-ucrt-x86_64-" + name, bootstrap.WINDOWS_PACKAGES)
 
+    def test_web_only_windows_and_venv_export_no_gi_paths(self):
+        with mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": ""}):
+            env = bootstrap.windows_env(Path("C:/msys64"))
+            self.assertEqual(bootstrap.venv_site_flags(), [])
+        self.assertNotIn("GI_TYPELIB_PATH", env)
+        self.assertNotIn("PYGI_DLL_PATH", env)
+        self.assertEqual(bootstrap.venv_site_flags({"SMOOTHCAST_REQUIRE_GTK": "1"}),
+                         ["--system-site-packages"])
+
+    @mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1"})
     def test_windows_runtime_paths_expose_native_gtk_dlls(self):
         env = bootstrap.windows_env(Path("C:/msys64"))
         self.assertIn("ucrt64", env["PATH"])
