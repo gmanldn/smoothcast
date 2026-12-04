@@ -99,3 +99,42 @@ def test_modules_never_import_gi():
     for path in (ROOT / "setup" / "daemon_default.py", ROOT / "src" / "browser_open.py"):
         text = path.read_text()
         assert "import gi" not in text and "gi_lazy" not in text
+
+
+@pytest.mark.parametrize("args,mode", [
+    (["--portable", "--web-daemon"], "native"),
+    (["--portable"], "daemon"),
+])
+def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch, args, mode):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.delenv("SMOOTHCAST_UPDATE_APPLIED", raising=False)
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
+    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: pytest.fail("GTK activation"))
+    monkeypatch.setattr(launch, "runtime_ready", lambda: pytest.fail("GTK dependency probe"))
+    monkeypatch.setattr(sc, "_bootstrap", lambda *a, **k: pytest.fail("GTK bootstrap"))
+    seen = []
+    monkeypatch.setattr(launch, "main", lambda args, **kw: seen.append((args, kw)) or 7)
+    assert sc.main(args) == 7
+    assert seen == [(args[1:], {"prechecked": True})]
+
+
+def test_canonical_sc_native_route_retains_single_instance_guard(monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", "native")
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
+    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: 17)
+    monkeypatch.setattr(launch, "main", lambda *a, **k: pytest.fail("native guard was bypassed"))
+    assert sc.main(["--portable"]) == 17
