@@ -51,6 +51,9 @@ KNOWN_GAPS = {
     ("audio_delay", "desktop"): "dedicated lip-sync menu items and Shift+G/Shift+H keyboard actions",
     ("audio_delay", "mpris"): "MPRIS has no lip-sync timing control",
     ("audio_delay", "cli"): "CLI has no lip-sync timing control",
+    ("ab_repeat", "desktop"): "dedicated Mark A, Mark B and Clear A–B buttons, not named actions",
+    ("ab_repeat", "mpris"): "MPRIS has no loop-marking method",
+    ("ab_repeat", "cli"): "CLI has no A–B loop command",
     **{("recover", surface): "desktop offers it as the failure toast button; not a named action"
        for surface in ("desktop", "mpris", "cli")},
     ("music_autogain", "desktop"): "a Preferences switch, not a named action",
@@ -100,7 +103,7 @@ def real_identifiers() -> dict[str, set[str]]:
             and 'connect("notify::selected", w._on_embedded_track)' in settings_source
             and "def _apply_subtitle_track_choice(" in audio_source):
         desktop.add("embedded_dropdown")
-    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris.py").read_text(encoding="utf-8")))
+    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris_service.py").read_text(encoding="utf-8")))
     cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
     found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}
     return {s: ids - NOT_PLAYBACK.get(s, set()) for s, ids in found.items()}

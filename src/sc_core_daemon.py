@@ -12,21 +12,21 @@ import signal
 import sys
 import threading
 from pathlib import Path
-from collections.abc import Mapping
 from typing import Any
 
 import local_api
+import portal
 import headless_owner
+import headless_portal
 import local_api_transport
+import owner_arbitration
 import sc_core
 
+MAX_SOCKET_PATH = owner_arbitration.MAX_SOCKET_PATH
 ALREADY_RUNNING = 3  # exit status when another live core owns this user's socket
 
 
-def socket_path(env: Mapping[str, str] | None = None) -> Path:
-    source: Mapping[str, str] = os.environ if env is None else env
-    base = source.get("XDG_RUNTIME_DIR") or f"/tmp/smoothcast-{os.getuid()}"
-    return Path(base) / "smoothcast" / "core.sock"
+socket_path = owner_arbitration.socket_path
 
 
 def make_ports(stop: threading.Event) -> sc_core.CorePorts:
@@ -38,14 +38,18 @@ def make_ports(stop: threading.Event) -> sc_core.CorePorts:
     )
 
 
-def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | None = None):
+def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | None = None,
+                 on_change=None):
     owner = owner if owner is not None else headless_owner.HeadlessOwner()
 
     def handle(command: str, args: dict) -> Any:
         if command == "status":
             return {**core.snapshot(), "room": owner.snapshot()}
         if command in local_api.COMMANDS:
-            return owner.handle(command, args)
+            reply = owner.handle(command, args)
+            if on_change is not None:
+                on_change()  # the portal's published status follows every operation
+            return reply
         return {"accepted": False, "reason": "unknown_command", "command": "unknown"}
     return handle
 
@@ -53,7 +57,16 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
     core = sc_core.ScCore(ports=make_ports(stop))
-    server = local_api_transport.LocalApiServer(path or socket_path(), make_handler(core))
+    owner = headless_owner.HeadlessOwner()
+    hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
+
+    def publish() -> None:
+        for portal_host in hosted:
+            portal_host.publish()
+
+    path = path or socket_path()
+    server = local_api_transport.LocalApiServer(
+        path, make_handler(core, owner, publish))
     try:
         # Take the per-user singleton lock before the coordinator (and its
         # liveness beat) starts, so a refused duplicate never runs one.
@@ -61,10 +74,25 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     except local_api_transport.AlreadyRunning:
         print("smoothcast core is already running for this user", file=sys.stderr)
         return ALREADY_RUNNING
+    # The core lock is held, so a GTK app that starts now sees it and refuses;
+    # one already running keeps the receivers and this daemon steps aside.
+    if owner_arbitration.gtk_owns(path):
+        server.close()
+        print(f"smoothcast: {owner_arbitration.REFUSE_CORE}", file=sys.stderr)
+        return ALREADY_RUNNING
     try:
+        try:
+            portal_host = headless_portal.serve(owner, os.environ)
+            if portal_host is not None:
+                hosted.append(portal_host)
+        except (OSError, ValueError, portal.PortalError) as exc:
+            print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
+            return 1
         core.start()
         stop.wait()
     finally:
+        for portal_host in hosted:
+            portal_host.close()
         server.close()
         core.stop()
     return 0

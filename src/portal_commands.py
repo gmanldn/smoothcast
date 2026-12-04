@@ -27,6 +27,7 @@ from typing import Callable
 
 import action_state
 import actions
+import ab_repeat_marks
 import audio_delay
 import portal_track_choices
 import command_trace
@@ -178,6 +179,11 @@ def _payload(action: str, value: object) -> dict:
         if type(direction) is not int or direction not in (-1, 0, 1):
             raise CommandError(400, "Audio timing requires earlier, later or reset")
         return {"value": direction}
+    if action == "ab_repeat":
+        operation = value.get("op")
+        if operation not in ab_repeat_marks.OPS or set(value) != {"op"}:
+            raise CommandError(400, "A–B loop requires mark_a, mark_b or clear")
+        return {"op": operation}
     if action == "music_autogain":
         if type(value.get("value")) is not bool:
             raise CommandError(400, "Music autogain must be on or off")
@@ -671,6 +677,11 @@ def run_mutation(controller: object, fence: CommandFence,
         else:
             message = (f"Audio timing {audio_delay.label(saved)} requested; the dashboard "
                        "will refresh with receiver state.")
+    elif action == "ab_repeat":
+        outcome = controller._portal_ab_repeat(envelope.payload["op"])
+        if not outcome.ok:
+            raise CommandError(409, outcome.message, revision=revision)
+        message = outcome.message
     elif action == "recover":
         refused = controller._retry.web_recover(envelope.payload["token"])
         if refused:

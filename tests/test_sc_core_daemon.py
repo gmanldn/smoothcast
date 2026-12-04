@@ -14,6 +14,12 @@ def test_socket_path_prefers_runtime_dir():
     assert str(daemon.socket_path({"XDG_RUNTIME_DIR": "/run/user/1"})) == "/run/user/1/smoothcast/core.sock"
 
 
+def test_long_runtime_dir_falls_back_to_a_short_private_path():
+    long = "/run/user/1/" + "x" * 120
+    path = str(daemon.socket_path({"XDG_RUNTIME_DIR": long}))
+    assert path.startswith("/tmp/smoothcast-") and len(path) < 100
+
+
 def test_daemon_serves_status_refuses_playback_and_stops_cleanly(tmp_path):
     path = tmp_path / "d" / "core.sock"
     stop = threading.Event()

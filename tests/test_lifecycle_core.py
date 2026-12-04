@@ -67,6 +67,40 @@ def test_keep_streaming_and_bounce_keep_cast_without_asking():
     assert not asked and host.session is not None
 
 
+def test_shutdown_detaches_retained_encoder_before_supervisor_shutdown():
+    host = make_host(keep=True)
+    events = []
+    with mock.patch.object(
+            core.app_supervisor, "release", side_effect=lambda *_: events.append("release")), \
+            mock.patch.object(
+                core.app_supervisor, "shutdown", side_effect=lambda *_: events.append("shutdown")):
+        assert core.shutdown(host, core.ShutdownPorts(confirm=core.deny_confirm)) is False
+    assert events == ["release", "shutdown"]
+
+    host = make_host(keep=True)
+    events = []
+    with mock.patch.object(
+            core.app_supervisor, "release", side_effect=lambda *_: events.append("release")), \
+            mock.patch.object(
+                core.app_supervisor, "shutdown", side_effect=lambda *_: events.append("shutdown")):
+        assert core.shutdown(
+            host, core.ShutdownPorts(confirm=core.deny_confirm), reason="signal",
+        ) is False
+    assert events == ["shutdown"]
+
+    host = make_host()
+    events = []
+    with mock.patch.object(
+            core.app_supervisor, "release", side_effect=lambda *_: events.append("release")), \
+            mock.patch.object(
+                core.app_supervisor, "shutdown", side_effect=lambda *_: events.append("shutdown")):
+        assert core.shutdown(
+            host,
+            core.ShutdownPorts(confirm=core.deny_confirm, bounce_pending=lambda: True),
+        ) is False
+    assert events == ["release", "shutdown"]
+
+
 def test_dlna_cannot_survive_exit_so_headless_refuses_even_with_keep_streaming():
     host = make_host(mode="dlna", keep=True)
     assert run(host, core.deny_confirm) is True
