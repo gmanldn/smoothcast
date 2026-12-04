@@ -199,6 +199,51 @@ def same_failure(head: tuple[str, ...], base: tuple[str, ...]) -> bool:
     return len(head) == len(base) and all(_line_matches(h, b) for h, b in zip(head, base))
 
 
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _no_higher(head_value: str, base_value: str) -> bool:
+    """Same shape apart from numbers, and no head number above its base number."""
+    if _NUMBER.sub("#", head_value) != _NUMBER.sub("#", base_value):
+        return False
+    return all(float(h) <= float(b) for h, b in
+               zip(_NUMBER.findall(head_value), _NUMBER.findall(base_value)))
+
+
+def _line_improves(head: str, base: str) -> bool | None:
+    """True: head's flat dicts are base's minus some entries (counts no higher);
+    None: no worse, but unprovable from this line (pytest elided a dict); False: otherwise."""
+    dh, db = _FLAT_DICT.findall(head), _FLAT_DICT.findall(base)
+    if not dh or len(dh) != len(db) or _FLAT_DICT.sub("{}", head) != _FLAT_DICT.sub("{}", base):
+        return False
+    proved = False
+    for x, y in zip(dh, db):
+        eh, eb = _entries(x), _entries(y)
+        kh = {e.split(": ", 1)[0]: e.split(": ", 1)[-1] for e in eh if e != "..."}
+        kb = {e.split(": ", 1)[0]: e.split(": ", 1)[-1] for e in eb if e != "..."}
+        if "..." in eh or "..." in eb:
+            if len(eh) > len(eb) or any(not _no_higher(kh[k], kb[k]) for k in kh.keys() & kb.keys()):
+                return False
+            continue
+        if not kh.keys() <= kb.keys() or any(not _no_higher(kh[k], kb[k]) for k in kh):
+            return False
+        proved = proved or kh.keys() < kb.keys() or any(kh[k] != kb[k] for k in kh)
+    return True if proved else None
+
+
+def improved_failure(head: tuple[str, ...], base: tuple[str, ...]) -> bool:
+    """Head fails the same ratchet strictly less than base: a partial fix, not a regression.
+
+    Every line must be the same message whose flat ``{...}`` entries are a subset of base's
+    with no count higher, and at least one fully printed dict must prove the improvement.
+    A new key, a higher count or any other text change is not an improvement (#3492).
+    """
+    if not head or len(head) != len(base):
+        return False
+    results = [None if _line_matches(h, b) else _line_improves(h, b) for h, b in zip(head, base)]
+    return all(r is not False for r in results) and any(r is True for r in results)
+
+
 def _cache_load(path: Path | None) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path else {}
@@ -333,6 +378,10 @@ def attribute(ids: list[str], head_output: str, base: str, repo: Path, *,
             if same_failure(head.get(test, ()), base_sig):
                 verdicts[test] = {"verdict": "baseline", "reason": f"fails identically at {base[:12]} "
                                   f"({source.get(test, 'probe')})"}
+            elif improved_failure(head.get(test, ()), base_sig):
+                verdicts[test] = {"verdict": "baseline", "improved": True, "reason": (
+                    f"baseline-improved: fewer or lower ratchet entries than at {base[:12]} "
+                    f"({source.get(test, 'probe')}): head {list(head.get(test, ()))}")[:400]}
             else:
                 verdicts[test] = {"verdict": "new", "reason": (
                     f"also red at {base[:12]} but the failure changed: head {list(head.get(test, ()))} "
