@@ -161,6 +161,13 @@ Step 2 progress (GTK-free services, all in `SERVICE_CORE`; no module has left
 - `portal_status_view.build(host, title=...)`: the portal `status` document
   (was inline in `cast_portal._portal_handle`). Tested through `portal_dispatch`
   with `gi` blocked in `tests/test_headless_portal_gi_free.py`.
+- `queue_core` (enqueue, remove, clear, room checkpoint behind `QueuePorts`) and
+  `portal_cast_upload` (`cast_upload`, `command` with an injected clock): `queue_core`
+  is wired into `cast_queue` (thin adapter); `portal_cast_upload` awaits `cast_portal` wiring. Tested with `gi` blocked in
+  `tests/test_headless_queue_core.py`.
+- `session_plan` (next/previous target, finish plan, speed clamp, failed-attempt history):
+  pure decisions, tested with `gi` blocked. Wiring `cast_session` and `cast_portal` to
+  `session_plan` / `portal_cast_upload` is a follow-up (those files were leased).
 
 ## Open parity evidence before step 5
 
