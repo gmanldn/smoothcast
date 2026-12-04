@@ -132,8 +132,9 @@ ACQUISITION_KEYS = {"remote_acquisition": "mesh_remote_acquisition",
 def set_acquisition(window: object, name: str, value: object, *, save=None, flush=None) -> bool:
     """Persist one remote-acquisition opt-in and restart the mesh so it takes effect.
 
-    Both switches are off by default and only ever flipped by an explicit user
-    action in the Network popover. Never raises; returns whether it was applied.
+    Both switches are on by default (``config_defaults``; ``mesh_service.load_settings``
+    retires the legacy default-off values once) and are changed only by an explicit
+    user action. Never raises; returns whether it was applied.
     """
     key = ACQUISITION_KEYS.get(name) if isinstance(name, str) else None
     cfg = getattr(window, "cfg", None)
