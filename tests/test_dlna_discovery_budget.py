@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import dlna
 import errors
 from async_jobs import UserFacingError
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 DESCRIPTION = b"""<?xml version="1.0"?>
@@ -263,6 +263,7 @@ class RescanOwnershipTests(unittest.TestCase):
         window._scan_failed = lambda message: published.append(("error", message))
         return window, callbacks, published
 
+    @requires_gui_modules("cast_discovery.py")
     def test_completed_scan_is_published_before_the_queued_refresh_runs(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
@@ -276,6 +277,7 @@ class RescanOwnershipTests(unittest.TestCase):
         callbacks[1][1]((["current"], []))
         self.assertEqual(published, [(["stale"], []), (["current"], [])])
 
+    @requires_gui_modules("cast_discovery.py")
     def test_close_drops_scan_callbacks_without_touching_window(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
@@ -284,6 +286,7 @@ class RescanOwnershipTests(unittest.TestCase):
         self.assertEqual(published, [])
         self.assertFalse(window.scan_busy)
 
+    @requires_gui_modules("cast_discovery.py")
     def test_failed_earlier_scan_starts_queued_refresh(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
@@ -294,6 +297,7 @@ class RescanOwnershipTests(unittest.TestCase):
         callbacks[1][1]((["new"], []))
         self.assertEqual(published, [(["new"], [])])
 
+    @requires_gui_modules("cast_discovery.py")
     def test_total_discovery_failure_uses_catalogue_copy_and_code(self):
         def fail(message):
             raise OSError(message)
