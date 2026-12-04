@@ -10,7 +10,7 @@ from pathlib import Path
 
 APP_ID = "local.cast-control"
 APP_NAME = "SmoothCast"
-TAGLINE = "Media Engineered Beautifully - Automatically"
+TAGLINE = "Media — Seamless & Beautiful Through Design"
 ICON_NAME = APP_ID
 
 
