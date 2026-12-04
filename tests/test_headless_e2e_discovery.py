@@ -82,8 +82,12 @@ def test_discover_select_play_and_reconnect_after_restart():
         assert client.state()["active"] is True
         wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=120)
 
-        # Restart: the saved choice reconnects without any new selection.
-        client.action("stop")
+        wait_for(lambda: receiver.media_fetch_results or receiver.media_fetch_errors, timeout=30)
+        assert not receiver.media_fetch_errors
+        assert any(result.bytes_received > 0 for result in receiver.media_fetch_results)
+
+        # The tiny clip may already have finished. Stop the daemon directly so
+        # reconnection does not depend on winning a race with natural completion.
         e2e.stop_process(procs[0])
         procs.append(start(sandbox, fixture))
         client = e2e.PortalClient(sandbox.portal_port)
