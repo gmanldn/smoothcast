@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import impact_select as imp  # noqa: E402
 
@@ -280,3 +282,23 @@ def test_narrowed_selection_runs_pyproject_readers_packaging_and_added_module_te
     unchanged = imp.narrow_pyproject(["pyproject.toml"], PYPROJECT, _edit('"a"', '"b"'))
     assert unchanged == ["pyproject.toml"] and imp.select(unchanged, root).full
     assert imp.narrow_pyproject(["pyproject.toml"], None, PYPROJECT) == ["pyproject.toml"]
+
+
+def test_importers_of_runtime_pyproject_readers_are_selected(tmp_path):
+    root = _repo(tmp_path, {**BASE, "src/lonely.py": "PATH = 'pyproject.toml'\nY = 2\n"})
+    sel = imp.select([imp.PYPROJECT_CONFIG], root)
+    assert not sel.full and "tests/test_lonely.py" in sel.tests  # imports a module that reads it
+    assert "tests/test_dyn.py" in sel.tests                      # dynamic importer too
+    assert "tests/test_top.py" not in sel.tests                   # nothing on its path reads it
+
+
+def test_marker_keeps_a_trigger_basename_so_older_readers_fail_closed():
+    assert Path(imp.PYPROJECT_CONFIG).name == "pyproject.toml"
+    assert Path(imp.PYPROJECT_CONFIG).name in imp.FULL_TRIGGERS
+
+
+@pytest.mark.parametrize("marker", ["pyproject.toml#config", "pyproject.toml#anything", "src/x.py#y",
+                                    "other/pyproject.toml", "conftest.py.orig", "config-only/conftest.py"])
+def test_unknown_or_retired_markers_select_the_full_suite(tmp_path, marker):
+    sel = imp.select([marker], _repo(tmp_path, BASE))
+    assert sel.full and sel.tests == imp.build_index(tmp_path).tests
