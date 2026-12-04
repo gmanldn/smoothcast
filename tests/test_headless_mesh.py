@@ -343,11 +343,11 @@ def test_served_room_feeds_the_daemons_discovered_receivers_to_the_mesh(fakes):
     tv = SimpleNamespace(uuid="abc-123", name="Living room TV", host="192.168.1.40", port=8009)
     speaker = SimpleNamespace(location="http://192.168.1.41:1400/desc.xml", name="Kitchen")
     found = {"lists": ([tv], [])}
-    real = hp.headless_mesh.DaemonMesh.__init__
+    real = headless_mesh.DaemonMesh.__init__
 
     def with_discovery(self, *a, **k):
         real(self, *a, discovered=lambda: found["lists"], **k)
-    fakes.setattr(hp.headless_mesh.DaemonMesh, "__init__", with_discovery)
+    fakes.setattr(headless_mesh.DaemonMesh, "__init__", with_discovery)
     served, call, cookie = serve()
     try:
         wait_for(lambda: served.server.mesh_feed is not None, "mesh feed attached")

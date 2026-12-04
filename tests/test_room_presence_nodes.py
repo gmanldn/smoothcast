@@ -6,6 +6,7 @@ The desktop's activity loop feeds ``server.nodes_provider`` from the room's
 """
 import http.client
 
+import headless_mesh
 import headless_owner
 import headless_portal as hp
 import portal
@@ -49,7 +50,7 @@ def serve(tmp_path, monkeypatch, *, lan=True, peers=None):
     monkeypatch.setattr(room_presence, "_peer_directory", peers or (lambda *a, zeroconf: Peers(ROWS)))
     monkeypatch.setattr(room_presence, "_entry_name", lambda ip, port: None)
     monkeypatch.setattr(portal, "friendly_name", lambda: "smoothcast-den")
-    monkeypatch.setattr(hp.headless_mesh.DaemonMesh, "start", lambda self: False)
+    monkeypatch.setattr(headless_mesh.DaemonMesh, "start", lambda self: False)
     return hp.HostedPortal(hp.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={},
                                                  save=lambda cfg: None),
                            ("127.0.0.1", 0), "246810")
