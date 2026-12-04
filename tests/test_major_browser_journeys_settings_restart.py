@@ -20,6 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import headless_e2e as e2e  # noqa: E402
+from daemon_isolation import guarded  # noqa: E402
 from browser_journeys import OPT_IN, SKIP_REASON, chromium  # noqa: E402
 from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
@@ -79,7 +80,7 @@ def _host_page(browser, origin):
 
 
 def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are_refused():
-    sandbox = e2e.Sandbox()
+    sandbox = guarded(e2e.Sandbox())
     receiver = FakeCastReceiver(port=0)
     receiver.start()
     shelf = sandbox.home / "Films"
@@ -167,7 +168,7 @@ def _refused_login(client, name):
 
 def test_room_lock_and_removed_guests_stay_in_force_across_a_daemon_restart():
     """Room lock and Room access (#3587): set in the page, still in force after SIGTERM and restart."""
-    sandbox = e2e.Sandbox()
+    sandbox = guarded(e2e.Sandbox())
     receiver = FakeCastReceiver(port=0)
     receiver.start()
     origin = f"http://127.0.0.1:{sandbox.portal_port}"
@@ -209,7 +210,7 @@ def test_sign_everyone_out_stays_in_force_across_a_daemon_restart():
     restores that PIN; only sessions are checked here. Without the variable every
     start draws a new PIN.
     """
-    sandbox = e2e.Sandbox()
+    sandbox = guarded(e2e.Sandbox())
     receiver = FakeCastReceiver(port=0)
     receiver.start()
     origin = f"http://127.0.0.1:{sandbox.portal_port}"

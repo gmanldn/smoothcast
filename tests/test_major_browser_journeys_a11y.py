@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -188,7 +188,7 @@ def _playing_room(**status_extra) -> Room:
 
 def _start(room: Room, guest: Guest) -> None:
     guest.open("queuePanel")
-    guest.page.get_by_role("button", name="Play track1.mp3 now").click()
+    guest.page.get_by_role("button", name=f"Play {shown(TRACKS[1])} now").click()
     wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1")
     guest.open("homePanel")
     guest.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)

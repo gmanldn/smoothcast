@@ -26,7 +26,7 @@ import portal_commands
 import portal_host_folders
 import portal_host_playback
 import portal_uploads
-from cast_portal_queue import PortalQueueMixin, playing_queue_id
+from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 from portal_errors import PortalRequestError
 from test_portal import PortalRig
 
@@ -37,6 +37,12 @@ DURATION = 600.0
 # Declared states of a hermetic room, not failures: the pre-join session probe,
 # and no updater or mesh attached. Anything else >= 400 fails the journey.
 EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/update -> 503", "GET /api/mesh -> 503"}
+
+
+def shown(path: str) -> str:
+    """The title an untagged Up Next row (and its buttons) shows for *path*: the server's own
+    ``up_next_title`` (#3568), so journeys never hard-code the raw file name or a copy of the cleaner."""
+    return up_next_title(path, None, None)
 
 
 class RoomHost(PortalQueueMixin):
