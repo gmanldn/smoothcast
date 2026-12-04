@@ -1,0 +1,120 @@
+"""Best-effort port-80 landing redirect, owned by the LAN entry-name lease.
+
+Never elevate privileges, bind a wildcard interface, proxy media or accept a
+client-provided redirect target. The real portal still owns authentication.
+"""
+from __future__ import annotations
+
+import ipaddress
+import socket
+import time
+
+import lan_guard
+import task_runtime
+
+MAX_HEADER = 4096
+REQUEST_BUDGET = 1.0
+LAN_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def response(header: bytes, peer: str, name: str, port: int) -> bytes:
+    """Only redirect a literal GET/HEAD root on the claimed name."""
+    status, location = "400 Bad Request", ""
+    if not lan_guard.is_lan_address(peer):
+        status = "403 Forbidden"
+    else:
+        try:
+            lines = header.decode("ascii").split("\r\n")
+            method, target, protocol = lines[0].split(" ")
+            hosts = [line.split(":", 1)[1].strip().lower() for line in lines[1:]
+                     if line.lower().startswith("host:")]
+            if (method in ("GET", "HEAD") and target == "/" and protocol in ("HTTP/1.0", "HTTP/1.1")
+                    and hosts in ([name], [name + ":80"])):
+                status = "302 Found"
+                location = f"Location: http://{name}:{port}/\r\n"
+        except (UnicodeError, ValueError, IndexError):
+            pass  # malformed input receives the fixed 400 response
+    return (f"HTTP/1.1 {status}\r\n{location}Content-Length: 0\r\n"
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n").encode("ascii")
+
+
+def _handle(conn, peer, name, port):
+    deadline = time.monotonic() + REQUEST_BUDGET
+    header = bytearray()
+    try:
+        while b"\r\n\r\n" not in header and len(header) < MAX_HEADER:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            conn.settimeout(remaining)
+            part = conn.recv(min(1024, MAX_HEADER - len(header)))
+            if not part:
+                return
+            header.extend(part)
+        if b"\r\n\r\n" in header:
+            conn.settimeout(0.25)
+            conn.sendall(response(bytes(header).split(b"\r\n\r\n", 1)[0], peer, name, port))
+    except OSError:
+        return  # disconnected or timed-out client
+
+
+class EntryRedirect:
+    def __init__(self, listener, scope, thread):
+        self.listener, self.scope, self.thread = listener, scope, thread
+
+    @property
+    def active(self):
+        return self.thread.is_alive() and not self.scope.cancelled
+
+    def close(self):
+        self.scope.cancel()
+        self.listener.close()
+        self.thread.join(timeout=1.5)
+
+
+def start(bind_ip: str, name: str, port: int) -> EntryRedirect | None:
+    """Bind only the private room interface. Failure leaves the high-port URL intact."""
+    try:
+        address = ipaddress.IPv4Address(bind_ip)
+    except ValueError:
+        return None
+    if (not any(address in network for network in LAN_NETS)
+            or not lan_guard.is_entry_host(name) or ":" in name
+            or not 1 <= port <= 65535 or port == 80):
+        return None
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind((bind_ip, 80))
+        listener.listen(8)
+        listener.settimeout(0.25)
+    except OSError:
+        listener.close()
+        return None
+
+    def serve(scope):
+        try:
+            while not scope.cancelled:
+                try:
+                    conn, peer = listener.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    if scope.cancelled:
+                        break
+                    raise
+                with conn:
+                    _handle(conn, peer[0], name, port)
+        finally:
+            listener.close()
+
+    runtime = task_runtime.shared()
+    scope = runtime.scope()
+    try:
+        thread = runtime.spawn_daemon("entry-redirect", scope, serve)
+    except (OSError, RuntimeError):
+        listener.close()
+        return None
+    if thread is None:
+        listener.close()
+        return None
+    return EntryRedirect(listener, scope, thread)
