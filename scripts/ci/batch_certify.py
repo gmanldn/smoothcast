@@ -184,10 +184,47 @@ def _store(path: Path | None, updates: dict[str, dict]) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def record_deferral(sha: str, tests: list[str], ledger: Path | None = None, files: list[str] | None = None) -> None:
-    """Durable note that a cheap ship check left *tests* for the batch certifier."""
-    _store(ledger or ledger_path(), {sha: {"verdict": "deferred", "tests": sorted(tests),
-                                            "files": sorted(files or []), "ts": int(time.time())}})
+def record_deferral(sha: str, tests: list[str], ledger: Path | None = None, files: list[str] | None = None,
+                    *, issue: int | None = None, unverified: list[str] | None = None) -> None:
+    """Durable note that a cheap ship check left *tests* for the batch certifier.
+
+    A second deferral for the same *sha* (impact-deferred importers, then files a ship
+    could not run) is merged, never overwritten. *unverified* names the ship-selected files
+    that were reported UNVERIFIED (#3539); *issue* lets a later red point at its ticket.
+    """
+    path = ledger or ledger_path()
+    old = _load(path).get(sha)
+    old = old if isinstance(old, dict) and old.get("verdict") == "deferred" else {}
+    entry = {"verdict": "deferred", "tests": sorted(set(old.get("tests", [])) | set(tests)),
+             "files": sorted(set(old.get("files", [])) | set(files or [])), "ts": old.get("ts") or int(time.time())}
+    if issue or old.get("issue"):
+        entry["issue"] = issue or old.get("issue")
+    if unverified or old.get("unverified"):
+        entry["unverified"] = sorted(set(old.get("unverified", [])) | set(unverified or []))
+    _store(path, {sha: entry})
+
+
+def board_lines(ledger: Path | None, now: float | None = None) -> list[str]:
+    """Board summary: pending deferrals (consume is manual) and unresolved red results."""
+    data = _load(ledger)
+    now = time.time() if now is None else now
+    pending = {k: v for k, v in data.items() if isinstance(v, dict) and v.get("verdict") == "deferred"}
+    red = {k: v for k, v in data.items() if isinstance(v, dict)
+           and (v.get("verdict") in ("suspect", "failed") or str(v.get("verdict", "")).startswith("blocked-by-"))}
+    lines = []
+    if pending:
+        oldest = max(0.0, now - min(v.get("ts", now) for v in pending.values())) / 3600
+        unverified = sum(1 for v in pending.values() if v.get("unverified"))
+        lines.append(f"batch certification: {len(pending)} pending deferral(s), {unverified} with ship-UNVERIFIED "
+                     f"files, oldest {oldest:.1f}h; nothing consumes them automatically: "
+                     "python3 scripts/ci/batch_certify.py consume")
+    else:
+        lines.append("batch certification: no pending deferrals")
+    for sha, v in sorted(red.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:8]:
+        where = f" #{v['issue']}" if v.get("issue") else ""
+        tests = ", ".join(v.get("tests", [])[:3]) if isinstance(v.get("tests"), list) else ""
+        lines.append(f"  {v['verdict'].upper()} {sha[:12]}{where}: {tests}")
+    return lines
 
 
 def pending_deferrals(ledger: Path | None) -> dict[str, dict]:
@@ -211,15 +248,25 @@ def consume(*, repo: Path = ROOT, tip: str, ledger: Path | None, runner=None,
     for k in shas:
         if not changed[k]:
             changed[k] = ["pyproject.toml"]
-    return certify(shas, changed, tip=tip, repo=repo, runner=runner, ledger=ledger, cache=cache,
-                   fails_at=fails_at)
+    out = certify(shas, changed, tip=tip, repo=repo, runner=runner, ledger=ledger, cache=cache,
+                  fails_at=fails_at, owed={k: pending[k].get("unverified", []) for k in shas})
+    keep = {s: {**v, **{k: pending[s][k] for k in ("issue", "unverified") if k in pending[s]}}
+            for s, v in out.items() if s in pending}
+    if keep:
+        _store(ledger, keep)
+    return {**out, **keep}
 
 
 def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo: Path = ROOT,
             runner: Callable[[list[str]], list[str]] | None = None, ledger: Path | None = None,
             cache: rc.ResultCache | None = None, fails_at: Callable[[str, list[str]], bool] | None = None,
-            quarantine: Path = attrib.QUARANTINE, stamp_only: set[str] = frozenset()) -> dict[str, dict]:
-    """Oldest-first *commits*; returns and records ``sha -> verdict`` entries."""
+            quarantine: Path = attrib.QUARANTINE, stamp_only: set[str] = frozenset(),
+            owed: dict[str, list[str]] | None = None) -> dict[str, dict]:
+    """Oldest-first *commits*; returns and records ``sha -> verdict`` entries.
+
+    *owed* adds test files a commit must run whatever the selection says (files its ship
+    left UNVERIFIED, #3539) that still exist at *tip*.
+    """
     idx = imp.build_index(repo, imp.default_cache_path(repo) if repo == ROOT else None)
     cache = cache if cache is not None else rc.ResultCache(None)
     per: dict[str, list[str]] = {}
@@ -232,7 +279,8 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
         key = (paths, sha in stamp_only)
         if key not in selections:
             selections[key] = imp.select(list(paths), repo, stamp_only=key[1], idx=idx)
-        per[sha] = selections[key].tests
+        extra = [t for t in (owed or {}).get(sha, []) if (Path(repo) / t).is_file()]
+        per[sha] = sorted(set(selections[key].tests) | set(extra))
     union = sorted({t for ts in per.values() for t in ts})
     todo = [t for t in union if not cache.hit(t, idx)]
     runner = runner or pytest_runner(repo)
