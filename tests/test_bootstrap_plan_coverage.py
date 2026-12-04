@@ -35,7 +35,11 @@ def test_python_ok(version, ok):
     ("/", False), ("/usr", False), ("/usr/", False), ("/usr/lib/x", False), ("/bin", False), ("/etc/app", False),
     ("/System/Library", False), ("/System", False),
     ("C:\\Windows", False), ("C:\\Windows\\System32", False), ("c:\\windows\\x", False),
-    ("C:\\Program Files", False), ("C:\\Program Files\\App", False)])
+    ("C:\\Program Files", False), ("C:\\Program Files\\App", False),
+    # #3241: drive root, and case/separator variants of system folders (Windows paths are case-insensitive)
+    ("C:\\", False), ("c:\\", False), ("C:", False), ("C:/", False),
+    ("C:\\WINDOWS", False), ("c:\\windows", False), ("c:/windows", False), ("c:/Program Files/App", False),
+    ("C:\\Users", True), ("D:\\Media\\app", True)])
 def test_safe_destination(path, ok):
     assert bp.safe_destination(path)[0] is ok
 
