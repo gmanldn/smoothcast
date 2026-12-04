@@ -428,6 +428,13 @@ class FakeCastReceiver:
             elif message_type == "STOP":
                 self._media_state = "IDLE"
                 self._current_time = 0.0
+            elif message_type == "SET_VOLUME":
+                # supportedMediaCommands advertises stream volume, so honour its level;
+                # the fake models one volume, reported in both status namespaces.
+                volume = data.get("volume", {})
+                if isinstance(volume, dict):
+                    self._volume = float(volume.get("level", self._volume))
+                    self._muted = bool(volume.get("muted", self._muted))
             elif message_type == "SEEK":
                 if not self.unsupported_seek:
                     self._current_time = float(data.get("currentTime", self._current_time))
