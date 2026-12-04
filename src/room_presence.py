@@ -118,6 +118,7 @@ class RoomPresence:
         # Screens and invites read the live join URL, as on the desktop.
         self.server.join_url = self.join_url
         self.server.peer_directory = None
+        self.server.nodes_provider = None
         if not is_lan_address(self.bind_ip):
             return
         if self._name is None:
@@ -132,6 +133,8 @@ class RoomPresence:
             error_log.log("Room peer discovery unavailable", exc_info=True,
                           code="discovery.cleanup_failed")
         self.server.peer_directory = self.peers
+        # /nodes lists these, as the desktop's activity loop feeds it view.peers (#3537).
+        self.server.nodes_provider = getattr(self.peers, "snapshot", None)
         try:
             entry = self._entry_factory(self.bind_ip, self.port)
             entry.apply(True)  # the daemon is the room's primary, as the window was at start
@@ -155,7 +158,7 @@ class RoomPresence:
                 error_log.log("House entry name did not close cleanly", exc_info=True,
                               code="discovery.cleanup_failed")
         peers, self.peers = self.peers, None
-        self.server.peer_directory = None
+        self.server.peer_directory = self.server.nodes_provider = None
         if peers is not None:
             try:
                 peers.close()
