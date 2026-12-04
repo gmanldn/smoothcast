@@ -25,7 +25,8 @@ def selected(args: list[str], env: Mapping[str, str] | None = None) -> bool:
 
 
 def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
-        env: Mapping[str, str] | None = None, running: Callable[[], bool] | None = None,
+        env: Mapping[str, str] | None = None, app_root: Path | None = None,
+        running: Callable[[], bool] | None = None,
         start: Callable[..., int] | None = None, attach: Callable[..., int] | None = None) -> int:
     """Start (or attach to) the sc-core daemon and open the web UI. Returns an exit status."""
     src = str(root / "src")
@@ -51,5 +52,6 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     environment[MODE_ENV] = "daemon"
     if BOOT_FLAG in args:
         environment[daemon_launch.BROWSER_FREE_ENV] = "1"
-    command = [str(python or sys.executable), str(root / "src" / "sc_core_daemon.py")]
-    return start(command, cwd=root, env=environment, opener=opener, quiet=quiet)
+    source_root = app_root or root
+    command = [str(python or sys.executable), str(source_root / "src" / "sc_core_daemon.py")]
+    return start(command, cwd=source_root, env=environment, opener=opener, quiet=quiet)
