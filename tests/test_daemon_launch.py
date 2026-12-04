@@ -19,7 +19,8 @@ def endpoint(tmp_path, monkeypatch):
 
 def test_endpoint_round_trip_and_private(endpoint):
     dl.write_endpoint("http://192.168.1.5:50123/", "123456", path=endpoint)
-    assert endpoint.stat().st_mode & 0o077 == 0
+    if os.name != "nt":  # Windows has no POSIX mode bits; the per-user profile ACL is the boundary
+        assert endpoint.stat().st_mode & 0o077 == 0
     assert dl.read_endpoint(endpoint) == {"pid": os.getpid(), "url": "http://192.168.1.5:50123/",
                                           "pin": "123456"}
 
