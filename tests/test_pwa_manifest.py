@@ -30,3 +30,12 @@ def test_install_offer_requires_secure_https_lan_and_explains_otherwise():
 def test_service_worker_excludes_api_and_uses_allowlist_only():
     js = pw.service_worker()
     assert "/offline.html" in js and "/api/" not in js and "u.search" in js and "caches.delete" in js
+
+
+def test_manifest_has_stable_id_description_and_maskable_icons_for_every_size():
+    m = json.loads(pw.manifest())
+    assert m["id"] == "/" and m["description"] and m["lang"] == "en"
+    for size in ("192x192", "512x512"):
+        purposes = {i["purpose"] for i in m["icons"] if i["sizes"] == size}
+        assert purposes == {"any", "maskable"}, size
+    assert {i["src"] for i in m["icons"]} <= set(pw.SHELL_ASSETS), "icons must be cacheable shell assets"
