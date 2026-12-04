@@ -10,7 +10,7 @@ from pathlib import Path
 import textwrap
 import unittest
 
-from gui_source import legacy_self, main_window_methods, requires_gui_modules
+from gui_source import main_window_methods, requires_gui_modules
 import settings
 import streamer
 

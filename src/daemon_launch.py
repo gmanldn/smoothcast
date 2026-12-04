@@ -292,21 +292,6 @@ def queue_media(media: list[str], *, out: TextIO | None = None) -> None:
                   file=out or sys.stderr, flush=True)
 
 
-def launch_environment(base: Mapping[str, str], *, cfg: dict | None = None,
-                       pick_ip: Callable[[], str | None] | None = None) -> dict[str, str]:
-    """*base* plus the profile's portal parameters, so the daemon actually serves the web UI.
-
-    Without ``SMOOTHCAST_PORTAL_BIND`` the daemon hosts nothing, writes no endpoint and the
-    launcher gives up after ``READY_TIMEOUT_S``. Values already in *base* win.
-    """
-    if cfg is None:
-        import config_persistence
-        cfg = config_persistence.load_config()
-    env = dict(base)
-    env.update(portal_environment(cfg, base, pick_ip=pick_ip))
-    return env
-
-
 def main(args: list[str] | None = None, *, root: Path | None = None,
          command: list[str] | None = None, env: Mapping[str, str] | None = None,
          opener: Callable[[str], bool] | None = None,

@@ -1,6 +1,4 @@
 """Headless regression tests for the bounded buffer-health history (#133)."""
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import buffer_health
 

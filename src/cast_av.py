@@ -5,7 +5,6 @@ from __future__ import annotations
 import pathlib
 
 import castctl
-import command_trace
 import dlna
 import settings
 import streamer
@@ -133,9 +132,6 @@ class AvController:
         w.toast("Muted" if muted else "Sound on")
 
 
-    @command_trace.traced("desktop", "mute")
-    def toggle_mute(self) -> None:
-        w = self.w
     def _apply_audio_track_choice(self, choice: int) -> bool:
         """Apply a web-selected stream index to the exact active local session."""
         import av_track_choice
@@ -229,4 +225,4 @@ class AvController:
         return controller
 
 
-AV_CONTROLLER_METHODS = ('_apply_volume_icon', '_commit_volume', '_reject_volume', '_nudge_volume', '_on_mute', 'toggle_mute', '_apply_audio_track_choice', '_apply_subtitle_track_choice', '_apply_picture_choice', '_resolve_subs', '_active_subs', '_cached_subs', '_subs_status_text')
+AV_CONTROLLER_METHODS = ('_apply_volume_icon', '_commit_volume', '_reject_volume', '_nudge_volume', '_on_mute', '_apply_audio_track_choice', '_apply_subtitle_track_choice', '_apply_picture_choice', '_resolve_subs', '_active_subs', '_cached_subs', '_subs_status_text')

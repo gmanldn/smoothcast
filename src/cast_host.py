@@ -236,7 +236,7 @@ _LIFECYCLE_METHODS = ("_cast_preflight_failed", "_stop_sc_core", "_frame_step",
 _AV_METHODS = ("_resolve_subs", "_active_subs", "_cached_subs", "_subs_status_text",
                "_apply_audio_track_choice", "_apply_subtitle_track_choice", "_apply_picture_choice",
                "_apply_volume_icon", "_commit_volume", "_reject_volume", "_nudge_volume",
-               "_on_mute", "toggle_mute")
+               "_on_mute")
 
 
 class HeadlessHost(SessionMixin):
