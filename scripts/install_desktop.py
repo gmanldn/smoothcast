@@ -92,6 +92,9 @@ def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
         exec_value += " " + " ".join(web)
     try_exec = f"TryExec={launcher.resolve()}\n"
     path_line = f"Path={launcher.resolve().parent}\n"
+    notify = _startup_notify(launcher.resolve().parent)
+    # Daemon mode maps no window, so there is no WM class to match (#2007).
+    wm_class = f"StartupWMClass={APP_ID}\n" if notify == "true" else ""
     body = (
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -101,8 +104,8 @@ def desktop_entry(launcher: Path, *, legacy: bool = False) -> bytes:
         f"{try_exec}{path_line}"
         f"Icon={APP_ID}\n"
         "Terminal=false\n"
-        f"StartupNotify={_startup_notify(launcher.resolve().parent)}\n"
-        f"StartupWMClass={APP_ID}\n"
+        f"StartupNotify={notify}\n"
+        f"{wm_class}"
         "Categories=AudioVideo;Video;Audio;\n"
         "Keywords=chromecast;cast;stream;video;audio;\n"
     )

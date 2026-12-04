@@ -1186,7 +1186,7 @@ def managed_running_commit(installed: Path) -> str | None:
             release = installed / "releases" / commit
             try:
                 managed_activation.verify_release(installed, commit)
-                if not (release / managed_probe.APP_ENTRY).is_file():
+                if not managed_probe.entry_present(release):  # GTK app or the web daemon (#2007)
                     continue
                 if (any((release / part).is_file() for part in managed_probe.VENV_PYTHONS)
                         or (runtime is not None and managed_activation.runtime_matches(installed, runtime))):

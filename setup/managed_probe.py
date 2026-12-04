@@ -3,12 +3,14 @@
 ``managed_activation.verify_release`` hash-verifies a staged generation's
 files before the probe runs; this probe answers a different question: can the
 runtime run the staged generation right now? It reuses the installer's
-GUI-free checks (Python 3.10+, cast dependencies, GTK bindings only when
-SMOOTHCAST_REQUIRE_GTK is set,
+GUI-free checks (Python 3.10+, cast dependencies, the web daemon payload
+importing without ``gi``, GTK bindings only when SMOOTHCAST_REQUIRE_GTK is set,
 media executables) and starts no GUI, window, network service or media file.
 """
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,6 +42,31 @@ def install_runtime(root: Path) -> Path | None:
     return next((root / part for part in VENV_PYTHONS if (root / part).is_file()), None)
 
 
+DAEMON_IMPORT_CHECK = (
+    "import sys; sys.path.insert(0, sys.argv[1]); import sc_core_daemon; "
+    "sys.exit(1 if 'gi' in sys.modules else 0)"
+)
+
+
+def daemon_importable(generation: Path, python: Path | str) -> bool:
+    """True when the generation's web daemon imports under *python* without loading ``gi``.
+
+    Imports only (no portal, socket, receiver or media) and never writes bytecode into
+    the verified generation.
+    """
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        result = subprocess.run(
+            [str(python), "-c", DAEMON_IMPORT_CHECK, str(Path(generation) / "src")],
+            cwd=str(generation), env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
 def default_probe(generation: Path, *, fallback_python: Path | None = None) -> bool:
     """Return True only when the runtime satisfies the staged generation."""
     generation = Path(generation)
@@ -54,5 +81,7 @@ def default_probe(generation: Path, *, fallback_python: Path | None = None) -> b
     if not bootstrap.gui_ok(python):
         return False
     if not bootstrap.works(python, bootstrap.CAST_DEPENDENCIES_CHECK):
+        return False
+    if (generation / DAEMON_ENTRY).is_file() and not daemon_importable(generation, python):
         return False
     return not bootstrap.check_tools()
