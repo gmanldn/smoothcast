@@ -1,0 +1,141 @@
+"""The Media pane over a large house library, in a real headless browser (#3561, #2094).
+
+5,000 films on this computer and 3,000 tracks on a second computer that is partly
+away: the first page arrives quickly with exact per-tab counts, the tablist follows
+the arrow keys, search narrows every count and says when nothing matches, Show more
+pages without losing focus, away copies offer a request, and every control is a
+44 px target with no sideways scrolling at 320 px. Run through
+``scripts/ci/major_browser_smoke.py``.
+"""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+FILMS, TRACKS = 5000, 3000
+
+
+class HouseLibrary:
+    """The ``library_browser`` contract of ``mesh_library`` over an in-memory catalogue."""
+
+    PAGE = 120
+
+    def __init__(self) -> None:
+        here = [{"origin": "local", "origin_name": "This computer", "online": True}]
+        self.items = [
+            {"id": f"v{i:05d}", "kind": "video", "duration": 5400, "size": 2_000_000_000,
+             "title": f"Film {i:05d}" + (" with a long release title that keeps going" if i % 7 == 0 else ""),
+             "artist": None, "album": None, "show": None, "copies": here}
+            for i in range(FILMS)
+        ] + [
+            {"id": f"m{i:05d}", "kind": "music", "duration": 200, "size": 8_000_000,
+             "title": f"Track {i:05d}", "artist": "Band", "album": f"Album {i // 12}", "show": None,
+             "copies": [{"origin": "den", "origin_name": "Den PC", "online": i % 5 != 0}]}
+            for i in range(TRACKS)
+        ]
+        self.calls: list[tuple] = []
+
+    def libraries(self) -> dict:
+        return {"origins": [
+            {"id": "local", "name": "This computer", "online": True, "folders": [{"label": "Films", "count": FILMS}]},
+            {"id": "den", "name": "Den PC", "online": True, "folders": [{"label": "Music", "count": TRACKS}]},
+        ]}
+
+    def pool(self, kind=None, offset=0, limit=PAGE, text=""):
+        self.calls.append((kind, offset, text))
+        needle = " ".join(str(text or "").split()).casefold()
+        matching = [item for item in self.items if needle in item["title"].casefold()]
+        counts: dict[str, int] = {}
+        for item in matching:
+            counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+        rows = [item for item in matching if kind is None or item["kind"] == kind]
+        limit = max(1, min(int(limit), self.PAGE))
+        end = offset + limit
+        return {"items": rows[offset:end], "counts": counts, "next": end if end < len(rows) else None}
+
+
+PANE = r"""() => {
+  const shown = el => !!el && !el.hidden && el.offsetParent !== null;
+  const panel = document.getElementById('mediaPanel');
+  const box = el => el.getBoundingClientRect();
+  return {
+    sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth
+      + panel.scrollWidth - panel.clientWidth,
+    small: [...panel.querySelectorAll('button, input, a, [role=tab]')].filter(shown)
+      .map(el => [el.getAttribute('aria-label') || el.textContent.trim().slice(0, 40),
+                  Math.round(box(el).width), Math.round(box(el).height)])
+      .filter(([, w, h]) => w < 44 || h < 44),
+    rows: document.querySelectorAll('#mediaList > li.media-item').length,
+    tabs: [...document.querySelectorAll('.media-tabs [role=tab]')]
+      .map(t => t.textContent.trim().replace(/\s+/g, ' ')),
+    selected: (document.querySelector('.media-tabs [aria-selected=true]') || {}).id,
+    list: document.getElementById('mediaList').textContent,
+  };
+}"""
+
+
+def _rows(page) -> int:
+    return page.evaluate("() => document.querySelectorAll('#mediaList > li.media-item').length")
+
+
+def _wait_rows(page, predicate: str) -> None:
+    page.wait_for_function(f"() => {{ const n = document.querySelectorAll('#mediaList > li.media-item').length; return {predicate}; }}",
+                           timeout=15000)
+
+
+@pytest.mark.parametrize("viewport", [(320, 800), (1280, 900)], ids=["phone-320", "desktop"])
+def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewport):
+    room = Room([])
+    library = HouseLibrary()
+    room.server.library_browser = library
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", viewport)
+            page = ann.page
+            started = time.monotonic()
+            ann.open("mediaPanel")
+            _wait_rows(page, "n === 120")
+            assert time.monotonic() - started < 10, "the first page is slow"
+            pane = page.evaluate(PANE)
+            assert pane["tabs"] == ["Video 5,000", "Music 3,000", "Pictures 0", "Other 0"], pane["tabs"]
+            assert pane["sideways"] == 0
+            assert pane["small"] == [], f"controls under 44 px: {pane['small'][:4]}"
+
+            page.locator("#mediaTabVideo").focus()
+            page.keyboard.press("ArrowRight")
+            page.wait_for_function("() => document.getElementById('mediaList').textContent.includes('Track 00001')",
+                                   timeout=15000)
+            assert page.evaluate("() => document.activeElement.id") == "mediaTabMusic"
+            pane = page.evaluate(PANE)
+            assert pane["selected"] == "mediaTabMusic"
+            assert "Request Track 00000 when Den PC is back" in page.evaluate(
+                "() => [...document.querySelectorAll('#mediaList button')].map(b => b.getAttribute('aria-label')).join('|')")
+            assert pane["small"] == [], f"controls under 44 px on the Music tab: {pane['small'][:4]}"
+
+            page.locator("#mediaSearch").fill("00042")
+            _wait_rows(page, "n === 1")
+            assert page.evaluate(PANE)["tabs"][:2] == ["Video 1", "Music 1"], "search narrows every count"
+            page.locator("#mediaSearch").fill("zzzz")
+            page.wait_for_function("() => document.getElementById('mediaList').textContent.includes('Nothing in music matches')",
+                                   timeout=15000)
+
+            page.locator("#mediaSearch").fill("")
+            page.locator("#mediaTabVideo").click()
+            _wait_rows(page, "n === 120")
+            more = page.locator("#mediaMore")
+            more.click()
+            _wait_rows(page, "n === 240")
+            more.click()
+            _wait_rows(page, "n === 360")
+            assert page.evaluate("() => document.activeElement.id") == "mediaMore", "Show more keeps focus"
+            assert page.evaluate(PANE)["sideways"] == 0
+            assert ("video", 240, "") in library.calls, "paging asks the library for the next page only"
+            ann.assert_clean()
+    finally:
+        room.close()
