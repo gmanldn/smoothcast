@@ -1198,12 +1198,16 @@ class UiMixin(PanelMixin, BookmarkUiMixin):
         # Keep the console bounded so it never grows unboundedly.
         if len(self.console_lines) > 200:
             self.console_lines = self.console_lines[-200:]
+        import console_log
+        console_log.shared().add(text)  # redacted mirror for the web page (#3059)
         if getattr(self, "console_list", None) is not None:
             self._refresh_console()
 
 
     def _clear_console(self) -> None:
         self.console_lines = []
+        import console_log
+        console_log.shared().clear()
         self._refresh_console()
 
 
