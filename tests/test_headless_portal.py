@@ -3,7 +3,6 @@ import http.client
 import json
 import os
 import time
-from unittest import mock
 
 import pytest
 
@@ -100,13 +99,16 @@ def test_served_portal_retention_pins_the_current_playback(tmp_path, monkeypatch
         path.write_bytes(b"stale but playing")
         old = time.time() - 20 * 24 * 3600
         os.utime(path, (old, old))
-        # now_playing is a read-only property over the room: patch the class, not the instance.
-        playing = mock.PropertyMock(return_value=str(path))
-        with mock.patch.object(hp.HeadlessPortalHost, "now_playing", playing):
-            managers[0].sweep_stale(force=True)
-            assert path.exists()
-            playing.return_value = None
-            managers[0].sweep_stale(force=True)
+        room = served.host.owner.room
+        assert room.command({"kind": "claim", "key": "c1", "owner": "core"})["ok"]
+        assert room.command({"kind": "play", "key": "p1", "owner": "core", "item": str(path)})["ok"]
+        assert served.host.now_playing == str(path)
+        managers[0].sweep_stale(force=True)
+        assert path.exists()
+
+        assert room.command({"kind": "stop", "key": "s1", "owner": "core"})["ok"]
+        assert served.host.now_playing is None
+        managers[0].sweep_stale(force=True)
         assert not path.exists()
     finally:
         served.close()

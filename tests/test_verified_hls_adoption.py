@@ -99,7 +99,7 @@ def window(*names):
                 submit_queue=lambda _request, _action, paths: self.queue.extend(paths))
             self.tracker = mock.Mock()
             self.tracker.value.return_value = None
-            for name in ("_refresh_controls", "_poll_device", "_rebuild_queue",
+            for name in ("_refresh_controls", "_poll_device", "_rebuild_queue", "_sync_encoder_supervision",
                          "_start_monitor", "_set_levels_hint",
                          "_set_now_playing_labels", "_stop_monitor",
                          "_console", "toast", "_cast_failed", "_record_watch"):

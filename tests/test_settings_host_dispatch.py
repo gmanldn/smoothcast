@@ -8,6 +8,7 @@ import pytest
 
 import cast_portal
 import cast_portal_host
+import portal_host_core
 import cast_widgets
 import portal
 import preference_choices
@@ -287,7 +288,7 @@ def test_installed_updater_bootstrap_failure_never_falls_back_to_checkout(tmp_pa
     import update_action
     import update_managed
 
-    monkeypatch.setattr(cast_portal_host, "__file__", str(tmp_path / "src" / "cast_portal_host.py"))
+    monkeypatch.setattr(portal_host_core, "__file__", str(tmp_path / "src" / "portal_host_core.py"))
 
     def fail(*args):
         raise failure("private bootstrap error")
@@ -313,7 +314,7 @@ def test_checkout_still_selects_checkout_updater(tmp_path, monkeypatch):
     import update_managed
 
     (tmp_path / ".git").mkdir()
-    monkeypatch.setattr(cast_portal_host, "__file__", str(tmp_path / "src" / "cast_portal_host.py"))
+    monkeypatch.setattr(portal_host_core, "__file__", str(tmp_path / "src" / "portal_host_core.py"))
 
     def forbidden(*args):
         pytest.fail("checkout selected the installed updater")
