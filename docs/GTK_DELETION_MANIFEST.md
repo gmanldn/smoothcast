@@ -414,6 +414,8 @@ read the native source files directly (B2) and must be deleted in the cutover PR
 
 ## D. Packaging and launch
 
+The per-platform replacement plan and the exact anchors per packaging file live in `docs/GTK_PACKAGING_PLAN.md` (ratcheted by `tests/test_gtk_packaging_plan.py`).
+
 | File | Exact lines / keys to change |
 |---|---|
 | `packaging/SmoothCast.spec` | docstring lines 3-5; `hiddenimports` lines 37-42 (`gi.repository.Gtk/Adw/Gdk/Gio/GLib/Gst`); `hooksconfig["gi"]` lines 52-57 (Adwaita icons/themes, `module-versions`); `"cast_portal"` hidden import (line 44) goes with the module; add `dbus_fast` collection. Entry stays `src/frozen_entry.py` |
