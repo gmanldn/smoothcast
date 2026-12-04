@@ -36,6 +36,11 @@ not beside the owner checkout. Stage named files. Never use `main`.
 - A successful branch push is not a merged PR. Exit 7 means the PR or issue
   handover remains pending. Retry `ship` in the same worktree; do not create a
   second branch or assume integration.
+- GitHub's "CONFLICTING" badge on a queued PR is expected noise: it compares the PR head with
+  its generated PATCH tail, which the coordinator drops and regenerates. Rebase only when the
+  coordinator comments. It comments once per (head, conflict set) with the files and the exact
+  rebase command. Then it skips that head until the head or develop's blobs of those paths
+  change, so after you push the next sweep retries (#3544).
 - An uncertain branch push is checked against that exact ticket branch. Agents
   never reinterpret a branch push as a `develop` push.
 - `finish --close` may close only after acceptance evidence and only when the
