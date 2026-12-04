@@ -109,9 +109,10 @@ def _self_repair(installed: Path, python: Path | None, env: dict) -> str | None:
     return reason
 
 
-def _spawn(argv: list, env: dict):
+def _spawn(argv: list, env: dict, *, installed: Path):
     """Start the installed updater in its own session so it can outlive a budget expiry."""
-    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    return subprocess.Popen(argv, env=env, cwd=str(installed),
+                            stdin=subprocess.DEVNULL, start_new_session=True)
 
 
 def _keep_current(reason: str) -> int:
@@ -149,7 +150,8 @@ def refresh(installed: Path, target: str, running) -> int:
         return _keep_current("installed remote updater unavailable")
 
     try:
-        proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)], env)
+        proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)],
+                      env, installed=installed)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
     budget = budget_seconds()
