@@ -74,15 +74,20 @@ class Unchanged(Refused):
 CONFLICTS_NAME = "sc-integration-conflicts.json"
 
 
+_state_path: list = [None]  # set once by main(); None (tests, library use) disables the memo
+
+
 def _conflicts_path():
-    """The coordinator's own state file in the git common dir; None when it cannot be found."""
+    """The coordinator's own state file, resolved once at startup; None disables the memo."""
+    return _state_path[0]
+
+
+def resolve_state_path():
     try:
-        result = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True,
-                                text=True, timeout=15, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    common = result.stdout.strip()
-    return Path(common).resolve() / CONFLICTS_NAME if result.returncode == 0 and common else None
+        _state_path[0] = Path(git("rev-parse", "--git-common-dir")).resolve() / CONFLICTS_NAME
+    except Refused:
+        _state_path[0] = None
+    return _state_path[0]
 
 
 def conflicts_load(path=None):
@@ -107,23 +112,19 @@ def path_blobs(base, paths):
     """develop's blob id of each path at *base*; None where the path does not exist."""
     out = {}
     for path in paths:
-        result = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{base}:{path}"],
-                                capture_output=True, text=True, timeout=15, check=False)
-        out[path] = result.stdout.strip() if result.returncode == 0 else None
+        code, blob = git("rev-parse", "--verify", "-q", f"{base}:{path}", codes=(0, 1))
+        out[path] = blob if code == 0 else None
     return out
 
 
 def merge_tree(base, source):
     """Object-only merge; a conflict names its paths instead of an opaque git failure."""
-    result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "merge-tree", "--write-tree",
-                             "--no-messages", "--name-only", base, source],
-                            capture_output=True, text=True, timeout=45, check=False)
-    lines = result.stdout.split()
-    if result.returncode == 1 and lines and SHA.fullmatch(lines[0]):
+    code, out = git("merge-tree", "--write-tree", "--no-messages", "--name-only", base, source, codes=(0, 1))
+    lines = out.split()
+    if code == 1 and lines and SHA.fullmatch(lines[0]):
         raise Conflict(lines[1:] or ["(unnamed path)"])
-    if result.returncode or not lines:
-        raise Refused(f"git merge-tree failed ({result.returncode}): "
-                      + (result.stderr or result.stdout).strip()[:240])
+    if code or not lines:
+        raise Refused(f"git merge-tree failed ({code}): {out[:240]}")
     return identity(lines[0])
 
 
@@ -138,9 +139,12 @@ def rebase_comment(number, branch, head, paths):
             "asks for a rebase.)")
 
 
-def run(*args, env=None, data=None):
+def run(*args, env=None, data=None, codes=None):
+    """stdout of a successful command; with *codes*, ``(returncode, stdout)`` for any of them."""
     result = subprocess.run(args, input=data, text=True, capture_output=True,
                             env=env, timeout=45, check=False)
+    if codes is not None and result.returncode in codes:
+        return result.returncode, result.stdout.strip()
     if result.returncode:
         raise Refused(f"{args[0]} {args[1]} failed ({result.returncode}): "
                       + (result.stderr or result.stdout).strip()[:240])
@@ -352,6 +356,8 @@ def required_check_failures(number, candidate):
 
 def remembered_conflict(number, head, memo=None):
     """True while PR *number* at *head* still meets the same develop blobs that conflicted."""
+    if memo is None and _conflicts_path() is None:
+        return False
     memo = conflicts_load() if memo is None else memo
     entry = memo.get(str(number))
     if not isinstance(entry, dict) or entry.get("head") != head or not isinstance(entry.get("blobs"), dict):
@@ -366,6 +372,9 @@ def remembered_conflict(number, head, memo=None):
 
 
 def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
+    memo_path = memo_path or _conflicts_path()
+    if memo_path is None:
+        return  # without state a comment could not be deduplicated; keep the old retry behaviour
     memo = conflicts_load(memo_path)
     key = str(number)
     old = memo.get(key) if isinstance(memo.get(key), dict) else {}
@@ -615,6 +624,7 @@ def main():
         except OSError:
             pass
     holder = holder_name()
+    resolve_state_path()
     idle = BUSY_POLL
     with exclusive():
         try:

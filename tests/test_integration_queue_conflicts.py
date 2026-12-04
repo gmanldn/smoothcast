@@ -121,3 +121,12 @@ def test_a_real_source_conflict_in_prepare_is_remembered(repo, monkeypatch, tmp_
         q.integrate(7, True, "holder")
     assert seen and seen[0][4] == ["a.py"]
     assert os.path.basename(str(q.CONFLICTS_NAME)) == "sc-integration-conflicts.json"
+
+
+def test_integrate_makes_no_git_call_for_the_memo_without_coordinator_state(monkeypatch):
+    """Library/test use has no state path: the memo is off and costs no git or gh call."""
+    monkeypatch.setattr(q, "_state_path", [None])
+    monkeypatch.setattr(q, "git", lambda *a, **k: (_ for _ in ()).throw(AssertionError(a)))
+    monkeypatch.setattr(q, "gh", lambda *a, **k: (_ for _ in ()).throw(AssertionError(a)))
+    assert q.remembered_conflict(7, "a" * 40) is False
+    q.remember_conflict(7, "sc/issue-7-x", "a" * 40, "b" * 40, ["a.py"], True)  # no comment, no write
