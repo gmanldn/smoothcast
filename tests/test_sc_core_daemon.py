@@ -63,13 +63,15 @@ def test_handler_routes_playback_to_attached_owner_and_status_has_room():
         core.stop()
 
 
-def _spawn_core(runtime_dir):
+def _spawn_core(runtime_dir, state_dir=None):
     import os
     import subprocess
     from pathlib import Path
 
     src = Path(daemon.__file__).resolve().parent
     env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime_dir), "PYTHONPATH": str(src)}
+    if state_dir is not None:
+        env["XDG_STATE_HOME"] = str(state_dir)
     env.pop("DISPLAY", None)
     env.pop("WAYLAND_DISPLAY", None)
     return subprocess.Popen([sys.executable, str(src / "sc_core_daemon.py")], env=env,
@@ -98,11 +100,12 @@ def test_process_harness_duplicate_launch_refused_then_crash_leaves_recoverable_
 
     tmp_path = tempfile.mkdtemp(prefix="scc", dir="/tmp")  # short: AF_UNIX path limit
     path = daemon.socket_path({"XDG_RUNTIME_DIR": tmp_path})
-    first = _spawn_core(tmp_path)
+    state = f"{tmp_path}/state"  # private ShutdownLedger for this harness
+    first = _spawn_core(tmp_path, state)
     procs = [first]
     try:
         epoch = _await_status(path, first)["result"]["epoch"]
-        second = _spawn_core(tmp_path)
+        second = _spawn_core(tmp_path, state)
         procs.append(second)
         assert second.wait(20) == daemon.ALREADY_RUNNING
         assert "already running" in second.stderr.read()
@@ -111,12 +114,20 @@ def test_process_harness_duplicate_launch_refused_then_crash_leaves_recoverable_
         first.send_signal(_signal.SIGKILL)  # crash: socket file is left behind
         first.wait(10)
         assert path.is_socket()
-        third = _spawn_core(tmp_path)
+        third = _spawn_core(tmp_path, state)
         procs.append(third)
         assert _await_status(path, third)["ok"]
         third.send_signal(_signal.SIGTERM)
         assert third.wait(20) == 0
         assert not path.exists()
+        # The killed run is counted unclean on the next start; the refused duplicate
+        # never touched the ledger; the SIGTERM exit is recorded clean (#465, #2007).
+        import paths
+        import shutdown_plan
+        from pathlib import Path
+        ledger = shutdown_plan.ShutdownLedger(Path(state) / paths.APP_DIR / "shutdown.json")
+        data = ledger._read()
+        assert (data["state"], data["clean"], data["unclean"]) == ("clean", 0, 1)
     finally:
         for proc in procs:
             if proc.poll() is None:
