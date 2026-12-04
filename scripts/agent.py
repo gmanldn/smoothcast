@@ -1345,6 +1345,8 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
     print(f"  {lane_line(issue, lane_files)}")
     if resume is not None:
         print("  resumed existing private worktree (use --fresh only for deliberate recovery)")
+        warn_own_stash(subprocess.run(["git", "-C", str(target), "branch", "--show-current"],
+                                      capture_output=True, text=True).stdout.strip())
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")
@@ -3067,6 +3069,30 @@ def cmd_recover(a: argparse.Namespace) -> int:
     return 0
 
 
+def own_stash_entries(branch: str | None) -> list[str]:
+    """Shared-stash entries this worktree's branch created (#3562).
+
+    Every worktree of the clone shares one ``refs/stash``; another agent's
+    ``git stash pop`` can take these. Entries made on a detached HEAD cannot be
+    attributed and are not reported.
+    """
+    if not branch:
+        return []
+    listing = subprocess.run(["git", "stash", "list"], cwd=ROOT, capture_output=True, text=True)
+    if listing.returncode:
+        return []
+    marker = f"on {branch}:"
+    return [line for line in listing.stdout.splitlines() if marker in line.lower()]
+
+
+def warn_own_stash(branch: str | None) -> None:
+    entries = own_stash_entries(branch)
+    if entries:
+        print(f"WARNING: {len(entries)} shared git stash entr{'y' if len(entries) == 1 else 'ies'} "
+              f"from this ticket branch ({entries[0].split(':', 1)[0]}); all worktrees share "
+              "refs/stash, so restore them as a commit now and never stash (#3562)")
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
@@ -3076,6 +3102,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
     if task is not None and git("branch", "--show-current").strip() != task.get("branch"):
         print("refusing to ship: switch to this ticket's private branch/worktree")
         return 2
+    warn_own_stash(task.get("branch") if task else None)
     if queued_receipt(task) is not None:
         return resume_queued_shipment(task)
     if task is not None and task.get("pending_pr"):
