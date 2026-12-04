@@ -306,8 +306,9 @@ verify by running each file after PR 1 of section E).
 B3 totals: KEEP 35, REVIEW 14.
 
 B3 result (#3170, measured, not heuristic): all 60 files that import `gui_source` (49 here, 11 in B1/B2) now declare
-what happens when GUI modules are gone. `tests/test_gui_source_tolerance.py` fails any new reader without
-`requires_gui_modules(...)` and caps the tolerance-skipped file count (48, only shrinks). Verified by copying the tree,
+what happens when GUI modules are gone. `tests/test_gui_source_tolerance.py` failed any new reader without
+`requires_gui_modules(...)` and capped the tolerance-skipped file count (48, only shrinks); it was deleted with the
+GTK code at the cutover (#3492 group 11). Verified by copying the tree,
 deleting every A1 DELETE/MOVE-FIRST module plus the GUI_MODULES UI rows, and running the 60 files: pass or skip with
 reason `native GUI source X no longer exists`, never a silent pass. Classes: (a) retargeted at GTK-free owners
 (`lifecycle_core`, `portal_host_core`) with the same assertion strength: 8 assertions in `test_dlna_gui`,
