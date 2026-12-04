@@ -15,7 +15,7 @@ import streamer
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 
 class AudioTrackTests(unittest.TestCase):
@@ -148,6 +148,7 @@ class AudioTrackTests(unittest.TestCase):
                 self.assertIn("0:a:1", encoder.args[0])
             self.assertEqual(session.state.audio_track_index, 1)
 
+    @requires_gui_modules("doomed")
     def test_ui_carries_selection_through_cast_restart_and_previews(self):
         source = combined_source()
         from config_defaults import DEFAULTS  # defaults moved out of cast_widgets

@@ -12,10 +12,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 import preflight
 import streamer
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 class PreflightTests(unittest.TestCase):
