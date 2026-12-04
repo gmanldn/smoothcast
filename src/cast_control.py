@@ -64,6 +64,7 @@ from cast_session import SessionMixin
 from cast_av import AvController
 from cast_subtitle_files import SubtitleFileController
 from cast_lifecycle import LifecycleController
+from cast_lifecycle_actions import LifecycleActionsController
 from cast_ui_timers import UiTimerController
 from find_ui import FindController
 from cast_subtitles import SubtitleController
@@ -93,6 +94,7 @@ class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
         self._retry = RetryController(self)
         self._portal_queue = PortalQueueController.install(self)
         self._lifecycle = LifecycleController.install(self)
+        self._lifecycle_actions = LifecycleActionsController.install(self)
         self._queue_ctl = QueueController.install(self, QueueItem)
         self._av = AvController.install(self)
         self._playlist_ctl = PlaylistController.install(self)
