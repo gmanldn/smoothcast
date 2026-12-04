@@ -303,6 +303,11 @@ const fetch = (_url, {signal}) => {
 """
     scenario = """
 (async()=>{
+  // Page boot starts its own session-restore request (with a 5 s abort deadline timer).
+  // Let it settle so the timers counted below are the status poll's own; the poll
+  // assertions are unchanged (#3363).
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(timers.size, 0);
   csrf = "paired";
   const first = refresh();
   await refresh();
