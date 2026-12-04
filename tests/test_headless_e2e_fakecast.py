@@ -302,8 +302,20 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(main):
     assert main.status()["room"]["playback"]["owner"] is None, "ownership held for failed media"
     assert reported["cast_recovery"], "a refused LOAD offered no one-click recovery"
     main.receiver.command_errors.clear()
-    assert main.play(main.media[0])["accepted"] is True
-    assert until(lambda: portal_state().get("active"), 20, 1.0)
+    offer = reported["cast_recovery"]  # the room page's one click (#3579)
+    stale = portal.state()
+    ack = portal.action("recover", client_id="e2e", command_id="e2e-recover-1",
+                        expected_session_id=stale["session_id"], expected_revision=stale["revision"],
+                        payload={"token": offer["token"]})
+    assert ack["ok"], ack
+    assert until(lambda: portal_state().get("active"), 20, 1.0), "recover did not replay the media"
+    assert portal_state().get("cast_recovery") is None, "a spent offer stayed on the page"
+    again = portal.state()
+    status, _data, _ = portal.request("POST", "/api/action", {
+        "action": "recover", "client_id": "e2e", "command_id": "e2e-recover-2",
+        "expected_session_id": again["session_id"], "expected_revision": again["revision"],
+        "payload": {"token": offer["token"]}})
+    assert status == 409, "a spent recovery token must not retry again"
     main.receiver.stop()  # the receiver disappears mid-play
     dropped = until(lambda: (lambda st: st if st.get("last_error") and not st["active"] else None)(
         portal_state() or {"active": True}), 30, 1.0)
