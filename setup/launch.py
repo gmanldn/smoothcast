@@ -615,7 +615,7 @@ def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
         return 1
 
 
-def launch_daemon(args: list[str]) -> int:
+def launch_daemon(args: list[str], *, foreground: bool = False) -> int:
     """Select a matching verified source tree and interpreter for headless boot."""
     import functools
 
@@ -628,15 +628,23 @@ def launch_daemon(args: list[str]) -> int:
         if pending is not None and (target is None or target[1].parents[1].name != pending[1]):
             raise RuntimeError("pending activation has no verified matching daemon; recovery required")
     env = runtime_environment()
+    if foreground:
+        # OS supervision must own a real child, not report success on attach.
+        import daemon_service
+        start = functools.partial(daemon_service.supervise, root=ROOT, pending=pending)
+        options = {"start": start, "running": lambda: False}
+    else:
+        options = {}
     if target is None:
         return daemon_default.run(args, python=runtime_python() or Path(sys.executable),
-                                  root=ROOT, env=env)
+                                  root=ROOT, env=env, **options)
     interpreter, app = target
     for key in ("PYTHONPATH", "PYTHONHOME", managed_startup.READY_ENV):
         env.pop(key, None)
-    start = functools.partial(start_managed_daemon, pending=pending) if pending else None
+    if not foreground:
+        options["start"] = functools.partial(start_managed_daemon, pending=pending) if pending else None
     return daemon_default.run(args, python=interpreter, root=ROOT, app_root=app.parents[1],
-                              env=env, start=start)
+                              env=env, **options)
 
 
 def recovery_web(exit_code: int) -> int:
