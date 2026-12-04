@@ -3369,3 +3369,7 @@ function syncMediaSession(s){
 import portal_music_folder  # noqa: E402
 
 JS += portal_music_folder.SCRIPT  # folder import with order review (#3063)
+
+import portal_first_run  # noqa: E402
+
+JS += portal_first_run.SCRIPT  # first-run Get started card (#2007, #211)
