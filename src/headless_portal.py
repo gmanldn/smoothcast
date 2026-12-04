@@ -33,6 +33,7 @@ import portal_uploads
 import room_presence
 from cast_portal_queue import PortalQueueController, PortalQueueMixin
 import config_defaults
+import settings
 import paths
 from config_persistence import configure, flush_config, load_config, save_config
 from headless_owner import HeadlessOwner
@@ -308,7 +309,7 @@ class HostedPortal:
 
     def persist_port(self) -> None:
         """Remember the bound port (as the window did) so the URL stays stable."""
-        if self.host.cfg.get("portal_port") != self.port:
+        if settings.PortalSettings.from_config(self.host.cfg).port != self.port:
             self.host.cfg["portal_port"] = self.port
             self.host._save(self.host.cfg)
 
