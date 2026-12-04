@@ -30,6 +30,8 @@ push to `develop`.
    failures still do, and nothing red counts as acceptance. A failing check
    prints a bounded summary; full output stays private in
    `<git dir>/sc-agent-logs/` and is never committed.
+   **Never `git stash`**: worktrees share one `refs/stash`. Use a temporary
+   commit or `git diff > file` (hook-enforced, #3562).
 3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
    automatic merge into `develop`, fenced to the exact reviewed head SHA. It never pushes `develop`. GitHub merges the
    PR when merge rules permit; otherwise the PR and worktree remain for recovery. A confirmed
