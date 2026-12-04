@@ -38,7 +38,7 @@ _PANEL = r"""
 #mediaPanel .media-meta{grid-column:2;font-size:.78rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 #mediaPanel .media-foot{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px}
 #mediaPanel .media-state{font-size:.76rem;font-weight:650;color:var(--muted)}
-#mediaPanel .media-item button{min-height:40px;padding:6px 14px;font-size:.84rem}
+#mediaPanel .media-item button,#mediaPanel .media-ask button{min-height:44px;min-width:44px;padding:6px 14px;font-size:.84rem}
 #mediaPanel .media-item.away{background:transparent;border-style:dashed;border-color:var(--border)}
 #mediaPanel .media-item.away strong,#mediaPanel .media-item.away .media-meta{color:var(--dim)}
 #mediaPanel .media-item.away .media-glyph{background:var(--tint);color:var(--dim)}
