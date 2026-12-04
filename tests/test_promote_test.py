@@ -288,3 +288,18 @@ def test_cadence_refuses_unreadable_history():
     with pytest.raises(pt.PromoteError, match="history"):
         pt.qualification_due("owner/repo", "a" * 40, 43, "schedule",
                              2_000_000_000, lambda path: {})
+
+
+def test_mark_dry_run_lists_tickets_and_writes_nothing(monkeypatch, capsys):
+    sha, previous = "1" * 40, "2" * 40
+    writes = []
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: True)
+    monkeypatch.setattr(pt, "git", lambda *a: "MAJOR = 1\nMINOR = 0\nPATCH = 0\n"
+                        if a[0] == "show" else "x (Refs #4 #5)")
+    monkeypatch.setattr(pt, "api", lambda path, method="GET", payload=None, ok_missing=False:
+                        writes.append(path) if method != "GET" else
+                        ([] if "/comments" in path else {"state": "open"}))
+    assert pt.main(["mark", "--from", previous, "--sha", sha, "--run-url", "u", "--dry-run",
+                    "--known-red", "3"]) == 0
+    assert writes == []
+    assert "would mark 2 ticket(s)" in capsys.readouterr().out

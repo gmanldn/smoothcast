@@ -2015,6 +2015,27 @@ def test_green_qualification_run_is_closure_evidence_only_if_every_lane_ran(monk
         assert agent.qualification_run(sha) is None
 
 
+def test_baseline_promoted_red_run_is_closure_evidence_only_if_it_really_promoted(monkeypatch):
+    """#3697: lanes red on baseline-known ids still promoted; any doubt stays WAIT."""
+    sha = "a" * 40
+    red = {"conclusion": "failure"}
+    run = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "schedule",
+           "status": "completed", **red}
+    jobs = dict(GREEN_QUALIFY_JOBS, **{"Regressions / Regression suite (ubuntu-24.04)": "failure",
+                                       "Verify / Fast syntax": "failure"})
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=run))
+    assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    for bad in ({agent.QUALIFY_PROMOTED_JOB: "skipped"}, {agent.QUALIFY_PROMOTE_JOB: "failure"},
+                {"Regressions / Regression suite (macos-15)": "cancelled"},
+                {"Regressions / Regression suite (windows-2025)": "skipped"},
+                {"Verify / Fast syntax": "timed_out"}):
+        monkeypatch.setattr(agent, "gh", _qualify_gh(sha, dict(jobs, **bad), run=run))
+        assert agent.qualification_run(sha) is None
+    cancelled_run = dict(run, conclusion="cancelled")
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=cancelled_run))
+    assert agent.qualification_run(sha) is None
+
+
 def _sweep(monkeypatch, *, head, promoted, ready_for):
     calls = []
     run = f"https://github.com/{agent.REPO}/actions/runs/77"
