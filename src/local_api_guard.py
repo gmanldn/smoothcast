@@ -15,11 +15,11 @@ def peer_uid(conn: socket.socket) -> int | None:
         return None
     try:
         if hasattr(socket, "SO_PEERCRED"):
-            raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            return int(struct.unpack("3i", raw)[1])
-        local_peercred = 0x001  # macOS/BSD LOCAL_PEERCRED (struct xucred: version, uid, ...)
+            raw = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3I"))
+            return int(struct.unpack("3I", raw)[1])
+        local_peercred = 0x001  # macOS/BSD LOCAL_PEERCRED (struct xucred: u_int version, uid_t uid, ...); uids are unsigned
         raw = conn.getsockopt(0, local_peercred, 76)
-        return int(struct.unpack("=Ii", raw[:8])[1])
+        return int(struct.unpack("=II", raw[:8])[1])
     except (OSError, struct.error):
         return None
 
