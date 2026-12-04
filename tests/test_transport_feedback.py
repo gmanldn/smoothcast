@@ -4,6 +4,7 @@ import ast
 import textwrap
 from types import SimpleNamespace
 from unittest.mock import Mock
+import reliability_metrics
 from gui_source import main_window_methods
 
 
@@ -24,6 +25,7 @@ def _seek_window(seek_result=(True, '')):
         "Async": SimpleNamespace(run=run),
         "castctl": SimpleNamespace(is_seekable=lambda _: True, seek=lambda *_: seek_result),
         "dlna": SimpleNamespace(seek=lambda *_: None),
+        "reliability_metrics": reliability_metrics,
     }
     source = main_window_methods()["seek_to"]
     exec(compile("class Window:\n" + textwrap.indent(textwrap.dedent(source), "    "),

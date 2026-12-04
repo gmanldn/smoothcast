@@ -1276,13 +1276,20 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "portal_dispatch.dispatch(self.w" in methods["_portal_dispatch"]
     assert "w._refresh_portal()" in methods["_start_window_timers"]
     assert "self._refresh_portal()" not in methods["__init__"]
-    assert 'plan.run("portal", w._stop_portal' in methods["_on_close"]
+    # Window close hands the ordered exit to lifecycle_core (#3070, #3121); the
+    # portal stop is a step of that plan (behaviour: test_lifecycle_core).
+    assert "lifecycle_core.shutdown(w," in methods["_on_close"]
+    shutdown_src = (Path(__file__).resolve().parents[1] / "src/lifecycle_core.py").read_text(encoding="utf-8")
+    assert 'plan.run("portal", host._stop_portal' in shutdown_src
     assert "_sync_portal_activity_timer" in methods["_refresh_portal"]
     # Room activity is dispatched by ``_refresh_portal_activity`` and rendered
     # by ``_apply_portal_activity``. Assert across both so moving the rendering
     # between the portal-host mixins does not break this wiring check (#1929).
+    # The room view itself moved into GTK-free ``portal_host_core`` (#3070), so
+    # the same checks now span the dispatching methods and that core.
     activity = "".join(methods.get(name, "") for name in
                        ("_refresh_portal_activity", "_apply_portal_activity"))
+    activity += (Path(__file__).resolve().parents[1] / "src/portal_host_core.py").read_text(encoding="utf-8")
     assert "room.snapshot()" in activity
     assert "In room:" in activity
     assert "peer_discovery_available" in activity
