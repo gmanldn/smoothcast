@@ -233,7 +233,10 @@ _QUEUE_METHODS = ("_submit_queue", "_pin_upload_paths", "_release_upload_pins", 
 _SELECTION_METHODS = ("set_selection", "_retire_unqueued_preview")
 _LIFECYCLE_METHODS = ("_cast_preflight_failed", "_stop_sc_core", "_frame_step",
                       "_finish_delayed_close", "_toggle_loop_all", "_shuffle_queue")
-_AV_METHODS = ("_resolve_subs", "_active_subs", "_cached_subs")
+_AV_METHODS = ("_resolve_subs", "_active_subs", "_cached_subs", "_subs_status_text",
+               "_apply_audio_track_choice", "_apply_subtitle_track_choice", "_apply_picture_choice",
+               "_apply_volume_icon", "_commit_volume", "_reject_volume", "_nudge_volume",
+               "_on_mute", "toggle_mute")
 
 
 class HeadlessHost(SessionMixin):

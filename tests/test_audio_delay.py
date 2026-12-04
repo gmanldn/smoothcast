@@ -17,6 +17,7 @@ import config_control
 import dlna
 import streamer
 from test_restart_settings import run_restart, state, window
+from gui_source import requires_gui_modules
 
 
 # --- pure maths ------------------------------------------------------------------
@@ -321,6 +322,14 @@ def test_cast_path_forces_a_transcode_and_passes_the_delay_to_every_encoder():
     assert "audio_delay_ms=audio_delay.get(self.cfg, file_path)" in text    # restarts
 
 
+def test_audio_delay_is_packaged_and_stored_per_file():
+    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for name in ('"audio_delay"', '"cast_audio_sync"', "src/audio_delay.py"):
+        assert name in toml
+    assert '"audio_delay_by_file": {}' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
+
+
+@requires_gui_modules("cast_ui.py", "cast_control.py")
 def test_menu_actions_and_shortcuts_exist():
     ui = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
     for action in ("audio-earlier", "audio-later", "audio-reset"):
@@ -331,10 +340,6 @@ def test_menu_actions_and_shortcuts_exist():
     for direction, action in ((-1, "audio-earlier"), (1, "audio-later"), (0, "audio-reset")):
         assert f'simple("{action}", lambda *a: self._window()._adjust_audio_delay({direction}))' in control
     assert "AudioSyncController" in control and "AudioSyncMixin" not in control
-    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for name in ('"audio_delay"', '"cast_audio_sync"', "src/audio_delay.py"):
-        assert name in toml
-    assert '"audio_delay_by_file": {}' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
 
 
 def test_the_extracted_helper_namespace_covers_the_new_module():

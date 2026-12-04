@@ -168,10 +168,8 @@ class PlaylistTests(unittest.TestCase):
     def test_queue_filter_preserves_original_index_and_focus_shortcut(self):
         source = legacy_self(combined_source())
         row_source = (ROOT / "src" / "queue_row_ui.py").read_text(encoding="utf-8")
-        queue_source = (ROOT / "src" / "cast_queue.py").read_text(encoding="utf-8")
         self.assertIn("self.queue_list = self._create_queue_list()", source)
         self.assertIn("Gtk.CustomFilter.new(w._queue_item_matches)", row_source)
-        self.assertIn("w.queue_filter.changed(Gtk.FilterChange.DIFFERENT)", queue_source)
         self.assertIn("row.set_tooltip_text(title)", row_source)
         self.assertNotIn("row.set_tooltip_text(path)", row_source)
         self.assertIn('add("<Control>f", self._focus_queue_search)', source)
@@ -232,12 +230,6 @@ class PlaylistTests(unittest.TestCase):
     @requires_gui_modules("cast_queue.py")
     def test_filtered_row_commands_use_stable_paths_not_visual_indexes(self):
         methods = main_window_methods()
-        activated = methods["_on_queue_activated"]
-        selected = methods["_on_queue_selected"]
-        self.assertIn('getattr(item, "path", None)', activated)
-        self.assertIn('getattr(row, "path", None)', selected)
-        self.assertNotIn("get_position()", activated)
-        self.assertNotIn("get_position()", selected)
         self.assertIn("playlist_control.selection_after_move(", methods["_move_queue"])
         # Removal goes through the room event store and the shared selection rule.
         removal = inspect.getsource(queue_core.remove)  # logic moved out of the window (#2007)

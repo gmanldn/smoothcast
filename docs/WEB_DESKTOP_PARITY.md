@@ -55,10 +55,9 @@ reasoned exemption (`STATUS_EXEMPT`), or a shrink-only known gap
 ## Native-control ratchets (#3065)
 
 `tests/test_native_button_inventory.py` covers labelled buttons plus `_text_button` and
-`_icon_button`. `tests/test_native_shortcut_info_inventory.py` covers every
-`Gtk.ShortcutController` binding and every Info-tab row, heading and card: each needs a
-served web control, a shared shortcut, or a `KNOWN_GAPS` entry with a ticket and the date
-recorded. Desktop drag-and-drop is out of scope (dropped by the owner).
+`_icon_button`. `tests/test_native_shortcut_info_inventory.py` covered every
+`Gtk.ShortcutController` binding and every Info-tab row, heading and card; it was deleted
+with the GTK window at the cutover (#2007, #3492 group 11). Desktop drag-and-drop is out of scope (dropped by the owner).
 
 ## Row-level ratchet (#2094)
 

@@ -9,7 +9,7 @@ import pytest
 import cast_portal
 import cast_portal_host
 import portal_host_core
-import cast_widgets
+import config_defaults
 import portal
 import preference_choices
 import settings_catalog
@@ -31,8 +31,36 @@ class _Window:
     """Bare window double; the portal controller is bound onto it."""
 
 
+class _FakeDesktopEffects:
+    """Test double for the host-settings effects port, driving the fake window."""
+
+    def __init__(self, window):
+        self.w = window
+
+    def color_scheme(self, value):
+        self.w.app.scheme_action.set_state(value)
+        self.w._apply_color_scheme()
+
+    def auto_theme(self):
+        self.w._apply_color_scheme()
+
+    def accent(self, value):
+        self.w.app.apply_accent(value)
+
+    def density(self, value):
+        self.w.app.apply_density(value)
+        self.w._refresh_responsive_layout()
+
+    def widget(self, key, value):
+        self.w._sync_host_setting_widgets(key, value)
+
+    def saved(self):
+        self.w._preferences_window.sync_from_owner()
+
+
 def _window(is_host=True):
     window = _Window()
+    window.settings_effects = _FakeDesktopEffects(window)
     window._portal_handle = cast_portal.PortalController(window)._portal_handle
     window._closing = False
     window._syncing = False
@@ -113,24 +141,14 @@ def test_host_settings_owner_dispatch_rejects_guest_and_unknown_key_without_muta
     assert invalid.value.status == 400 and window.cfg == before
 
 
-def test_host_control_choices_and_defaults_match_desktop_preferences():
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
-                 + [root / "src/cast_settings.py", root / "src/join_slate_ui.py"])
-    gtk_preferences = "\n".join(
-        node.value
-        for path in gtk_paths
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    )
+def test_host_control_choices_and_defaults_match_the_catalogue():
+    # The native Preferences pages this compared titles against were deleted with the GTK
+    # window (#2007 cutover); the catalogue is now the only description of each control.
     html = settings_catalog.host_controls_html()
     for key, descriptor in settings_catalog.HOST_CONTROLS.items():
         if not descriptor.get("web_only"):
-            assert cast_widgets.DEFAULTS[key] == descriptor["default"]
-            assert descriptor["title"] in gtk_preferences
-            assert descriptor["description"] in gtk_preferences
+            assert config_defaults.DEFAULTS[key] == descriptor["default"]
+            assert descriptor["title"] and descriptor["description"]
         assert descriptor["group"] in {group for page, groups in settings_catalog.PREFERENCES
                                         for group, _summary in groups}
         assert descriptor["apply_timing"]
@@ -174,18 +192,20 @@ def _desktop_preference_keys() -> set[str]:
                     root / "src/library_folders_ui.py"])
     literals: set[str] = set()
     indirect_modules: set[str] = set()
-    for path in gtk_paths:
+    # The native pages were deleted at the GTK cutover (#2007); parity ratchets never fail on
+    # deletion, so only pages that still exist are scanned.
+    for path in (path for path in gtk_paths if path.is_file()):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 literals.add(node.value)
             elif (isinstance(node, ast.Attribute) and node.attr == "CONFIG_KEY"
                   and isinstance(node.value, ast.Name)):
                 indirect_modules.add(node.value.id)
-    keys = literals & set(cast_widgets.DEFAULTS)
+    keys = literals & set(config_defaults.DEFAULTS)
     keys -= set(STORAGE_ONLY)
     for name in sorted(indirect_modules):
         # A ``CONFIG_KEY`` is a config key by construction, whether or not it has a
-        # ``cast_widgets.DEFAULTS`` entry (upload storage does not).
+        # ``config_defaults.DEFAULTS`` entry (upload storage does not).
         key = getattr(importlib.import_module(name), "CONFIG_KEY", None)
         if isinstance(key, str) and key not in STORAGE_ONLY:
             keys.add(key)
@@ -205,7 +225,7 @@ def test_every_desktop_preference_is_covered_by_the_web_catalogue():
     # default, or a key a dedicated module owns (upload storage is not a default).
     import storage_folder
 
-    declared = set(cast_widgets.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    declared = set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
     assert set(settings_catalog.HOST_LOCAL_ONLY) <= declared
 
 

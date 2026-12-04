@@ -18,7 +18,7 @@ class PlayerActionSafetyTests(unittest.TestCase):
 
     @requires_gui_modules("cast_queue.py")
     def test_busy_queue_next_does_not_preassign_current_media(self):
-        for method in ("on_next", "on_prev", "_on_queue_activated"):
+        for method in ("on_next", "on_prev"):
             with self.subTest(method=method):
                 body = self.methods[method]
                 self.assertNotIn("self.now_playing =", body)

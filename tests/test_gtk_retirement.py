@@ -34,21 +34,13 @@ import sys
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
-GTK_DEPENDENT = frozenset({
-    "cast_control", "cast_widgets", "preferences_ui",
-})
+GTK_DEPENDENT: frozenset[str] = frozenset()  # emptied by the #2007 cutover
 
 # Shrink-only. Every module that still calls GTK at some point (see docstring).
 GTK_RUNTIME = GTK_DEPENDENT | frozenset({
-    "bookmark_ui", "cast_app_lifecycle", "cast_av", "cast_ui", "cast_discovery", "cast_lifecycle_actions",
-    "cast_portal", "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url",
-    "cast_settings", "cli", "error_banner_ui", "find_ui", "gui_link_add",
-    "idle_chrome", "interaction_benchmark", "jank_ui", "library_folders_ui", "mesh_heartbeat_ui",
-    "mesh_ui", "mpris", "music_import_ui", "network_activity_ui", "panel_ui", "peer_discovery_ui",
-    "picture_check", "playlist_ui",
-    "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
-    "preferences_room_ui", "preferences_tracks_ui", "preferences_update_ui", "queue_row_ui", "queue_selection",
-    "selftest_hold", "text_fit", "update_button",
+    "cast_app_lifecycle", "cast_discovery", "cast_lifecycle_actions",
+    "cast_portal_host", "cast_portal_room", "cast_remote_url",
+    "error_banner_ui", "gui_link_add", "mpris",
 })
 
 # Grow-only. The headless service path; none of these may need GTK.
@@ -128,9 +120,7 @@ def test_service_core_never_needs_gtk_statically():
 # Desktop controllers whose logic now imports without GTK, so their tests can run on
 # GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
-GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_portal", "cast_lifecycle", "cast_lifecycle_actions",
-                       "cast_portal_host", "cast_queue", "cast_remote_url", "cast_session",
-                       "cast_ui", "cast_ui_timers", "find_ui", "gi_lazy", "panel_ui", "queue_selection")
+GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_portal", "cast_lifecycle", "cast_lifecycle_actions", "cast_portal_host", "cast_remote_url", "cast_session", "cast_ui_timers", "gi_lazy")
 
 
 def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
@@ -175,17 +165,6 @@ def test_every_gi_lazy_module_outside_gtk_dependent_really_imports_without_gtk()
     assert result.returncode == 0, (
         "a module left GTK_DEPENDENT through gi_lazy but still needs GTK to import; "
         "keep it in GTK_DEPENDENT:\n" + result.stderr[-2000:])
-
-def test_queue_checkpoint_path_matches_the_desktop_owner():
-    import pytest
-
-    pytest.importorskip("gi")
-    sys.path.insert(0, str(SRC))
-    import cast_queue
-    import cast_widgets
-
-    assert cast_queue.ROOM_CHECKPOINT_FILE == cast_widgets.ROOM_CHECKPOINT_FILE
-
 
 def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
     sys.path.insert(0, str(SRC))

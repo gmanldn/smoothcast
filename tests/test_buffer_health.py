@@ -72,13 +72,3 @@ def test_limit_must_be_positive():
             pass
         else:
             raise AssertionError(f"limit {limit!r} should be rejected")
-
-
-def test_graph_shows_the_supplied_history_and_redraws():
-    import cast_widgets
-    history = buffer_health.BufferHealth()
-    history.sample(3.0, 2)
-    graph = SimpleNamespace(_samples=(), queue_draw=Mock())
-    cast_widgets.BufferHealthGraph.set_health(graph, history)
-    assert graph._samples == history.samples
-    graph.queue_draw.assert_called_once_with()

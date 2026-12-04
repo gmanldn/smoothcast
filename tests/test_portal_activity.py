@@ -24,7 +24,6 @@ import portal_cast_upload
 import portal_commands
 from portal_errors import PortalRequestError
 import portal_dispatch
-import peer_discovery_ui
 import paths
 import portal_uploads
 import portal_status
@@ -49,9 +48,9 @@ def test_stale_early_casts_ignores_starting_and_playing_casts():
 
 
 def _require_usable_gi():
-    """Status publication formats times via ``cast_widgets`` (GTK); skip, never fail, without PyGObject."""
+    """The desktop PortalController schedules on GLib; skip, never fail, without PyGObject."""
     try:
-        import cast_widgets  # noqa: F401
+        from gi.repository import GLib  # noqa: F401
     except ImportError as exc:
         if (exc.name or "").split(".")[0] != "gi":
             raise
@@ -309,84 +308,6 @@ def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
             assert callbacks.empty()
     finally:
         uploads.close()
-
-
-def test_peer_links_open_only_compatible_hosts_and_keep_the_pin_boundary():
-    class Widget:
-        def __init__(self, label="", uri=""):
-            self.label, self.uri = label, uri
-            self.classes = []
-            self.tooltip = ""
-            self.parent = None
-
-        def add_css_class(self, name):
-            self.classes.append(name)
-
-        def set_halign(self, _align):
-            pass
-
-        def set_tooltip_text(self, value):
-            self.tooltip = value
-
-        def get_next_sibling(self):
-            index = self.parent.children.index(self)
-            return self.parent.children[index + 1] if index + 1 < len(
-                self.parent.children) else None
-
-    class Box:
-        def __init__(self):
-            self.children = []
-
-        def get_first_child(self):
-            return self.children[0] if self.children else None
-
-        def remove(self, child):
-            self.children.remove(child)
-            child.parent = None
-
-        def append(self, child):
-            child.parent = self
-            self.children.append(child)
-
-    class LinkButton:
-        @staticmethod
-        def new_with_label(uri, label):
-            return Widget(label=label, uri=uri)
-
-    gtk = SimpleNamespace(
-        Label=lambda **kwargs: Widget(label=kwargs.get("label", "")),
-        LinkButton=LinkButton,
-        Align=SimpleNamespace(START="start"),
-    )
-    window = SimpleNamespace()
-    window.portal_peers_box = Box()
-    rows = [
-        ("a" * 32, "http://192.168.1.20:8765/", "smoothcast-lounge", True),
-        ("b" * 32, "http://192.168.1.21:8765/", "smoothcast-old", False),
-    ]
-    peer_discovery_ui.refresh_peer_links(window, [
-        {"id": peer_id, "url": url, "name": name, "compatible": compatible}
-        for peer_id, url, name, compatible in rows
-    ], available=True, gtk=gtk)
-    first, second = window.portal_peers_box.children
-    assert first.uri == rows[0][1]
-    assert "PIN is required" in first.tooltip
-    assert second.label == "smoothcast-old (incompatible)"
-    assert second.uri == ""
-    # Duplicate display names keep the short id suffix so the user can tell
-    # two hosts with the same default room name apart.
-    peer_discovery_ui.refresh_peer_links(window, [
-        {"id": "a" * 32, "url": "http://192.168.1.20:8765/", "name": "Lounge ~café",
-         "compatible": True},
-        {"id": "b" * 32, "url": "http://192.168.1.21:8765/", "name": "Lounge ~café",
-         "compatible": True},
-    ], available=True, gtk=gtk)
-    assert [child.label for child in window.portal_peers_box.children] == [
-        "Lounge ~café · aaaaaa", "Lounge ~café · bbbbbb"]
-    peer_discovery_ui.refresh_peer_links(
-        window, [], available=False, status="Peer discovery is unavailable", gtk=gtk)
-    assert [child.label for child in window.portal_peers_box.children] == [
-        "Peer discovery is unavailable"]
 
 
 @requires_gui_modules("cast_portal.py")

@@ -1,4 +1,4 @@
-"""Shared-room portal startup, GTK dispatch and playback snapshot ownership."""
+"""Shared-room portal startup, dispatch and playback snapshot ownership (GTK-free)."""
 from __future__ import annotations
 
 import guest_messages
@@ -17,39 +17,8 @@ import portal_host_ops
 import portal_uploads
 import portal_service
 import settings
-import peer_discovery_ui
 import task_runtime
 from config_persistence import save_config
-
-
-class _WindowSettingsEffects:
-    """Desktop adapter: apply a web host setting to the live GTK window (#2007)."""
-
-    def __init__(self, window) -> None:
-        self.w = window
-
-    def color_scheme(self, value: object) -> None:
-        from gi_lazy import GLib  # desktop app only; keeps cast_portal below the UI layer (#3572)
-        self.w.app.scheme_action.set_state(GLib.Variant("s", value))
-        self.w._apply_color_scheme()
-
-    def auto_theme(self) -> None:
-        self.w._apply_color_scheme()
-
-    def accent(self, value: object) -> None:
-        self.w.app.apply_accent(value)
-
-    def density(self, value: object) -> None:
-        self.w.app.apply_density(value)
-        self.w._refresh_responsive_layout()
-
-    def widget(self, key: str, value: object) -> None:
-        self.w._sync_host_setting_widgets(key, value)
-
-    def saved(self) -> None:
-        preferences = getattr(self.w, "_preferences_window", None)
-        if preferences is not None:
-            preferences.sync_from_owner()
 
 
 def _status_log(message: str) -> None:
@@ -84,18 +53,12 @@ class PortalController:
         if service is not None and not service.healthy():
             w._stop_portal()
             retry.failed()
-            if hasattr(w, "portal_status_label"):
-                w.portal_status_label.set_text(
-                    "The web room is recovering; an active cast is left running."
-                )
             return True
         if address and not retry.ready():
             return True
         w._stop_portal()
         if not address:
             _status_log("SmoothCast web GUI unavailable: no private LAN IPv4 address.")
-            w.portal_status_label.set_text("LAN portal unavailable: no private IPv4 address found.")
-            w._set_room_join_link(None, "Room unavailable — connect to a private LAN")
             return True
         import portal
 
@@ -127,10 +90,6 @@ class PortalController:
             _status_log("SmoothCast web GUI unavailable: room server could not bind.")
             w._portal = None
             w._portal_ip = None
-            w.portal_status_label.set_text(
-                "Could not start the shared room. Check the network connection and room settings."
-            )
-            w._set_room_join_link(None, "Room unavailable — check network settings")
             return True
         service = portal_service.PortalService(lambda: w._portal, log=_status_log)
         service.start()
@@ -154,19 +113,7 @@ class PortalController:
             save_config(w.cfg)
         w._portal_cast_uploads = {}
         w._portal_cast_retried = set()
-        w.portal_url_label.set_text(join_url)
-        w._set_room_join_link(join_url)
-        w.portal_copy_button.set_sensitive(True)
-        w.portal_pin_label.set_text(
-            w._portal.pin if w._portal.server.pin_required else "Not required")
         w._ensure_library_indexer()
-        if w._portal.port_fallback:
-            w.portal_status_label.set_text(
-                f"Previous room port {old_port} was in use. New link: {join_url}"
-            )
-        else:
-            w.portal_status_label.set_text("Listening on your local network")
-        w._show_portal_qr(join_url)
         import cast_mesh
         cast_mesh.start(w, address)
         w._sync_portal_activity_timer()
@@ -236,21 +183,7 @@ class PortalController:
                     _status_log("SmoothCast entry-name shutdown timed out")
             if scope is not None:
                 scope.cancel()
-        if hasattr(w, "portal_url_label"):
-            w.portal_status_label.set_text("Portal stopped")
-            w.portal_copy_button.set_sensitive(False)
-            w._show_portal_qr(None)
-            w.portal_url_label.set_text("—")
-            w._set_room_join_link(None, "Room stopped")
-            w.portal_pin_label.set_text("—")
-        if hasattr(w, "portal_activity_label"):
-            w.portal_activity_label.set_text("No client activity")
-        sink = getattr(w, "ui", None)  # a headless host reports through its UiSink
-        if sink is not None:
-            sink.peer_links([], available=False, status="Peer discovery stopped")
-        else:
-            peer_discovery_ui.refresh_peer_links(
-                w, [], available=False, status="Peer discovery stopped")
+        w.ui.peer_links([], available=False, status="Peer discovery stopped")
 
 
     def _portal_dispatch(self, operation: str, payload: dict) -> object:
@@ -285,7 +218,7 @@ class PortalController:
                 return portal_host_ops.settings_read(w.cfg)
             return portal_host_ops.settings_update(
                 w.cfg, payload, save=save_config,
-                effects=getattr(w, "settings_effects", None) or _WindowSettingsEffects(w))
+                effects=w.settings_effects)
         if operation == "upload_target":
             return w._portal_upload_target()
         if operation == "music_autogain":

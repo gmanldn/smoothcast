@@ -14,7 +14,8 @@ import config_persistence
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GUI_SOURCE = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
+# The profile owner since the GTK cutover (#2007) is the daemon's portal host.
+OWNER_SOURCE = (ROOT / "src" / "headless_portal.py").read_text(encoding="utf-8")
 
 
 def real_defaults():
@@ -129,15 +130,13 @@ class ConfigRecoveryTests(unittest.TestCase):
         self.assertIn('"config_control"', package)
         self.assertIn('"config_defaults"', package)
         self.assertIn('"config_persistence"', package)
-        self.assertIn("import config_persistence", GUI_SOURCE)
-        self.assertIn("config_persistence.load_config(CONFIG_FILE, DEFAULTS)", GUI_SOURCE)
+        self.assertIn("from config_persistence import configure, flush_config, load_config, save_config",
+                      OWNER_SOURCE)
+        self.assertIn('configure(paths.config_dir() / "config.json", config_defaults.DEFAULTS',
+                      OWNER_SOURCE)
 
-    def test_gui_config_writes_are_debounced_and_focus_refresh_is_wired(self):
-        control = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
-        self.assertIn('self.connect("notify::is-active", self._refresh_config_on_focus)', control)
-        ui = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
-        self.assertIn("refresh_config(self.cfg)", ui)
-        self.assertIn("self._sync_settings_card_from_config()", ui)
+    def test_gui_config_writes_are_debounced_and_flushed_on_close(self):
+        # The window's focus refresh went with the window (#2007 cutover).
         for module, handler in (("cast_session.py", "_on_direct"),
                                 ("cast_session.py", "_on_keep"),
                                 ("cast_subtitles.py", "_on_burn")):

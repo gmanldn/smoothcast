@@ -1319,7 +1319,6 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "room.snapshot()" in activity
     assert "In room:" in activity
     assert "peer_discovery_available" in activity
-    assert "peer_discovery_ui.refresh_peer_links" in activity
     queue_actions = methods["_portal_queue_action"]
     for operation in ("queue_add", "queue_remove", "queue_move", "queue_play",
                       "queue_clear", "next", "previous"):

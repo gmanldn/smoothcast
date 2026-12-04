@@ -84,8 +84,6 @@ def test_widgets_are_wired_to_the_helpers():
     assert "accessible_role=Gtk.AccessibleRole.SLIDER" in widgets
     assert '["Playback position"]' in widgets
     assert "slider_accessibility.sync_position(self, Gtk, self.position" in widgets
-    assert "slider_accessibility.sync_percent(scale, Gtk, value)" in (
-        ROOT / "src/cast_av.py").read_text(encoding="utf-8")
     assert "slider_accessibility.sync_percent(self.volume_scale, Gtk, 50)" in (
         ROOT / "src/cast_ui.py").read_text(encoding="utf-8")
 

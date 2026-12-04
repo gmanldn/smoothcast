@@ -18,10 +18,8 @@ CONTROLLERS = {  # module -> (class, methods tuple)
     "playlist_ui": ("PlaylistController", "PLAYLIST_CONTROLLER_METHODS"),
     "music_import_ui": ("MusicImportController", "MUSIC_IMPORT_CONTROLLER_METHODS"),
     "queue_row_ui": ("QueueRowController", "QUEUE_ROW_CONTROLLER_METHODS"),
-    "queue_selection": ("QueueSelectionController", "QUEUE_SELECTION_METHODS"),
     "queue_prewarm_ui": ("QueuePrewarmController", "QUEUE_PREWARM_CONTROLLER_METHODS"),
 }
-BASE_MODULES = {"QueueSelectionController": "queue_preview"}
 
 
 def _methods(tree, cls_name):
@@ -34,11 +32,6 @@ def test_controller_contract(module):
     cls_name, tuple_name = CONTROLLERS[module]
     tree = ast.parse((SRC / f"{module}.py").read_text(encoding="utf-8"))
     cls, defined = _methods(tree, cls_name)
-    for base in cls.bases:
-        base_name = getattr(base, "id", "")
-        if base_name.endswith("Controller"):
-            base_tree = ast.parse((SRC / f"{BASE_MODULES[cls_name]}.py").read_text(encoding="utf-8"))
-            defined |= _methods(base_tree, base_name)[1]
     assert "__init__" in defined and "install" in defined
     assign = next(n for n in tree.body if isinstance(n, ast.Assign)
                   and any(getattr(t, "id", "") == tuple_name for t in n.targets))

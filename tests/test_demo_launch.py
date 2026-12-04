@@ -33,11 +33,14 @@ def test_child_gets_demo_environment_without_real_session_channels(tmp_path):
                            media_run=fake_media, out=io.StringIO())
     env = seen["env"]
     assert code == 7 and seen["command"][0] == "/venv/python"
-    assert Path(seen["command"][1]).as_posix().endswith("src/cast_control.py")
+    assert Path(seen["command"][1]).as_posix().endswith("src/sc_core_daemon.py")
     for gone in ("DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "SMOOTHCAST_CAST_BACKEND"):
         assert gone not in env
     assert env["SMOOTHCAST_DEMO"] == "1" and env["HOME"] != "/home/real"
-    assert env["DISPLAY"] == ":0" and env["GDK_BACKEND"] == "x11"
+    assert env["DISPLAY"] == ":0" and "GDK_BACKEND" not in env  # no GTK child since #2007
+    # The daemon owns the fake receiver and serves the web UI on loopback only.
+    assert env["SMOOTHCAST_PORTAL_BIND"] == "127.0.0.1"
+    assert env["SMOOTHCAST_RECEIVER"].split(":")[0] in ("127.0.0.1", "localhost")
     assert list(tmp_path.iterdir()) == []  # profile removed afterwards
 
 

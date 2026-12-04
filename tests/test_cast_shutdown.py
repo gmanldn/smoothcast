@@ -59,7 +59,6 @@ def lifecycle_type():
         "threading": threading, "time": time, "save_config": lambda _: None,
         "flush_config": lambda: True,
         "reliability_metrics": reliability_metrics, "Async": mock.Mock(),
-        "peer_discovery_ui": mock.Mock(),
         "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
         "_status_log": cast_portal._status_log,
         "task_runtime": task_runtime, "lifecycle_core": lifecycle_core,
@@ -105,6 +104,7 @@ def window(*, keep=False, mode="transcode"):
             self._closing = False
             self._cancel_queue_prewarm = mock.Mock()
             self._portal = None
+            self.ui = mock.Mock()
             self._closing_hold = False
             self._cast_starting = True
             self._dlna_cancel = None
