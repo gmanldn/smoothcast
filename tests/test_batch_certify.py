@@ -337,4 +337,4 @@ def test_cli_run_narrows_a_config_only_pyproject_commit(monkeypatch):
     monkeypatch.setattr(bc, "certify", lambda commits, changed, **kw: seen.update(changed) or {})
     monkeypatch.setattr(bc, "worktree_fails_at", lambda: None)
     bc.main(["run", "--base", "base", "--tip", "target"])
-    assert seen == {"c1": ["src/a.py", "pyproject.toml#config", "src/b.py"], "c2": ["pyproject.toml"]}
+    assert seen == {"c1": ["src/a.py", imp.PYPROJECT_CONFIG, "src/b.py"], "c2": ["pyproject.toml"]}
