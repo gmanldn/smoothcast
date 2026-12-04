@@ -191,6 +191,7 @@ py-modules = [
     "federated_search",
     "ffmpeg_compat",
     "ffmpeg_version",
+    "find_query",
     "find_results",
     "find_schema",
     "find_ui",
