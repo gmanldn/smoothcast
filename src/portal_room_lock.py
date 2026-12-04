@@ -67,7 +67,9 @@ _PANEL = r"""
 const box=document.getElementById("roomLockPanel"),btn=document.getElementById("roomLockToggle");
 const state=document.getElementById("roomLockState"),status=document.getElementById("roomLockStatus");
 if(!box||!btn)return;
-let locked=false,loaded=false;
+// Load once; while the host cannot answer, back off (2 s doubling to 60 s), one request
+// at a time and never from a hidden tab (#3478).
+let locked=false,loaded=false,inflight=false,failures=0,retryAt=0;
 function show(v){
   locked=Boolean(v);btn.textContent=locked?"Unlock room":"Lock room";btn.setAttribute("aria-pressed",String(locked));
   state.textContent=locked?"Room is locked: new guests are refused.":"Room is open to new guests.";
@@ -75,8 +77,11 @@ function show(v){
 function isHost(){const room=typeof lastRoom==="undefined"?null:lastRoom;return Boolean(room&&room.can_rename===true)}
 async function sync(){
   box.hidden=!isHost();
-  if(box.hidden||loaded)return;
-  try{show((await post("/api/room/access",{op:"status"})).locked);loaded=true}catch(error){}
+  if(box.hidden||loaded||inflight||document.hidden||Date.now()<retryAt)return;
+  inflight=true;
+  try{show((await post("/api/room/access",{op:"status"})).locked);loaded=true;failures=0}
+  catch(error){failures=Math.min(failures+1,5);retryAt=Date.now()+Math.min(60000,2000*2**failures)}
+  finally{inflight=false}
 }
 btn.addEventListener("click",async()=>{
   btn.disabled=true;
