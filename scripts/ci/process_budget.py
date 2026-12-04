@@ -38,6 +38,7 @@ MAX_SLOTS = 8
 WORKER_MIB = 600       # memory budgeted per concurrent heavy process
 POLL_SECONDS = 0.1
 MAX_POLL_SECONDS = 0.5
+CLEANUP_SECONDS = 3.0
 
 
 class BudgetWaitExceeded(TimeoutError):
@@ -180,13 +181,37 @@ def _kill_group(proc: subprocess.Popen) -> None:
             os.killpg(proc.pid, signal.SIGKILL)
         else:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                           capture_output=True, check=False)
-    except (ProcessLookupError, PermissionError, OSError):
+                           capture_output=True, check=False, timeout=CLEANUP_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
         pass
     try:
         proc.kill()
     except OSError:
         pass
+
+
+def _drain_after_kill(proc: subprocess.Popen, partial: bytes | str | None) -> str:
+    """Never wait indefinitely on a pipe inherited by an escaped descendant."""
+    try:
+        out, _ = proc.communicate(timeout=CLEANUP_SECONDS)
+        return out or ""
+    except subprocess.TimeoutExpired as exc:
+        # communicate() returns cumulative output on retry; do not concatenate it.
+        captured = exc.output if exc.output is not None else partial
+        if isinstance(captured, bytes):
+            captured = captured.decode("utf-8", errors="replace")
+        # Windows communicate uses a background reader; closing its stream
+        # can block on the reader lock. Do not wait for that lock.
+        if os.name == "posix" and proc.stdout is not None:
+            proc.stdout.close()
+        try:
+            proc.wait(timeout=CLEANUP_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        return (captured or "") + "\nUNVERIFIED: process output cleanup incomplete\n"
 
 
 def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: int | None = None,
@@ -203,10 +228,9 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
                                 text=True, **flags)
         try:
             out, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             _kill_group(proc)
-            out, _ = proc.communicate()
-            return Result("timeout", None, out or "")
+            return Result("timeout", None, _drain_after_kill(proc, exc.output))
         except BaseException:
             _kill_group(proc)
             raise
