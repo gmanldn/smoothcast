@@ -128,7 +128,7 @@ class LocalApiServer:
         try:
             sock = self._bind_tcp() if ipc_platform.is_windows() else self._bind_unix()
             sock.listen(8)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - undo the partial bind and lock, re-raise unchanged
             if sock is not None:
                 sock.close()
             if self._owns_path:
@@ -151,7 +151,7 @@ class LocalApiServer:
             sock.bind(str(self.path))
             self._owns_path = True
             os.chmod(self.path, 0o600)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - close the unbound socket, then re-raise unchanged
             sock.close()
             raise
         return sock
@@ -169,7 +169,7 @@ class LocalApiServer:
             self._owns_path = True
             store.replace_bytes(self.path, json.dumps(payload).encode("utf-8"), mode=0o600)
             self._token = token
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - close the socket, then re-raise unchanged
             sock.close()
             raise
         return sock
