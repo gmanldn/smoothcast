@@ -16,6 +16,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from . import temp_base
+except ImportError:  # run as a flat script from scripts/ci
+    import temp_base
+
 DEFAULT_MIN_AGE_HOURS = 2.0
 COMMAND = "python3 scripts/agent.py tmp-clean"
 _FLAT = re.compile(r"^(sc-e2e-|sc-base-)[A-Za-z0-9_]+$")
@@ -170,6 +175,15 @@ def clean(candidates: list[Candidate], *, apply: bool, proc: str = "/proc",
     return removed
 
 
+def temp_roots() -> list[Path]:
+    """The configured disk-backed base and the system /tmp (old runs and sandboxes), deduplicated."""
+    roots: list[Path] = []
+    for cand in (temp_base.configured_temp(), Path("/tmp"), Path(tempfile.gettempdir())):
+        if cand.is_dir() and cand not in roots:
+            roots.append(cand)
+    return roots
+
+
 def mib(n: int) -> str:
     return f"{n / 1048576:.0f} MiB"
 
@@ -204,7 +218,10 @@ def main(args) -> int:
     if held is None:
         print("cannot scan /proc for open files; refusing (nothing listed or removed)")
         return 2
-    cands = scan(min_age_hours=args.hours, held=held)
+    cands = []
+    for root in temp_roots():
+        cands += scan(root, min_age_hours=args.hours, held=held)
+    cands.sort(key=lambda c: -c.size)
     total = sum(c.size for c in cands)
     verb = "removing" if args.apply else "would remove"
     print(f"{verb} {len(cands)} dir(s), {mib(total)}, idle > {args.hours:g} h, no open handles:")

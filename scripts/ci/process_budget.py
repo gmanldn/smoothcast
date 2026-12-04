@@ -30,6 +30,11 @@ import tempfile
 import time
 from typing import NamedTuple
 
+try:
+    from . import temp_base
+except ImportError:  # run as a flat script/module from scripts/ci
+    import temp_base
+
 try:  # POSIX
     import fcntl
 except ImportError:  # Windows
@@ -476,7 +481,7 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         flags = {"start_new_session": True} if os.name == "posix" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, env={**os.environ, PERMIT_HELD_ENV: "1"}, **flags)
+                                text=True, env={**temp_base.child_env(), PERMIT_HELD_ENV: "1"}, **flags)
         capped = threading.Event()
         if rss_cap_mib is not None:
             threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped), daemon=True).start()
