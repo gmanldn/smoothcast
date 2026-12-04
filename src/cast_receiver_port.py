@@ -121,8 +121,8 @@ class CastReceiverPort:
         return True
 
     def _command(self, *args: str) -> bool:
-        self._loaded.wait(LOAD_SETTLE_TIMEOUT)  # backstop; bounded so a wedged LOAD cannot wedge the owner
-        if not self._device:
+        # A timeout is not permission to send to an unsettled receiver.
+        if not self._loaded.wait(LOAD_SETTLE_TIMEOUT) or not self._device:
             return False
         return bool(castctl.command(self._device, *args)[0])
 

@@ -102,16 +102,18 @@ class HeadlessOwner(ReceiverStatusMixin):
     def handle(self, command: str, args: dict) -> dict:
         if command == "queue.add":
             return self._queue_add(args["media"])
-        if command != "play":
-            # Let a pending LOAD settle outside the lock: holding it here would queue every
-            # other command (play, stop, detach) behind one slow LOAD (#3343).
-            wait_loaded = getattr(self._port, "wait_loaded", None)
-            if wait_loaded is not None:
-                wait_loaded()
+        observed = self._port
+        wait_loaded = getattr(observed, "wait_loaded", None) if command != "play" else None
+        # Wait outside the owner lock, and never execute after an expired wait.
+        if wait_loaded is not None and not wait_loaded():
+            return _refuse("loading", command)
         with self._lock:
             port = self._port
             if port is None:
                 return _refuse("no_receiver_owner", command)
+            if command != "play" and (port is not observed or
+                                      (wait_loaded is not None and not wait_loaded(0))):
+                return _refuse("loading", command)
             return self._receiver_command(port, command, args)
 
     def step(self, delta: int) -> dict:
@@ -129,14 +131,11 @@ class HeadlessOwner(ReceiverStatusMixin):
             index = items.index(state["item"]) + delta if state["item"] in items else -1
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
-            _record("cast_start")
-            self._arm(items[index])
-            self._start_status(port)
-            if not port.load(items[index]):
-                _record("cast_failed")
-                return _refuse("receiver_rejected", command)
-            self._send("play", item=items[index])
-            return {"accepted": True, "command": command}
+            wait_loaded = getattr(port, "wait_loaded", None)
+            if wait_loaded is not None and not wait_loaded(0):
+                return _refuse("loading", command)
+            # Same async LOAD, ownership and failure/recovery path as play.
+            return {**self._play(port, items[index]), "command": command}
 
     def _send(self, kind: str, **fields) -> dict:
         return self.room.command({"kind": kind, "key": secrets.token_hex(8),

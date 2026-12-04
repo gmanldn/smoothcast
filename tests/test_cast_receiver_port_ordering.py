@@ -47,3 +47,17 @@ def test_volume_level_is_sent_as_the_whole_percent_castctl_expects(monkeypatch):
 def test_without_a_pending_load_commands_do_not_wait():
     port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
     assert port.pause() is False  # no device yet, answered at once
+
+
+def test_transport_timeout_does_not_send_to_unsettled_receiver(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    port.begin_load()
+    monkeypatch.setattr(cast_receiver_port, "LOAD_SETTLE_TIMEOUT", 0)
+    sent = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *a: (sent.append(a) or True, ""))
+    assert port.pause() is False
+    assert port.seek(5) is False
+    assert port.set_volume(0.5) is False
+    assert not sent
