@@ -83,10 +83,16 @@ only by CI, `main` is moved only by the owner.
 [Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
 gates, delays or reverts a `develop` push:
 
-- **Lazy cycles.** One qualification runs at a time and always finishes. GitHub
-  keeps only the newest pending run, so a burst of pushes costs one more cycle,
-  on the latest head. Heads already in `test`, or superseded before their turn,
-  are skipped without testing.
+- **Half-hour batch cycles.** The default branch is develop; the scheduled
+  workflow ticks at minutes 07 and 37 UTC, not on each push. One qualification
+  runs at a time and always finishes. A prior actual start within 30 minutes
+  defers admission; already-promoted or already-attempted unchanged snapshots
+  skip the expensive lanes. Manual dispatch permits retry of an unchanged red
+  snapshot subject to the same cooldown. New commits do not invalidate a pinned
+  ancestor: the entire green snapshot is promoted together. The cheap planning
+  tick may still run while idle; GitHub scheduling delays are possible.
+  The separate installed-update regression gate keeps its existing release
+  policy and is not weakened by this batching change.
 - **Every lane, no free pass.** The cycle forces the regression gate above for
   every release class (three-OS suite, version history, Windows artifact) and
   the full [Verify](../.github/workflows/verify.yml) lane. A skipped, cancelled
