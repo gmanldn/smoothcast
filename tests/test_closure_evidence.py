@@ -134,3 +134,73 @@ def test_shared_archive_cache_reuses_only_digest_verified_evidence(tmp_path, mon
     with pytest.raises(E.EvidenceError, match="expired"):
         E.fetch_reports("gmanldn/smoothcast", sha, 10, run=run, cache_dir=tmp_path)
     assert len(downloads) == 2
+
+
+# Opt-in browser journeys (#3595): the portable lanes always skip them, so their only
+# evidence is the qualify-test browser-journeys job, checked when the receipt says linux:.
+JOURNEY = "tests.test_major_browser_journeys_settings"
+
+
+def test_a_skipped_case_is_named_as_skipped_and_never_a_pass():
+    data = reports(("tests.test_core", "test_example", "skipped"))
+    with pytest.raises(E.EvidenceError, match="skipped.*never a pass"):
+        E.check(data, "tests/test_core.py::test_example")
+
+
+def test_a_skipped_browser_journey_explains_the_linux_prefix_and_evidence_job():
+    data = reports((JOURNEY, "test_one", "skipped"))
+    with pytest.raises(E.EvidenceError) as info:
+        E.check(data, "tests/test_major_browser_journeys_settings.py::test_one")
+    text = str(info.value)
+    assert "opt-in browser journey" in text and "SMOOTHCAST_BROWSER_SMOKE" in text
+    assert "linux:tests/test_major_browser_journeys_settings.py::test_one" in text
+    assert E.BROWSER_JOB in text
+
+
+def test_linux_browser_journey_is_proved_only_by_the_browser_journeys_report():
+    selector = "linux:tests/test_major_browser_journeys_settings.py::test_one"
+    data = reports((JOURNEY, "test_one", "skipped"))  # the portable lane's skip is not consulted
+    with pytest.raises(E.EvidenceError, match="no browser-journeys evidence"):
+        E.check(data, selector)
+    data[E.BROWSER] = None  # the artifact was looked for and is not there
+    with pytest.raises(E.EvidenceError, match="no browser-journeys evidence"):
+        E.check(data, selector)
+    data[E.BROWSER] = [(JOURNEY, "test_one", "passed")]
+    assert E.check(data, selector) == "linux: 1 required cases passed"
+    for status in ("failure", "error", "skipped"):
+        data[E.BROWSER] = [(JOURNEY, "test_one", status)]
+        with pytest.raises(E.EvidenceError, match=status):
+            E.check(data, selector)
+    # A portable selector never reads the browser report, and the browser pass never masks it.
+    data[E.BROWSER] = [(JOURNEY, "test_one", "passed"), ("tests.test_core", "test_example", "passed")]
+    data["linux"] = [("tests.test_core", "test_example", "failure")]
+    with pytest.raises(E.EvidenceError, match="linux"):
+        E.check(data, "linux:tests/test_core.py::test_example")
+
+
+def test_browser_report_is_fetched_once_and_only_when_a_journey_is_required():
+    calls = []
+
+    def download(args, **kwargs):
+        calls.append(args)
+        if "--dir" in args:
+            path = Path(args[args.index("--dir") + 1]) / E.BROWSER_XML
+            path.write_text(f'<testsuite><testcase classname="{JOURNEY}" name="test_one"/></testsuite>',
+                            encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    sha = "b" * 40
+    data = reports(("tests.test_core", "test_example", "passed"))
+    E.add_browser_report(data, "gmanldn/smoothcast", sha, 10, "tests/test_core.py", run=download)
+    assert calls == [] and E.BROWSER not in data
+    selector = "linux:tests/test_major_browser_journeys_settings.py::test_one"
+    for _ in range(2):
+        E.add_browser_report(data, "gmanldn/smoothcast", sha, 10, selector, run=download)
+    assert len(calls) == 1 and f"browser-journeys-{sha}" in calls[0] and "10" in calls[0]
+    assert E.check(data, selector) == "linux: 1 required cases passed"
+    missing = reports()
+    E.add_browser_report(missing, "gmanldn/smoothcast", sha, 10, selector,
+                         run=lambda args, **kw: SimpleNamespace(returncode=1))
+    assert missing[E.BROWSER] is None
+    with pytest.raises(E.EvidenceError, match="no browser-journeys evidence"):
+        E.check(missing, selector)
