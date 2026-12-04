@@ -216,23 +216,33 @@ def bind_address(env: Mapping[str, str]) -> tuple[str, int] | None:
 class HostedPortal:
     """A running portal HTTP server plus its owner scheduler; ``close`` stops both."""
 
-    def __init__(self, host: HeadlessPortalHost, address: tuple[str, int], pin: str) -> None:
+    def __init__(self, host: HeadlessPortalHost, address: tuple[str, int], pin: str,
+                 *, pin_required: bool = True) -> None:
         self.host = host
+        self.pin = pin
+        self.pin_required = pin_required
         self.scheduler = portal_dispatch.BoundedOwnerScheduler()
         self.publish = host._publish_portal_status
         self.publish()
         uploads = portal_uploads.UploadManager(
             active_playback_path=lambda: host.now_playing)
-        self.server, _fallback = portal.bind_room_server(
+        self.server, self.port_fallback = portal.bind_room_server(
             address, pin, host.dispatch(self.scheduler),
             uploads=uploads, status_snapshot=host._portal_status.read,
-            fence=host.fence, pin_required=True)
+            fence=host.fence, pin_required=pin_required)
         self.server.status_peek = host._portal_status.peek
         host._portal = SimpleNamespace(server=self.server)
         self.port = int(self.server.server_address[1])
+        self.url = f"http://{self.server.server_address[0]}:{self.port}/"
         self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
                                        kwargs={"poll_interval": 0.1}, daemon=True)
         self.thread.start()
+
+    def persist_port(self) -> None:
+        """Remember the bound port (as the window did) so the URL stays stable."""
+        if self.host.cfg.get("portal_port") != self.port:
+            self.host.cfg["portal_port"] = self.port
+            self.host._save(self.host.cfg)
 
     def close(self) -> None:
         self.host._closing = True
@@ -248,8 +258,10 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     address = bind_address(env)
     if address is None:
         return None
+    # Unset keeps the harness contract (PIN required); the launcher sets "0" for no house PIN.
+    required = env.get("SMOOTHCAST_PORTAL_PIN_REQUIRED", "1") != "0"
     return HostedPortal(HeadlessPortalHost(owner), address,
-                        env.get("SMOOTHCAST_PIN") or portal.new_pin())
+                        env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
 
 
 def start_mpris(hosted: HostedPortal, *, bus=None):

@@ -83,3 +83,14 @@ def test_portal_controller_stop_reports_through_sink(host):
 def test_settings_effects_route_to_sink(host):
     host.settings_effects.accent("blue")
     assert host.ui.snapshot()["last"]["setting"] == {"key": "accent", "value": "blue"}
+
+
+def test_console_lines_reach_the_redacted_web_feed(host, monkeypatch):
+    import console_log
+    feed = console_log.ConsoleLog()
+    monkeypatch.setattr(console_log, "_SHARED", feed)
+    host._console("Cast failed: No such file: /home/me/My Film.mkv")
+    host._console("Retry")
+    host._console("Retry")
+    lines = feed.snapshot()["lines"]
+    assert [(r["text"], r["count"]) for r in lines] == [("Cast failed: No such file: [path]", 1), ("Retry", 2)]

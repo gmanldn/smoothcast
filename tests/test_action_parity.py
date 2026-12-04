@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import actions
 import portal_commands
+import source_scan
 import shortcut_map
 
 # Identifiers that exist on a surface but are not user playback actions.
@@ -72,14 +73,6 @@ def _set_literal_with(path: Path, *needles: str) -> set[str]:
     raise AssertionError(f"no set literal with {needles} in {path.name}")
 
 
-def _tuple_assignment(path: Path, name: str) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
-            return {e.value for e in node.value.elts}
-    raise AssertionError(name)
-
-
 def real_identifiers() -> dict[str, set[str]]:
     portal_source = (ROOT / "src/portal.py").read_text(encoding="utf-8")
     assert "action not in actions.WEB_ACTIONS" in portal_source, "portal must use the registry allowlist"
@@ -103,8 +96,9 @@ def real_identifiers() -> dict[str, set[str]]:
             and 'connect("notify::selected", w._on_embedded_track)' in settings_source
             and "def _apply_subtitle_track_choice(" in audio_source):
         desktop.add("embedded_dropdown")
-    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris_service.py").read_text(encoding="utf-8")))
-    cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
+    mpris = set(re.findall(r'<method name="([A-Za-z]+)"',
+                         source_scan.module_with_string('<method name="Raise"').source))
+    cli = {e.value for e in source_scan.assignment("COMMANDS", containing="clear-history").node.value.elts}
     found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}
     return {s: ids - NOT_PLAYBACK.get(s, set()) for s, ids in found.items()}
 

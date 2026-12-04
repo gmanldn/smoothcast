@@ -22,12 +22,24 @@ def python_ok(version: tuple | None) -> bool:
     return bool(version) and tuple(version[:2]) >= MIN_PYTHON
 
 
+_UNSAFE_TREES = ("/usr", "/bin", "/etc", "/System", "C:\\Windows", "C:\\Program Files")
+
+
+def _comparable(path: str) -> str:
+    """Separator- and case-insensitive form; a bare drive ("C:") means its root (#3241)."""
+    q = path.replace("\\", "/").rstrip("/")
+    if len(q) == 2 and q[1] == ":":
+        q += "/"
+    return (q or "/").lower()
+
+
 def safe_destination(path: str, *, existing_foreign: bool = False) -> tuple[bool, str]:
     p = (path or "").strip()
     if not p or "\x00" in p:
         return False, "Choose an install folder."
-    norm = p.rstrip("/\\") or p
-    if norm in UNSAFE_PARTS or any(norm.lower().startswith(u.lower() + ("/" if "/" in u else "\\")) and u in ("/usr", "/bin", "/etc", "/System", "C:\\Windows", "C:\\Program Files") for u in UNSAFE_PARTS):
+    norm = _comparable(p)
+    if norm in {_comparable(u) for u in UNSAFE_PARTS} or any(
+            norm.startswith(_comparable(u) + "/") for u in _UNSAFE_TREES):
         return False, "That is a system folder. Pick a folder in your own account."
     if existing_foreign:
         return False, "That folder already holds another application. Pick an empty folder."

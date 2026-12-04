@@ -66,9 +66,8 @@ class Waker:
         r1 = self.send(f"on {address}")
         r2 = self.send("as") if r1["ok"] else r1
         if not (r1["ok"] and r2["ok"]):
-            if r1["reason"] in ("absent", "busy", "timeout"):
-                return {"acted": False, "why": r1["reason"]}  # transient/absent: no user-facing error
-            return {"acted": False, "why": r1["reason"]}
+            failed = r2 if r1["ok"] else r1  # report the command that failed, not the one that worked (#3241)
+            return {"acted": False, "why": failed["reason"]}  # absent/busy/timeout stay silent to the user
         st = power_status(r1["out"])
         if st in ("standby",):
             self.ignored.add(room)

@@ -1,0 +1,189 @@
+"""Real headless-Chromium checks of the recent web controls (#2423, #2354, #2076).
+
+Reuses the loopback room harness in ``browser_journeys``; no receiver, no GTK, no
+desktop display, loopback only. Skips cleanly when Playwright or Chromium is missing.
+Run: ``SMOOTHCAST_BROWSER_SMOKE=1 python3 -m pytest tests/test_web_controls_browser.py``.
+Screenshots go to ``SMOOTHCAST_SHOT_DIR`` when set.
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+
+import pytest
+
+import ab_repeat
+import browser_journeys
+import ab_repeat_marks
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, RoomHost, chromium, wait_until
+from portal_errors import PortalRequestError
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+TRACKS = ["/private/web-controls/a-rather-long-track-title-that-must-not-overflow-the-card.mp3"]
+SHOTS = os.environ.get("SMOOTHCAST_SHOT_DIR")
+TOKEN = 4242
+
+
+class ControlsHost(RoomHost):
+    """RoomHost plus the A-B loop, the one-click recovery offer and the update install block."""
+
+    def __init__(self, paths):
+        super().__init__(paths)
+        self.repeat = ab_repeat.ABRepeat()
+        self.offer = None
+        self.recovered: list[int] = []
+
+    def dispatch(self, action, payload):
+        if action == "ab_repeat":
+            with self._lock:
+                self.actions.append(action)
+                outcome = ab_repeat_marks.apply(self.repeat, payload["op"], self.position, 600.0)
+                if not outcome.ok:
+                    raise PortalRequestError(409, outcome.message)
+                self._changed()
+                return outcome.message
+        if action == "recover":
+            with self._lock:
+                self.actions.append(action)
+                if payload.get("token") != (self.offer or {}).get("token"):
+                    raise PortalRequestError(409, "That recovery option is no longer available")
+                self.recovered.append(payload["token"])
+                self.offer = None
+                self._changed()
+                return "Recovering"
+        return super().dispatch(action, payload)
+
+    def status(self):
+        out = super().status()
+        out["ab_repeat"] = ab_repeat_marks.view(self.repeat)
+        out["cast_recovery"] = self.offer
+        return out
+
+
+class _Runner:
+    """Just enough of UpdateRunner for GET /api/update."""
+
+    def snapshot(self):
+        return {"state": "current", "message": "", "restart_scope": "none"}
+
+    def check(self):
+        return None
+
+
+@pytest.fixture
+def room(monkeypatch):
+    monkeypatch.setattr(browser_journeys, "RoomHost", ControlsHost)
+    r = Room(TRACKS)
+    host = r.app
+    host.now_playing, host.state, host.position = TRACKS[0], "PLAYING", 100.0
+    yield r
+    r.close()
+
+
+def _shot(page, name):
+    if SHOTS:
+        pathlib.Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(pathlib.Path(SHOTS) / f"{name}.png"), full_page=True)
+
+
+def test_skip_30_buttons_send_the_fenced_seek(room):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
+        back, fwd = g.page.locator("#seekBackThirty"), g.page.locator("#seekForwardThirty")
+        wait_until(fwd.is_enabled, "+30 s enabled", pump=g.page)
+        g.page.wait_for_function("Math.abs(Number(document.getElementById('seek').value) - 100) < 3",
+                                 timeout=15000)
+        fwd.click()
+        wait_until(lambda: room.app.actions.count("seek") == 1, "a seek command on host",
+                   timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 130.0) < 2.0, f"+30 s moved host to {room.app.position}"
+        back.click()
+        wait_until(lambda: room.app.actions.count("seek") == 2, "second seek command on host",
+                   timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 100.0) < 2.0, f"-30 s moved host to {room.app.position}"
+        assert room.app.actions.count("seek") == 2
+        g.assert_clean()
+
+
+def test_ab_loop_buttons_mark_and_clear(room):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        mark_a, mark_b, clear = (g.page.locator(i) for i in ("#abMarkA", "#abMarkB", "#abClear"))
+        wait_until(mark_a.is_enabled, "Mark A enabled", pump=g.page)
+        mark_a.click()
+        wait_until(lambda: room.app.repeat.start == 100.0, "A marked on host", pump=g.page)
+        room.app.position = 160.0
+        wait_until(mark_b.is_enabled, "Mark B enabled", pump=g.page)
+        mark_b.click()
+        wait_until(lambda: room.app.repeat.end == 160.0, "B marked on host", pump=g.page)
+        g.page.locator("#abMarkA").filter(has_text="A · ").wait_for(timeout=8000)
+        g.page.locator("#abMarkB").filter(has_text="B · ").wait_for(timeout=8000)
+        clear.click()
+        wait_until(lambda: room.app.repeat.start is None and room.app.repeat.end is None,
+                   "A-B cleared on host", pump=g.page)
+        g.page.locator("#abMarkA").filter(has_text="Mark A").wait_for(timeout=8000)
+        g.assert_clean()
+
+
+def test_recovery_offer_renders_one_click_button_that_sends_the_token(room):
+    room.app.offer = {"token": TOKEN, "kind": "retry", "label": "Try again", "reason": "",
+                      "device": room.app.receiver}
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        button = g.page.get_by_role("button", name="Try again")
+        button.wait_for(state="visible", timeout=8000)
+        button.click()
+        wait_until(lambda: room.app.recovered == [TOKEN], "recovery token on host", pump=g.page)
+        button.wait_for(state="detached", timeout=8000)
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("name,size", [("phone", (390, 844)), ("desktop", (1440, 900))])
+def test_now_playing_card_and_timeline_fit_the_viewport(room, name, size):
+    room.app.position = 123.456
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", size)
+        g.open("homePanel")
+        g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
+        g.page.wait_for_timeout(600)
+        _shot(g.page, f"now-playing-{name}")
+        over = g.page.evaluate("""() => {
+          const w = document.documentElement.clientWidth, bad = [];
+          if (document.documentElement.scrollWidth > w) bad.push('page ' + document.documentElement.scrollWidth + '>' + w);
+          for (const id of ['title', 'seek', 'playback', 'seekBackThirty', 'seekForwardThirty', 'state']) {
+            const el = document.getElementById(id); if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width && (r.right > w + 1 || r.left < -1)) bad.push(id + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+          } return bad; }""")
+        assert not over, over
+        g.assert_clean()
+
+
+def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
+    """The page must render the install block's staged/restart-needed state (#2285).
+
+    The block is injected (the real builder is unit-tested against real markers);
+    this proves the browser turns it into the visible status line.
+    """
+    import portal_update_install
+    block = {"available": True, "settings": {"channel": "develop", "check_release_updates": True,
+                                             "channels": ["develop", "main"]},
+             "state": "ready", "headline": "Update staged, not yet running",
+             "detail": "Restart SmoothCast to use 3.0.1", "running_line": "", "channel_line": "",
+             "tone": "info", "restart_needed": True}
+    monkeypatch.setattr(portal_update_install, "install_status", lambda *a, **k: block)
+    room.server.update_runner = _Runner()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        line = g.page.locator("#updateStatus")
+        line.filter(has_text="not yet running").wait_for(state="visible", timeout=15000)
+        _shot(g.page, "update-status")
+        assert line.get_attribute("data-tone") == "info"
+        assert "Restart SmoothCast" in line.inner_text()

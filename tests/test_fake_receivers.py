@@ -486,7 +486,27 @@ class QueueAdvanceAgainstFakeCastTests(unittest.TestCase):
         self.queue = playlist_control.natural_order([str(folder / n) for n in names])
         for item in self.queue:
             Path(item).write_bytes(b"x")
-        for patcher in (mock.patch.object(streamer.time, "sleep"), mock.patch.object(streamer, "_save_session")):
+        # A no-op sleep let _confirm_receiver's three IDLE polls race ahead of a slow
+        # fake ``catt cast`` and raise DirectPlaybackRejected at random. The 0.25s
+        # poll wait stands for "the helper had time to act", so the stubbed sleep
+        # waits for every ``catt cast`` helper started so far instead (#3223).
+        self._cast_helpers: list = []
+        real_popen = streamer.subprocess.Popen
+
+        def recording_popen(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            argv = list(proc.args) if isinstance(proc.args, (list, tuple)) else []
+            if "cast" in argv:
+                self._cast_helpers.append(proc)
+            return proc
+
+        def helper_sleep(_seconds):
+            for proc in self._cast_helpers:
+                proc.wait()  # untimed: a timed wait would call this stubbed sleep
+
+        for patcher in (mock.patch.object(streamer.time, "sleep", helper_sleep),
+                        mock.patch.object(streamer.subprocess, "Popen", recording_popen),
+                        mock.patch.object(streamer, "_save_session")):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.session = None
@@ -578,11 +598,7 @@ class QueueAdvanceAgainstFakeCastTests(unittest.TestCase):
         with self.assertRaises(streamer.StreamError) as caught:
             self.cast_item(playback_state.next_media(self.queue[0], self.queue,
                                                      repeat_current=False, auto_next=True))
-        # Either the helper's own failure or the fail-fast IDLE rejection (#813)
-        # can win the race; both are user-facing StreamErrors.
-        self.assertTrue(any(text in str(caught.exception) for text in (
-            "Failed to connect", "Cast helper failed to start playback",
-            "Receiver rejected the direct playback request")), str(caught.exception))
+        self.assertIn("Failed to connect", str(caught.exception))
         self.assertEqual(self.cast_titles, self.titles(0))         # no second cast was recorded
         self.assertEqual(castctl.player_state(castctl.info(self.DEVICE)), "IDLE")
         self.cast_item(self.queue[1])                              # a retry after the fault works

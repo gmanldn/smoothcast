@@ -24,6 +24,7 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Timing and seek | `src/cast_ui.py::SeekBar(` | `#seek` `#progress` `#elapsed` | present |
 | Picture and video adjustments | `src/preferences_picture_ui.py` | `#pictureOpen` | present |
 | Audio tracks, delay and volume | `src/cast_control.py::_adjust_audio_delay` | `#volume` `#toggleMute` `#audioTrackJump` | present |
+| Music folder import and order review | `src/music_import_ui.py::_show_music_import_preview` | `#musicFolderPick` `#musicOrderReview` `#musicOrderList` `#musicOrderAdd` | present |
 | Audio processing and autogain | `src/cast_settings.py::music_autogain.add_settings_switch` | `#musicAutogain` | present |
 | A–B loop | `src/cast_ab_repeat_ui.py::_mark_ab_start` | `#abMarkA` `#abMarkB` `#abClear` | present |
 | Chapters | `src/cast_ui.py::_build_chapters_menu` | `#chapterJump` | present |
@@ -130,5 +131,6 @@ control. The gap list is empty when the web UI can replace the native window.
 - Keep this table synchronised with `src/state_parity.py`, `src/actions.py`,
   `src/ui_tokens.py` and the portal and GTK control surfaces in the same commit
   that changes a surface.
+- The Info-tab casting console (#3059) is the host-only Maintenance "Casting console" details (`#hostConsole`, `#hostConsoleLog`, `#hostConsoleEmpty`, `#hostConsoleRefresh`, `POST /api/update {action:"console"}`); lines come from the GUI-free `src/console_log.py` (redacted, 60 visible of 200 kept, repeats coalesced) and Clear activity empties it.
 - Check connection and Clear activity are host-only buttons beside the receiver controls (`#hostReceiverCheck`, `#hostActivityClear`, `POST /api/receivers` ops `check` and `clear_activity`). The route diagnostic is opt-in, Cast-only, one at a time and runs off the owner thread; it reports local route facts only. The native-button ratchet has no known gaps left except any added later; Check this film (`#hostFilmCheck`, op `check_film`) previews crop and deinterlace detection for the selected film off the owner thread and changes nothing (#2156).
 - Preferred audio and subtitle languages (#38) have no native row; the web Settings pane exceeds the desktop with two host-only comma-separated controls (`preferred_audio_languages`, `preferred_subtitle_languages`, marked `web_only` in `settings_catalog`). Per-series `language_overrides` are a third host-only control (`series: audio=fr, en; subs=en`, `|` separated).
