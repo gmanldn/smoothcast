@@ -100,8 +100,9 @@ control. The gap list is empty when the web UI can replace the native window.
 - `tests/test_native_button_inventory.py` ratchets every labelled native button outside menus: a web control, a reasoned exemption or a known gap. It only fails when a native button that still exists has no web counterpart; deleting native code never trips it. `KNOWN_GAPS` is empty: every native button has a web control or a reasoned exemption (#2156).
 - Receivers: **Add receiver** (a Google Cast receiver by private IPv4) and **Scan again** are host-only controls in the Settings pane (`#hostReceiverAdd`, `#hostReceiverScan`, `POST /api/receivers`, `src/portal_host_receivers.py`). A receiver is never switched while SmoothCast owns a cast, as on the desktop (#2175).
 - Host file locations (library folders, buffering/upload storage, subtitle search,
-  folders, and one external subtitle file) are editable by the host session in the web Folders section, through a
-  server-side directory browser limited to the home folder and mount points
+  screenshot destination and one external subtitle file) are editable by the
+  host session in the web Folders section, through a server-side directory
+  browser limited to the home folder and mount points
   (`portal_host_folders`). Guests never receive paths. Room name has its own
   host-only rename form; the sleep timer remains player-side runtime state.
 
