@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import actions
 import portal_commands
+import source_scan
 import shortcut_map
 
 # Identifiers that exist on a surface but are not user playback actions.
@@ -51,6 +52,9 @@ KNOWN_GAPS = {
     ("audio_delay", "desktop"): "dedicated lip-sync menu items and Shift+G/Shift+H keyboard actions",
     ("audio_delay", "mpris"): "MPRIS has no lip-sync timing control",
     ("audio_delay", "cli"): "CLI has no lip-sync timing control",
+    ("ab_repeat", "desktop"): "dedicated Mark A, Mark B and Clear A–B buttons, not named actions",
+    ("ab_repeat", "mpris"): "MPRIS has no loop-marking method",
+    ("ab_repeat", "cli"): "CLI has no A–B loop command",
     **{("recover", surface): "desktop offers it as the failure toast button; not a named action"
        for surface in ("desktop", "mpris", "cli")},
     ("music_autogain", "desktop"): "a Preferences switch, not a named action",
@@ -67,14 +71,6 @@ def _set_literal_with(path: Path, *needles: str) -> set[str]:
             if all(n in values for n in needles):
                 return values
     raise AssertionError(f"no set literal with {needles} in {path.name}")
-
-
-def _tuple_assignment(path: Path, name: str) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
-            return {e.value for e in node.value.elts}
-    raise AssertionError(name)
 
 
 def real_identifiers() -> dict[str, set[str]]:
@@ -100,8 +96,9 @@ def real_identifiers() -> dict[str, set[str]]:
             and 'connect("notify::selected", w._on_embedded_track)' in settings_source
             and "def _apply_subtitle_track_choice(" in audio_source):
         desktop.add("embedded_dropdown")
-    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris.py").read_text(encoding="utf-8")))
-    cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
+    mpris = set(re.findall(r'<method name="([A-Za-z]+)"',
+                         source_scan.module_with_string('<method name="Raise"').source))
+    cli = {e.value for e in source_scan.assignment("COMMANDS", containing="clear-history").node.value.elts}
     found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}
     return {s: ids - NOT_PLAYBACK.get(s, set()) for s, ids in found.items()}
 

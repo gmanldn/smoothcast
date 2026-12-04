@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 
 from gui_source import main_window_methods, requires_gui_modules
+import queue_core
 import room_checkpoint
 import room_checkpoint_ui
 import room_events
@@ -19,6 +20,7 @@ def recovery_type():
     )
     namespace = {
         "room_checkpoint": room_checkpoint,
+        "queue_core": queue_core,
         "ROOM_CHECKPOINT_FILE": None,
     }
     exec(compile(source, "<room-recovery-test>", "exec"), namespace)

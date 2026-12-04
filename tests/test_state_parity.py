@@ -15,6 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import portal_status
+import source_scan
 import state_parity
 
 
@@ -33,9 +34,7 @@ def _state_subscripts(target: ast.AST) -> set[str]:
 
 def desktop_published_keys() -> set[str]:
     """The status-document keys the desktop builds in ``cast_portal._portal_handle``."""
-    tree = ast.parse((ROOT / "src/cast_portal.py").read_text(encoding="utf-8"))
-    handle = next(node for node in ast.walk(tree)
-                  if isinstance(node, ast.FunctionDef) and node.name == "_portal_handle")
+    handle = source_scan.function("_portal_handle", owner="PortalController").node
     keys: set[str] = set()
     for node in ast.walk(handle):
         if not isinstance(node, ast.Assign):
@@ -46,8 +45,26 @@ def desktop_published_keys() -> set[str]:
                     and isinstance(node.value, ast.Dict)):
                 keys |= {key.value for key in node.value.keys
                          if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+    # The document itself is assembled by portal_status_view (build + the two
+    # helper dicts it spreads in); scan those top-level dict literals too.
+    view = source_scan.function("build", containing="recovery").tree
+    for node in ast.walk(view):
+        if isinstance(node, ast.FunctionDef) and node.name in {"build", "_controls", "_tracks"}:
+            for inner in ast.walk(node):
+                value = None
+                if isinstance(inner, ast.Return):
+                    value = inner.value
+                elif isinstance(inner, ast.Assign) and any(
+                        isinstance(t, ast.Name) and t.id == "state" for t in inner.targets):
+                    value = inner.value
+                if isinstance(value, ast.Dict):
+                    keys |= {key.value for key in value.keys
+                             if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+                if isinstance(inner, ast.Assign):
+                    for target in inner.targets:
+                        keys |= _state_subscripts(target)
     # The room module adds receiver-reported fields to the same document.
-    room = ast.parse((ROOT / "src/cast_portal_room.py").read_text(encoding="utf-8"))
+    room = source_scan.function("publish_status", containing="stream_health").tree
     for node in ast.walk(room):
         if isinstance(node, ast.Assign):
             for target in node.targets:
@@ -57,9 +74,7 @@ def desktop_published_keys() -> set[str]:
 
 def web_observed_keys() -> set[str]:
     """The fields the room change-detector treats as part of the snapshot."""
-    tree = ast.parse((ROOT / "src/portal.py").read_text(encoding="utf-8"))
-    event_key = next(node for node in ast.walk(tree)
-                     if isinstance(node, ast.FunctionDef) and node.name == "_event_key")
+    event_key = source_scan.function("_event_key").node
     for node in ast.walk(event_key):
         if (isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == "fields" for t in node.targets)):
@@ -94,6 +109,8 @@ DESKTOP_STATE = {
                        "picture_saturation": [0.0, 2.0], "picture_hue": [-180.0, 180.0]},
     "can_adjust_picture": True,
     "can_adjust_audio_delay": True,
+    "cast_recovery": None,
+    "ab_repeat": {"a": None, "b": None, "a_label": "Mark A", "b_label": "Mark B"},
     "rate": 1.0,
     "volume": 42,
     "queue": [{"id": "abc123", "title": "Next.mp3", "duration": 30.0}],

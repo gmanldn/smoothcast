@@ -1,0 +1,63 @@
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import ship_report  # noqa: E402
+import ship_telemetry as tel  # noqa: E402
+
+
+def test_session_records_phases_retries_and_scrubbed_refusal(tmp_path, capsys):
+    ring = tmp_path / "ring.jsonl"
+    calls = {"n": 0}
+
+    class Patch:
+        @staticmethod
+        def assign_shipment_patch():
+            calls["n"] += 1
+
+    def merge_origin_develop():
+        time.sleep(0.01)
+
+    ns = {"merge_origin_develop": merge_origin_develop, "ship_patch": Patch}
+
+    def fn(_args):
+        ns["merge_origin_develop"]()
+        Patch.assign_shipment_patch()
+        Patch.assign_shipment_patch()
+        print("refused: /home/someone/secret/x token=abc123")
+        return 6
+
+    with tel.session("ship", ns, ring) as rec:
+        fn(None)
+        rec.exit_code = 6
+    row = json.loads(ring.read_text())
+    assert row["phases"]["rebase"] > 0 and row["retries"] == 1 and row["exit"] == 6
+    assert "/home" not in row["refusal"] and "abc123" not in row["refusal"]
+    assert ns["merge_origin_develop"] is merge_origin_develop  # restored
+    assert Patch.assign_shipment_patch.__name__ == "assign_shipment_patch"
+
+
+def test_ring_is_bounded(tmp_path):
+    ring = tmp_path / "r.jsonl"
+    for i in range(30):
+        tel.append({"i": i, "pad": "x" * 500}, ring, limit=10)
+    lines = ring.read_text().splitlines()
+    assert len(lines) <= 30 and json.loads(lines[-1])["i"] == 29
+    tel.append({"i": 99}, ring, limit=10)
+    assert len(ring.read_text().splitlines()) <= 10
+
+
+def test_report_percentiles_and_sinks():
+    rows = [{"cmd": "ship", "total": t, "phases": {"checks": t * 0.8, "fetch": 1.0},
+             "retries": 1, "exit": 0} for t in (10, 20, 100)]
+    rows.append({"cmd": "finish", "total": 3, "phases": {}, "exit": 2,
+                 "refusal": "local HEAD is not on develop"})
+    s = ship_report.summarize(rows, [60, 600])
+    assert s["phases"]["ship.checks"]["p50"] == 16.0
+    assert s["top_sinks"][0] == "ship.checks"
+    assert s["refusals"][0] == ("local HEAD is not on develop", 1)
+    assert s["phases"]["pr.open_to_merge"]["p95"] == 600
+    assert "top time sinks" in ship_report.render(s)

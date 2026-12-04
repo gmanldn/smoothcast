@@ -181,7 +181,7 @@ def test_external_display_duration_prefers_receiver_then_exact_provider():
 
 def test_external_display_duration_live_veto_and_unknown_never_invents():
     assert playback_state.external_display_duration(
-        {"stream_type": "LIVE", "duration": 300}, generation=1) == (0.0, "live")
+        {"stream_type": "LIVE", "duration": 300}, generation=1) == (300.0, "receiver")
     identity = VIDEO
     info = {"content_id": f"https://youtu.be/{identity}"}
     good = playback_state.ExternalDuration(video_id=identity, generation=1, seconds=100.0)
@@ -227,3 +227,15 @@ def test_external_duration_selection_stays_offline_and_pure():
     # The selector performs no network or process execution of its own.
     for forbidden in ("urlopen", "urlretrieve", "subprocess"):
         assert not hasattr(playback_state, forbidden), forbidden
+
+
+def test_finite_identity_can_recover_from_receiver_live_hint():
+    info = {"title": "Example Programme", "stream_type": "LIVE", "current_time": 30}
+    assert playback_state.external_title_query(info) == ("programme", "example programme", 0, 0)
+    assert playback_state.external_display_duration(info) == (0.0, "unknown")
+    assert playback_state.external_length_label(info) == "Length unknown"
+    identity = playback_state.external_title_identity(info)
+    meta = playback_state.ExternalDuration(identity, 4, 1800.0)
+    assert playback_state.external_display_duration(info, meta, generation=4) == (1800.0, "provider")
+    assert playback_state.external_display_duration(info, meta, generation=5) == (0.0, "unknown")
+    assert playback_state.external_display_duration({"stream_type": "LIVE"}) == (0.0, "live")

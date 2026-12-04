@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 from dataclasses import dataclass, field
+import find_query
 import guest_messages
 import hashlib
 import json
@@ -473,11 +474,11 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
                             _archive_field(row.get("description"), 1024)))
         title_terms = set(title_phrase.split())
         context_terms = set(re.findall(r"[^\W_]+", context.casefold()))
-        overlap = len(terms & (title_terms | context_terms))
+        overlap = find_query.count_matches(terms, title_terms | context_terms)
         if not overlap:
             continue
         exact = int(bool(phrase) and title_phrase == phrase)
-        title_overlap = len(terms & title_terms)
+        title_overlap = find_query.count_matches(terms, title_terms)
         kind = {"movies": "film", "audio": "music"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
@@ -600,7 +601,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     if not terms:
         return []
     fields = ("title", "creator", "subject", "description")
-    clauses = ["(" + " OR ".join(f'{field}:"{term}"' for field in fields) + ")"
+    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) for field in fields) + ")"
                for term in terms]
     query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
              'AND licenseurl:* AND ' + " AND ".join(clauses))
@@ -720,7 +721,7 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
             return None
         return float(value * multiplier)
 
-    if kind == "episode":
+    if kind in {"episode", "programme"}:
         rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
         if not isinstance(rows, list):
             return None
@@ -731,6 +732,23 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
         if len(ids) != 1 or cancelled():
             return None
         show_id = next(iter(ids))
+        if kind == "programme":
+            # A series-level estimate needs corroboration; do not assume a
+            # standard slot length or accept a similarly named programme.
+            shows = [row["show"] for row in rows[:50]
+                     if isinstance(row, dict) and isinstance(row.get("show"), dict)
+                     and row["show"].get("id") == show_id
+                     and normalized(row["show"].get("name")) == normalized(name)]
+            if len(shows) != 1:
+                return None
+            show = shows[0]
+            if show.get("type") in {"News", "Sports", "Talk Show"}:
+                return None
+            typical = seconds(show.get("runtime"), 60)
+            average = seconds(show.get("averageRuntime"), 60)
+            if typical and average and abs(typical - average) <= typical * .1:
+                return average
+            return None
         episode = fetch(f"https://api.tvmaze.com/shows/{show_id}/episodebynumber?"
                         + urlencode({"season": first, "number": second}))
         if (isinstance(episode, dict) and episode.get("season") == first

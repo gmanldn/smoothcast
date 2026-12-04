@@ -10,9 +10,11 @@ import lan_interfaces
 from portal_errors import PortalRequestError
 import portal_status
 import portal_status_view
+import portal_cast_upload
 import portal_commands
 import portal_dispatch
 import portal_host_ops
+import portal_uploads
 import portal_service
 import settings
 import peer_discovery_ui
@@ -109,7 +111,10 @@ class PortalController:
                     owner=w._device)
             commands = portal_commands.CommandDispatcher(w._portal_apply_command, fence=fence)
             pin, w._portal_reuse_pin = getattr(w, "_portal_reuse_pin", None), None
+            uploads = portal_uploads.UploadManager(
+                active_playback_path=lambda: w.now_playing)
             w._portal = portal.Portal(address, w._portal_dispatch, pin=pin,
+                                         uploads=uploads,
                                          status_snapshot=snapshot.read,
                                          status_peek=snapshot.peek,
                                          commands=commands, fence=fence,
@@ -240,8 +245,12 @@ class PortalController:
             w.portal_pin_label.set_text("—")
         if hasattr(w, "portal_activity_label"):
             w.portal_activity_label.set_text("No client activity")
-        peer_discovery_ui.refresh_peer_links(
-            w, [], available=False, status="Peer discovery stopped")
+        sink = getattr(w, "ui", None)  # a headless host reports through its UiSink
+        if sink is not None:
+            sink.peer_links([], available=False, status="Peer discovery stopped")
+        else:
+            peer_discovery_ui.refresh_peer_links(
+                w, [], available=False, status="Peer discovery stopped")
 
 
     def _portal_dispatch(self, operation: str, payload: dict) -> object:
@@ -275,7 +284,8 @@ class PortalController:
             if operation == "settings_read":
                 return portal_host_ops.settings_read(w.cfg)
             return portal_host_ops.settings_update(
-                w.cfg, payload, save=save_config, effects=_WindowSettingsEffects(w))
+                w.cfg, payload, save=save_config,
+                effects=getattr(w, "settings_effects", None) or _WindowSettingsEffects(w))
         if operation == "upload_target":
             return w._portal_upload_target()
         if operation == "music_autogain":
@@ -284,68 +294,12 @@ class PortalController:
                 raise PortalRequestError(400, "Music autogain must be on or off")
             return w._portal_apply_music_autogain(value)
         if operation == "command":
-            envelope = payload.get("envelope")
-            fence = getattr(w, "_portal_fence", None)
-            if not isinstance(envelope, portal_commands.MutationEnvelope) or fence is None:
-                raise PortalRequestError(400, "Invalid command envelope")
-            return portal_commands.run_mutation(w, fence, envelope)
+            return portal_cast_upload.command(w, payload)
         if operation == "status":
             return portal_status_view.build(w, title=w.np_title.get_text())
         handled = w._portal_queue_action(operation, payload)
         if handled is not None:
             return handled
         if operation == "cast_upload":
-            upload_id = payload.get("upload_id")
-            early = bool(payload.get("early"))
-            accepted_uploads = getattr(w, "_portal_accepted_uploads", None)
-            if accepted_uploads is None:
-                accepted_uploads = w._portal_accepted_uploads = set()
-            if upload_id in accepted_uploads:
-                return "Cast request already submitted. Check Now Playing for receiver status."
-            target = payload.get("cast_target")
-            if target is not None and w._portal_upload_target()["target_id"] != target:
-                raise PortalRequestError(409, "Casting target changed. The upload has not been sent to another receiver.")
-            path = w._portal_upload_path(payload)
-            if w.busy:
-                raise PortalRequestError(409, "SmoothCast is finishing another command")
-            # A rejected request or duplicate contribution must not rename media.
-            if str(path) not in w.queue and str(path) != w.now_playing:
-                w._portal_note_display_name(path, payload.get("name"))
-            if upload_id:
-                accepted_uploads.add(upload_id)
-                if early:
-                    # Tracked only until it is confirmed playing or declared
-                    # stale; a failed early cast is discarded so the finished
-                    # file is cast instead.
-                    casting = getattr(w, "_portal_cast_uploads", None)
-                    if casting is None:
-                        casting = w._portal_cast_uploads = {}
-                    casting[upload_id] = (str(path), time.monotonic())
-            try:
-                w.set_selection(str(path))
-                # Explicit Cast Now is a priority queue operation, not an append.
-                # Resolve by stable ID and use the same revision-fenced mutation
-                # as browser queue edits so GTK and web retain the same order.
-                if str(path) in w.queue and w.queue.index(str(path)) > 0:
-                    from cast_portal_queue import portal_queue_id
-                    w._portal_queue_action("queue_move", {
-                        "id": portal_queue_id(str(path)), "position": 0,
-                        "queue_revision": w._portal_observe_queue(),
-                    })
-                # A partial file must not be direct-cast (catt would stream a
-                # truncated file); force the growing-file HLS transcode instead.
-                w._portal_early = early
-                reason = w._cast_path(path, 0)
-                if reason is not None:
-                    raise PortalRequestError(409, reason)
-            except Exception:  # noqa: BLE001 - a failed submission is not an accepted cast; undo dedupe then re-raise
-                # A failed synchronous submission is not an accepted cast.
-                # Otherwise the same upload ID is silently ignored on retry.
-                if upload_id:
-                    accepted_uploads.discard(upload_id)
-                    getattr(w, "_portal_cast_uploads", {}).pop(upload_id, None)
-                raise
-            finally:
-                w._portal_early = False
-            return "Cast request submitted; receiver confirmation is pending."
+            return portal_cast_upload.cast_upload(w, payload)
         raise PortalRequestError(400, "Unsupported action")

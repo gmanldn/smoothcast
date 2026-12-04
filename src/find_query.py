@@ -1,0 +1,46 @@
+"""Typo-tolerant external Find query helpers (#2070). Pure and GTK-free.
+
+Terms are alphanumeric only (callers split on ``[^\\W_]+``), so a fuzzy clause can
+never smuggle query syntax. Tolerance is one edit, and only for longer words, so
+short terms stay exact and unrelated words do not match.
+"""
+from __future__ import annotations
+
+MIN_FUZZY_LEN = 5
+_OPERATORS = {"and", "or", "not", "to"}
+
+
+def within_one_edit(a: str, b: str) -> bool:
+    """True when ``a`` and ``b`` differ by at most one insert, delete or substitution."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    if len(a) == len(b):
+        return a[i + 1:] == b[i + 1:]
+    return a[i:] == b[i + 1:]
+
+
+def term_matches(term: str, tokens: set[str]) -> bool:
+    """Exact hit, or a one-edit hit when the term is long enough to be unambiguous."""
+    if term in tokens:
+        return True
+    return len(term) >= MIN_FUZZY_LEN and any(
+        len(t) >= MIN_FUZZY_LEN and within_one_edit(term, t) for t in tokens)
+
+
+def count_matches(terms: set[str], tokens: set[str]) -> int:
+    return sum(term_matches(term, tokens) for term in terms)
+
+
+def archive_clause(field: str, term: str) -> str:
+    """One Archive/Lucene clause; long terms use a fuzzy ``~1`` match, never an operator."""
+    folded = term.casefold()
+    if len(folded) >= MIN_FUZZY_LEN and folded.isalnum() and folded not in _OPERATORS:
+        return f"{field}:{folded}~1"
+    return f'{field}:"{term}"'

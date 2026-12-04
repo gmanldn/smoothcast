@@ -5,10 +5,7 @@ import textwrap
 from types import SimpleNamespace
 from unittest.mock import Mock
 import reliability_metrics
-from gui_source import main_window_methods, requires_gui_modules
-
-# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
-pytestmark = requires_gui_modules()
+from gui_source import main_window_methods
 
 
 def _seek_window(seek_result=(True, '')):

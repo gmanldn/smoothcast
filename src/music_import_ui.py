@@ -6,6 +6,7 @@ from pathlib import Path
 
 from gi_lazy import Adw, Gdk, Gio, GLib, Gtk  # desktop-only namespaces, loaded on first use (#961)
 
+import music_folder_order
 import music_import
 import streamer
 
@@ -225,10 +226,7 @@ class MusicImportController:
         preview = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         for index, path in enumerate(paths[:200], 1):
             media = metadata.get(path)
-            title = (f"{media.artist} — " if media and media.artist else "")
-            title += (media.title if media and media.title else Path(path).name)
-            if media and media.album:
-                title += f" · {media.album}"
+            title = music_folder_order.track_label(path, media)
             label = Gtk.Label(label=f"{index}. {title}", xalign=0.0, wrap=True)
             label.set_margin_start(8)
             label.set_margin_end(8)

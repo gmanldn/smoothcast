@@ -22,6 +22,7 @@ import lifecycle_core
 import portal
 import portal_host_core
 from gui_source import requires_gui_modules
+import portal_cast_upload
 
 
 PIN = "234567"
@@ -1284,16 +1285,20 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "portal_dispatch.dispatch(self.w" in methods["_portal_dispatch"]
     assert "w._refresh_portal()" in methods["_start_window_timers"]
     assert "self._refresh_portal()" not in methods["__init__"]
-    # Close sequencing moved to lifecycle_core; the window delegates to it.
-    assert "lifecycle_core.shutdown(" in methods["_on_close"]
-    assert 'plan.run("portal", host._stop_portal' in inspect.getsource(lifecycle_core)
+    # Window close hands the ordered exit to lifecycle_core (#3070, #3121); the
+    # portal stop is a step of that plan (behaviour: test_lifecycle_core).
+    assert "lifecycle_core.shutdown(w," in methods["_on_close"]
+    shutdown_src = (Path(__file__).resolve().parents[1] / "src/lifecycle_core.py").read_text(encoding="utf-8")
+    assert 'plan.run("portal", host._stop_portal' in shutdown_src
     assert "_sync_portal_activity_timer" in methods["_refresh_portal"]
     # Room activity is dispatched by ``_refresh_portal_activity`` and rendered
     # by ``_apply_portal_activity``. Assert across both so moving the rendering
     # between the portal-host mixins does not break this wiring check (#1929).
-    # The snapshot-to-summary logic moved to the GTK-free portal_host_core.
+    # The room view itself moved into GTK-free ``portal_host_core`` (#3070), so
+    # the same checks now span the dispatching methods and that core.
     activity = "".join(methods.get(name, "") for name in
-                       ("_refresh_portal_activity", "_apply_portal_activity")) + inspect.getsource(portal_host_core)
+                       ("_refresh_portal_activity", "_apply_portal_activity"))
+    activity += (Path(__file__).resolve().parents[1] / "src/portal_host_core.py").read_text(encoding="utf-8")
     assert "room.snapshot()" in activity
     assert "In room:" in activity
     assert "peer_discovery_available" in activity
@@ -1304,7 +1309,12 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
         assert operation in queue_actions
     assert "w.clear_queue()" in queue_actions
     assert "queue_revision" in queue_actions
-    assert "_portal_observe_queue()" in methods["_portal_handle"]
+    # Cast Now moved into the GTK-free portal_cast_upload service; the window's
+    # _portal_handle only delegates to it (#2007), so assert both ends.
+    assert "portal_cast_upload.cast_upload(" in methods["_portal_handle"]
+    assert "portal_cast_upload.command(" in methods["_portal_handle"]
+    cast_upload_src = (Path(__file__).resolve().parents[1] / "src/portal_cast_upload.py").read_text(encoding="utf-8")
+    assert "_portal_observe_queue()" in cast_upload_src
     assert "portal_queue_id" in methods["_portal_queue_status"]
     assert "queue_durations" in methods["_portal_queue_status"]
 
@@ -1930,7 +1940,7 @@ def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
 
     from gui_source import main_window_methods
 
-    namespace = {"portal": portal, "time": time}
+    namespace = {"portal": portal, "time": time, "portal_cast_upload": portal_cast_upload}
     exec(dedent(main_window_methods()["_portal_handle"]), namespace)
     handle = namespace["_portal_handle"]
     path = tmp_path / "clip.mkv"
@@ -1964,7 +1974,7 @@ def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     from gui_source import main_window_methods
     import cast_portal_queue
 
-    namespace = {"portal": portal, "time": time}
+    namespace = {"portal": portal, "time": time, "portal_cast_upload": portal_cast_upload}
     exec(dedent(main_window_methods()["_portal_handle"]), namespace)
     handle = namespace["_portal_handle"]
     path = tmp_path / ("a" * 32 + ".mp4")     # the stored name is the upload id

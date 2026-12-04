@@ -171,10 +171,18 @@ def test_independent_cast_preflight_checks_run_in_parallel(monkeypatch):
 
     monkeypatch.setattr(hdr_tonemap, "require_available", stop_after_preflight)
 
-    w._cast_path(pathlib.Path("/private/movie.mkv"), 0.0)
+    _traced_cast_handler(w)(pathlib.Path("/private/movie.mkv"), 0.0)
 
     assert set(reached) == {"subtitles", "media", "ffmpeg"}
     w._cast_failed.assert_called_once_with("stop after preflight")
+    import command_trace
+    trace = command_trace.recent()[-1]
+    stages = [event["stage"] for event in trace["stages"]]
+    assert "preflight_started" in stages
+    assert {"subtitle_scanned", "media_probed", "encoder_ready"} <= set(stages)
+    assert stages.index("preflight_started") < min(
+        stages.index(name) for name in ("subtitle_scanned", "media_probed", "encoder_ready"))
+    assert "/private/movie.mkv" not in str(trace)
 
 def test_incompatible_dlna_formats_preserve_previous_cast(monkeypatch):
     import audio_delay

@@ -1352,9 +1352,9 @@ def test_archive_request_searches_metadata_and_keeps_licence_filter(monkeypatch)
     assert acquisition._archive_search_command(
         "launcher", "curl", "Open Orchestra", lambda: False) == []
     query = parse_qs(urlsplit(calls[0]).query)["q"][0]
-    assert 'creator:"Orchestra"' in query
-    assert 'subject:"Orchestra"' in query
-    assert 'description:"Orchestra"' in query
+    assert 'creator:orchestra~1' in query
+    assert 'subject:orchestra~1' in query
+    assert 'description:orchestra~1' in query
     assert "licenseurl:*" in query
     assert acquisition.ARCHIVE_RESULT_LIMIT == 8
 

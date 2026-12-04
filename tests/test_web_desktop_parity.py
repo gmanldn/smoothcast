@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-import ast
 import sys
 import textwrap
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import source_scan
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "WEB_DESKTOP_PARITY.md"
@@ -78,7 +79,10 @@ def _browser_controls(cell: str) -> list[str]:
 
 
 def test_browser_controls_still_exist_and_gaps_are_referenced():
-    portal = PORTAL.read_text(encoding="utf-8")
+    # The page is portal.py plus the injected room-controls script (#3060).
+    portal = PORTAL.read_text(encoding="utf-8") + (
+        ROOT / "src" / "portal_host_maintenance.py").read_text(encoding="utf-8") + (
+        ROOT / "src" / "portal_music_folder.py").read_text(encoding="utf-8")  # #3063
     for area, _desktop, browser, state in _rows():
         controls = _browser_controls(browser)
         if state.startswith(("present", "partial")):
@@ -104,11 +108,7 @@ def test_the_matrix_is_the_only_parity_document():
 
 def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
     # The publish logic moved to the GTK-free portal_room_core (#3070); same checks.
-    source = (ROOT / "src" / "portal_room_core.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    method = next(node for node in ast.walk(tree)
-                  if isinstance(node, ast.FunctionDef) and node.name == "publish_status")
-    code = textwrap.dedent(ast.get_source_segment(source, method))
+    code = textwrap.dedent(source_scan.function("publish_status", containing="stream_health").segment())
     import settings
     scope = {
         "RoomSettings": settings.RoomSettings,

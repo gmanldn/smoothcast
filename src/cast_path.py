@@ -159,12 +159,14 @@ class CastPathMixin:
             runtime = task_runtime.shared()
             scope = runtime.scope(deadline=35.0)
 
-            def guarded(function):
+            def guarded(function, completed_stage):
                 try:
                     scope.check()
                     if cancel.is_set():
                         raise streamer.StreamError("Cast cancelled before receiver handoff")
-                    return function(), None
+                    value = function()
+                    trace_stage(completed_stage)
+                    return value, None
                 except Exception as exc:  # noqa: BLE001 - preserve ordered preflight failures
                     return None, exc
 
@@ -188,20 +190,23 @@ class CastPathMixin:
                     raise streamer.StreamError("Cast preflight exceeded its 35 second deadline")
                 return value
 
+            trace_stage("preflight_started")
             subs_future = runtime.submit(
                 "disk", scope,
-                lambda _scope: guarded(lambda: self._resolve_subs(path, config=cfg)),
+                command_trace.propagate(lambda _scope: guarded(
+                    lambda: self._resolve_subs(path, config=cfg), "subtitle_scanned")),
             ) if subs_mode == "auto" else None
             media_future = runtime.submit(
                 "cpu", scope,
-                lambda _scope: guarded(lambda: queue_metadata.media_for_cast(
+                command_trace.propagate(lambda _scope: guarded(lambda: queue_metadata.media_for_cast(
                     prewarmed_entry, path,
                     lambda source: streamer.ffprobe(source, cancel=cancel),
-                )),
+                ), "media_probed")),
             )
             ffmpeg_future = runtime.submit(
                 "disk", scope,
-                lambda _scope: guarded(streamer.require_compatible_ffmpeg),
+                command_trace.propagate(lambda _scope: guarded(
+                    streamer.require_compatible_ffmpeg, "encoder_ready")),
             )
             try:
                 subs_path = collect(subs_future) if subs_future is not None else picked_subs_path
@@ -497,6 +502,7 @@ class CastPathMixin:
             self._dlna_cancel = None
             if self._closing:
                 self.session = session
+                self._sync_encoder_supervision(session)
                 reliability_metrics.accept_attempt(self, session, Async.run)
                 reliability_metrics.finish_active(self, "interrupted", Async.run)
                 self.busy = False
@@ -519,6 +525,7 @@ class CastPathMixin:
                 else ("", None)
             )
             self.session = session
+            self._sync_encoder_supervision(session)
             self.media = media
             self._update_embedded_choices(media)
             self._update_audio_choices(media)

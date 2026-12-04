@@ -5,7 +5,7 @@ INV-011 read budget; the methods run on the same ``SessionMixin`` instance.
 """
 from __future__ import annotations
 
-from castctl import fmt_time
+import ab_repeat_marks
 
 
 class AbRepeatUiMixin:
@@ -15,23 +15,30 @@ class AbRepeatUiMixin:
         return (self._preview_position if preview else self.tracker.value(), duration)
     def _mark_ab_start(self) -> None:
         position, duration = self._ab_current_position()
-        if position is None or not self.ab_repeat.mark_start(position, duration):
-            self.toast("Move to a valid point before the end, then mark A", error=True)
-            return
-        self.mark_a_button.set_label(f"A · {fmt_time(position)}")
-        self.mark_b_button.set_label("Mark B")
-        self.toast(f"A–B loop starts at {fmt_time(position)}")
+        outcome = ab_repeat_marks.mark_a(self.ab_repeat, position, duration)
+        if outcome.ok:
+            self._sync_ab_labels()
+        self.toast(outcome.message, error=not outcome.ok)
     def _mark_ab_end(self) -> None:
         position, duration = self._ab_current_position()
-        if position is None or not self.ab_repeat.mark_end(position, duration):
-            self.toast("Mark B after A and before the end of the file", error=True)
-            return
-        self.mark_b_button.set_label(f"B · {fmt_time(position)}")
-        start = self.ab_repeat.start
-        self.toast(f"A–B repeat set to {fmt_time(start if start is not None else 0.0)}–{fmt_time(position)}")
+        outcome = ab_repeat_marks.mark_b(self.ab_repeat, position, duration)
+        if outcome.ok:
+            self._sync_ab_labels()
+        self.toast(outcome.message, error=not outcome.ok)
     def _clear_ab_repeat(self) -> None:
         self._reset_ab_repeat()
         self.toast("A–B repeat cleared")
+    def _portal_ab_repeat(self, op: str) -> ab_repeat_marks.Outcome:
+        """Room command entry: same marks as the buttons, without a desktop toast."""
+        position, duration = self._ab_current_position()
+        outcome = ab_repeat_marks.apply(self.ab_repeat, op, position, duration)
+        self._sync_ab_labels()
+        return outcome
+    def _sync_ab_labels(self) -> None:
+        if getattr(self, "mark_a_button", None) is not None:
+            labels = ab_repeat_marks.view(self.ab_repeat)
+            self.mark_a_button.set_label(labels["a_label"])
+            self.mark_b_button.set_label(labels["b_label"])
     def _reset_ab_repeat(self) -> None:
         repeat = getattr(self, "ab_repeat", None)
         if repeat is not None:

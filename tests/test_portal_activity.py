@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_trace
 import media_source
+import portal_cast_upload
 import portal_commands
+from portal_errors import PortalRequestError
 import portal_dispatch
 import peer_discovery_ui
 import paths
@@ -56,13 +58,6 @@ def _require_usable_gi():
         pytest.skip("requires a working PyGObject (gi)")
 
 
-class _PortalRequestError(Exception):
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-
-
 @pytest.fixture(autouse=True)
 def _restore_portal_dispatch_globals():
     """_build_window points portal_dispatch at fakes; never leak them into later tests."""
@@ -85,9 +80,10 @@ def _build_window(tmp_path, *, idle_add=None):
         "_portal_dispatch"))
     idle: list = []
     namespace = {
-        "PortalRequestError": _PortalRequestError,
+        "PortalRequestError": PortalRequestError,
         "command_trace": command_trace,
         "media_source": media_source,
+        "portal_cast_upload": portal_cast_upload,
         "portal_commands": portal_commands,
         "portal_dispatch": portal_dispatch,
         "portal_uploads": portal_uploads,
@@ -99,9 +95,9 @@ def _build_window(tmp_path, *, idle_add=None):
             idle_add=idle_add or (lambda fn, *args: idle.append((fn, args)))),
     }
     # _portal_dispatch delegates to portal_dispatch.dispatch, which reads its own
-    # GLib/PortalRequestError globals; point them at this harness's fakes.
+    # GLib/PortalRequestError globals; point GLib at this harness's fake.
     portal_dispatch.GLib = namespace["GLib"]
-    portal_dispatch.PortalRequestError = _PortalRequestError
+    portal_dispatch.PortalRequestError = PortalRequestError
     exec(compile("class Window:\n" + code, "<portal-handle-test>", "exec"), namespace)
     window = namespace["Window"]()
     window.w = window
@@ -161,7 +157,7 @@ def test_phone_autogain_toggle_persists_and_reports_shared_setting(tmp_path):
     assert window.saved_configs == [{"music_autogain": True}]
     try:
         window._portal_handle("music_autogain", {"value": 1})
-    except _PortalRequestError as exc:
+    except PortalRequestError as exc:
         assert exc.status == 400
     else:
         raise AssertionError("non-boolean setting was accepted")
@@ -403,7 +399,7 @@ def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     accepted_cast = window._cast_path
     window._cast_path = lambda *_args: "Choose a room receiver before casting"
 
-    with pytest.raises(_PortalRequestError, match="Choose a room receiver") as rejected:
+    with pytest.raises(PortalRequestError, match="Choose a room receiver") as rejected:
         window._portal_handle("cast_upload", {**payload, "early": True})
     assert rejected.value.status == 409
     assert upload_id not in window._portal_accepted_uploads

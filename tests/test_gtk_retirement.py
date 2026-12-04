@@ -53,10 +53,10 @@ GTK_RUNTIME = GTK_DEPENDENT | frozenset({
 
 # Grow-only. The headless service path; none of these may need GTK.
 SERVICE_CORE = (
-    "async_jobs", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna",
+    "async_jobs", "cast_host", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna",
     "library_index", "lifecycle_core", "link_acquisition", "local_api", "local_playback", "media_catalogue",
-    "mesh_service", "mpris_service", "playback_state", "portal", "portal_commands", "portal_dispatch",
-    "portal_host_core", "portal_host_ops", "portal_library_attach", "portal_room_core", "portal_status_view", "portal_update_runner", "portal_uploads", "room_service", "sc_core", "server", "settings", "store", "streamer",
+    "mesh_service", "mpris_service", "playback_state", "portal", "portal_cast_upload", "portal_commands", "portal_dispatch",
+    "portal_host_core", "portal_host_ops", "portal_library_attach", "portal_room_core", "portal_status_view", "portal_update_runner", "portal_uploads", "queue_core", "room_service", "sc_core", "server", "session_plan", "settings", "store", "streamer",
     "ui_async", "update_installed",
 )
 
@@ -128,7 +128,7 @@ def test_service_core_never_needs_gtk_statically():
 # Desktop controllers whose logic now imports without GTK, so their tests can run on
 # GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
-GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_lifecycle", "cast_lifecycle_actions",
+GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_portal", "cast_lifecycle", "cast_lifecycle_actions",
                        "cast_portal_host", "cast_queue", "cast_remote_url", "cast_session",
                        "cast_ui", "cast_ui_timers", "find_ui", "gi_lazy", "panel_ui", "queue_selection")
 

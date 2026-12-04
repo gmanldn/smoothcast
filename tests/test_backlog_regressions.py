@@ -5,6 +5,7 @@ These tests deliberately avoid importing GTK or opening a desktop window.
 from __future__ import annotations
 
 from pathlib import Path
+import inspect
 import re
 import sys
 import unittest
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 METHODS = main_window_methods()
 sys.path.insert(0, str(ROOT / "src"))
 import castctl
+import queue_core
 from playback_state import playback_ended
 
 
@@ -159,8 +161,8 @@ class ReceiverSafetyTests(unittest.TestCase):
         self.assertIn("self._unload_local_video()", retire)
         self.assertIn("self._preview_path = None", retire)
         self.assertIn("self.seekbar.set_state(0.0, 0.0, 0.0)", retire)
-        self.assertIn("self._retire_unqueued_preview()", METHODS["_remove_queue"])
-        self.assertIn("self._retire_unqueued_preview()", METHODS["clear_queue"])
+        self.assertIn("host._retire_unqueued_preview()", inspect.getsource(queue_core.remove))
+        self.assertIn("host._retire_unqueued_preview()", inspect.getsource(queue_core.clear))
 
 
 if __name__ == "__main__":
