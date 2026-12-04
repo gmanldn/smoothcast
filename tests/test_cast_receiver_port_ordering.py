@@ -78,3 +78,34 @@ def test_idle_close_never_sends_stop_to_a_receiver(monkeypatch):
     port._backend = Backend()
     port.close_idle()
     assert sent == [None, "close"]
+
+
+def test_stop_uses_session_verdict_once_without_a_second_wire_command(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    sent = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *args: (sent.append(args) or True, ""))
+
+    class Session:
+        def __init__(self, result):
+            self.result = result
+
+        def stop(self, device, *, send_stop):
+            sent.append(("session", device, send_stop))
+            return self.result
+
+    for accepted in (True, False):
+        sent.clear()
+        port._session = Session(accepted)
+        assert port.stop() is accepted
+        assert sent == [("session", "dev", True)]
+        assert port._session is None
+
+
+def test_stop_timeout_does_not_retire_an_inflight_session(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    session = object()
+    port._session = session
+    monkeypatch.setattr(port, "wait_loaded", lambda timeout=60: False)
+    assert port.stop() is False and port._session is session
