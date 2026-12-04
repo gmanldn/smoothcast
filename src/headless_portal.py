@@ -31,7 +31,7 @@ import portal_host_ops
 import portal_status
 import portal_uploads
 import room_presence
-from cast_portal_queue import PortalQueueController, PortalQueueMixin
+from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id
 import config_defaults
 import paths
 from config_persistence import configure, flush_config, load_config, save_config
@@ -147,7 +147,8 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "receiver": self.owner.snapshot()["receiver"] or "",
                 "busy": False, "last_error": self.owner.last_error,
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
-                "queue_revision": self._portal_observe_queue()}
+                "queue_revision": self._portal_observe_queue(),
+                "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None}
 
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""

@@ -112,3 +112,20 @@ def test_served_portal_retention_pins_the_current_playback(tmp_path, monkeypatch
         assert not path.exists()
     finally:
         served.close()
+
+
+def test_status_names_the_up_next_row_that_is_playing():
+    """The daemon publishes which Up Next row plays, so the room marks it instead of offering a restart (#324)."""
+    from cast_portal_queue import playing_queue_id
+    from test_headless_owner import FakeReceiver
+
+    h = hp.HeadlessPortalHost(headless_owner.HeadlessOwner(port=FakeReceiver()), cfg={},
+                              save=lambda cfg: None)
+    h._enqueue(["/m/a.wav", "/m/b.wav"])
+    assert h.status()["queue_playing_id"] is None, "nothing plays yet"
+    rows = h._portal_queue_status()
+    h._portal_queue_action("queue_play", {"id": rows[1]["id"]})
+    assert h.status()["queue_playing_id"] == rows[1]["id"] == playing_queue_id(h.queue, "/m/b.wav")
+    h._portal_handle("stop", {})
+    assert h.status()["queue_playing_id"] is None, "a stopped item is not playing"
+    assert playing_queue_id(["/m/a.wav"], "/m/elsewhere.wav") is None

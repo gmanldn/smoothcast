@@ -30,6 +30,15 @@ def portal_queue_id(path: str) -> str:
     return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
+def playing_queue_id(queue, current) -> str | None:
+    """The opaque Up Next id of the item now playing, or None when it is not queued (#324).
+
+    The room page marks that row as playing instead of offering Play now (which would
+    restart it) or Play next (which the host refuses) on it.
+    """
+    return portal_queue_id(current) if current is not None and current in queue else None
+
+
 def _fetch_message(error: object, title: str) -> str:
     """User-presentable text for a failed copy (house_fetch errors are written for users)."""
     text = error.args[0] if getattr(error, "args", None) and isinstance(error.args[0], str) else ""

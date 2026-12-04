@@ -116,6 +116,7 @@ DESKTOP_STATE = {
     "queue": [{"id": "abc123", "title": "Next.mp3", "duration": 30.0}],
     "queue_total": 0,
     "queue_revision": 7,
+    "queue_playing_id": "a1b2c3d4e5f6",
     "library_copies": [],
     "active": True,
     "busy": False,

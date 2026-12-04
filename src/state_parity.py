@@ -93,6 +93,8 @@ FIELDS: tuple[StateField, ...] = (
                "empty list when Up Next is empty"),
     StateField("queue_total", "len(self.queue)", "integer", "none",
                "full Up Next length; the queue list is capped at 100 entries"),
+    StateField("queue_playing_id", "playing_queue_id(self.queue, self.now_playing)", "opaque queue id",
+               "none", "null when nothing plays or the playing item is not in Up Next"),
     StateField("queue_revision", "self._portal_observe_queue()", "monotonic integer", "none",
                "advances on any ordered Up Next change"),
     StateField("library_copies", "self._portal_copy_status()", "library copy status list", "none",
