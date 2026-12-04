@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT))
 
 import headless_e2e as e2e  # noqa: E402
+from daemon_isolation import guarded  # noqa: E402
 from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
 pytestmark = [pytest.mark.integration,
@@ -56,7 +57,7 @@ def until(check, timeout: float, step: float = 0.5):
 @pytest.fixture
 def journey():
     pw_api = pytest.importorskip("playwright.sync_api")
-    sandbox = e2e.Sandbox()
+    sandbox = guarded(e2e.Sandbox())
     receiver = FakeCastReceiver(port=0)
     receiver.start()
     receiver.slow_segments(8.0)  # an item stays on the TV long enough to be seen playing

@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -39,7 +39,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (1280, 900))
             ann.open("queuePanel")
-            ann.page.get_by_role("button", name="Play track1.mp3 now").click()
+            ann.page.get_by_role("button", name=f"Play {shown(TRACKS[1])} now").click()
             wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1")
             ann.open("homePanel")
             ann.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)
@@ -81,7 +81,7 @@ def test_browser_reload_and_disconnect_preserve_playback_and_queue():
         with chromium() as browser:
             guest = Guest(browser, room, "Ann", (1280, 900))
             guest.open("queuePanel")
-            guest.page.get_by_role("button", name="Play track1.mp3 now").click()
+            guest.page.get_by_role("button", name=f"Play {shown(TRACKS[1])} now").click()
             wait_until(lambda: room.app.now_playing == paths[1], "the host to start track1")
             guest.open("homePanel")
             _state_shows(guest, "Playing")
@@ -123,21 +123,21 @@ def test_two_guests_edit_up_next_and_both_converge_on_the_host_order():
                 guest.open("queuePanel")
                 guest.page.locator("#queue .queue-item").nth(4).wait_for()
 
-            ann.page.get_by_role("button", name="Move track1.mp3 later in Up Next").click()
+            ann.page.get_by_role("button", name=f"Move {shown(TRACKS[1])} later in Up Next").click()
             expected = _names([TRACKS[0], TRACKS[2], TRACKS[1], TRACKS[3], TRACKS[4]])
             wait_until(lambda: _names(room.app.queue) == expected, "the host to apply the move")
             for guest in (ann, ben):
                 guest.page.wait_for_function("(want) => JSON.stringify([...document.querySelectorAll("
                                              "'#queue .queue-item strong')].map(e => e.textContent.trim()))"
-                                             " === JSON.stringify(want)", arg=expected, timeout=8000)
+                                             " === JSON.stringify(want)", arg=[shown(n) for n in expected], timeout=8000)
 
-            ben.page.get_by_role("button", name="Remove track3.mp3 from Up Next").click()
+            ben.page.get_by_role("button", name=f"Remove {shown(TRACKS[3])} from Up Next").click()
             expected.remove("track3.mp3")
             wait_until(lambda: _names(room.app.queue) == expected, "the host to apply the removal")
             for guest in (ann, ben):
                 guest.page.wait_for_function("(n) => document.querySelectorAll('#queue .queue-item')"
                                              ".length === n", arg=len(expected), timeout=8000)
-                assert _titles(guest.page) == expected
+                assert _titles(guest.page) == [shown(n) for n in expected]
             assert room.app.now_playing is None, "queue edits must not start playback"
             ann.assert_clean()
             ben.assert_clean()
@@ -155,7 +155,7 @@ def test_clear_up_next_keeps_current_playback_and_every_guest_converges():
                 guest.page.on("dialog", lambda dialog: dialog.accept())
                 guest.open("queuePanel")
                 guest.page.locator("#queue .queue-item").nth(3).wait_for()
-            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            ann.page.get_by_role("button", name=f"Play {shown(TRACKS[0])} now").click()
             wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0")
 
             clear = ann.page.locator("#clearQueue")
@@ -163,9 +163,10 @@ def test_clear_up_next_keeps_current_playback_and_every_guest_converges():
             clear.click()
             wait_until(lambda: room.app.queue == [TRACKS[0]], "the host to drop waiting items")
             for guest in (ann, ben):
-                guest.page.wait_for_function("() => !document.querySelector('#queue')"
-                                             ".textContent.includes('track1.mp3')", timeout=8000)
-                assert set(_titles(guest.page)) <= {"track0.mp3"}, _titles(guest.page)
+                guest.page.wait_for_function("(gone) => !document.querySelector('#queue')"
+                                             ".textContent.includes(gone)", arg=shown(TRACKS[1]), timeout=8000)
+                # The pinned Now Playing row carries the host status title (raw here); Up Next rows the cleaned one.
+                assert set(_titles(guest.page)) <= {_names(TRACKS[:1])[0], shown(TRACKS[0])}, _titles(guest.page)
             assert room.app.now_playing == TRACKS[0] and room.app.state == "PLAYING", \
                 "clearing Up Next must not stop current playback"
             ann.assert_clean()
@@ -181,7 +182,7 @@ def test_next_and_previous_move_the_host_and_every_guest_follows():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ben = Guest(browser, room, "Ben", (390, 844))
             ann.open("queuePanel")
-            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            ann.page.get_by_role("button", name=f"Play {shown(TRACKS[0])} now").click()
             wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0")
             for guest in (ann, ben):
                 guest.open("homePanel")
@@ -210,7 +211,7 @@ def test_volume_change_reaches_the_host_and_every_guest_shows_it():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ben = Guest(browser, room, "Ben", (390, 844))
             ann.open("queuePanel")
-            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            ann.page.get_by_role("button", name=f"Play {shown(TRACKS[0])} now").click()
             wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0", pump=ann.page)
             for guest in (ann, ben):
                 guest.open("homePanel")
@@ -237,7 +238,7 @@ def test_a_second_guest_pauses_seeks_back_and_stops_and_the_first_guest_follows(
             ann = Guest(browser, room, "Ann", (1280, 900))
             ben = Guest(browser, room, "Ben", (390, 844))
             ann.open("queuePanel")
-            ann.page.get_by_role("button", name="Play track0.mp3 now").click()
+            ann.page.get_by_role("button", name=f"Play {shown(TRACKS[0])} now").click()
             wait_until(lambda: room.app.now_playing == TRACKS[0], "the host to start track0", pump=ann.page)
             for guest in (ann, ben):
                 guest.open("homePanel")
@@ -370,7 +371,7 @@ def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
                 "a queue upload must append and must not start playback"
             ann.open("queuePanel")
             for guest in (ann, ben):
-                guest.page.locator("#queue").filter(has_text="guest-song.mp3").wait_for(timeout=10000)
+                guest.page.locator("#queue").filter(has_text=shown(str(song))).wait_for(timeout=10000)
             ann.assert_clean()
             ben.assert_clean()
     finally:

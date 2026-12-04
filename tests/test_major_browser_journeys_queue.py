@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import pytest
 
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, shown, wait_until
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 TRACKS = [f"/private/up-next/track{i}.mp3" for i in range(5)]
+SHOWN = [shown(path) for path in TRACKS]  # what each untagged row is labelled (#3568)
 
 LAYOUT = r"""() => {
   const shown = el => !!el && !el.hidden && el.offsetParent !== null;
@@ -67,24 +68,25 @@ def test_keyboard_reorder_keeps_focus_announces_and_every_client_converges():
             layout = ann.page.evaluate(LAYOUT)
             assert layout == {"sideways": 0, "small": [], "clipped": []}, layout
 
-            first = ann.page.get_by_role("button", name="Move track0.mp3 earlier in Up Next")
+            first = ann.page.get_by_role("button", name=f"Move {SHOWN[0]} earlier in Up Next")
             assert first.is_disabled(), "the first row cannot move earlier"
 
-            later = ann.page.get_by_role("button", name="Move track1.mp3 later in Up Next")
+            later = ann.page.get_by_role("button", name=f"Move {SHOWN[1]} later in Up Next")
             later.focus()
             for expected in (["track0.mp3", "track2.mp3", "track1.mp3"],
                              ["track0.mp3", "track2.mp3", "track3.mp3", "track1.mp3"]):
                 ann.page.keyboard.press("Enter")
                 wait_until(lambda: _names(room)[:len(expected)] == expected, "the keyboard move", pump=ann.page)
                 ann.page.wait_for_function(
-                    "() => document.getElementById('queueFeedback').textContent.startsWith('track1.mp3 moved to position')")
+                    "(t) => document.getElementById('queueFeedback').textContent.startsWith(t + ' moved to position')", arg=SHOWN[1])
                 focused = ann.page.evaluate("() => document.activeElement.getAttribute('aria-label')")
-                assert focused == "Move track1.mp3 later in Up Next", "focus follows the moved item"
-            assert _feedback(ann.page) == "track1.mp3 moved to position 4 of 5 in Up Next."
+                assert focused == f"Move {SHOWN[1]} later in Up Next", "focus follows the moved item"
+            assert _feedback(ann.page) == f"{SHOWN[1]} moved to position 4 of 5 in Up Next."
             for guest in (ann, ben):
                 guest.page.wait_for_function(
-                    "() => [...document.querySelectorAll('#queue .queue-item:not(.pinned) strong')]"
-                    ".map(e => e.textContent.trim()).join() === 'track0.mp3,track2.mp3,track3.mp3,track1.mp3,track4.mp3'")
+                    "(want) => [...document.querySelectorAll('#queue .queue-item:not(.pinned) strong')]"
+                    ".map(e => e.textContent.trim()).join() === want",
+                    arg=",".join(SHOWN[i] for i in (0, 2, 3, 1, 4)))
             ann.assert_clean()
             ben.assert_clean()
     finally:
@@ -103,9 +105,9 @@ def test_a_move_from_a_stale_view_is_refused_and_the_view_corrects_itself():
             # the order she sees, but reaches the host only after Ben's move landed.
             held = []
             ann.page.route(room.origin + "/api/action", lambda route: held.append(route))
-            ann.page.get_by_role("button", name="Move track3.mp3 earlier in Up Next").click()
+            ann.page.get_by_role("button", name=f"Move {SHOWN[3]} earlier in Up Next").click()
             wait_until(lambda: held, "Ann's move to leave her browser", pump=ann.page)
-            ben.page.get_by_role("button", name="Move track0.mp3 later in Up Next").click()
+            ben.page.get_by_role("button", name=f"Move {SHOWN[0]} later in Up Next").click()
             wait_until(lambda: _names(room)[:2] == ["track1.mp3", "track0.mp3"], "Ben's move", pump=ben.page)
             held[0].continue_()
             ann.page.unroute(room.origin + "/api/action")
@@ -115,9 +117,10 @@ def test_a_move_from_a_stale_view_is_refused_and_the_view_corrects_itself():
             assert _names(room) == ["track1.mp3", "track0.mp3", "track2.mp3", "track3.mp3", "track4.mp3"], \
                 "a move against an old order is not applied"
             ann.page.wait_for_function(
-                "() => document.querySelector('#queue .queue-item:not(.pinned) strong').textContent.trim() === 'track1.mp3'",
+                "(t) => document.querySelector('#queue .queue-item:not(.pinned) strong').textContent.trim() === t",
+                arg=SHOWN[1],
                 timeout=15000)
-            assert _titles(ann.page) == _names(room), "Ann's view converges on the host order"
+            assert _titles(ann.page) == [shown(n) for n in _names(room)], "Ann's view converges on the host order"
             assert ann.http_errors == ["POST /api/action -> 409"]
             ann.http_errors.clear()
             ann.assert_clean()
@@ -132,20 +135,20 @@ def test_the_playing_item_is_marked_never_restarted_and_removing_it_keeps_playba
         with chromium() as browser:
             ann = Guest(browser, room, "Ann", (320, 800))
             _open(ann)
-            ann.page.get_by_role("button", name="Play track1.mp3 now").click()
+            ann.page.get_by_role("button", name=f"Play {SHOWN[1]} now").click()
             wait_until(lambda: room.app.now_playing == TRACKS[1], "playback to start", pump=ann.page)
             room.app.position = 300.0
             ann.page.wait_for_function(
                 "() => [...document.querySelectorAll('#queue .queue-item .chip')].some(c => c.textContent === 'Playing now')")
             rows = {row["title"]: row for row in ann.page.evaluate(ROWS)}
-            assert rows["track1.mp3"]["chip"] == "Playing now" and rows["track1.mp3"]["current"] == "true"
-            assert "play" not in rows["track1.mp3"]["actions"], "Play now would restart the playing item"
-            assert "next" not in rows["track1.mp3"]["actions"]
-            assert rows["track2.mp3"]["chip"] == "Up next", "the item after the playing one plays next"
-            assert rows["track0.mp3"]["chip"] == "Queued" and rows["track0.mp3"]["current"] == "false"
-            assert ann.page.get_by_role("button", name="Play track2.mp3 next").is_disabled(), "already next"
+            assert rows[SHOWN[1]]["chip"] == "Playing now" and rows[SHOWN[1]]["current"] == "true"
+            assert "play" not in rows[SHOWN[1]]["actions"], "Play now would restart the playing item"
+            assert "next" not in rows[SHOWN[1]]["actions"]
+            assert rows[SHOWN[2]]["chip"] == "Up next", "the item after the playing one plays next"
+            assert rows[SHOWN[0]]["chip"] == "Queued" and rows[SHOWN[0]]["current"] == "false"
+            assert ann.page.get_by_role("button", name=f"Play {SHOWN[2]} next").is_disabled(), "already next"
 
-            ann.page.get_by_role("button", name="Remove track1.mp3 from Up Next").click()
+            ann.page.get_by_role("button", name=f"Remove {SHOWN[1]} from Up Next").click()
             wait_until(lambda: TRACKS[1] not in room.app.queue, "the removal", pump=ann.page)
             assert room.app.now_playing == TRACKS[1] and room.app.position == 300.0, \
                 "removing the playing item from Up Next never stops or restarts it"
@@ -190,9 +193,10 @@ def test_a_thousand_item_queue_renders_in_pages_and_edits_stay_quick():
             ann.page.wait_for_function(
                 "() => document.querySelectorAll('#queue .queue-item:not(.pinned)').length === 200")
             started = ann.page.evaluate("() => performance.now()")
-            ann.page.get_by_role("button", name="Move song0000.mp3 later in Up Next").click()
+            ann.page.get_by_role("button", name=f"Move {shown('/private/up-next/song0000.mp3')} later in Up Next").click()
             ann.page.wait_for_function(
-                "() => document.querySelector('#queue .queue-item:not(.pinned) strong').textContent.trim() === 'song0001.mp3'")
+                "(t) => document.querySelector('#queue .queue-item:not(.pinned) strong').textContent.trim() === t",
+                arg=shown("/private/up-next/song0001.mp3"))
             elapsed = ann.page.evaluate("() => performance.now()") - started
             assert elapsed < 3000, f"a move in a 1,000-item queue took {elapsed:.0f} ms"
             assert rows.count() == 200, "an edit keeps the pages already shown"

@@ -23,6 +23,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import headless_e2e as e2e  # noqa: E402
+from daemon_isolation import guarded  # noqa: E402
 import mesh_service  # noqa: E402
 
 pytestmark = [pytest.mark.integration,
@@ -42,7 +43,8 @@ DRIVER = textwrap.dedent('''
         def close(self): pass
 
     entry_name.EntryName = NoEntry
-    headless_mesh.mesh_address = lambda ip: ip  # loopback stands in for the LAN here only
+    # Loopback stands in for the LAN; never follow the real LAN address.
+    headless_mesh.mesh_address = lambda ip: ip if ip.startswith("127.") else None
     real_config, real_settings = mesh_service.MeshConfig, mesh_service.load_settings
 
     def config(*a, **k):
@@ -103,7 +105,7 @@ def test_sigterm_sends_the_mesh_goodbye_the_peer_records_it(tmp_path):
     peer = mesh_service.MeshService(mesh_service.MeshConfig(
         bind_ip=PEER_IP, name="peer", beacon_port=port, multicast=False, seeds=("127.0.0.1",),
         state_dir=tmp_path, cache_path=tmp_path / "mesh-cache.json"))
-    box = e2e.Sandbox(mesh=True)  # this test needs the mesh; sandboxes default it off (#3616)
+    box = guarded(e2e.Sandbox(mesh=True), mesh=True)  # loopback mesh only
     proc = None
     try:
         assert peer.start()
