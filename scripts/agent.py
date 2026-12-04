@@ -1674,24 +1674,58 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     return 1
 
 
-def coordinator_live(now: float | None = None) -> bool:
-    """True while some machine holds an unexpired integration lease (#2313).
-
-    Ship then hands the source-only PR to the serial coordinator automatically, so agents
-    stop racing on src/version.py. With no live coordinator, ordinary shipping continues;
-    SC_INTEGRATION_QUEUE=0 forces the classic path and =1 forces the queue.
-    """
+def coordinator_lease() -> dict | None:
+    """Read a validated local observation of the coordinator lease."""
     try:
-        probe = agent_network.remote_command(
-            ["fetch", "--no-tags", "origin", "+refs/sc-integration/lease:refs/sc-integration/seen"], cwd=ROOT)
-        if probe.returncode:
-            return False
-        body = subprocess.run(["git", "show", "-s", "--format=%B", "refs/sc-integration/seen"], cwd=ROOT,
-                              capture_output=True, text=True, timeout=15).stdout
-        expires = int(json.loads(body)["expires"])
+        result = subprocess.run(
+            ["git", "show", "-s", "--format=%B", "refs/sc-integration/seen"],
+            cwd=ROOT, capture_output=True, text=True, timeout=15)
+        if result.returncode:
+            return None
+        data = json.loads(result.stdout)
+        if (isinstance(data, dict) and isinstance(data.get("holder"), str)
+                and data["holder"].strip() and type(data.get("expires")) is int
+                and data["expires"] >= 0):
+            return data
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def refresh_coordinator_lease() -> bool:
+    try:
+        return agent_network.remote_command(
+            ["fetch", "--no-tags", "origin", "+refs/sc-integration/lease:refs/sc-integration/seen"],
+            cwd=ROOT).returncode == 0
+    except (OSError, subprocess.SubprocessError):
         return False
-    return expires > (time.time() if now is None else now)
+
+
+def coordinator_live(now: float | None = None) -> bool:
+    """Live observation for diagnostics, never a permission to allocate."""
+    data = coordinator_lease() if refresh_coordinator_lease() else None
+    return bool(data and data["expires"] > (time.time() if now is None else now))
+
+
+def coordinator_configured() -> bool:
+    """Once observed, retain queue mode across outages and lease expiry.
+
+    The shared local ref survives worktree/session changes. This is only
+    a routing decision, NOT a lease or permission to mutate a remote ref.
+    The coordinator must still acquire and fence every actual integration.
+    """
+    if coordinator_lease() is not None:
+        return True  # no network probe for an already enrolled clone
+    return refresh_coordinator_lease() and coordinator_lease() is not None
+
+
+def use_integration_queue(explicit: bool = False) -> bool:
+    policy = os.environ.get("SC_INTEGRATION_QUEUE")
+    if explicit or policy == "1":
+        return True
+    if policy == "0":
+        return False
+    return coordinator_configured()
 
 
 def local_agent_ids() -> set[str]:
@@ -3010,8 +3044,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        if (getattr(a, "queue", False) or os.environ.get("SC_INTEGRATION_QUEUE") == "1"
-                or (os.environ.get("SC_INTEGRATION_QUEUE") != "0" and coordinator_live())):
+        if use_integration_queue(getattr(a, "queue", False)):
             receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
                        "remote_sha": remote_branch_sha, "files": changed,
                        "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks),
