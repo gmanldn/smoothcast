@@ -2963,12 +2963,16 @@ function syncMediaSession(s){
     });
   }
   const lib=$("libraries"),body=$("libBody");
-  const form=$("findForm"),clear=$("findClear"),browseLink=$("findBrowse");
+  const form=$("findForm"),clear=$("findClear");
   if(form)form.addEventListener("submit",event=>{event.preventDefault();input.dispatchEvent(new Event("sc-find-submit"));run(true)});
   function resetFilters(){kind="";availableOnly=false;for(const chip of document.querySelectorAll("#findChips button"))chip.setAttribute("aria-pressed","false");announceKind()}
   if(reset)reset.addEventListener("click",()=>{resetFilters();run()});
   if(clear)clear.addEventListener("click",()=>{resetFilters();input.value="";input.dispatchEvent(new Event("input"));run();input.focus()});
-  if(browseLink)browseLink.addEventListener("click",()=>{lib.open=true});
+  // Every link to the folder browser opens it (Find's own and Media's, #3584). Focus moves to it
+  // after the room router has shown Find, because a link in another pane is hidden by then.
+  for(const link of document.querySelectorAll('a[href="#libraries"]'))link.addEventListener("click",()=>{lib.open=true});
+  window.addEventListener("hashchange",()=>{if(location.hash==="#libraries"){lib.open=true;
+    setTimeout(()=>lib.querySelector("summary")?.focus({preventScroll:true}),0)}});
   let libLoaded=false,libraryGeneration=0,libraryBusy=false;
   const libStatus=$("libStatus"),libRefresh=$("libRefresh");
   const libraryStatus=message=>{if(libStatus)libStatus.textContent=message};

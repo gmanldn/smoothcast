@@ -47,11 +47,12 @@ _PANEL = r"""
 #mediaPanel .media-ask p{margin:0;color:var(--text)}
 #mediaPanel .media-ask div{display:flex;gap:8px}
 #mediaPanel #mediaMore{display:block;margin:14px auto 0}
+#mediaPanel #mediaBrowseFolders{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
 @media(prefers-reduced-motion:no-preference){#mediaPanel .media-item{animation:mediain .18s ease-out both}}
 @keyframes mediain{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 </style>
 <section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted"></span></div>
-<p class="section-desc">One pool of everything this room knows about: shared libraries on every computer, files uploaded here before, and shares that never finished.</p>
+<p class="section-desc">One pool of everything this room knows about: shared libraries on every computer, files uploaded here before, and shares that never finished. <a id="mediaBrowseFolders" href="#libraries">Browse by folder</a></p>
 <div id="mediaAsks" aria-live="polite"></div>
 <div id="mediaNodes" class="media-nodes" role="list" aria-label="Computers sharing media"></div>
 <div class="media-bar"><div class="media-tabs" role="tablist" aria-label="Media type">
