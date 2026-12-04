@@ -232,3 +232,63 @@ def test_prune_reaps_only_unrecorded_host_leases_of_dead_creators(tmp_path):
     assert table.orphans({"recorded"}, alive=alive, now=1001) == [(1, "orphan")]
     assert table.orphans({"recorded"}, alive=alive, now=1000 + 16 * 60) == []  # expired: nothing to reap
 
+
+
+# ---- #3438: start treats ship leases on predicted paths as advisory; finish checks the diff ----
+
+def start_claim(**extra):
+    return agent.cmd_claim(argparse.Namespace(number=MINE, files="", ttl=None, phase="work",
+                                              advisory_ship_leases=True, **extra))
+
+
+def test_start_work_claim_warns_on_ship_lease_over_predicted_file(hub, capsys):
+    hub.add(THEIRS, OTHER, [LEASED], phase="ship", ttl=8)
+    assert start_claim() == 0  # LEASED is only predicted from the issue body
+    out = capsys.readouterr().out
+    assert "advisory" in out and LEASED in out
+    assert live_scope(hub) == [LEASED]
+
+
+def test_start_work_claim_still_refuses_same_ticket_rival_and_exclusive_lock(hub):
+    hub.add(THEIRS, OTHER, [LEASED], phase="exclusive", ttl=60)  # legacy/manual lock
+    assert start_claim() == 3
+    hub.comments.clear()
+    hub.add(MINE, RIVAL, [], phase="work", ttl=15)
+    assert start_claim() == 3
+
+
+def test_non_start_claims_keep_ship_leases_exclusive(hub):
+    hub.add(THEIRS, OTHER, [LEASED], phase="ship", ttl=8)
+    assert agent.cmd_claim(argparse.Namespace(number=MINE, files=LEASED, ttl=None, phase="work")) == 3
+
+
+@pytest.mark.parametrize("diff,code", [("scripts/agent.py\n", None), (f"{LEASED}\n", 3)])
+def test_finish_checks_the_real_diff_not_predicted_scope(monkeypatch, hub, capsys, diff, code):
+    task = held_work_task(hub, ["scripts/agent.py", LEASED], minutes_ago=12)
+    task["branch"] = "sc/issue-3417-x"
+
+    def git(*args, **kw):
+        if args[0] == "branch":
+            return task["branch"]
+        return diff if "diff" in args else ""
+
+    monkeypatch.setattr(agent, "git", git)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "sync_owner_quietly", lambda: None)
+    monkeypatch.setattr(agent, "recover_pending_handover", lambda t: True)
+    monkeypatch.setattr(agent, "at_released_head", lambda *a: False)
+
+    class Past(Exception):
+        pass
+
+    def integrated_head(*a):
+        raise Past  # the claim check passed; stop before handover I/O
+
+    monkeypatch.setattr(agent.finish_resolve, "integrated_head", integrated_head)
+    args = agent.build_parser().parse_args(["finish", "--done", "d", "--next", "n"])
+    if code is None:  # predicted LEASED is held by a ship lease, but the diff never touches it
+        with pytest.raises(Past):
+            agent.cmd_finish(args)
+        assert "owns this scope" not in capsys.readouterr().out
+    else:  # fail-closed twin: the real diff touches the leased file
+        assert agent.cmd_finish(args) == 3

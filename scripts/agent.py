@@ -1262,7 +1262,7 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         # This issue was fetched directly for this attempt, not from the
         # ranked snapshot. Reuse it rather than doing a second identical GET.
         claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl,
-                                        fresh_issue=issue, phase="work",
+                                        fresh_issue=issue, phase="work", advisory_ship_leases=True,
                                         automatic=a.number is None and not a.include_skipped)
         code = cmd_claim(claim_args)
         if code:
@@ -1431,6 +1431,12 @@ def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: st
     # add overlap, so only same-ticket rivals are fenced (#3417). A lapsed claim gets the
     # full arbitration below.
     narrowing = False
+    # start's work claim covers PREDICTED paths only. Work leases are advisory (#3269), so a
+    # foreign ship lease on one is a warning; the real diff is fenced at ship (#3438).
+    advisory = phase == "work" and getattr(a, "advisory_ship_leases", False)
+
+    def outranks(c: dict) -> bool:
+        return not (advisory and c.get("phase") == "ship" and c["issue"] != a.number)
 
     def check() -> list[str]:
         nonlocal narrowing
@@ -1439,7 +1445,12 @@ def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: st
             narrowing = any(c["issue"] == a.number and c["agent"] == me for c in live)
             if narrowing:
                 live = [c for c in live if c["issue"] == a.number]
-        return conflicts(a.number, files, me, live)
+        if advisory and (shipping := [c for c in live if c["agent"] != me and not outranks(c)
+                                      and files & lease_paths(c["files"])]):
+            print("note (advisory): predicted scope overlaps live ship lease(s): " + "; ".join(
+                f"#{c['issue']} ({c['agent']}): {', '.join(sorted(files & lease_paths(c['files']))[:3])}"
+                for c in shipping) + "; ship refuses only if your real diff still overlaps")
+        return conflicts(a.number, files, me, [c for c in live if outranks(c)])
 
     if (bad := check()):
         print("CONFLICT: " + "; ".join(bad))
@@ -1465,7 +1476,7 @@ def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: st
         mine = [e for e in events if e["id"] == claim_id and e["kind"] == "claim"]
         rivals = [c for c in active_claims(events, utcnow())
                   if c["agent"] != me
-                  and (c["issue"] == a.number or (not narrowing and files & exclusive_paths(c)))
+                  and (c["issue"] == a.number or (not narrowing and outranks(c) and files & exclusive_paths(c)))
                   and c["id"] < claim_id]
         if not mine or rivals:
             if rivals:
@@ -3461,7 +3472,8 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # re-checking the claim would re-take a lease (or exit 3 because another agent
     # now holds the files) for work that is already on develop.
     lease_released = at_released_head(task, head, remote)
-    if not lease_released and not ensure_live_task_claim(task):
+    # Like ship (#3233): only the files really changed can collide, never stale predictions (#3438).
+    if not lease_released and not ensure_live_task_claim(task, branch_diff()):
         print("another agent owns this work or the lease could not be renewed")
         return 3
     # Squash/rebase auto-merge: the merged PR for this exact head is proof too.
