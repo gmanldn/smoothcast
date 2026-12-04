@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from gui_source import combined_source, legacy_self, main_window_methods
+from gui_source import combined_source, legacy_self, main_window_methods, requires_gui_modules
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import playlist_control
@@ -164,6 +164,7 @@ class PlaylistTests(unittest.TestCase):
         self.assertFalse(match("/uploads/opaque.mp4", "different",
                                display_title="Original Film.mp4"))
 
+    @requires_gui_modules("doomed")
     def test_queue_filter_preserves_original_index_and_focus_shortcut(self):
         source = legacy_self(combined_source())
         row_source = (ROOT / "src" / "queue_row_ui.py").read_text(encoding="utf-8")
@@ -183,6 +184,7 @@ class PlaylistTests(unittest.TestCase):
         self.assertEqual(playlist_control.selection_after_move(0, 1, 2), 0)
         self.assertIsNone(playlist_control.selection_after_move(None, 1, 2))
 
+    @requires_gui_modules("queue_row_ui.py")
     def test_queue_drop_reorders_full_queue_and_keeps_selected_preview(self):
         methods = main_window_methods()
         import room_events
@@ -227,6 +229,7 @@ class PlaylistTests(unittest.TestCase):
         self.assertIsNone(playlist_control.selection_after_remove(0, 0, 0))
         self.assertIsNone(playlist_control.selection_after_remove(None, 0, 4))
 
+    @requires_gui_modules("cast_queue.py")
     def test_filtered_row_commands_use_stable_paths_not_visual_indexes(self):
         methods = main_window_methods()
         activated = methods["_on_queue_activated"]
@@ -242,6 +245,7 @@ class PlaylistTests(unittest.TestCase):
         self.assertIn('"remove", index', removal)
         self.assertIn("playlist_control.selection_after_remove(", removal)
 
+    @requires_gui_modules("doomed")
     def test_actions_are_separate_and_load_uses_enqueue(self):
         source = combined_source()
         methods = main_window_methods()

@@ -10,7 +10,7 @@ from pathlib import Path
 import textwrap
 import unittest
 
-from gui_source import legacy_self, main_window_methods
+from gui_source import legacy_self, main_window_methods, requires_gui_modules
 import settings
 import streamer
 
@@ -41,6 +41,7 @@ def extracted(*names, streamer_module=streamer):
 
 
 class LocalPreviewMeterTests(unittest.TestCase):
+    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
     def test_native_meter_names_the_gain_strip_compressor(self):
         source = CAST_WIDGETS.read_text(encoding="utf-8")
         meter = source[source.index("class LevelMeter("):]
@@ -48,6 +49,7 @@ class LocalPreviewMeterTests(unittest.TestCase):
         self.assertNotIn('cr.show_text("PUMP")', meter)
         self.assertIn("_LABEL_W = 88.0", meter)
 
+    @requires_gui_modules("cast_av.py")
     def test_meter_follows_the_local_preview_position(self):
         methods = extracted("_meter_position")
 
@@ -80,6 +82,7 @@ class LocalPreviewMeterTests(unittest.TestCase):
         casting._local_video_path = None
         self.assertEqual(casting._meter_position(), 12.5)
 
+    @requires_gui_modules("cast_av.py")
     def test_preview_chain_matches_the_configured_audio_profile(self):
         methods = extracted("_preview_monitor_chain")
         window = methods()
@@ -90,6 +93,7 @@ class LocalPreviewMeterTests(unittest.TestCase):
         self.assertIn("Local preview", hint)
         self.assertIn("+3 dB", hint)
 
+    @requires_gui_modules("cast_av.py")
     def test_preview_without_gain_keeps_the_plain_hint(self):
         methods = extracted("_preview_monitor_chain")
         window = methods()
@@ -99,6 +103,7 @@ class LocalPreviewMeterTests(unittest.TestCase):
         self.assertIn("Local preview", hint)
         self.assertNotIn("dB", hint)
 
+    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
     def test_preview_playback_starts_and_stops_the_meter(self):
         source = legacy_self(CAST_AV.read_text(encoding="utf-8"))
         toggle = method_source(source, "_toggle_local_preview")
@@ -111,12 +116,14 @@ class LocalPreviewMeterTests(unittest.TestCase):
         tick = method_source(source, "_meter_tick")
         self.assertIn("self._meter_position()", tick)
 
+    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
     def test_local_meter_never_clears_a_cast_meter(self):
         stop = method_source(legacy_self(CAST_AV.read_text(encoding="utf-8")), "_stop_local_meter")
         self.assertIn("if self._local_video_path is None:", stop)
 
 
 class BackToStartTests(unittest.TestCase):
+    @requires_gui_modules("cast_ui.py")
     def test_back_to_start_seeks_to_zero(self):
         methods = extracted("_back_to_start")
         window = methods()
@@ -125,6 +132,7 @@ class BackToStartTests(unittest.TestCase):
         window._back_to_start()
         self.assertEqual(seen, [0.0])
 
+    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
     def test_transport_exposes_the_control(self):
         source = CAST_UI.read_text(encoding="utf-8")
         self.assertIn('"media-skip-backward-symbolic", "Back to start (Home)"', source)
@@ -136,6 +144,7 @@ class BackToStartTests(unittest.TestCase):
         self.assertIn("button.set_sensitive(can_seek)", sensitivity)
         self.assertIn('add("Home", self._back_to_start)', source)
 
+    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
     def test_ui_mixin_owns_the_transport_seek_actions(self):
         source = CAST_UI.read_text(encoding="utf-8")
         self.assertIn("def _back_to_start", source)

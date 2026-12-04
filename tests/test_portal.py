@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+from gui_source import requires_gui_modules
 import portal_cast_upload
 
 
@@ -759,6 +760,7 @@ def test_revocation_cancels_private_guest_upload_without_touching_playback(tmp_p
         manager.close()
 
 
+@requires_gui_modules("cast_ui.py")
 def test_desktop_wires_host_only_revoke_and_confirmed_end_access():
     from gui_source import main_window_methods
     methods = main_window_methods()
@@ -1282,6 +1284,7 @@ def test_copy_room_link_uses_only_the_current_listener_url():
     assert clipboard == ["http://192.168.1.20:8765/", "http://192.168.1.21:8766/"]
 
 
+@requires_gui_modules("cast_ui.py")
 def test_application_wires_portal_into_home_screen_and_closes_it():
     from gui_source import main_window_methods
     methods = main_window_methods()
@@ -1942,6 +1945,7 @@ def test_upload_storage_failure_is_actionable_and_preserves_resume(
         uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     """A synchronous cast failure must not become an accepted upload."""
     from textwrap import dedent
@@ -1974,6 +1978,7 @@ def test_cast_upload_submission_failure_can_retry_same_upload_id(tmp_path):
     assert cast.call_count == 2
 
 
+@requires_gui_modules("cast_portal.py")
 def test_cast_upload_keeps_the_guest_filename_in_the_queue(tmp_path):
     """A played upload joins the queue under the guest's filename, not the opaque id."""
     from textwrap import dedent
