@@ -134,7 +134,10 @@ def publish_build_identity(env: Mapping[str, str] | None = None) -> None:
     commit = version.RUNNING_REVISION
     if sys.platform.startswith("linux") and commit:
         root = version.installation_root(Path(version.__file__).resolve().parents[1])
-        version.publish_live_revision(paths.cache_dir(), root=root, revision=commit)
+        if not version.publish_live_revision(paths.cache_dir(), root=root, revision=commit):
+            import error_log
+            error_log.log("Could not publish running build identity",
+                          code="app.build_identity_unpublished")
     ready = source.get("SMOOTHCAST_ACTIVATION_READY")
     if not ready or not commit:
         return
