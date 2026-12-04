@@ -185,3 +185,29 @@ def test_ratchet_signature_comes_from_traceback_values_not_the_trimmed_summary(t
     assert ra.attribute([node], _ratchet_output(65), base, repo, runner=runner)[node]["verdict"] == "baseline"
     worse = ra.attribute([node], _ratchet_output(66), base, repo, runner=runner)[node]
     assert worse["verdict"] == "new" and "66 > 60" in worse["reason"] and "65 > 60" in worse["reason"]
+
+
+# --- glob-order dict reprs (#3492) -------------------------------------------
+_HEAD = ("FAILED AssertionError: new raw thread (found, allowed): "
+         "{'a.py': (1, 0), 'b.py': (1, 0), 'c.py': (2, 1)}",
+         "FAILED assert not {'a.py': (1, 0), 'b.py': (1, 0), ...}")
+_BASE = ("FAILED AssertionError: new raw thread (found, allowed): "
+         "{'c.py': (2, 1), 'b.py': (1, 0), 'a.py': (1, 0)}",
+         "FAILED assert not {'c.py': (2, 1), 'b.py': (1, 0), ...}")
+
+
+def test_dict_repr_in_a_different_glob_order_is_the_same_failure():
+    assert ra.same_failure(_HEAD, _BASE)
+
+
+def test_worsened_or_grown_dict_is_still_a_changed_failure():
+    worse = (_HEAD[0].replace("'c.py': (2, 1)", "'c.py': (3, 1)"), _HEAD[1])
+    grown = (_HEAD[0].replace("}", ", 'd.py': (1, 0)}"), _HEAD[1])
+    assert not ra.same_failure(worse, _BASE)
+    assert not ra.same_failure(grown, _BASE)
+
+
+def test_elided_dicts_must_agree_on_the_keys_both_show():
+    conflicting = (_HEAD[0], "FAILED assert not {'a.py': (1, 0), 'c.py': (5, 1), ...}")
+    assert not ra.same_failure(conflicting, _BASE)
+    assert not ra.same_failure(("FAILED x {'a': 1} y",), ("FAILED x {'a': 1} z",))
