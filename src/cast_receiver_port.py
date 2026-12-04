@@ -180,9 +180,14 @@ class CastReceiverPort:
         return {"host": self.host, "state": state, "has_info": info is not None,
                 "active": bool(info) and castctl.is_playing(info)}
 
-    def close(self) -> None:
-        self.stop()
-        castctl.set_cast_helper(None)
+    def close_idle(self) -> None:
+        """Release an idle target without STOPping another sender's media."""
+        self.retire()
         backend, self._backend = self._backend, None
         if backend is not None:
+            castctl.set_cast_helper(None)
             backend.close()
+
+    def close(self) -> None:
+        self.stop()
+        self.close_idle()

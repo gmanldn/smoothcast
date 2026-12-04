@@ -102,6 +102,29 @@ class HeadlessOwner(ReceiverStatusMixin):
             with self._lock:
                 self._detaching = False
 
+    def switch_idle(self, port: ReceiverPort, retire: Callable[[ReceiverPort], None]) -> bool:
+        """Reserve the owner during idle receiver replacement, including old-port cleanup."""
+        with self._lock:
+            state = self.room.snapshot()["playback"]
+            if self._detaching or not self._load_idle.is_set() or state["status"] != "idle":
+                return False
+            self._detaching = True
+            previous, self._port = self._port, None
+            self._load_generation += 1
+            self._pending_status = None
+            self._disarm()
+            if state["owner"] == OWNER_ID:
+                self._send("release")
+        try:
+            self._close_status()
+            if previous is not None:
+                retire(previous)
+        finally:
+            with self._lock:
+                self._port = port
+                self._detaching = False
+        return True
+
     def snapshot(self) -> dict:
         snap = self.room.snapshot()
         snap["receiver"] = getattr(self._port, "name", None)
