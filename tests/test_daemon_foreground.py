@@ -13,7 +13,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 import daemon_default  # noqa: E402
-import daemon_launch as dl  # noqa: E402
+import daemon_launch  # noqa: E402
+import daemon_service as dl  # noqa: E402
 
 
 class FakeProcess:
@@ -75,7 +76,7 @@ def test_stop_escalates_to_kill_after_grace():
 
 
 def test_stop_process_uses_sigterm_on_posix(monkeypatch):
-    monkeypatch.setattr(dl, "_windows", lambda: False)
+    monkeypatch.setattr(dl, "is_windows", lambda: False)
     sent = []
     child = type("P", (), {"pid": 7, "send_signal": lambda self, s: sent.append(s)})()
     dl.stop_process(child)
@@ -83,7 +84,7 @@ def test_stop_process_uses_sigterm_on_posix(monkeypatch):
 
 
 def test_stop_process_on_windows_writes_request_not_terminate(monkeypatch, tmp_path):
-    monkeypatch.setattr(dl, "_windows", lambda: True)
+    monkeypatch.setattr(dl, "is_windows", lambda: True)
     target = tmp_path / "runtime" / "core.stop"
     monkeypatch.setattr(dl, "stop_request_path", lambda: target)
     child = type("P", (), {"pid": 77, "terminate": lambda self: pytest.fail("hard kill")})()
@@ -106,31 +107,31 @@ def test_stop_request_is_private_one_use_and_pid_bound(tmp_path):
 
 
 def test_spawn_attached_keeps_child_in_service_group_with_inherited_output(monkeypatch, tmp_path):
-    monkeypatch.setattr(dl.paths, "ensure_private", lambda p: None)
-    monkeypatch.setattr(dl, "log_path", lambda: tmp_path / "core.log")
+    monkeypatch.setattr(daemon_launch.paths, "ensure_private", lambda p: None)
+    monkeypatch.setattr(daemon_launch, "log_path", lambda: tmp_path / "core.log")
     seen = {}
 
     def popen(command, **kw):
         seen.update(kw)
         return FakeProcess(None)
-    monkeypatch.setattr(dl.subprocess, "Popen", popen)
-    monkeypatch.setattr(dl, "_windows", lambda: False)
-    dl.spawn(["x"], cwd=tmp_path, env={})
+    monkeypatch.setattr(daemon_launch.subprocess, "Popen", popen)
+    monkeypatch.setattr(dl, "is_windows", lambda: False)
+    daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert seen["start_new_session"] is True and "stdout" in seen  # detached default unchanged
     seen.clear()
     holder: list = []
     monkeypatch.setattr(dl, "_attached", holder)
-    process, _ = dl.spawn(["x"], cwd=tmp_path, env={})
+    process, _ = daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert holder == [process]
     assert "start_new_session" not in seen and "stdout" not in seen and "stderr" not in seen
-    monkeypatch.setattr(dl, "_windows", lambda: True)
-    monkeypatch.setattr(dl.subprocess, "DETACHED_PROCESS", 8, raising=False)
-    monkeypatch.setattr(dl.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, raising=False)
+    monkeypatch.setattr(dl, "is_windows", lambda: True)
+    monkeypatch.setattr(daemon_launch.subprocess, "DETACHED_PROCESS", 8, raising=False)
+    monkeypatch.setattr(daemon_launch.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, raising=False)
     seen.clear()
-    dl.spawn(["x"], cwd=tmp_path, env={})
+    daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert seen["creationflags"] == 512  # attached: no DETACHED_PROCESS, so Ctrl+Break works
     monkeypatch.setattr(dl, "_attached", None)
-    dl.spawn(["x"], cwd=tmp_path, env={})
+    daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert seen["creationflags"] == 8 | 512
 
 
@@ -177,7 +178,7 @@ def test_run_foreground_propagates_start_failure_and_missing_child():
 
 
 def test_lost_singleton_race_keeps_already_running_status():
-    assert _supervise(FakeProcess(dl.ALREADY_RUNNING), threading.Event()) == dl.ALREADY_RUNNING
+    assert _supervise(FakeProcess(daemon_launch.ALREADY_RUNNING), threading.Event()) == daemon_launch.ALREADY_RUNNING
 
 
 def test_install_handlers_trap_stop_signals_and_restore():
@@ -193,7 +194,7 @@ def test_install_handlers_trap_stop_signals_and_restore():
 def test_boot_foreground_env_runs_supervised_and_child_never_sees_marker(tmp_path, monkeypatch):
     seen = {}
     child = FakeProcess(0)
-    monkeypatch.setattr(dl, "launch_environment", lambda base: dict(base))
+    monkeypatch.setattr(daemon_launch, "launch_environment", lambda base: dict(base))
     code = daemon_default.run(
         ["--boot"], python="/py", root=tmp_path, running=lambda: False,
         env={dl.FOREGROUND_ENV: "1", "A": "1"},
@@ -222,5 +223,5 @@ def test_foreground_with_existing_daemon_is_already_running_not_attach(tmp_path,
     code = daemon_default.run(["--boot", "--foreground"], python="/py", root=tmp_path, env={},
                               running=lambda: True, attach=lambda **k: pytest.fail("attach"),
                               start=lambda *a, **k: pytest.fail("start"))
-    assert code == dl.ALREADY_RUNNING
+    assert code == daemon_launch.ALREADY_RUNNING
     assert "PIN" not in capsys.readouterr().err

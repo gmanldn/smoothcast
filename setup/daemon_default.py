@@ -35,6 +35,7 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
         sys.path.insert(0, src)
     import browser_open
     import daemon_launch
+    import daemon_service
 
     running = running or daemon_launch.core_running
     start = start or daemon_launch.start
@@ -48,8 +49,8 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     environment = dict(os.environ if env is None else env)
     # Foreground: an OS service manager owns this process. The marker never reaches the child.
     foreground = (BOOT_FLAG in args and (FOREGROUND_FLAG in args or bool(
-        environment.pop(daemon_launch.FOREGROUND_ENV, ""))))
-    environment.pop(daemon_launch.FOREGROUND_ENV, None)
+        environment.pop(daemon_service.FOREGROUND_ENV, ""))))
+    environment.pop(daemon_service.FOREGROUND_ENV, None)
     if running():
         if foreground:  # never wait on a daemon this service did not spawn
             print("SmoothCast: a daemon already owns this profile; the service has nothing to "
@@ -64,6 +65,6 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     source_root = app_root or root
     command = [str(python or sys.executable), str(source_root / "src" / "sc_core_daemon.py")]
     if foreground:
-        return daemon_launch.run_foreground(start, command, cwd=source_root, env=environment,
+        return daemon_service.run_foreground(start, command, cwd=source_root, env=environment,
                                             opener=opener, quiet=quiet)
     return start(command, cwd=source_root, env=environment, opener=opener, quiet=quiet)
