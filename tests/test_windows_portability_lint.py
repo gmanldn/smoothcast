@@ -24,6 +24,9 @@ BASELINE = {
     "ipc_platform.py": 1,
     # prctl(PDEATHSIG) in a Linux-only preexec hook; never reached on Windows.
     "encoder_supervised.py": 1,
+    # pwd real-name lookup for the #3421 welcome suggestion; guarded by os.name == 'posix'
+    # and ImportError; no portable equivalent (#3578).
+    "portal_host_welcome.py": 1,
 }
 
 
