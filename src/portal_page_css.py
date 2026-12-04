@@ -696,3 +696,23 @@ html.sc-boot #scBoot{visibility:visible}
 #scBootRetry{justify-self:center;margin-top:var(--sc-space-md)}
 @media(prefers-reduced-motion:reduce){#scBoot.sc-boot-fade{transition:none}}
 """
+
+# Phone widths (#3442): every control in the room's main views is at least a
+# 44 px touch target. Links keep their look; only their hit area grows.
+CSS += r"""
+@media(max-width:480px){
+#roomRenameLink,.home-lead a,#glanceQueue,.get-started-links a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+#hostSettingsControls .host-setting>select,#hostSettingsControls .host-setting>input:not([type="checkbox"]),#hostMaintenance select,#hostTransfer select{min-height:44px}
+#queuePanel [data-queue-id] .queue-select{appearance:none;-webkit-appearance:none;position:relative;width:44px;height:44px;margin:0;border:0;background:none;cursor:pointer}
+#queuePanel [data-queue-id] .queue-select::before{content:"";position:absolute;inset:12px;box-sizing:border-box;border:2px solid var(--muted);border-radius:var(--r-sm);background:var(--input)}
+#queuePanel [data-queue-id] .queue-select:checked::before{border-color:var(--accent);background:var(--accent)}
+#queuePanel [data-queue-id] .queue-select:checked::after{content:"";position:absolute;left:18px;top:14px;width:6px;height:11px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#queuePanel [data-queue-id] .queue-select:focus-visible{outline:2px solid var(--accent);outline-offset:-8px}
+/* The Media type tabs wrap instead of hiding the last tab past a scrollbar-less edge. */
+#dashboard #mediaPanel .media-tabs{flex-wrap:wrap}
+}
+@media(max-width:480px) and (forced-colors:active){
+#queuePanel [data-queue-id] .queue-select{appearance:auto;-webkit-appearance:auto;width:24px;height:24px;margin:10px}
+#queuePanel [data-queue-id] .queue-select::before,#queuePanel [data-queue-id] .queue-select::after{content:none}
+}
+"""
