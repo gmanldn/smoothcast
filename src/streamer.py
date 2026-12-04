@@ -904,6 +904,8 @@ def pid_alive(pid: int | None) -> bool:
     if not pid or pid <= 0:
         return False
     if _IS_WINDOWS:
+        if pid > 0xFFFFFFFF:  # Win32 process ids are DWORDs: no process has this id
+            return False
         return _pid_alive_windows(pid)
     try:
         os.kill(pid, 0)
