@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 import screenshot
 import picture_adjustments
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 from video_settings import VideoSettings
 
 
@@ -58,6 +58,7 @@ def test_nearby_returns_only_same_source_generation_and_stream_in_time_order():
     assert cache.nearby("film.mkv", 4, 2, 19, limit=0) == []
 
 
+@requires_gui_modules("cast_av.py")
 def test_cached_hover_avoids_another_ffmpeg_but_exact_seek_still_decodes():
     decode = mock.Mock(return_value=b"\xff\xd8JPEG")
     show = mock.Mock()
@@ -116,6 +117,7 @@ def test_cached_hover_avoids_another_ffmpeg_but_exact_seek_still_decodes():
                               picture_config=expected_picture, aspect_mode="4:3")
 
 
+@requires_gui_modules("cast_av.py")
 def test_hover_is_approximate_only_while_exact_frame_step_remains_precise():
     methods = main_window_methods()
     assert "w._queue_preview(value, sparse=True)" in methods["_on_hover"]
@@ -130,6 +132,7 @@ def test_hover_is_approximate_only_while_exact_frame_step_remains_precise():
     assert "w.seek_to(positions[index])" in methods["_on_thumbnail_clicked"]
 
 
+@requires_gui_modules("cast_av.py")
 def test_thumbnail_strip_uses_nearby_cached_frames_and_exact_click_positions():
     methods = main_window_methods()
     names = ("_thumbnail_identity", "_refresh_thumbnail_strip", "_on_thumbnail_clicked")
@@ -242,6 +245,7 @@ def finish_next(window, jobs, timers):
         timers.pop(0)[1]()
 
 
+@requires_gui_modules("cast_av.py")
 def test_frames_decoded_while_a_newer_position_is_pending_are_still_shown_in_order():
     decoded = {10.0: b"\xff\xd8a", 20.0: b"\xff\xd8b", 30.0: b"\xff\xd8c"}
     window, jobs, timers, shown = make_window(decoded)
@@ -256,6 +260,7 @@ def test_frames_decoded_while_a_newer_position_is_pending_are_still_shown_in_ord
     assert window._preview_head == 30.0
 
 
+@requires_gui_modules("cast_av.py")
 def test_an_older_decode_never_replaces_a_frame_closer_to_the_playhead():
     decoded = {10.0: b"\xff\xd8old", 50.0: b"\xff\xd8new"}
     window, jobs, timers, shown = make_window(decoded)
@@ -269,6 +274,7 @@ def test_an_older_decode_never_replaces_a_frame_closer_to_the_playhead():
     assert shown == [b"\xff\xd8new"]        # exact frame replaces the approximation
 
 
+@requires_gui_modules("cast_av.py")
 def test_fast_flag_reaches_the_decoder_only_while_scrubbing():
     window, jobs, timers, _shown = make_window({})
     window._queue_preview(5.0, fast=True)
@@ -281,6 +287,7 @@ def test_fast_flag_reaches_the_decoder_only_while_scrubbing():
         (5.0, True), (6.0, False)]
 
 
+@requires_gui_modules("cast_av.py")
 def test_nearest_cached_frame_is_painted_instantly_and_exact_one_wins_later():
     window, jobs, timers, shown = make_window({40.0: b"\xff\xd8exact"})
     cache = window._sparse_frame_cache = screenshot.SparseFrameCache()

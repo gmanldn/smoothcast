@@ -138,12 +138,21 @@ def publish_status(host) -> None:
         server = getattr(current, "server", None)
         if server is not None:
             import growing_http
+            import portal_cover
             import portal_preview
 
+            portal_cover.publish_room_cover(
+                server, host, state, submit=Async.run, embedded=_embedded_art)
             portal_preview.publish_room_source(
                 server, host, state, submit=Async.run,
                 is_arriving=growing_http.is_arriving)
         snapshot.publish(state)
+
+
+def _embedded_art(path) -> bytes:
+    import screenshot
+
+    return screenshot.cover_art(path)
 
 
 def upload_target(host) -> dict:

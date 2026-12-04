@@ -136,6 +136,12 @@ def _no_real_owner_checkout_sync(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_local_lease_table(monkeypatch):
+    """Coordination tests mock GitHub; they must not touch the real host-wide lease table (#3269)."""
+    monkeypatch.setenv("SC_LOCAL_LEASES", "0")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_cast_status_connection():
     """A failed fake catt read must never open a real PyChromecast socket.
 

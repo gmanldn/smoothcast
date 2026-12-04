@@ -1,0 +1,44 @@
+"""Default launch = supervised headless daemon + web UI in a browser (#2007 slice 9).
+
+GTK-free and import-light so ``launch.py`` can route here before any GUI startup.
+``DEFAULT_MODE`` flips to ``"daemon"`` in the cutover PR; until then the daemon launch
+is opt-in via ``SMOOTHCAST_LAUNCH=daemon`` or ``--web-daemon``.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+DEFAULT_MODE = "native"  # cutover PR sets "daemon" (gated on tests/test_headless_e2e_fakecast.py)
+MODE_ENV = "SMOOTHCAST_LAUNCH"
+FLAG = "--web-daemon"
+
+
+def selected(args: list[str], env: Mapping[str, str] | None = None) -> bool:
+    source = os.environ if env is None else env
+    if FLAG in args:
+        return True
+    return (source.get(MODE_ENV) or DEFAULT_MODE) == "daemon"
+
+
+def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
+        env: Mapping[str, str] | None = None, running: Callable[[], bool] | None = None,
+        start: Callable[..., int] | None = None, attach: Callable[..., int] | None = None) -> int:
+    """Start (or attach to) the sc-core daemon and open the web UI. Returns an exit status."""
+    src = str(root / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    import browser_open
+    import daemon_launch
+
+    running = running or daemon_launch.core_running
+    start = start or daemon_launch.start
+    attach = attach or daemon_launch.attach
+    opener = browser_open.make_opener()
+    if running():
+        return attach(opener=opener)
+    environment = dict(os.environ if env is None else env)
+    command = [str(python or sys.executable), str(root / "src" / "sc_core_daemon.py")]
+    return start(command, cwd=root, env=environment, opener=opener)

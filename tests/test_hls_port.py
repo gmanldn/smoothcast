@@ -139,7 +139,35 @@ class PortHelperTests(unittest.TestCase):
             connection.return_value.getresponse.return_value = response
             self.assertEqual(streamer._server_probe(), (True, None, 4242))
             response.read.return_value = server.HEALTH_BODY
+            response.getheader.side_effect = lambda name, default=None: {
+                "X-SmoothCast-Pid": "4242", "X-SmoothCast-Bind": IP,
+                "X-SmoothCast-Root": server.root_fingerprint(streamer.ROOT),
+            }.get(name, default)
             self.assertEqual(streamer._server_probe(), (True, IP, 4242))
+
+    def test_server_kept_by_another_profile_is_never_reported_compatible(self):
+        """Same port, different cache dir: reusing it 404s every playlist (#3256)."""
+        def probe(root_header):
+            response = mock.Mock(status=200)
+            response.read.return_value = server.HEALTH_BODY
+            response.getheader.side_effect = lambda name, default=None: {
+                "X-SmoothCast-Pid": "4242", "X-SmoothCast-Bind": IP,
+                "X-SmoothCast-Root": root_header,
+            }.get(name, default)
+            with mock.patch.object(streamer, "HTTPConnection") as connection:
+                connection.return_value.getresponse.return_value = response
+                return streamer._server_probe()
+        with mock.patch.object(streamer, "_server_probe", return_value=(True, None, 1)):
+            self.assertTrue(streamer._server_healthy(1))
+            self.assertFalse(streamer._server_healthy(1, ours=True))  # lost the bind race
+        with mock.patch.object(streamer, "_server_probe", return_value=(True, IP, 1)):
+            self.assertTrue(streamer._server_healthy(1, ours=True))
+        mine = server.root_fingerprint(streamer.ROOT)
+        self.assertEqual(probe(mine), (True, IP, 4242))
+        self.assertEqual(probe(None), (True, None, 4242))  # predates the root header
+        foreign = probe(server.root_fingerprint(Path("/somewhere/else")))
+        self.assertEqual(foreign, (True, None, 4242))
+        self.assertNotEqual(mine, server.root_fingerprint(Path("/somewhere/else")))
 
 
 class PortSelectionTests(unittest.TestCase):

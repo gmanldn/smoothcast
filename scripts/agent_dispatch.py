@@ -27,6 +27,10 @@ _OWNER_ONLY = re.compile(
     r"\b(hardware|real (?:receivers?|devices?|speakers?|tv)|physical (?:device|receiver)s?|"
     r"owner[- ]only|owner (?:decision|to close|must|verif\w+)|needs? (?:the )?owner|"
     r"human decision|manual (?:verification|test)|on[- ]device)\b", re.IGNORECASE)
+_SC_HANDOVER = re.compile(r"<!--\s*sc-handover v1 agent=(\S+) empty=([01])\s*-->")
+HOT_PENALTY = 25
+OVERLAP_PENALTY = 40
+EMPTY_STOP = 2
 _HANDOVER = re.compile(r"^\s*(?:Handover|Remaining|Next)\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -81,12 +85,64 @@ def last_handover(comments: list[dict]) -> tuple[float, str]:
     return best
 
 
+def handover_marker(agent: str, empty: bool) -> str:
+    """Marker ``finish`` appends; ``--empty`` means the slice shipped nothing (#3270)."""
+    return f"<!-- sc-handover v1 agent={agent} empty={1 if empty else 0} -->"
+
+
+def empty_streak(comments: list[dict]) -> list[str]:
+    """Agents of the newest consecutive 'nothing shipped' handovers (newest first)."""
+    marked = []
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        found = _SC_HANDOVER.findall(str(comment.get("body") or ""))
+        if found:
+            marked.append((_ts(comment.get("created_at")), int(comment.get("id") or 0), found[-1]))
+    streak = []
+    for _, _, (agent, empty) in sorted(marked, reverse=True):
+        if empty != "1":
+            break
+        streak.append(agent)
+    return streak
+
+
+def in_cooldown(released_at: dict[int, float], issue: int, now: float, minutes: int = 10) -> bool:
+    """(a) The same slot is not handed a ticket it just released or skipped."""
+    when = released_at.get(issue)
+    return when is not None and now - when < minutes * 60
+
+
+def hot_blocked(issue: int, files: set[str], hot: set[str], live: list[dict]) -> bool:
+    """(e) At most one live ticket may edit any single hot file; others wait before work starts."""
+    mine = files & hot
+    return bool(mine) and any(c.get("issue") != issue and mine & set(c.get("files") or ()) for c in live)
+
+
+def spread_penalty(files: set[str], hot: set[str], claimed: set[str]) -> int:
+    """(d) Prefer disjoint real file sets: penalise hot-file and already-claimed-file overlap."""
+    return HOT_PENALTY * len(files & hot) + OVERLAP_PENALTY * len(files & claimed)
+
+
+def explain(issue: int, bucket: str, reason: str) -> str:
+    return f"#{issue} not dispatched ({bucket}): {reason}"
+
+
+def owner_queue(verdicts: list[tuple[int, "Verdict"]]) -> list[str]:
+    """(c) One line per done-but-open / decision-needed / hardware-only ticket."""
+    return [f"#{n} {v.bucket}: {v.reason} [{v.evidence}]" for n, v in verdicts]
+
+
 def assess(number: int, labels: set[str], comments: list[dict],
            closers: dict[int, tuple[float, str]]) -> Verdict | None:
     """None when dispatchable; otherwise why a worker must not be handed this ticket."""
     for label, why in OWNER_LABELS.items():
         if label in labels:
             return Verdict("owner", why, f"label {label}")
+    streak = empty_streak(comments)
+    if len(streak) >= EMPTY_STOP and len(set(streak[:EMPTY_STOP])) == EMPTY_STOP:
+        return Verdict("owner", f"last {EMPTY_STOP} handovers by distinct agents reported nothing shipped",
+                       "handovers: " + ", ".join(streak[:EMPTY_STOP]))
     stamp, text = last_handover(comments)
     closer = closers.get(number)
     if closer and closer[0] > stamp:

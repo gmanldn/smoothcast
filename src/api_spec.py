@@ -70,6 +70,15 @@ PATHS: dict[str, dict] = {
                     "headers": {"X-Preview-Position": {"schema": {"type": "number"}}}},
             "202": {"description": "Frame pending", "content": {JSON: {}}},
             "4XX": ERR}}},
+    "/api/cover": {"post": {
+        **_op("Request the loaded local file's cover art by opaque cover identifier", csrf=True,
+              method_body="Cover", content="image/jpeg", ok="Cover art image"),
+        "security": [{"session": [], "csrf": []}],
+        "responses": {
+            "200": {"description": "Cover art image", "content": {"image/jpeg": {}, "image/png": {}}},
+            "202": {"description": "Lookup pending", "content": {JSON: {}}},
+            "404": {"description": "No cover art for this media", "content": {JSON: {}}},
+            "4XX": ERR}}},
     "/api/link-jobs": {"post": _op("Acquire an authorised YouTube video or magnet into Up Next",
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
@@ -202,6 +211,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/session", "get"): "room:read",
     ("/api/status", "get"): "room:read",
     ("/api/preview", "post"): "room:read",
+    ("/api/cover", "post"): "room:read",
     ("/api/search", "get"): "room:read",
     ("/api/search/stream", "get"): "room:read",
     ("/api/events", "get"): "room:read",
@@ -296,6 +306,8 @@ SCHEMAS = {
                     "preview_id": {"type": "string", "minLength": 32, "maxLength": 32},
                     "position": {"type": "number", "minimum": 0, "maximum": 86400},
                     "exact": {"type": "boolean"}}},
+    "Cover": {"type": "object", "required": ["cover_id"], "additionalProperties": False, "properties": {
+        "cover_id": {"type": "string", "minLength": 32, "maxLength": 32}}},
     "RoomName": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 40}}},
     "HostReceiver": {"type": "object", "required": ["op"], "properties": {

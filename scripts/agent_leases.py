@@ -21,6 +21,90 @@ SHIP_TTL = 8          # minutes; extended every SHIP_BEAT seconds while ship run
 SHIP_TTL_MIN, SHIP_TTL_MAX = 3, 15
 SHIP_BEAT = 180
 ACQUIRE_TRIES, ACQUIRE_WAIT = 3, 15
+WORK_TTL = 15         # minutes; work leases are advisory and lapse unless the worker beats (#3269)
+WORK_TTL_MIN, WORK_TTL_MAX = 10, 15
+
+
+def clamp_work_ttl(raw) -> int:
+    """Work leases are short and advisory; malformed values get the maximum (conservative)."""
+    if raw is None:
+        return WORK_TTL
+    try:
+        return min(max(int(raw), WORK_TTL_MIN), WORK_TTL_MAX)
+    except (TypeError, ValueError):
+        return WORK_TTL_MAX
+
+
+class LocalLeaseTable:
+    """Host-wide per-issue lease table in the git common dir (#3269).
+
+    Fast path for agents on one machine: flock-serialised, no GitHub round trip. The
+    issue comment stays the cross-host record. Any I/O trouble reports "unavailable"
+    and the caller falls back to the comment protocol. Only TTL expiry frees a lease
+    (agent.py processes are short-lived, so pid liveness proves nothing); an owner may
+    only release its own entry.
+    """
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def _path(self, issue: int) -> Path:
+        return self.root / f"issue-{int(issue)}.json"
+
+    def _read(self, issue: int) -> dict | None:
+        try:
+            data = json.loads(self._path(issue).read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) and isinstance(data.get("agent"), str) else None
+        except (OSError, ValueError):
+            return None
+
+    def holder(self, issue: int, now: float | None = None) -> str | None:
+        rec = self._read(issue)
+        now = time.time() if now is None else now
+        if rec and isinstance(rec.get("expires"), (int, float)) and rec["expires"] > now:
+            return rec["agent"]
+        return None
+
+    def _locked(self):
+        import contextlib
+        import fcntl
+
+        @contextlib.contextmanager
+        def ctx():
+            self.root.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.root / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(fd)  # closing drops the flock
+        return ctx()
+
+    def acquire(self, issue: int, agent: str, ttl_min: int, now: float | None = None) -> tuple[str, str]:
+        """("ok", me) | ("held", other) | ("unavailable", "")."""
+        now = time.time() if now is None else now
+        try:
+            with self._locked():
+                other = self.holder(issue, now)
+                if other and other != agent:
+                    return "held", other
+                tmp = self._path(issue).with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps({"agent": agent, "expires": now + ttl_min * 60}), encoding="utf-8")
+                os.replace(tmp, self._path(issue))
+                return "ok", agent
+        except (OSError, ImportError):
+            return "unavailable", ""
+
+    def release(self, issue: int, agent: str) -> bool:
+        try:
+            with self._locked():
+                rec = self._read(issue)
+                if not rec or rec["agent"] != agent:
+                    return False
+                self._path(issue).unlink()
+                return True
+        except (OSError, ImportError):
+            return False
 
 
 def clamp_ship_ttl(raw) -> int:

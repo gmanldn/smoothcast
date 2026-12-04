@@ -20,7 +20,8 @@ CONTROLLERS = {  # module -> (class, methods tuple)
     "queue_selection": ("QueueSelectionController", "QUEUE_SELECTION_METHODS"),
     "queue_prewarm_ui": ("QueuePrewarmController", "QUEUE_PREWARM_CONTROLLER_METHODS"),
 }
-BASE_MODULES = {"LifecycleController": "cast_lifecycle_actions"}
+BASE_MODULES = {"LifecycleController": "cast_lifecycle_actions",
+                "QueueSelectionController": "queue_preview"}
 
 
 def _methods(tree, cls_name):

@@ -37,8 +37,32 @@ def blob_sha(path: Path) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+_STAMP_LINE = re.compile(r'^[+-](PATCH = \d+|BUILD_ALLOCATION = "[0-9a-f]{40}")$')
+_STAMP_META = re.compile(r"^(index |--- a/src/version\.py$|\+\+\+ b/src/version\.py$|@@ )")
+VERSION_TESTS = ("tests/test_version_integrity.py",)
+VERSION_SCRIPTS = ("scripts/ci/check_version_history.py",)
+
+
+def version_stamp_only(diff: str) -> bool:
+    """True only for the generated PATCH/BUILD_ALLOCATION stamp in src/version.py and nothing else.
+
+    *diff* is ``git show -U0 --format= <sha>`` output. Any other file, header kind (new, deleted,
+    renamed, mode) or body line returns False, so unsure means the normal full selection.
+    """
+    lines = diff.splitlines()
+    if not lines or lines[0] != "diff --git a/src/version.py b/src/version.py":
+        return False
+    body = 0
+    for line in lines[1:]:
+        if _STAMP_LINE.match(line):
+            body += 1
+        elif not _STAMP_META.match(line):
+            return False
+    return body > 0
+
+
 def _is_test(rel: str) -> bool:
-    return rel.startswith("tests/") and "/" not in rel[6:] and Path(rel).name.startswith("test_") and rel.endswith(".py")
+    return rel.startswith("tests/") and Path(rel).name.startswith("test_") and rel.endswith(".py")
 
 
 _DYNAMIC_IMPORTS = {"import_module", "__import__", "reload"}
@@ -115,6 +139,12 @@ class Index:
             deps -= {r for r in deps if Path(r).name == "conftest.py"}  # implicit: FULL_TRIGGERS
             deps.discard(rel)
             self._deps[rel] = deps
+        # Build the reverse adjacency once per snapshot, not once per
+        # commit in a potentially very large qualification batch.
+        self._rdeps: dict[str, set[str]] = {}
+        for rel, deps in self._deps.items():
+            for dep in deps:
+                self._rdeps.setdefault(dep, set()).add(rel)
         self._reach: dict[str, set[str]] = {}
 
     def dependencies(self, rel: str) -> set[str]:
@@ -176,19 +206,23 @@ class Selection(NamedTuple):
 
 
 def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None,
-           max_depth: int | None = None) -> Selection:
+           max_depth: int | None = None, stamp_only: bool = False, idx: Index | None = None) -> Selection:
     """Impacted tests for *changed*. ``max_depth`` bounds import distance (1 = direct importers);
     tests beyond it are returned as ``deferred`` so the batch certifier still owes them."""
-    idx = build_index(root, cache_path)
+    idx = idx or build_index(root, cache_path)
     trigger = [c for c in changed if Path(c).name in FULL_TRIGGERS]
     if trigger:
         return Selection(idx.tests, True, f"fail-closed: {trigger[0]} affects every test")
     if idx.broken:
         return Selection(idx.tests, True, f"fail-closed: cannot parse {idx.broken[0]}")
-    rdeps: dict[str, set[str]] = {}
-    for rel, deps in idx._deps.items():
-        for d in deps:
-            rdeps.setdefault(d, set()).add(rel)
+    stamp = stamp_only and changed == ["src/version.py"]
+    if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
+        changed = [f for f in VERSION_SCRIPTS if f in idx.records]
+    # Deleted or unindexed Python files can have importers that disappeared
+    # from the current graph. Do not silently certify their old dependants.
+    unknown = [rel for rel in changed if rel.endswith(".py") and rel not in idx.records]
+    if unknown:
+        return Selection(idx.tests, True, f"fail-closed: unindexed Python path {unknown[0]}")
     dist: dict[str, int] = {}
     frontier = [c for c in changed if c in idx.records]
     for c in frontier:
@@ -198,7 +232,7 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
         depth += 1
         nxt = []
         for f in frontier:
-            for r in rdeps.get(f, ()):
+            for r in idx._rdeps.get(f, ()):
                 if r not in dist:
                     dist[r] = depth
                     nxt.append(r)
@@ -208,10 +242,13 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
             for t in idx.tests:
                 if idx.mentions(t, Path(rel).name):
                     dist[t] = min(dist.get(t, 1), 1)
+    for t in VERSION_TESTS if stamp else ():
+        if t in idx.records:
+            dist[t] = 1
     hit = sorted((dist[t], t) for t in idx.tests if t in dist)
     near = [t for d, t in hit if max_depth is None or d <= max_depth]
     far = [t for d, t in hit if max_depth is not None and d > max_depth]
-    why = f"{len(near)} run + {len(far)} deferred of {len(idx.tests)} tests reach {len(changed)} changed file(s)"
+    why = ("version stamp only; " if stamp else "") + f"{len(near)} run + {len(far)} deferred of {len(idx.tests)} tests reach {len(changed)} changed file(s)"
     return Selection(near, False, why, far)
 
 

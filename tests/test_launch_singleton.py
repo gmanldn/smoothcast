@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 
 import launch  # noqa: E402  (setup/launch.py is GTK-free by design)
+from gui_source import requires_gui_modules
 
 APP = str((ROOT / "src" / "cast_control.py").resolve())
 CONTROL = ROOT / "src" / "cast_control.py"
@@ -223,6 +224,7 @@ class AppFailureTests(unittest.TestCase):
                         if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
         raise AssertionError(f"{class_name} not found")
 
+    @requires_gui_modules("cast_control.py", "cast_app_lifecycle.py")
     def test_activation_and_file_open_apply_the_launch_intent(self):
         methods = self.methods("CastControlApp")
         for handler in ("do_activate", "do_open"):
@@ -230,6 +232,7 @@ class AppFailureTests(unittest.TestCase):
         helper = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text(encoding="utf-8")
         self.assertIn("window.present(minimised=", helper)
 
+    @requires_gui_modules("cast_control.py", "cast_app_lifecycle.py")
     def test_window_failure_is_fatal(self):
         methods = self.methods("CastControlApp")
         window = methods["_window"]
@@ -244,6 +247,7 @@ class AppFailureTests(unittest.TestCase):
         self.assertIn("if app.fatal:", main)
         self.assertIn("return 1", main)
 
+    @requires_gui_modules("cast_ui.py")
     def test_present_clears_minimised_window(self):
         from gui_source import main_window_methods
         present = main_window_methods()["present"]
