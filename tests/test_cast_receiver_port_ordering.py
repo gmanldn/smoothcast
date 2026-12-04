@@ -1,0 +1,38 @@
+"""A transport command after an accepted play is ordered after its LOAD (#2007)."""
+import sys
+import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import cast_receiver_port  # noqa: E402
+
+
+def test_command_waits_for_the_pending_load(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    gate, seen = threading.Event(), []
+
+    def slow_load(media):
+        gate.wait(5)
+        port._device = "dev"
+        seen.append("load")
+        return True
+
+    monkeypatch.setattr(port, "_load", slow_load)
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *a: (seen.append(a[1]) or True, ""))
+    port.begin_load()
+    worker = threading.Thread(target=port.load, args=("m",))
+    worker.start()
+    result = []
+    pauser = threading.Thread(target=lambda: result.append(port.pause()))
+    pauser.start()
+    gate.set()
+    worker.join(5)
+    pauser.join(5)
+    assert result == [True] and seen == ["load", "pause"]
+
+
+def test_without_a_pending_load_commands_do_not_wait():
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    assert port.pause() is False  # no device yet, answered at once
