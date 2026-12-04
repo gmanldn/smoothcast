@@ -1,0 +1,90 @@
+"""Receiver-status half of ``HeadlessOwner`` (#3369, #2007). GTK-free.
+
+The owner arms ``receiver_watch.ReceiverStatus`` when a play is accepted, subscribes
+once the port connects (before the LOAD), and acts on outcomes here, on its worker:
+finished follows the desktop finish plan (``cast_session._on_finished``: autonext,
+loop, loop_all) or leaves the room idle with the receiver kept; failed and lost are
+reported in ``last_error`` and release the receiver. The stream is retired without a
+STOP, as the desktop never stops after a confirmed IDLE. Kept apart from
+``headless_owner`` so the command seam stays small.
+"""
+from __future__ import annotations
+
+import error_log
+
+OWNER_ID = "core"
+
+
+class ReceiverStatusMixin:
+    """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
+    ``_send`` and ``_play``; sets ``_status``, ``settings`` and ``on_change``."""
+
+    def _init_status(self, status, settings) -> None:
+        """``status(on_event)`` builds the watcher (``receiver_watch.ReceiverStatus`` in
+        the daemon); ``settings()`` is the user's live config (autonext, loop)."""
+        self._status = status(self._on_status_event) if status is not None else None
+        self.settings = settings or dict
+        # Called after an outcome changed the room, as the local API's on_change is
+        # after a command: the portal republishes and the queue is saved.
+        self.on_change = None
+
+    def _close_status(self) -> None:
+        if self._status is not None:
+            self._status.close()
+
+    def _arm(self, item: str) -> None:
+        if self._status is not None:
+            self._status.arm(item)
+
+    def _disarm(self) -> None:
+        if self._status is not None:
+            self._status.disarm()
+
+    def _start_status(self, port) -> None:
+        """Subscribe once the receiver is connected, before the LOAD goes out."""
+        connect = getattr(port, "connect", None)
+        if self._status is None or connect is None:
+            return
+        try:
+            device = connect()
+        except Exception:  # noqa: BLE001 - the LOAD that follows refuses and reports it
+            error_log.log("Receiver status watch could not connect", exc_info=True,
+                          code="cast.backend_failure")
+            return
+        self._status.start(device)
+
+    def _on_status_event(self, event) -> None:
+        """Called on the status feed's thread: act on the owner's worker, never there."""
+        (self._spawn or (lambda work: work()))(lambda: self._apply_status(event))
+
+    def _apply_status(self, event) -> None:
+        """finished: the desktop's finish plan (next item, repeat) or idle with the
+        receiver kept; failed / lost: report, release, retire the stream."""
+        import receiver_watch  # deferred: engine imports stay out of a receiver-less daemon
+        with self._lock:
+            port = self._port
+            snap = self.room.snapshot()
+            state = snap["playback"]
+            if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
+                    or state["status"] == "idle"):
+                return  # superseded: the user stopped, switched or the receiver went away
+            if event.kind == receiver_watch.FINISHED:
+                items = [entry["item"] for entry in snap["queue"]["items"]]
+                following = receiver_watch.next_item(event.item, items, self.settings())
+                if following:
+                    self._play(port, following)
+                    port = None  # the next item owns the stream now: nothing to retire
+                else:
+                    self._send("stop")  # nothing plays now; the receiver stays ours
+            else:
+                self.last_error = event.detail or "The receiver stopped playing."
+                if event.kind == receiver_watch.FAILED:
+                    import headless_owner  # deferred: the owner module imports this one
+                    headless_owner._record("cast_failed")
+                self._send("stop")
+                self._send("release")
+        retire = getattr(port, "retire", None)
+        if retire is not None:
+            retire()
+        if self.on_change is not None:
+            self.on_change()
