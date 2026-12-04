@@ -27,8 +27,8 @@ def start() -> bool:
         import error_log
 
         error_log.install_excepthook()  # uncaught crashes reach the error counts, as in the window
-    except Exception:  # noqa: BLE001 - the error log is optional diagnostics
-        pass
+    except Exception as exc:  # noqa: BLE001 - the error log is optional diagnostics
+        print(f"Crash logging unavailable: {exc}", file=sys.stderr)
     try:
         import install_store
 
@@ -45,9 +45,6 @@ def stop() -> None:
     """Flush queued events and record the stop owed by a counted start; never raises."""
     if not _started:
         return
-    try:
-        import install_store
+    import install_store  # already imported by the counted start
 
-        install_store.note_shutdown()
-    except Exception:  # noqa: BLE001 - shutdown diagnostics must never raise
-        pass
+    install_store.note_shutdown()  # never raises: it guards its own flush and write
