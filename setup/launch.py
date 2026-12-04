@@ -761,6 +761,8 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     # The only launch since the GTK cutover (#2007): the supervised GTK-free daemon with the
     # web UI in the browser. No native window, no --gtk, no fallback.
     args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
+    # The service's cwd is ROOT: resolve the caller's relative media paths first.
+    args = media_arguments_from_caller(args, Path.cwd())
     try:
         return launch_daemon(args)
     except (OSError, RuntimeError) as exc:

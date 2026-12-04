@@ -224,7 +224,6 @@ verify by running each file after PR 1 of section E).
 | `tests/test_isolated_smoke_cleanup.py` | DELETE | scripts/test_gui_isolated.py scratch-cleanup race (step 7) |
 | `tests/test_managed_probe.py` | KEEP-EDIT | SMOOTHCAST_REQUIRE_GTK cases (lines 26, 55, 159, 173) go with the probe's GTK check |
 | `tests/test_msi_adverse_matrix.py` | KEEP-EDIT | no direct change expected; re-run after payload change |
-| `tests/test_native_button_inventory.py` | DELETE | native vs web button inventory scans src/*.py for gi_lazy users; vacuous once GTK is gone (parity ratchet retired with the native UI) |
 | `tests/test_native_runtime_manifest.py` | KEEP-EDIT | setup/native_runtime.py persists the native GTK runtime; keep only if the manifest is repurposed, else delete (step 7) |
 | `tests/test_network_route_gui.py` | KEEP-EDIT | gui_source: route-check coordination; result in B3 |
 | `tests/test_owner_ci_policy.py` | KEEP-EDIT | asserts CI policy strings incl. SELFHOSTED_GTK; edit with the lane removal |
