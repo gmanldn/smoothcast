@@ -140,10 +140,11 @@ Status: SHIPPED = on develop; TARGET = not started.
    Transport: optional `dbus-fast` (extra `mpris`, pure Python, lazy import, own thread and
    asyncio loop, commands run on a one-thread executor so a slow portal call never stalls the
    bus). No Linux, library, session bus or free name: one log line, `start` returns `None`;
-   it never starts a bus and never blocks. `CanRaise`/`CanQuit` false. Still TARGET: the
-   daemon wiring (below), `dbus-fast` in packaging, and a real-session check (UNVERIFIED
-   beyond a private `dbus-daemon` round trip). Wiring, from the daemon after the owner and
-   portal status exist and before serving; call `stop()` during shutdown:
+   it never starts a bus and never blocks. `CanRaise`/`CanQuit` false. The daemon wiring
+   shipped (73898eea, `headless_portal.start_mpris`); gate scenario 9 claims the name on a
+   private `dbus-daemon` wherever dbus-fast is installed (skipped, UNVERIFIED, elsewhere).
+   Still TARGET: a real-session check. Wiring as shipped, from the daemon after the owner
+   and portal status exist and before serving; `stop()` during shutdown:
 
    ```python
    import mpris_service
