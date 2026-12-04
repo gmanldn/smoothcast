@@ -2406,7 +2406,7 @@ mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestinat
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
-scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop;
+scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null;
 """
     scenario = r"""
 const assert=require("node:assert/strict");

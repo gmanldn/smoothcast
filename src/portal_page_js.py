@@ -671,10 +671,21 @@ function playbackToggleCopy(state){
   if(state==="PAUSED")return ["Resume","Resume playback on the TV or speaker for everyone"];
   return ["Play / pause","Toggle playback on the TV or speaker for everyone"];
 }
+// With nothing playing, the main Play starts Up Next from the top (#3553). When it
+// cannot, it stays visibly disabled and says why, never silently.
+function upNextStart(s){
+  const queue=Array.isArray(s&&s.queue)?s.queue:[];
+  if(!s||s.active||s.preparing)return null;
+  if(s.busy)return {ok:false,why:"SmoothCast is finishing another command."};
+  if(!queue.length||typeof queue[0].id!=="string")return {ok:false,why:"Add something to Up Next, then press Play."};
+  if(!(typeof s.receiver==="string"&&s.receiver.trim()))return {ok:false,why:"Choose a TV or speaker first, then press Play."};
+  return {ok:true,id:queue[0].id,why:"Press Play to start Up Next on "+s.receiver.trim()+"."};
+}
 function renderPlaybackToggle(state){
   const button=document.querySelector('[data-action="play_pause"]');
   if(!button)return;
-  const [label,description]=playbackToggleCopy(state);
+  const start=upNextStart(typeof shortcutState==="undefined"?null:shortcutState);
+  const [label,description]=start?["Play",start.ok?"Start Up Next on the TV or speaker for everyone":start.why]:playbackToggleCopy(state);
   if(button.textContent!==label)button.textContent=label;
   if(button.title!==description)button.title=description;
   if(button.getAttribute("aria-label")!==description)button.setAttribute("aria-label",description);
@@ -1104,7 +1115,8 @@ function applyStatus(d){
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
-      const allowed=action==="stop"?s.can_stop:action==="play_pause"?s.can_play_pause:undefined;
+      const start=action==="play_pause"?upNextStart(s):null;
+      const allowed=action==="stop"?s.can_stop:action==="play_pause"?(start?start.ok:s.can_play_pause):undefined;
       b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
@@ -1113,7 +1125,9 @@ function applyStatus(d){
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     monitorText("title",nowPlayingTitle(titleCopy));const titleNode=$("title");if(titleNode.title!==titleCopy)titleNode.title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
-    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase())}
+    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
+      const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find something to play.";
+      if(h&&h.textContent!==text)h.textContent=text}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
     const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
     monitorText("receiver","Playing on: "+receiverCopy);
@@ -1675,7 +1689,11 @@ function confirmClearQueue(){
 $("clearQueue").addEventListener("click",()=>{
   if(confirmClearQueue())void act("queue_clear");
 });
-document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>act(b.dataset.action)));
+document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>{
+  const start=b.dataset.action==="play_pause"?upNextStart(typeof shortcutState==="undefined"?null:shortcutState):null;
+  if(start&&start.ok)return act("queue_play",undefined,{id:start.id});
+  return act(b.dataset.action);
+}));
 for(const id of ["seek","volume"]){
   const control=$(id);
   control.addEventListener("pointerdown",()=>editingControls.add(id));

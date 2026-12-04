@@ -153,10 +153,18 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     assert listed, "Media did not show the shared music: " + host.locator("#mediaPanel").inner_text()[:400]
     assert host.locator("#mediaTabMusic").get_attribute("aria-selected") == "true"
 
-    # 4. Play to the fake TV: add, then Play now from Up Next.
+    # 4. Play to the fake TV (#3553): with nothing queued, Live's Play is disabled and says
+    # why; once Up Next has something, the main Play starts it.
+    go(host, "Live")
+    play = host.locator('#homePanel [data-action="play_pause"]')
+    assert until(lambda: play.is_disabled() and "Add something to Up Next" in (play.get_attribute("aria-label") or ""), 10), \
+        "an idle, empty room disables Play without saying why"
+    go(host, "Media")
     host.locator("#mediaList button[aria-label='Add Alpha Song to Up Next']").click()
-    go(host, "Queue")
-    host.locator("#queuePanel button[aria-label='Play Alpha Song.wav now']").click()
+    go(host, "Live")
+    assert until(play.is_enabled, 10), "Play stays disabled with Up Next queued and nothing playing"
+    assert "Press Play to start Up Next" in host.locator("#idleHint").inner_text()
+    play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
     assert loaded and ".m3u8" in loaded, "the fake TV never received a LOAD"
     go(host, "Live")
