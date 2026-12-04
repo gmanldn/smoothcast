@@ -327,7 +327,15 @@ def gui_instances(proc_root: Path = Path("/proc"),
     skip = {os.getpid()} | ({os.getppid()} if hasattr(os, "getppid") else set()) | (exclude or set())
     found: list[int] = []
     if not proc_root.is_dir():  # not Linux: enumerate through psutil / ps
-        for pid, argv in _portable_processes():
+        listing = _portable_processes()
+        if not listing and all_installations and sys.platform not in ("linux", "darwin"):
+            # Windows without psutil cannot list command lines. The daemon publishes its pid
+            # (core.json) and ipc_platform.pid_alive is Windows-safe, so it is still found.
+            endpoint = _daemon_endpoint()
+            if endpoint and endpoint["pid"] not in skip:
+                found.append(int(endpoint["pid"]))
+            return found
+        for pid, argv in listing:
             if pid in skip:
                 continue
             if argv[:1] == ["\0flat"]:

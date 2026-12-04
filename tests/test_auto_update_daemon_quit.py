@@ -113,3 +113,25 @@ def test_quiet_restart_starts_or_attaches_without_a_browser(tmp_path, args, runn
     assert daemon_default.run(args, python="/py", root=tmp_path, env={}, running=lambda: running,
                               start=start, attach=attach) == 0
     assert seen == ({"attach": quiet} if running else {"start": quiet})
+
+
+@pytest.mark.parametrize("daemon,expected", [(True, False), (False, True)])
+def test_a_live_daemon_cast_is_never_a_qualified_handoff(tmp_path, monkeypatch, daemon, expected):
+    """The daemon stops a live cast on SIGTERM (#3284), so the updater must defer, not hand off."""
+    import types
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "session.json").write_text("{}")
+    launch = types.SimpleNamespace(
+        gui_instances=lambda **kw: [7] if (daemon or not kw.get("daemon_only")) else [])
+    monkeypatch.setitem(sys.modules, "launch", launch)
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: cache))
+    monkeypatch.setitem(sys.modules, "portal_uploads",
+                        types.SimpleNamespace(default_upload_root=lambda: tmp_path))
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda root: None))
+    monkeypatch.setitem(sys.modules, "version",
+                        types.SimpleNamespace(live_revision=lambda *a: None))
+    monkeypatch.setattr(A, "qualified_handoff", lambda installed: True)
+    monkeypatch.setattr(A, "installation_primaries", lambda installed: [7])
+    assert A.gather_facts(tmp_path)["handoff_ok"] is expected
