@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from gui_source import handler_globals, main_window_methods
+import queue_core
 import queue_metadata
 import room_events
 import room_service
@@ -43,6 +44,8 @@ def window(*, durations=None, probe=None):
     jobs = []
     code = (
         "class Extracted:\n"
+        + textwrap.indent(textwrap.dedent(main_window_methods()["_queue_ports"]), "    ")
+        + "\n"
         + textwrap.indent(textwrap.dedent(main_window_methods()["_enqueue"]), "    ")
     )
     media_probe = probe or mock.Mock(return_value=SimpleNamespace(duration=101.5))
@@ -54,6 +57,8 @@ def window(*, durations=None, probe=None):
         "pathlib": pathlib,
         "streamer": SimpleNamespace(ffprobe=media_probe),
         "queue_metadata": queue_metadata,
+        "queue_core": queue_core,
+        "fingerprint": SimpleNamespace(KEYS=SimpleNamespace(get=lambda path: None)),
     }
     namespace.update(handler_globals())
     exec(compile(code, "<queue-metadata-handler>", "exec"), namespace)
