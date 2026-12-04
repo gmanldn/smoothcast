@@ -76,6 +76,7 @@ jobs:
             candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
             while IFS= read -r candidate; do
               if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
+                 git merge-base --is-ancestor "$anchor" "$candidate" &&
                  git merge-base --is-ancestor "$checked" "$candidate" &&
                  git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
                 checked="$candidate"
