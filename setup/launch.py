@@ -592,17 +592,25 @@ def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
         if process is None or process.poll() is not None:
             print("SmoothCast: activation not acknowledged by our daemon.", file=sys.stderr)
             return 1
-        if managed_startup.await_acknowledgement(ROOT, txn, commit, ready):
-            return 0
+        try:
+            if managed_startup.await_acknowledgement(ROOT, txn, commit, ready):
+                return 0
+        except (OSError, RuntimeError) as exc:
+            print(f"SmoothCast: daemon activation receipt failed ({type(exc).__name__}).",
+                  file=sys.stderr)
         print("SmoothCast: daemon activation unconfirmed; stopping the unverified child.",
               file=sys.stderr)
         if process.poll() is None:
-            process.terminate()
             try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                print("SmoothCast: could not confirm child exit; preserve activation journal.",
+                      file=sys.stderr)
         # Leave the existing journal/lease recovery protocol authoritative.
         return 1
 
