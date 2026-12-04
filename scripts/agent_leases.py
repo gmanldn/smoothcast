@@ -91,11 +91,35 @@ class LocalLeaseTable:
                 if other and other != agent:
                     return "held", other
                 tmp = self._path(issue).with_suffix(f".{os.getpid()}.tmp")
-                tmp.write_text(json.dumps({"agent": agent, "expires": now + ttl_min * 60}), encoding="utf-8")
+                pid = os.getpid()  # creator, so prune can reap an orphan of a failed start (#3417)
+                tmp.write_text(json.dumps({"agent": agent, "expires": now + ttl_min * 60, "pid": pid,
+                                           "started": _starttime(pid)}), encoding="utf-8")
                 os.replace(tmp, self._path(issue))
                 return "ok", agent
         except (OSError, ImportError):
             return "unavailable", ""
+
+    def orphans(self, known_agents: set[str], alive=None, now: float | None = None) -> list[tuple[int, str]]:
+        """Live entries whose agent id no worktree records and whose creating process is dead.
+
+        A start that failed after acquire leaves such an entry; nothing else can release it
+        before its TTL. Entries without a pid record (older writers) are left to expire.
+        """
+        alive = pid_alive if alive is None else alive
+        now = time.time() if now is None else now
+        out = []
+        for path in sorted(self.root.glob("issue-*.json")):
+            try:
+                issue = int(path.stem.split("-", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            rec = self._read(issue)
+            if (not rec or rec["agent"] in known_agents or self.holder(issue, now) is None
+                    or type(rec.get("pid")) is not int):
+                continue
+            if not alive(rec["pid"], rec.get("started")):
+                out.append((issue, rec["agent"]))
+        return out
 
     def release(self, issue: int, agent: str) -> bool:
         try:
