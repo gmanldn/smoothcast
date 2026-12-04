@@ -12,6 +12,8 @@ import boot_service
 import install_location
 import launch
 
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux user service")
+
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
@@ -20,7 +22,6 @@ def world(tmp_path, monkeypatch):
     config = tmp_path / "config"
     monkeypatch.setattr(boot_service, "validate_root", lambda root: None)
     monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
-    monkeypatch.setattr(boot_service.os, "getuid", lambda: 1000, raising=False)
     calls = []
     def run(command, **kwargs):
         calls.append(command)
@@ -100,3 +101,14 @@ def test_unit_for_different_installation_never_overwritten(world):
     with pytest.raises(OSError, match="another installation"):
         boot_service.enable(root, config=config, run=run)
     assert not calls and path.read_text() == "unrelated service"
+
+
+def test_registered_service_prevents_older_updater_dispatch(world, monkeypatch):
+    import auto_update
+
+    root, config, _, run = world
+    boot_service.enable(root, config=config, run=run)
+    monkeypatch.setattr(auto_update, "setting_requires_ci", lambda _: True)
+    monkeypatch.setattr(auto_update, "dispatch_managed_timer",
+                        lambda _: pytest.fail("must not dispatch old managed updater"))
+    assert auto_update.main(["--run", "--installed", str(root)]) == 0
