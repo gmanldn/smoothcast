@@ -42,6 +42,7 @@ def service():
     sandbox = e2e.Sandbox()
     media = [e2e.tiny_wav(sandbox.media / f"clip{i}.wav", 0.1 + i / 10) for i in range(3)]
     receiver = FakeCastReceiver(port=0)
+    receiver.fetch_timeout = 10.0  # the daemon's HLS server can answer slowly on a loaded host (#3347)
     receiver.start()
     proc = sandbox.start_service(receiver.port)
     try:

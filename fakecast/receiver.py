@@ -83,6 +83,8 @@ class FakeCastReceiver:
         self.command_errors: dict[str, str] = {}
         self.drop_commands: set[str] = set()
         self.segment_delay = 0.0
+        # Per-request HLS fetch timeout; a loaded CI host can need far more than 2 s.
+        self.fetch_timeout = 2.0
         self.media_fetch_results: list[FetchResult] = []
         self.media_fetch_errors: list[str] = []
 
@@ -467,7 +469,8 @@ class FakeCastReceiver:
     ) -> None:
         with self._lock:
             delay = self.segment_delay
-        fetcher = HlsFetcher(segment_delay=delay, cancelled=self._stopped)
+            timeout = self.fetch_timeout
+        fetcher = HlsFetcher(timeout=timeout, segment_delay=delay, cancelled=self._stopped)
         try:
             result = fetcher.fetch(
                 content_id,

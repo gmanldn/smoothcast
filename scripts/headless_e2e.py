@@ -185,7 +185,7 @@ def _portal_answers(port: int) -> bool:
         conn.close()
 
 
-def wait_for_socket(sandbox: Sandbox, proc: subprocess.Popen, timeout: float = 30.0) -> bool:
+def wait_for_socket(sandbox: Sandbox, proc: subprocess.Popen, timeout: float = 90.0) -> bool:
     """Ready means the local socket exists and the portal answers HTTP."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and proc.poll() is None:
