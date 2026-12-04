@@ -1262,7 +1262,7 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         # This issue was fetched directly for this attempt, not from the
         # ranked snapshot. Reuse it rather than doing a second identical GET.
         claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl,
-                                        fresh_issue=issue, phase="work",
+                                        fresh_issue=issue, phase="work", advisory_ship_leases=True,
                                         automatic=a.number is None and not a.include_skipped)
         code = cmd_claim(claim_args)
         if code:
@@ -1396,20 +1396,61 @@ def cmd_claim(a: argparse.Namespace) -> int:
         print(f"issue #{a.number} is no longer eligible for automatic implementation")
         a.retry_selection = True
         return 3
-    files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
+    # exact_files: ship-time callers pass the real diff; an empty diff must never fall
+    # back to the paths scraped from the issue body (#3417).
+    explicit = {f for f in (a.files or "").split(",") if f}
+    files = lease_paths(explicit) if explicit or getattr(a, "exact_files", False) else predicted_files(issue["body"])
     phase = getattr(a, "phase", "exclusive")
     ttl = (agent_leases.clamp_ship_ttl(a.ttl) if phase == "ship"
            else agent_leases.clamp_work_ttl(a.ttl) if phase == "work" else proportional_ttl(files, a.ttl))
     a.effective_ttl = ttl
+    taken = None  # a host lease this call created; rolled back if the claim fails (#3417)
     if phase != "ship" and (local := _local_lease_table()):
+        fresh = local.holder(a.number) != me
         state, holder = local.acquire(a.number, me, ttl)  # host-wide fast path (#3269)
         if state == "held":
             print(f"CONFLICT: #{a.number} already claimed by {holder} on this host")
             a.retry_selection = True
             return 3
+        taken = local if fresh and state == "ok" else None
+    try:
+        code = _claim_remote(a, issue, files, phase, ttl, me)
+    except BaseException:
+        if taken is not None:
+            taken.release(a.number, me)
+        raise
+    if code and taken is not None:
+        taken.release(a.number, me)
+    return code
+
+
+def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: str, ttl: int, me: str) -> int:
+    """Comment-ledger half of cmd_claim: conflict check, post, confirm, advisory labels."""
+    automatic = getattr(a, "automatic", False)
+    # narrowing: a confirmed live claim shrinks to a subset of its own paths. That cannot
+    # add overlap, so only same-ticket rivals are fenced (#3417). A lapsed claim gets the
+    # full arbitration below.
+    narrowing = False
+    # start's work claim covers PREDICTED paths only. Work leases are advisory (#3269), so a
+    # foreign ship lease on one is a warning; the real diff is fenced at ship (#3438).
+    advisory = phase == "work" and getattr(a, "advisory_ship_leases", False)
+
+    def outranks(c: dict) -> bool:
+        return not (advisory and c.get("phase") == "ship" and c["issue"] != a.number)
 
     def check() -> list[str]:
-        return conflicts(a.number, files, me, active_claims(parse_events(recent_comments()), utcnow()))
+        nonlocal narrowing
+        live = active_claims(parse_events(recent_comments()), utcnow())
+        if getattr(a, "narrowing", False):
+            narrowing = any(c["issue"] == a.number and c["agent"] == me for c in live)
+            if narrowing:
+                live = [c for c in live if c["issue"] == a.number]
+        if advisory and (shipping := [c for c in live if c["agent"] != me and not outranks(c)
+                                      and files & lease_paths(c["files"])]):
+            print("note (advisory): predicted scope overlaps live ship lease(s): " + "; ".join(
+                f"#{c['issue']} ({c['agent']}): {', '.join(sorted(files & lease_paths(c['files']))[:3])}"
+                for c in shipping) + "; ship refuses only if your real diff still overlaps")
+        return conflicts(a.number, files, me, [c for c in live if outranks(c)])
 
     if (bad := check()):
         print("CONFLICT: " + "; ".join(bad))
@@ -1435,7 +1476,7 @@ def cmd_claim(a: argparse.Namespace) -> int:
         mine = [e for e in events if e["id"] == claim_id and e["kind"] == "claim"]
         rivals = [c for c in active_claims(events, utcnow())
                   if c["agent"] != me
-                  and (c["issue"] == a.number or files & exclusive_paths(c))
+                  and (c["issue"] == a.number or (not narrowing and outranks(c) and files & exclusive_paths(c)))
                   and c["id"] < claim_id]
         if not mine or rivals:
             if rivals:
@@ -1492,6 +1533,11 @@ def cmd_claim(a: argparse.Namespace) -> int:
     return 0
 
 
+def branch_diff() -> set[str]:
+    """Files this ticket branch really changes against origin/develop (#3233, #3417)."""
+    return {f for f in git("diff", "--name-only", "origin/develop...HEAD", check=False).split() if f}
+
+
 def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bool:
     """Refuse a successor's active lease; safely reclaim an expired task.
 
@@ -1515,6 +1561,15 @@ def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bo
         print("another agent now owns this scope: " + "; ".join(bad))
         return False
     mine = [c for c in live if c["issue"] == number and c["agent"] == me]
+    if mine and diff_files is not None:
+        remaining = (mine[-1]["at"] + timedelta(minutes=mine[-1]["ttl"]) - utcnow()).total_seconds()
+        if lease_paths(files) <= lease_paths(mine[-1]["files"]) and remaining >= min(900, mine[-1]["ttl"] * 30):
+            return True
+        # Renew over the real diff, never the stale predicted scope: a heartbeat would
+        # re-assert every predicted path and collide with leases the diff never touches.
+        return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)), exact_files=True,
+                                            ttl=safe_claim_ttl(task.get("lease_ttl", mine[-1]["ttl"])),
+                                            phase=task.get("lease_phase", "exclusive"), renewal=True)) == 0
     if mine:
         if not lease_paths(files) <= lease_paths(mine[-1]["files"]):
             # Private task metadata may lag a confirmed scope change. Reclaim
@@ -1529,6 +1584,7 @@ def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bo
     # Claim expiry grants no ownership. Existing race arbitration must win.
     print(f"claim on #{number} expired; attempting a fresh short-lived lease")
     return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)),
+                                        exact_files=diff_files is not None,
                                         ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN)),
                                         phase=task.get("lease_phase", "exclusive"))) == 0
 
@@ -1573,7 +1629,9 @@ def ensure_task_scope(task: dict, changed: list[str]) -> bool:
     missing = scoped - owned
     if not missing:
         return True
-    combined = sorted(owned | scoped)
+    # Ship time: the real diff is the scope; re-asserting predicted, untouched paths
+    # would let a stale prediction refuse the shipment (#3417).
+    combined = sorted(scoped)
     print(f"source scope expanded: {', '.join(sorted(missing)[:8])}; checking other leases")
     claimed = cmd_claim(argparse.Namespace(number=task["issue"],
                                            files=",".join(combined),
@@ -1605,7 +1663,12 @@ def cmd_scope(a: argparse.Namespace) -> int:
     if task is None:
         print("scope requires a private agent worktree")
         return 2
-    wanted = set(p.strip() for p in a.files.split(",") if p.strip())
+    asked = {p.strip() for p in a.files.split(",") if p.strip()}
+    # Tests, docs and release metadata are never leased; accept them (e.g. the full
+    # `git diff --name-only` list) and filter them out rather than refusing (#3417).
+    wanted = lease_paths(asked)
+    if ignored := sorted(asked - wanted):
+        print("not leased (tests/docs/release metadata): " + ", ".join(ignored[:8]))
     owned = lease_paths(set(task.get("files") or []))
     if not wanted or not wanted <= owned:
         print("scope must be a nonempty subset of the current production lease")
@@ -1618,11 +1681,10 @@ def cmd_scope(a: argparse.Namespace) -> int:
     if changed & (owned - wanted):
         print("cannot relinquish paths with unpublished edits")
         return 3
-    if not ensure_live_task_claim(task):
-        return 3
+    # Narrowing never re-checks the dropped paths: a subset of a held claim adds no overlap.
     ttl = safe_claim_ttl(a.ttl if a.ttl is not None else task.get("lease_ttl", TTL_MIN))
     if cmd_claim(argparse.Namespace(number=task["issue"], files=",".join(sorted(wanted)), ttl=ttl,
-                                    phase=task.get("lease_phase", "exclusive"))):
+                                    phase=task.get("lease_phase", "exclusive"), narrowing=True)):
         return 3
     newer = dict(task, files=sorted(wanted), lease_ttl=ttl)
     if not persist_private_task(newer):
@@ -2568,7 +2630,7 @@ def resume_pending_shipment(task: dict) -> int | None:
             issue = gh(f"repos/{ISSUE_REPO}/issues/{task['issue']}")
         except td.DigestError:
             return 7
-        if not isinstance(issue, dict) or issue.get("state") != "open" or not ensure_live_task_claim(task):
+        if not isinstance(issue, dict) or issue.get("state") != "open" or not ensure_live_task_claim(task, branch_diff()):
             print("pending PR has no confirmed live issue claim; preserving receipt")
             return 7
         return 0 if recover_pending_pr(task) else 7
@@ -2684,7 +2746,7 @@ def resume_queued_shipment(task: dict) -> int:
         git("fetch", "-q", "origin", "develop")
         number = receipt.get("pr")
         if number is None:
-            if not ensure_live_task_claim(task):
+            if not ensure_live_task_claim(task, branch_diff()):
                 return 7
             # Receipt precedes network mutations; discover a PR whose create
             # acknowledgement was lost instead of submitting a second one.
@@ -2744,7 +2806,7 @@ def resume_queued_shipment(task: dict) -> int:
                 print("independent auto-merge is enabled; refusing queue handoff")
                 return 7
             if QUEUE_LABEL not in labels:
-                if row.get("headRefOid") != source or not ensure_live_task_claim(task):
+                if row.get("headRefOid") != source or not ensure_live_task_claim(task, branch_diff()):
                     return 7
                 label = gh_cli("pr", "edit", str(number), "--repo", REPO, "--add-label", QUEUE_LABEL)
                 if label.returncode:
@@ -2970,8 +3032,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not isinstance(state, dict) or state.get("state") != "open":
                 print(f"issue #{task['issue']} is no longer open; review latest state before shipping")
                 return 3
-            real = {f for f in git("diff", "--name-only", "origin/develop...HEAD", check=False).split() if f}
-            if not ensure_live_task_claim(task, real):
+            if not ensure_live_task_claim(task, branch_diff()):
                 print("worktree preserved; review current claims before shipping")
                 return 3
         branch = task.get("branch") if task else None
@@ -3411,7 +3472,8 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # re-checking the claim would re-take a lease (or exit 3 because another agent
     # now holds the files) for work that is already on develop.
     lease_released = at_released_head(task, head, remote)
-    if not lease_released and not ensure_live_task_claim(task):
+    # Like ship (#3233): only the files really changed can collide, never stale predictions (#3438).
+    if not lease_released and not ensure_live_task_claim(task, branch_diff()):
         print("another agent owns this work or the lease could not be renewed")
         return 3
     # Squash/rebase auto-merge: the merged PR for this exact head is proof too.
@@ -4191,6 +4253,12 @@ def cmd_prune(a: argparse.Namespace) -> int:
                 print(f"note: dead ship lease #{c['issue']} not released: {exc}")
                 continue
         freed.append((c["issue"], c["agent"], "dead ship process"))
+    if (local := _local_lease_table()) is not None:
+        for issue, holder in local.orphans(local_agent_ids()):
+            if not dry:
+                local.release(issue, holder)
+            print(f"{'would release' if dry else 'released'} orphan host lease #{issue} ({holder}); "
+                  "no worktree records it and its creating process is dead")
     gone = {(issue, holder) for issue, holder, _ in freed} if not dry else set()
     live = {c["issue"] for c in claims if (c["issue"], c["agent"]) not in gone}
     removed, kept = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
