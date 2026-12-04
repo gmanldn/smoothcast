@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 import audio_delay
 import hls_pause_recovery
 import subtitle_delay
@@ -84,6 +84,7 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False, real_resta
             self._preview_position = 0.0
             self._current_device = "TV A"
             self._refresh_controls = mock.Mock()
+            self._sync_encoder_supervision = mock.Mock()   # encoder supervision has its own tests
             self._poll_device = mock.Mock()
             self._resume_monitor = mock.Mock()
             self._stop_monitor = mock.Mock()
@@ -160,6 +161,7 @@ def takeover(window):
     window._detect_external()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_pause_is_single_flight_and_only_updates_tracker_on_success():
     window, jobs, cast, _ = fixture()
     window.toggle_play()
@@ -177,6 +179,7 @@ def test_pause_is_single_flight_and_only_updates_tracker_on_success():
     window._poll_device.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_takeover_cancels_pending_play_without_touching_receiver():
     window, jobs, cast, _ = fixture()
     window.toggle_play()
@@ -189,6 +192,7 @@ def test_takeover_cancels_pending_play_without_touching_receiver():
     assert window.external and not window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_takeover_cancels_pending_seek_without_touching_receiver():
     window, jobs, cast, _ = fixture()
     window.seek_to(42)
@@ -200,6 +204,7 @@ def test_takeover_cancels_pending_seek_without_touching_receiver():
     assert window.external and not window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_takeover_cancels_pending_stop_and_keeps_new_app_running():
     window, jobs, cast, _ = fixture()
     session = window.session
@@ -220,6 +225,7 @@ def test_takeover_cancels_pending_stop_and_keeps_new_app_running():
     assert window.external and not window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_external_playback_does_not_accept_a_new_transport_stop():
     window, jobs, cast, _ = fixture()
     window.session = None
@@ -231,6 +237,7 @@ def test_external_playback_does_not_accept_a_new_transport_stop():
     cast.stop.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_explicit_cast_attempt_survives_takeover_poll_during_start():
     window, _, _, _ = fixture()
     attempt = object()
@@ -242,6 +249,7 @@ def test_explicit_cast_attempt_survives_takeover_poll_during_start():
     assert window._playback_attempt is attempt
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_transport_play_is_not_scheduled_for_already_external_playback():
     window, jobs, cast, _ = fixture()
     window.session = None
@@ -254,6 +262,7 @@ def test_transport_play_is_not_scheduled_for_already_external_playback():
     cast.pause.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_play_failure_never_falsely_updates_tracker_or_monitor():
     window, jobs, cast, _ = fixture(paused=True)
     cast.play.return_value = (False, "Rejected by receiver")
@@ -266,6 +275,7 @@ def test_play_failure_never_falsely_updates_tracker_or_monitor():
     window._poll_device.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_dlna_pause_exception_is_reported_and_releases_lock():
     window, jobs, _, dlna = fixture(mode="dlna")
     dlna.pause.side_effect = RuntimeError("Network down")
@@ -277,6 +287,7 @@ def test_dlna_pause_exception_is_reported_and_releases_lock():
     window._poll_device.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_long_paused_hls_rebuilds_from_frozen_source_time_at_one_and_two_x():
     for speed, position in ((1.0, 42.125), (2.0, 91.25)):
         window, jobs, cast, _ = fixture(mode="transcode", paused=True)
@@ -297,6 +308,7 @@ def test_long_paused_hls_rebuilds_from_frozen_source_time_at_one_and_two_x():
         window._restart_at.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_short_or_unknown_hls_pause_preserves_normal_receiver_resume():
     for pause_age, position in ((4.0, 40.0), (60.0, None)):
         window, jobs, cast, _ = fixture(mode="transcode", paused=True)
@@ -312,6 +324,7 @@ def test_short_or_unknown_hls_pause_preserves_normal_receiver_resume():
         window.tracker.set_state.assert_called_once_with(True)
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_long_pause_refuses_foreign_cast_even_if_device_and_title_match():
     window, jobs, cast, _ = fixture(mode="transcode", paused=True)
     window.tracker.known = True
@@ -329,6 +342,7 @@ def test_long_pause_refuses_foreign_cast_even_if_device_and_title_match():
     )
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_long_pause_does_not_restart_nonowned_or_noncast_stream():
     for mode, owner in (("dlna", "TV A"), ("direct", "TV A"), ("transcode", "TV B")):
         window, jobs, _, _ = fixture(mode=mode, paused=True)
@@ -342,6 +356,7 @@ def test_long_pause_does_not_restart_nonowned_or_noncast_stream():
         assert len(jobs) == 1
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_direct_seek_is_single_flight_and_success_resyncs():
     window, jobs, cast, _ = fixture()
     window.seek_to(35)
@@ -357,6 +372,7 @@ def test_direct_seek_is_single_flight_and_success_resyncs():
     assert window.toast.call_args.args[0].startswith("Jumped to ")
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_direct_seek_rejection_releases_lock_and_resyncs():
     window, jobs, cast, _ = fixture()
     cast.seek.return_value = (False, "Not seekable")
@@ -367,6 +383,7 @@ def test_direct_seek_rejection_releases_lock_and_resyncs():
     window._poll_device.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_dlna_seek_exception_releases_lock_and_resyncs():
     window, jobs, _, dlna = fixture(mode="dlna")
     session = window.session
@@ -384,6 +401,7 @@ def test_dlna_seek_exception_releases_lock_and_resyncs():
     window._poll_device.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_stale_callbacks_never_modify_a_replaced_session_or_device():
     """INV-008: Stale transport completion must never alter a replacement session."""
     for operation in ("toggle_play", "seek_to"):
@@ -406,6 +424,7 @@ def test_stale_callbacks_never_modify_a_replaced_session_or_device():
             assert window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_delayed_pause_ack_from_replaced_receiver_cannot_change_or_retry_on_new_receiver():
     window, jobs, cast, _ = fixture()
     cast.pause.return_value = (True, "")
@@ -444,6 +463,7 @@ def test_delayed_pause_ack_from_replaced_receiver_cannot_change_or_retry_on_new_
     window._poll_device.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_rejected_pause_ack_from_replaced_session_does_not_report_failure_on_new_session():
     window, jobs, cast, _ = fixture()
     cast.pause.return_value = (False, "A rejected pause")
@@ -466,6 +486,7 @@ def test_rejected_pause_ack_from_replaced_session_does_not_report_failure_on_new
     assert window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_pause_worker_exception_for_replaced_session_does_not_fail_new_session():
     window, jobs, cast, _ = fixture()
     window.toggle_play()
@@ -488,6 +509,7 @@ def test_pause_worker_exception_for_replaced_session_does_not_fail_new_session()
     assert window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_transcode_seek_still_routes_through_hls_restart_once():
     window, jobs, _, _ = fixture(mode="transcode")
     window.seek_to(38)
@@ -498,6 +520,7 @@ def test_transcode_seek_still_routes_through_hls_restart_once():
     window._restart_at.assert_called_once()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_local_preview_still_seeks_without_remote_command():
     window, jobs, _, _ = fixture()
     window.session = None
@@ -509,6 +532,7 @@ def test_local_preview_still_seeks_without_remote_command():
     assert not window.busy
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_bar_seek_while_busy_is_held_not_lost_and_never_overlaps():
     window, jobs, cast, _ = fixture()
     window.toggle_play()
@@ -521,6 +545,7 @@ def test_bar_seek_while_busy_is_held_not_lost_and_never_overlaps():
     cast.seek.assert_not_called()  # applied later by the retry, never concurrently
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_labelled_or_exact_seeks_while_busy_are_still_refused():
     for kwargs in ({"feedback_label": "A–B repeat"}, {"exact_source_time": True}):
         window, jobs, cast, _ = fixture()
@@ -531,6 +556,7 @@ def test_labelled_or_exact_seeks_while_busy_are_still_refused():
         assert len(jobs) == 1
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_startup_scrubs_collapse_to_latest_position_on_readiness():
     window, jobs, cast, _ = fixture(real_deferred_seek=True)
     window.busy = True
@@ -550,6 +576,7 @@ def test_startup_scrubs_collapse_to_latest_position_on_readiness():
     cast.seek.assert_called_once_with("TV A", 22)
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_startup_scrub_is_discarded_when_stop_cancels_playback_attempt():
     window, jobs, cast, _ = fixture(real_deferred_seek=True)
     window.busy = True
@@ -567,6 +594,7 @@ def test_startup_scrub_is_discarded_when_stop_cancels_playback_attempt():
     cast.seek.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_long_transcode_restart_retains_latest_seek():
     window, jobs, _, _ = fixture("transcode", real_deferred_seek=True, real_restart=True)
     session = window.session
@@ -585,6 +613,7 @@ def test_long_transcode_restart_retains_latest_seek():
     assert not jobs
 
 
+@requires_gui_modules("cast_discovery.py")
 @pytest.mark.parametrize("encoder_started", [False, True])
 def test_stop_during_transcode_restart_retires_encoder_and_queued_seek(encoder_started):
     window, jobs, cast, _ = fixture("transcode", real_deferred_seek=True, real_restart=True)
@@ -606,6 +635,7 @@ def test_stop_during_transcode_restart_retires_encoder_and_queued_seek(encoder_s
     assert not jobs
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_local_preview_seek_shows_the_nearest_cached_frame_before_decoding():
     window, _jobs, _, _ = fixture()
     window.session = None

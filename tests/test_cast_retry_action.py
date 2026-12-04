@@ -17,8 +17,8 @@ import cast_recovery
 import cast_retry_ui
 import install_store
 import retry_component
+from gui_source import main_window_methods, requires_gui_modules
 import session_plan
-from gui_source import main_window_methods
 
 NAMES = ("_cast_failed",)
 
@@ -166,6 +166,7 @@ def test_inactive_leftover_session_does_not_block_a_retry():
     w._cast_path.assert_called_once()
 
 
+@requires_gui_modules("cast_ui.py")
 def test_toast_api_builds_one_button_and_callback_without_gtk():
     source = main_window_methods()["toast"]
     assert 'toast.set_button_label(label)' in source and '"button-clicked"' in source
@@ -249,6 +250,7 @@ def test_cast_path_forces_hls_once_and_resets_history_for_fresh_user_casts():
     assert body.index("self._cast_tried = []") < body.index("self._retry_in_flight = False")
 
 
+@requires_gui_modules("cast_control.py")
 def test_retry_controller_is_composed_not_a_main_window_base():
     control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text("utf-8")
     assert "from cast_retry_ui import RetryController" in control

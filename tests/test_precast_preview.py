@@ -6,7 +6,7 @@ import re
 from types import SimpleNamespace
 import unittest
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 METHODS = {
     # Controller methods read ``w = self.w``; normalise so assertions use ``self``.
@@ -17,6 +17,7 @@ METHODS = {
 
 
 class PreCastPreviewTests(unittest.TestCase):
+    @requires_gui_modules("doomed")
     def test_file_selection_does_not_immediately_cast(self):
         self.assertIn("self.set_selection(path)", METHODS["_file_chosen"])
         self.assertNotIn("self._cast_path(", METHODS["_file_chosen"])
@@ -34,6 +35,7 @@ class PreCastPreviewTests(unittest.TestCase):
         self.assertIn("self._preview_position", cast)
         self.assertIn("self._cast_path(pathlib.Path(path), start_at)", cast)
 
+    @requires_gui_modules("doomed")
     def test_duration_and_frame_are_loaded_asynchronously(self):
         selection = METHODS["set_selection"]
         self.assertIn("streamer.ffprobe(", selection)
@@ -41,6 +43,7 @@ class PreCastPreviewTests(unittest.TestCase):
         self.assertIn("self._queue_preview(self._preview_position)", selection)
         self.assertIn('Async.run(work, done=done, failed=failed, domain="media")', selection)
 
+    @requires_gui_modules("doomed")
     def test_play_button_operates_on_embedded_video_not_chromecast(self):
         method = METHODS["toggle_play"]
         self.assertIn("self._toggle_local_preview()", method)
@@ -62,6 +65,7 @@ class PreCastPreviewTests(unittest.TestCase):
         self.assertIn("self._unload_local_video()", METHODS["_cast_path"])
         self.assertIn("offset = max(0.0, stream.get_timestamp()", METHODS["_cast_path"])
 
+    @requires_gui_modules("doomed")
     def test_duration_is_cached_without_reprobing_on_reselection(self):
         selection = METHODS["set_selection"]
         self.assertIn("self._media_cache.get(path)", selection)
@@ -70,6 +74,7 @@ class PreCastPreviewTests(unittest.TestCase):
         self.assertIn("if not cache_hit:", selection)
         self.assertIn("if self._preview_path == path:", selection)
 
+    @requires_gui_modules("doomed")
     def test_preview_uses_shared_media_title_after_probe_and_cache_hit(self):
         selection = METHODS["set_selection"]
         self.assertIn("queue_metadata.media_title(path_result, media, name)", selection)
@@ -77,6 +82,7 @@ class PreCastPreviewTests(unittest.TestCase):
         self.assertIn("self.np_title.set_text(title)", selection)
         self.assertNotIn("pretty_title(", selection)
 
+    @requires_gui_modules("doomed")
     def test_async_preview_callbacks_cannot_overwrite_active_playback(self):
         tree = ast.parse(METHODS["set_selection"])
         for name in ("done", "failed"):
@@ -99,6 +105,7 @@ class PreCastPreviewTests(unittest.TestCase):
                                    path="film", path_result="film")
                     self.assertEqual(eval(condition, context), expected)
 
+    @requires_gui_modules("doomed")
     def test_local_preview_can_work_with_offline_cast_device(self):
         # The desktop and the web share one state rule (action_state); the pure
         # truth table lives in test_action_state. Here we guard the wiring.
@@ -107,6 +114,7 @@ class PreCastPreviewTests(unittest.TestCase):
         self.assertIn("action_state.can_play_pause(", controls)
         self.assertIn("self.local_button.set_sensitive(local_ready", controls)
 
+    @requires_gui_modules("doomed")
     def test_scrub_thumbnails_are_throttled_and_do_not_run_on_gtk_thread(self):
         self.assertIn("self._preview_busy", METHODS["_start_preview"])
         self.assertIn("Async.run(", METHODS["_start_preview"])

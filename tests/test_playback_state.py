@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import playback_state
 
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 from playback_state import absolute_encoded_position, playback_ended, direct_session_matches, start_offset
 
@@ -44,6 +44,7 @@ class PlaybackStateTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(start_offset(None, value), 0.0)
 
+    @requires_gui_modules("doomed")
     def test_queue_auto_next_starts_at_zero_not_saved_resume(self):
         source = combined_source()
         self.assertIn("self._cast_path(next_path, 0.0)", source)

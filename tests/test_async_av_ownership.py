@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from ast_lint import calls, keyword_values, parse_method
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def window():
@@ -41,6 +41,7 @@ def window():
     return Window(), jobs
 
 
+@requires_gui_modules("cast_av.py")
 def test_caption_command_has_bounded_transport_domain_and_failure_feedback():
     w, jobs = window()
     w._on_cc_toggled(SimpleNamespace(get_active=lambda: True))
@@ -55,6 +56,7 @@ def test_caption_command_has_bounded_transport_domain_and_failure_feedback():
     )
 
 
+@requires_gui_modules("cast_av.py")
 def test_caption_reply_from_old_receiver_is_dropped_on_delivery():
     w, jobs = window()
     w._on_cc_toggled(SimpleNamespace(get_active=lambda: True))
@@ -65,6 +67,7 @@ def test_caption_reply_from_old_receiver_is_dropped_on_delivery():
     assert jobs[0][3]["valid"]() is False
 
 
+@requires_gui_modules("doomed")
 def test_volume_mute_and_preview_work_use_separate_domains():
     methods = {name: parse_method(src) for name, src in main_window_methods().items()
                if name in ("_commit_volume", "_on_mute", "_start_preview")}
