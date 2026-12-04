@@ -26,6 +26,7 @@ from typing import Any
 import cast_contract
 import device_discovery_core
 import error_log
+import headless_owner
 from portal_errors import PortalRequestError
 
 DEFAULT_CAST_PORT = 8009
@@ -193,15 +194,26 @@ class ReceiverDirectory:
             self._persist(name, uuid)
             return
         port = self._make_port(address)
-        ok, previous = self.owner.switch(port)
-        if not ok:
-            raise PortalRequestError(409, "Stop this cast before switching receivers.")
+        previous = self._swap(port)
         self._persist(name, uuid)
         if previous is not None and hasattr(previous, "close"):
             try:
                 previous.close()
             except Exception:  # noqa: BLE001 - a failed release of the old receiver must not undo the switch
                 error_log.log("Headless receiver close failed", exc_info=True, code="cast.backend_failure")
+
+    def _swap(self, port):
+        """Replace the bound receiver; 409 while this core owns a running cast. Returns the old one.
+
+        Host operations share the one owner scheduler with play, so check-then-swap is serial.
+        """
+        playback = self.owner.room.snapshot()["playback"]
+        if playback["owner"] == headless_owner.OWNER_ID and playback["status"] != "idle":
+            raise PortalRequestError(409, "Stop this cast before switching receivers.")
+        previous = getattr(self.owner, "_port", None)
+        self.owner.detach()  # releases a stale idle claim; the queue is kept
+        self.owner.attach(port)
+        return previous
 
     def _persist(self, name: str, uuid: str) -> None:
         self.cfg["device"], self.cfg["device_uuid"] = name, uuid
