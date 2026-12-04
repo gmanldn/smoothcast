@@ -112,6 +112,21 @@ def portal_environment(cfg: dict, env: Mapping[str, str], *,
     return {key: env.get(key) or value for key, value in chosen.items()}
 
 
+def launch_environment(base: Mapping[str, str], *, cfg: dict | None = None,
+                       pick_ip: Callable[[], str | None] | None = None) -> dict[str, str]:
+    """*base* plus the profile's portal parameters, so a launched daemon serves the web UI.
+
+    Without ``SMOOTHCAST_PORTAL_BIND`` the daemon hosts nothing, publishes no endpoint and
+    ``start`` gives up after ``READY_TIMEOUT_S`` (#3334). Values already in *base* win.
+    """
+    if cfg is None:
+        import config_persistence
+        cfg = config_persistence.load_config()
+    env = dict(base)
+    env.update(portal_environment(cfg, base, pick_ip=pick_ip))
+    return env
+
+
 def log_path() -> Path:
     return paths.state_dir() / LOG_NAME
 

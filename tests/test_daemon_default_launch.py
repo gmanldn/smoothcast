@@ -35,6 +35,46 @@ def test_run_starts_supervised_daemon_and_announces(tmp_path):
     assert callable(seen["kw"]["opener"])
 
 
+def test_run_passes_the_profile_portal_bind_so_the_daemon_serves(tmp_path, monkeypatch):
+    # #3334: without SMOOTHCAST_PORTAL_BIND the daemon hosts no portal, publishes no
+    # endpoint, and daemon_launch.start kills it after READY_TIMEOUT_S.
+    import config_persistence
+    import headless_portal
+    import lan_interfaces
+
+    monkeypatch.setattr(config_persistence, "load_config",
+                        lambda *a, **k: {"portal_port": 8765, "house_pin_enabled": False})
+    monkeypatch.setattr(lan_interfaces, "select_private_lan_ip", lambda: "192.168.1.20")
+    seen = {}
+
+    def fake_start(command, **kw):
+        seen.update(kw)
+        return 0
+
+    assert daemon_default.run([], python="/py", root=tmp_path, env={"A": "1"},
+                              running=lambda: False, start=fake_start,
+                              attach=lambda **k: 99) == 0
+    env = seen["env"]
+    assert env["A"] == "1"
+    assert headless_portal.bind_address(env) == ("192.168.1.20", 8765)
+    assert env["SMOOTHCAST_PORTAL_PIN_REQUIRED"] == "0"
+
+
+def test_run_keeps_portal_values_the_caller_already_set(tmp_path, monkeypatch):
+    import config_persistence
+    import lan_interfaces
+
+    monkeypatch.setattr(config_persistence, "load_config", lambda *a, **k: {})
+    monkeypatch.setattr(lan_interfaces, "select_private_lan_ip", lambda: "192.168.1.20")
+    seen = {}
+    daemon_default.run([], python="/py", root=tmp_path,
+                       env={"SMOOTHCAST_PORTAL_BIND": "127.0.0.1", "SMOOTHCAST_PORTAL_PORT": "0"},
+                       running=lambda: False, start=lambda command, **kw: seen.update(kw) or 0,
+                       attach=lambda **k: 99)
+    assert seen["env"]["SMOOTHCAST_PORTAL_BIND"] == "127.0.0.1"
+    assert seen["env"]["SMOOTHCAST_PORTAL_PORT"] == "0"
+
+
 def test_run_attaches_when_daemon_already_running(tmp_path):
     code = daemon_default.run([], python="/py", root=tmp_path, env={},
                               running=lambda: True,
