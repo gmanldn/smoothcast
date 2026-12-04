@@ -150,3 +150,20 @@ def test_version_query_agrees_with_running_tree(root, monkeypatch):
     assert sc._installed_version(root) == "2.5.742"
     ma.reconcile_install(root, clock=clock)
     assert sc._installed_version(root) == "2.5.742"
+
+
+def test_rollback_of_inflight_switch_does_not_unshadow_older_generation(root):
+    """A reinstall during an update's ack window must still win after rollback."""
+    clock = Clock()
+    activated_a(root, clock)                           # older generation A runs
+    ma.activate(root, B, probe=ok, clock=clock)        # updater mid-switch, live lease
+    assert ma.reconcile_install(root, clock=clock) == "busy"
+    assert ms.active_launch(root) is None              # flat runs, so B never acks
+    clock.now += ma.DEFAULT_ACK_SECONDS + 1
+    assert ma.recover(root, clock=clock) == "rolled_back"
+    assert ma.read_active(root)["current"] == A        # pre-install reference restored
+    assert ma.generation_shadowed(root) is True
+    assert ms.active_launch(root) is None              # the stale generation stays shadowed
+    txn = ma.activate(root, B, probe=ok, clock=clock)  # a later activation still wins
+    ma.acknowledge(root, txn, B, clock=clock)
+    assert ma.generation_shadowed(root) is False
