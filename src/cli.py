@@ -39,6 +39,12 @@ def _main() -> int:
     child = dispatch_frozen_helper(sys.argv[1:])
     if child is not None:
         return child
+    if sys.argv[1:2] == ["--core"]:
+        # Windowless GTK-free daemon (#1232, #2007). In a bundle sys.executable is
+        # SmoothCast, not python, so it cannot be started as `python sc_core_daemon.py`.
+        import sc_core_daemon
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        return sc_core_daemon.main()
     if sys.argv[1:] == ["--_smoothcast-package-check"]:
         if not is_frozen():
             print("Package integrity check is for frozen artefacts only.", file=sys.stderr)
