@@ -1,0 +1,41 @@
+"""Developer telemetry for the windowless daemon, as the GTK app records it (#3330). GTK-free.
+
+The daemon writes the same per-install activity store the window did:
+``application_start`` once it owns the core, ``application_stop`` on exit, and
+the bounded recorder worker whose drains also sample command timings for an
+enrolled install (#1652, #1248). Diagnostics never affect startup or playback.
+"""
+from __future__ import annotations
+
+import sys
+
+
+def _sample_commands() -> None:
+    """Per-drain command-trace sampler; ``persist`` is gated on the enrolment marker."""
+    import developer_command_telemetry
+    import install_store
+
+    developer_command_telemetry.persist(install_store.database_path())
+
+
+def start() -> bool:
+    """Record one start and run the recorder; False (after saying why) when unavailable."""
+    try:
+        import install_store
+
+        install_store.initialize()  # the one application_start of this process
+        install_store.start_activity_recorder(after_drain=_sample_commands)
+        return True
+    except Exception as exc:  # noqa: BLE001 - the optional store must never stop the core
+        print(f"Install state database unavailable: {exc}", file=sys.stderr)
+        return False
+
+
+def stop() -> None:
+    """Flush queued events and record the stop; never raises."""
+    try:
+        import install_store
+
+        install_store.note_shutdown()
+    except Exception:  # noqa: BLE001 - shutdown diagnostics must never raise
+        pass
