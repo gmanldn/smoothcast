@@ -23,6 +23,7 @@ import socket
 from typing import Any, Callable
 
 import error_log
+import mdns_names
 
 _LAN_NETS = (ipaddress.ip_network("10.0.0.0/8"),
              ipaddress.ip_network("172.16.0.0/12"),
@@ -121,8 +122,7 @@ class RoomPresence:
         if not is_lan_address(self.bind_ip):
             return
         if self._name is None:
-            import portal
-            self._name = portal.friendly_name()
+            self._name = mdns_names.friendly_name()
         name = self._name
         self._zeroconf, self._info = self._advertise(name, self.bind_ip, self.port)
         try:
