@@ -102,8 +102,12 @@ Status: SHIPPED = on develop; TARGET = not started.
    `src/receiver_ports.py` picks cast or dlna by spec (`host:port`, `DLNA · name · host`
    catalogue key, or description URL). Tested against the fake renderer
    (`tests/test_dlna_receiver_port.py`, `tests/test_headless_e2e_dlna.py`); UNVERIFIED on a
-   real TV. Still TARGET: daemon wiring (`make_receiver_port` in `sc_core_daemon`, start the
-   poller) and selecting a renderer from the web Receivers panel, both after discovery lands.
+   real TV. Landed: the web Receivers panel lists DLNA rows as selectable
+   (`headless_discovery.ReceiverDirectory`: `POST /api/receivers` select builds the port through
+   `receiver_ports.make_receiver_port`, starts `DlnaStatusPoller`, persists the name, rebinds by
+   name after a scan); `tests/test_headless_e2e_dlna.py` selects, plays, pauses, seeks and stops
+   through the portal with `gi` blocked. Still TARGET: the `SMOOTHCAST_RECEIVER` env path
+   (`sc_core_steps.make_receiver`) is cast-only.
    6. Characterisation tests for the session engine with fakecast (cast, pause, seek,
       stop, next, finish, failed LOAD, receiver drop/adopt). This is the safety net
       before any `cast_session` edit, which then needs its own plan-mode PR.

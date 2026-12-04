@@ -59,17 +59,16 @@ def make(devices=((TV,), ()), cfg=None, **kw):
     return d, owner, cfg, saved, ports
 
 
-def test_scan_publishes_rows_and_dlna_is_listed_but_not_selectable():
+def test_scan_publishes_rows_and_dlna_is_selectable_by_its_catalogue_key():
     import dlna
     renderer = dlna.Renderer("Bedroom TV", "192.168.1.30", "", "", "")
-    d, *_ = make(devices=((TV,), (renderer,)))
+    d, owner, cfg, saved, ports = make(devices=((TV,), (renderer,)))
     d.refresh()
     rows = d.rows()
     assert [r["kind"] for r in rows] == ["cast", "dlna"]
-    assert rows[0]["selectable"] and not rows[1]["selectable"]
-    with pytest.raises(PortalRequestError) as err:
-        d.select(rows[1]["id"])
-    assert err.value.status == 409
+    assert rows[0]["selectable"] and rows[1]["selectable"]
+    d.select(rows[1]["id"])
+    assert [p.name for p in ports] == [renderer.key] and d.rows()[1]["selected"] is True
 
 
 def test_select_switches_owner_and_persists_choice():
@@ -288,3 +287,12 @@ def test_detach_during_receiver_cleanup_cancels_replacement():
     assert err.value.status == 409
     assert not owner.has_receiver
     assert cfg["device"] == "Living Room" and len(saved) == 1
+
+
+def test_saved_dlna_receiver_is_rebound_by_name_after_a_scan():
+    import dlna
+    renderer = dlna.Renderer("Bedroom TV", "192.168.1.30", "", "", "")
+    d, owner, cfg, saved, ports = make(devices=((), (renderer,)),
+                                       cfg={"device": "Bedroom TV", "device_uuid": ""})
+    d.refresh()
+    assert [p.name for p in ports] == [renderer.key] and owner.has_receiver
