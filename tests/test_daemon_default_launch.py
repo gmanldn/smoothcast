@@ -169,3 +169,21 @@ def test_boot_refuses_older_installed_launcher(monkeypatch, tmp_path):
     (tmp_path / "setup").mkdir()
     (tmp_path / "setup" / "daemon_default.py").write_text('BOOT_FLAG = "--boot"\n')
     assert sc._supports_boot(tmp_path)
+
+
+
+def test_boot_child_preserves_headless_mode_for_update_helpers(monkeypatch, tmp_path):
+    seen = {}
+    supplied = {"SMOOTHCAST_LAUNCH": "native"}
+    monkeypatch.setattr(browser_open, "make_opener",
+                        lambda: pytest.fail("boot must not construct browser opener"))
+
+    def start(command, **kw):
+        seen.update(kw)
+        return 0
+
+    assert daemon_default.run(["--boot"], root=tmp_path, env=supplied,
+                              running=lambda: False, start=start) == 0
+    assert seen["env"]["SMOOTHCAST_LAUNCH"] == "daemon"
+    assert seen["env"]["SMOOTHCAST_NO_BROWSER"] == "1"
+    assert supplied == {"SMOOTHCAST_LAUNCH": "native"}
