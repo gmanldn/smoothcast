@@ -28,6 +28,7 @@ _STAGE_NAMES = frozenset({
     "received", "fenced", "dispatched", "worker_queued", "receiver_call",
     "receiver_ack", "receiver_failed", "receiver_confirmed", "unconfirmed",
     "rejected", "completed", "replayed", "status_observed",
+    "preflight_started", "subtitle_scanned", "media_probed", "encoder_ready",
 })
 _LOCK = threading.RLock()
 _RECORDS: OrderedDict[str, Trace] = OrderedDict()
