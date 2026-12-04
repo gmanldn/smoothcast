@@ -118,3 +118,22 @@ def test_macos_listing_failure_never_invents_an_instance():
          mock.patch.object(launch, "_daemon_endpoint", side_effect=AssertionError("not consulted")), \
          mock.patch.object(launch.sys, "platform", "darwin"):
         assert launch.gui_instances(NO_PROC, all_installations=True) == []
+
+
+def test_production_scan_ignores_explicitly_isolated_test_daemons(tmp_path, tree):
+    daemon = str(tree / "src/sc_core_daemon.py")
+    proc = _proc(tmp_path, {pid: ["python3", daemon] for pid in (101, 102, 103, 104)})
+    (proc / "101/environ").write_bytes(b"HOME=/home/operator\0")
+    (proc / "102/environ").write_bytes(b"SMOOTHCAST_TEST_CONTEXT=1\0")
+    (proc / "103/environ").write_bytes(b"PYTEST_CURRENT_TEST=tests/test_headless_e2e.py::test_boot (call)\0")
+    # Missing environment is unknown, not permission to ignore a real owner.
+    assert sorted(launch.gui_instances(proc, all_installations=True)) == [101, 104]
+    assert sorted(launch.gui_instances(proc, target=tree / "src/sc_core_daemon.py")) == [101, 104]
+
+
+def test_only_positive_test_environment_marks_isolation():
+    assert launch._test_runtime_environment({"SMOOTHCAST_TEST_CONTEXT": "1"})
+    assert launch._test_runtime_environment({"PYTEST_CURRENT_TEST": "test_boot"})
+    assert not launch._test_runtime_environment({"SMOOTHCAST_TEST_CONTEXT": "0"})
+    assert not launch._test_runtime_environment({"PYTEST_CURRENT_TEST": ""})
+    assert not launch._test_runtime_environment({"HOME": "/tmp/ordinary-user"})

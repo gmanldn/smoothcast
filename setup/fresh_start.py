@@ -60,8 +60,19 @@ def stop_processes(pids: list[int], *, grace: float = 4.0,
         except Exception:
             return False
 
+    def may_signal(handle, created, argv) -> bool:
+        if not unchanged(handle, created, argv):
+            return False
+        # Recheck test context immediately before signalling. Discovery is
+        # not itself permission to kill a process with a changed identity.
+        try:
+            env = handle.environ()
+        except Exception:  # noqa: BLE001 - unreadable context is not positive test evidence
+            return True  # preserve legacy behaviour if context is unavailable
+        return not (env.get("SMOOTHCAST_TEST_CONTEXT") == "1" or env.get("PYTEST_CURRENT_TEST"))
+
     for _pid, handle, created, argv in handles:
-        if unchanged(handle, created, argv):
+        if may_signal(handle, created, argv):
             try:
                 handle.terminate()
             except Exception:
@@ -70,7 +81,7 @@ def stop_processes(pids: list[int], *, grace: float = 4.0,
     while clock() < deadline and any(unchanged(h, c, a) for _p, h, c, a in handles):
         sleep(0.05)
     for _pid, handle, created, argv in handles:
-        if unchanged(handle, created, argv):
+        if may_signal(handle, created, argv):
             try:
                 handle.kill()
             except Exception:
