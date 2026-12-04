@@ -124,3 +124,17 @@ error paths.
 
 Keep full failing logs, concise success output, reproducible commands and
 honest untested conditions.
+
+## Host test permit (#3271)
+
+Every `pytest` run in this repo takes a host-wide `process_budget` permit (via the root
+`conftest.py` and `scripts/ci/pytest_permit.py`), weight = the xdist worker count, so many
+sessions cannot overload one machine. You will see `waiting for test permit ...` on stderr
+while the pool is busy. If no permit is free within `SMOOTHCAST_PYTEST_PERMIT_WAIT` seconds
+(default 900) the run exits 3 with `UNVERIFIED`; report it as UNVERIFIED, never as a pass.
+
+- A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
+  `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
+- Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
+- Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
+  static, because any conftest change makes `impact_select` run the full suite.
