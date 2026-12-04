@@ -288,10 +288,33 @@ def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = No
         ticket.drop()
 
 
-def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float, root: Path) -> Permit:
+def acquire_micro_session(wait: float, root: Path | None = None) -> Permit | None:
+    """A micro permit for a bare pytest session (#3472), or None when the lane is under two slots.
+
+    Sessions queue in their own FIFO (``micro/sessions``) and never take slot 0, so a long
+    session can neither queue ahead of nor occupy every slot needed by 10-second ship checks;
+    both still draw on the same memory-sized slot count.
+    """
+    slots = micro_slots()
+    if slots < 2:
+        return None
+    lane = micro_root(root)
+    queue = lane / "sessions"
+    queue.mkdir(parents=True, exist_ok=True)
+    if not math.isfinite(wait) or wait < 0:
+        raise ValueError("wait must be finite and nonnegative")
+    ticket = _Ticket(queue)
+    try:
+        return _acquire_in_order(ticket, slots, 1, time.monotonic() + wait, lane, queue=queue, first=1)
+    finally:
+        ticket.drop()
+
+
+def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float, root: Path,
+                      *, queue: Path | None = None, first: int = 0) -> Permit:
     delay = POLL_SECONDS
     while True:
-        if not ticket.is_head(root):
+        if not ticket.is_head(queue or root):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait (queued)")
@@ -300,7 +323,7 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
         reservation = None
         complete = False
         try:
-            for index in range(slots):
+            for index in range(first, slots):
                 handle = open(root / f"slot-{index}.lock", "a+b")
                 try:
                     locked = _try_lock(handle)
