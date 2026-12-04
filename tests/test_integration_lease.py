@@ -88,7 +88,8 @@ def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
 def _gates(tmp_path):
     mem = tmp_path / "mem"
     mem.write_text("MemAvailable:    4096000 kB\n")
-    big = lambda p: type("U", (), {"free": 10 * 1024**3})
+    def big(_path):
+        return type("U", (), {"free": 10 * 1024**3})
     return str(mem), big
 
 
@@ -108,8 +109,11 @@ def test_starvation_cap_never_bypasses_memory_or_disk(tmp_path):
     low = tmp_path / "low"
     low.write_text("MemAvailable:     100000 kB\n")
     _, big = _gates(tmp_path)
-    small = lambda p: type("U", (), {"free": 10 * 1024**2})
-    busy = lambda: (40.0, 0, 0)
+    def small(_path):
+        return type("U", (), {"free": 10 * 1024**2})
+
+    def busy():
+        return (40.0, 0, 0)
     q._cpu_since[0] = 0.0  # CPU has been starved for ages
     assert "memory" in q.pressure(str(low), busy, big, clock=lambda: 10**6)
     mem, _ = _gates(tmp_path)
