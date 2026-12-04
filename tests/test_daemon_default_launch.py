@@ -187,3 +187,74 @@ def test_boot_child_preserves_headless_mode_for_update_helpers(monkeypatch, tmp_
     assert seen["env"]["SMOOTHCAST_LAUNCH"] == "daemon"
     assert seen["env"]["SMOOTHCAST_NO_BROWSER"] == "1"
     assert supplied == {"SMOOTHCAST_LAUNCH": "native"}
+
+
+def test_daemon_command_uses_matching_generation_root(tmp_path, monkeypatch):
+    generation = tmp_path / "releases" / ("a" * 40)
+    python = generation / ".venv/bin/python"
+    calls = []
+    monkeypatch.setattr(browser_open, "make_opener", lambda: pytest.fail("quiet boot"))
+    assert daemon_default.run(["--boot"], python=python, root=tmp_path,
+                              app_root=generation, env={}, running=lambda: False,
+                              start=lambda command, **kw: calls.append((command, kw)) or 0) == 0
+    assert calls[0][0] == [str(python), str(generation / "src/sc_core_daemon.py")]
+    assert calls[0][1]["cwd"] == generation
+
+
+def test_launcher_routes_to_verified_generation_not_flat_root(tmp_path, monkeypatch):
+    generation = tmp_path / "releases" / ("a" * 40)
+    python = generation / ".venv/bin/python"
+    ms = launch.managed_startup
+    monkeypatch.setattr(launch, "ROOT", tmp_path)
+    monkeypatch.setattr(ms, "activated", lambda _: True)
+    monkeypatch.setattr(ms, "settle", lambda _: "acked")
+    monkeypatch.setattr(ms, "pending", lambda _: None)
+    def select(root, *, entry):
+        assert root == tmp_path and entry == ms.managed_probe.DAEMON_ENTRY
+        return python, generation / "src/sc_core_daemon.py"
+    monkeypatch.setattr(ms, "active_launch", select)
+    monkeypatch.setattr(launch, "runtime_environment", lambda: {"PYTHONPATH": "old"})
+    monkeypatch.setattr(launch, "runtime_python", lambda: pytest.fail("flat runtime"))
+    calls = []
+    monkeypatch.setattr(daemon_default, "run", lambda args, **kw: calls.append(kw) or 0)
+    assert launch.launch_daemon(["--boot"]) == 0
+    assert calls[0]["python"] == python and calls[0]["app_root"] == generation
+    assert "PYTHONPATH" not in calls[0]["env"]
+    monkeypatch.setattr(ms, "pending", lambda _: ("txn", "b" * 40))
+    with pytest.raises(RuntimeError, match="no verified matching daemon"):
+        launch.launch_daemon(["--boot"])
+
+
+@pytest.mark.parametrize("alive,ack,expected", [(True, True, 0), (True, False, 1), (False, False, 1)])
+def test_managed_daemon_requires_own_exact_receipt(tmp_path, monkeypatch, alive, ack, expected):
+    import daemon_launch
+
+    class Child:
+        stopped = False
+        def poll(self):
+            return None if alive and not self.stopped else 3
+        def terminate(self):
+            self.stopped = True
+        def wait(self, timeout):
+            return 0
+
+    child = Child()
+    ms = launch.managed_startup
+    commit = "a" * 40
+    adopted, observed = [], []
+    monkeypatch.setattr(launch, "ROOT", tmp_path)
+    monkeypatch.setattr(ms, "adopt_pending", lambda *args: adopted.append(args))
+    def start(command, *, cwd, env, opener, quiet, on_started):
+        on_started(child)
+        Path(env[ms.READY_ENV]).write_text(commit if ack else "b" * 40)
+        return 0
+    def await_ack(root, txn, sha, ready):
+        observed.append((root, txn, sha))
+        return ready.read_text() == sha
+    monkeypatch.setattr(daemon_launch, "start", start)
+    monkeypatch.setattr(ms, "await_acknowledgement", await_ack)
+    assert launch.start_managed_daemon(["fake"], cwd=tmp_path, env={}, opener=None,
+                                       quiet=True, pending=("txn", commit)) == expected
+    assert adopted == [(tmp_path, "txn", commit)]
+    assert observed == ([(tmp_path, "txn", commit)] if alive else [])
+    assert child.stopped is (alive and not ack)

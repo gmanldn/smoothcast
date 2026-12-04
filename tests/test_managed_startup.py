@@ -444,3 +444,33 @@ def test_timed_out_acknowledgement_never_retires(root, tmp_path, monkeypatch):
     assert ms.await_acknowledgement(root, txn, B, tmp_path / "none", timeout=0, clock=clock,
                                     sleep=lambda s: None) is False
     assert calls == []
+
+
+def test_daemon_only_generation_is_selected_without_native_entry(tmp_path, monkeypatch):
+    install = tmp_path / "daemon-install"
+    install.mkdir(mode=0o700)
+    stage(install, A, tmp_path, {"src/sc_core_daemon.py": b"# headless\n",
+                                ".venv/bin/python": b"#!/bin/sh\n"})
+    activate_a(install, Clock())
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert ms.active_launch(install) is None
+    assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY) == (
+        install / "releases" / A / ".venv/bin/python",
+        install / "releases" / A / "src/sc_core_daemon.py")
+
+
+def test_daemon_selection_falls_back_to_verified_previous_daemon(tmp_path, monkeypatch):
+    install = tmp_path / "daemon-install"
+    install.mkdir(mode=0o700)
+    stage(install, A, tmp_path, {"src/sc_core_daemon.py": b"# previous\n",
+                                ".venv/bin/python": b"#!/bin/sh\n"})
+    stage(install, B, tmp_path, launcher_files(B))
+    clock = Clock()
+    activate_a(install, clock)
+    txn = ma.activate(install, B, probe=ok, clock=clock)
+    ma.acknowledge(install, txn, B, clock=clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY)[1] == (
+        install / "releases" / A / "src/sc_core_daemon.py")
+    (install / "releases" / A / "src/sc_core_daemon.py").write_bytes(b"tampered")
+    assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY) is None

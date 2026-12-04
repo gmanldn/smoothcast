@@ -571,6 +571,74 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
             shutil.rmtree(ready_dir, ignore_errors=True)
 
 
+def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
+    """A detached daemon must publish its own exact activation receipt."""
+    import daemon_launch
+
+    txn, commit = pending
+    managed_startup.adopt_pending(ROOT, txn, commit)
+    with tempfile.TemporaryDirectory(prefix="smoothcast-activation-") as directory:
+        ready = Path(directory) / "ready"
+        child_env = dict(env)
+        child_env[managed_startup.READY_ENV] = str(ready)
+        spawned = []
+        result = daemon_launch.start(command, cwd=cwd, env=child_env, opener=opener,
+                                     quiet=quiet, on_started=spawned.append)
+        if result:
+            return result
+        # A lost singleton race can return success by attaching to another
+        # process. That is not proof that our selected generation was loaded.
+        process = spawned[0] if spawned else None
+        if process is None or process.poll() is not None:
+            print("SmoothCast: activation not acknowledged by our daemon.", file=sys.stderr)
+            return 1
+        try:
+            if managed_startup.await_acknowledgement(ROOT, txn, commit, ready):
+                return 0
+        except (OSError, RuntimeError) as exc:
+            print(f"SmoothCast: daemon activation receipt failed ({type(exc).__name__}).",
+                  file=sys.stderr)
+        print("SmoothCast: daemon activation unconfirmed; stopping the unverified child.",
+              file=sys.stderr)
+        if process.poll() is None:
+            try:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                print("SmoothCast: could not confirm child exit; preserve activation journal.",
+                      file=sys.stderr)
+        # Leave the existing journal/lease recovery protocol authoritative.
+        return 1
+
+
+def launch_daemon(args: list[str]) -> int:
+    """Select a matching verified source tree and interpreter for headless boot."""
+    import functools
+
+    target = None
+    pending = None
+    if managed_startup.activated(ROOT):
+        managed_startup.settle(ROOT)
+        pending = managed_startup.pending(ROOT)
+        target = managed_startup.active_launch(ROOT, entry=managed_startup.managed_probe.DAEMON_ENTRY)
+        if pending is not None and (target is None or target[1].parents[1].name != pending[1]):
+            raise RuntimeError("pending activation has no verified matching daemon; recovery required")
+    env = runtime_environment()
+    if target is None:
+        return daemon_default.run(args, python=runtime_python() or Path(sys.executable),
+                                  root=ROOT, env=env)
+    interpreter, app = target
+    for key in ("PYTHONPATH", "PYTHONHOME", managed_startup.READY_ENV):
+        env.pop(key, None)
+    start = functools.partial(start_managed_daemon, pending=pending) if pending else None
+    return daemon_default.run(args, python=interpreter, root=ROOT, app_root=app.parents[1],
+                              env=env, start=start)
+
+
 def recovery_web(exit_code: int) -> int:
     """Keep a local, read-only recovery page alive after a desktop crash.
 
@@ -691,12 +759,7 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
         # Supervised GTK-free daemon, web UI in the browser (#2007 slice 9).
         args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
         try:
-            try:
-                interpreter = python_path()
-            except FileNotFoundError:
-                interpreter = Path(sys.executable)  # the daemon needs no GUI runtime
-            return daemon_default.run(args, python=interpreter, root=ROOT,
-                                      env=runtime_environment())
+            return launch_daemon(args)
         except (OSError, RuntimeError) as exc:
             print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
             return 1
