@@ -627,6 +627,7 @@ class HeadlessHost(SessionMixin):
         (or ``reason == "signal"``); returns True when the close is held or refused."""
         ports = lifecycle_core.ShutdownPorts(
             confirm=confirm, save_config=config_persistence.save_config,
+            flush_config=config_persistence.flush_config,
             bounce_granted=lifecycle_core.default_bounce_granted,
             bounce_pending=lifecycle_core.default_bounce_pending)
         return lifecycle_core.shutdown(self, ports, reason=reason)

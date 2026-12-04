@@ -1,6 +1,7 @@
 """Validate real configuration loading without importing or starting GTK."""
 from __future__ import annotations
 
+import ast
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -18,6 +19,24 @@ GUI_SOURCE = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
 
 def real_defaults():
     return deepcopy(config_defaults.DEFAULTS)
+
+
+def _shutdown_port_builders() -> dict[str, dict[str, str]]:
+    """``{module: {keyword: callee name}}`` for every ``ShutdownPorts(...)`` built in src/."""
+    found: dict[str, dict[str, str]] = {}
+    for path in sorted((ROOT / "src").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "ShutdownPorts(" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            func = getattr(node, "func", None) if isinstance(node, ast.Call) else None
+            name = getattr(func, "attr", None) or getattr(func, "id", None)
+            if name != "ShutdownPorts":
+                continue
+            found[path.relative_to(ROOT).as_posix()] = {
+                kw.arg: (getattr(kw.value, "attr", None) or getattr(kw.value, "id", ""))
+                for kw in node.keywords if kw.arg}
+    return found
 
 
 
@@ -127,8 +146,15 @@ class ConfigRecoveryTests(unittest.TestCase):
             self.assertRegex(method, r"if (self|w)\._syncing")
         persistence = (ROOT / "src" / "config_persistence.py").read_text(encoding="utf-8")
         self.assertIn("_config_writer().submit(cfg)", persistence)
-        lifecycle = (ROOT / "src" / "cast_lifecycle.py").read_text(encoding="utf-8")
-        self.assertIn("flush_config()", lifecycle)
+        # The close path must flush the debounced writer. Shutdown sequencing moved into
+        # lifecycle_core (#3070), which calls ``ports.flush_config()`` after saving; every
+        # host that builds ShutdownPorts with a real save must also wire the real flush.
+        builders = _shutdown_port_builders()
+        self.assertIn("src/cast_lifecycle.py", builders)
+        for module, keywords in builders.items():
+            if "save_config" in keywords:
+                self.assertEqual(keywords.get("flush_config"), "flush_config",
+                                 f"{module} saves config on close but never flushes it")
 
 
     def test_favourites_are_bounded_strings(self):

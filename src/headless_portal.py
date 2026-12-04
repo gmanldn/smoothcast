@@ -60,6 +60,7 @@ class HeadlessPortalHost(PortalQueueMixin):
         self._closing = False
         self._portal: object | None = None
         self.queue_durations: dict = {}
+        self.on_queue_change: Callable[[], None] = lambda: None  # the daemon saves its checkpoint
         self._portal_status = portal_status.PublishedStatus()
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
@@ -70,8 +71,11 @@ class HeadlessPortalHost(PortalQueueMixin):
         return [row["item"] for row in self.owner.room.snapshot()["queue"]["items"]]
 
     def _queue_command(self, kind: str, **fields) -> bool:
-        return bool(self.owner.room.command(
+        ok = bool(self.owner.room.command(
             {"kind": kind, "key": secrets.token_hex(8), **fields})["ok"])
+        if ok:
+            self.on_queue_change()
+        return ok
 
     def _rebuild_queue(self) -> None:
         self._publish_portal_status()

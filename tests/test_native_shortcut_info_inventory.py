@@ -47,6 +47,7 @@ INFO_WEB = {
     "Recoveries": 'id="healthRecoveries"',
     "PLAYBACK & STREAM HEALTH": 'id="streamHealth"',
     "card: Mesh heartbeat": 'id="meshPanel"',
+    "PYTHON THREADS": 'id="hostThreads"',
 }
 INFO_GAPS = {
     "Mode": "#3058 (recorded 2026-12-04)",
@@ -58,7 +59,6 @@ INFO_GAPS = {
     "Subtitles": "#3058 (recorded 2026-12-04)",
     "Stream URL": "#3058 (recorded 2026-12-04)",
     "MEDIA & OUTPUT": "#3058 (recorded 2026-12-04)",
-    "PYTHON THREADS": "#3187 (recorded 2026-12-04)",
 }
 
 
