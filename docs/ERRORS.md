@@ -438,6 +438,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Use Copy diagnostics if this keeps happening.
 
+<a id="errors-runtime-mpris-close-failed"></a>
+## `runtime.mpris_close_failed`
+
+- Severity: info; retryable: yes
+- Message: The desktop media controls did not close cleanly while SmoothCast stopped them. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
 <a id="errors-runtime-shutdown-slow"></a>
 ## `runtime.shutdown_slow`
 
@@ -683,6 +692,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Retry the action.
   2. Restart the receiver if it keeps failing.
   3. Choose a Google Cast target instead.
+
+<a id="errors-dlna-stop-failed"></a>
+## `dlna.stop_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish stopping the DLNA receiver session. The command result is not affected.
+- Try:
+  1. No action is needed.
+  2. Restart the receiver if it keeps playing.
+
+<a id="errors-dlna-poll-failed"></a>
+## `dlna.poll_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not read the DLNA receiver's playback status this time. It keeps checking.
+- Try:
+  1. No action is needed.
+  2. Restart the receiver if its position stops updating.
 
 <a id="errors-dlna-renderer-malformed"></a>
 ## `dlna.renderer_malformed`

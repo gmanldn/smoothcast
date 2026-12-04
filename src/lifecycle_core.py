@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import app_supervisor
+import error_log
 import paths
 import restart_intent
 import task_runtime
@@ -211,7 +212,8 @@ def flush_stale_state(host) -> None:
         try:
             host.monitor.stop()
         except Exception:  # noqa: BLE001 - best-effort monitor stop
-            pass
+            error_log.log("Stale receiver monitor did not stop cleanly", exc_info=True,
+                          code="cast.backend_cleanup_failed")
         host.monitor = None
     host.session = None
     host.media = None
