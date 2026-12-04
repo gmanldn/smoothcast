@@ -1466,11 +1466,15 @@ def cmd_claim(a: argparse.Namespace) -> int:
     return 0
 
 
-def ensure_live_task_claim(task: dict) -> bool:
-    """Refuse a successor's active lease; safely reclaim an expired task."""
+def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bool:
+    """Refuse a successor's active lease; safely reclaim an expired task.
+
+    *diff_files* (ship time) are the files really changed: a foreign live lease then blocks
+    only on overlap with those, never on this task's predicted, possibly stale scope (#3048).
+    """
     number = task["issue"]
     me = agent_id()
-    files = set(task.get("files") or [])
+    files = set(task.get("files") or []) if diff_files is None else set(diff_files)
     comments = issue_comments(number)
     # An issue-specific ledger catches same-ticket successors; the global
     # comment feed also fences other tickets claiming the SAME source files.
@@ -2856,7 +2860,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not isinstance(state, dict) or state.get("state") != "open":
                 print(f"issue #{task['issue']} is no longer open; review latest state before shipping")
                 return 3
-            if not ensure_live_task_claim(task):
+            real = {f for f in git("diff", "--name-only", "origin/develop...HEAD", check=False).split() if f}
+            if not ensure_live_task_claim(task, real):
                 print("worktree preserved; review current claims before shipping")
                 return 3
         branch = task.get("branch") if task else None
