@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Callable
 
@@ -54,23 +55,50 @@ def failing_ids(output: str, chunk: list[str]) -> list[str]:
     return ids
 
 
-def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 900.0
-                  ) -> Callable[[list[str]], list[str]]:
-    def run_chunk(chunk: list[str]) -> list[str]:
-        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *chunk]
-        res = process_budget.run_bounded(cmd, cwd=root, wait=timeout / 2, timeout=timeout)
-        if res.status in ("timeout", "budget-wait"):
-            raise Incomplete(f"{res.status}: {res.output[-200:]}")
-        if res.returncode == 0:
-            return []
-        return failing_ids(res.output, chunk) or [f"{t}::collection" for t in chunk]
+def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 600.0,
+                  wait: float = 600.0, files_per_run: int = 8):
+    """Sharded pytest runner. ``timeout`` bounds each pytest process's execution only; the
+    host-permit queue wait (``wait``) is separate and never spends test budget. Files run in
+    small groups so each pass is reported through ``run.on_pass`` the moment it is known."""
+    def run_shard(files: list[str]) -> str | None:
+        pending = [files[k:k + files_per_run] for k in range(0, len(files), files_per_run)]
+        while pending:
+            group = pending.pop(0)
+            cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
+            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout)
+            if res.status in ("timeout", "budget-wait"):
+                return f"{res.status}: {res.output[-200:]}"
+            if res.status == "ok" and res.returncode == 0:
+                if run.on_pass:
+                    run.on_pass(group)
+                continue
+            failed = failing_ids(res.output, group)
+            # Interrupted collection, internal errors, no tests and ambiguous
+            # failures cannot establish a pass or a bisectable test failure.
+            if res.returncode != 1 or not failed:
+                return f"pytest incomplete (exit {res.returncode}): {res.output[-200:]}"
+            if any(f.split("::")[0] not in group for f in failed):
+                return "pytest failure outside selected group"
+            run.failures.extend(failed)
+            # A red invocation may have stopped early. Re-run only files
+            # lacking a verdict, individually, and cache confirmed passes.
+            bad = {f.split("::")[0] for f in failed}
+            pending[:0] = [[t] for t in group if t not in bad]
+        return None
 
     def run(tests: list[str]) -> list[str]:
+        run.failures = []
         chunks = shard(tests, shards)
         if not chunks:
             return []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
-            return sorted({i for part in pool.map(run_chunk, chunks) for i in part})
+            reasons = [r for r in pool.map(run_shard, chunks) if r]
+        if reasons:  # progress was already checkpointed; the verdict is never green
+            raise Incomplete(reasons[0])
+        return sorted(set(run.failures))
+    run.on_pass = None
+    run.failures = []
+    run.checkpoint = True
     return run
 
 
@@ -97,21 +125,51 @@ def ledger_path(root: Path = ROOT) -> Path | None:
     return cache.with_name("sc-certify-ledger.json") if cache else None
 
 
-def _load(path: Path | None) -> dict:
+def _load(path: Path | None, *, strict: bool = False) -> dict:
+    if path is None:
+        return {}
     try:
-        return json.loads(path.read_text()) if path else {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or any(not isinstance(v, dict) for v in data.values()):
+            raise ValueError("invalid verification ledger shape")
+        return data
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 
 def _store(path: Path | None, updates: dict[str, dict]) -> None:
     if path is None:
         return
-    data = _load(path)
-    data.update(updates)
-    tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True))
-    os.replace(tmp, path)
+    # Worktrees share this ledger. Serialize only the short read/merge/write,
+    # never the expensive test run. The kernel releases the lock on crash.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with process_budget.acquire(slots=1, wait=10, root=path.with_name(path.name + ".lock")):
+        data = _load(path, strict=True)
+        for sha, entry in updates.items():
+            previous = data.get(sha, {})
+            if entry["verdict"] == previous.get("verdict") == "deferred":
+                entry = {**entry, "tests": sorted(set(entry["tests"]) | set(previous["tests"]))}
+            data[sha] = entry
+        # Named temporary file avoids same-PID collisions between threads.
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=path.name + ".",
+                                         suffix=".tmp", delete=False, encoding="utf-8") as handle:
+            tmp = Path(handle.name)
+            try:
+                json.dump(data, handle, indent=1, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            except BaseException:
+                handle.close()
+                tmp.unlink(missing_ok=True)
+                raise
+        try:
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def record_deferral(sha: str, tests: list[str], ledger: Path | None = None) -> None:
@@ -122,17 +180,26 @@ def record_deferral(sha: str, tests: list[str], ledger: Path | None = None) -> N
 def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo: Path = ROOT,
             runner: Callable[[list[str]], list[str]] | None = None, ledger: Path | None = None,
             cache: rc.ResultCache | None = None, fails_at: Callable[[str, list[str]], bool] | None = None,
-            quarantine: Path = attrib.QUARANTINE) -> dict[str, dict]:
+            quarantine: Path = attrib.QUARANTINE, stamp_only: set[str] = frozenset()) -> dict[str, dict]:
     """Oldest-first *commits*; returns and records ``sha -> verdict`` entries."""
     idx = imp.build_index(repo, imp.default_cache_path(repo) if repo == ROOT else None)
     cache = cache if cache is not None else rc.ResultCache(None)
     per: dict[str, list[str]] = {}
     for sha in commits:
-        sel = imp.select(changed.get(sha, []), repo)
+        sel = imp.select(changed.get(sha, []), repo, stamp_only=sha in stamp_only, idx=idx)
         per[sha] = sel.tests
     union = sorted({t for ts in per.values() for t in ts})
     todo = [t for t in union if not cache.hit(t, idx)]
     runner = runner or pytest_runner(repo)
+    if getattr(runner, "checkpoint", False):
+        lock = threading.Lock()
+
+        def save_pass(files: list[str]) -> None:
+            with lock:
+                for t in files:
+                    cache.record(t, idx, True)
+                cache.save()
+        runner.on_pass = save_pass
     now = int(time.time())
     base = {"tip": tip, "ts": now, "ran": len(todo), "cached": len(union) - len(todo)}
     try:
@@ -143,7 +210,12 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
         return out
     bad_files = {f.split("::")[0] for f in failing}
     for t in todo:
-        cache.record(t, idx, t not in bad_files)
+        if t in bad_files:
+            cache.record(t, idx, False)
+        elif not getattr(runner, "checkpoint", False):
+            # Injected runners use the complete-result contract. The real
+            # runner checkpoints only independently successful invocations.
+            cache.record(t, idx, True)
     cache.save()
     new = attrib.new_failures(failing, quarantine)
     quarantined = [f for f in failing if f not in new]
@@ -180,20 +252,31 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--base", required=True)
     run.add_argument("--tip", default="HEAD")
     run.add_argument("--shards", type=int, default=DEFAULT_SHARDS)
+    run.add_argument("--timeout", type=float, default=600.0, help="execution seconds per pytest process")
+    run.add_argument("--wait", type=float, default=600.0, help="permit queue seconds (not test budget)")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
     if args.cmd == "status":
-        entry = next((v for k, v in _load(ledger_path()).items() if k.startswith(args.sha)), None)
-        print(json.dumps(entry) if entry else "no verdict")
-        return 0 if entry and entry["verdict"] == "certified" else 1
+        records = _load(ledger_path())
+        matches = [args.sha] if args.sha in records else [k for k in records if k.startswith(args.sha)]
+        if not args.sha or len(matches) != 1:
+            print("ambiguous SHA prefix; use full SHA" if len(matches) > 1 else "no verdict")
+            return 1
+        entry = records[matches[0]]
+        print(json.dumps({"sha": matches[0], **entry}))
+        return 0 if entry["verdict"] == "certified" else 1
     tip = _git("rev-parse", args.tip).strip()
+    if tip != _git("rev-parse", "HEAD").strip() or _git("status", "--porcelain").strip():
+        print("UNVERIFIED: batch requires a clean checkout of the exact requested tip", file=sys.stderr)
+        return 1
     commits = _git("rev-list", "--reverse", "--no-merges", f"{args.base}..{tip}").split()
     changed = {c: _git("diff-tree", "--no-commit-id", "--name-only", "-r", c).split() for c in commits}
+    stamps = {c for c in commits if imp.version_stamp_only(_git("show", "-U0", "--format=", c))}
     cache_path = imp.default_cache_path()
     cache = rc.ResultCache(cache_path.with_name("sc-result-cache.json") if cache_path else None)
-    out = certify(commits, changed, tip=tip, runner=pytest_runner(ROOT, args.shards), ledger=ledger_path(),
-                  cache=cache, fails_at=worktree_fails_at())
+    out = certify(commits, changed, tip=tip, runner=pytest_runner(ROOT, args.shards, args.timeout, args.wait), ledger=ledger_path(),
+                  cache=cache, fails_at=worktree_fails_at(), stamp_only=stamps)
     for sha, v in out.items():
         print(f"{sha[:12]} {v['verdict']}")
     return 0 if all(v["verdict"] == "certified" for v in out.values()) else 1
