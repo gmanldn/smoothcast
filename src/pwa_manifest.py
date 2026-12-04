@@ -6,7 +6,9 @@ only in a secure context. ``manifest`` carries just the non-secret start URL.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Iterable
 
 SHELL_ASSETS = ("/static/icon-192.png", "/static/icon-512.png", "/offline.html")
 NEVER_CACHE_PREFIXES = ("/api/", "/pair", "/login", "/media", "/stream", "/queue", "/history", "/events", "/status")
@@ -14,7 +16,7 @@ CACHE_VERSION = 1
 PUBLIC_PATHS = frozenset(("/manifest.webmanifest", "/sw.js", *SHELL_ASSETS))
 
 
-def manifest(name: str = "SmoothCast Remote", start_url: str = "/") -> str:
+def manifest(name: str = "SmoothCast", start_url: str = "/") -> str:
     if not start_url.startswith("/") or start_url.startswith("//") or "?" in start_url or "#" in start_url:
         start_url = "/"                      # relative, no tokens or room secrets in the URL
     return json.dumps({
@@ -42,13 +44,22 @@ def install_offer(secure_context: bool, supports_sw: bool, https_lan: bool) -> d
     return {"offer": False, "message": "This browser can't install the remote. It still works here."}
 
 
-def service_worker() -> str:
+def shell_digest(bodies: Iterable[bytes]) -> str:
+    """A short fingerprint of the cached shell bytes, for the worker's cache name."""
+    h = hashlib.sha256()
+    for body in bodies:
+        h.update(hashlib.sha256(body).digest())
+    return h.hexdigest()[:12]
+
+
+def service_worker(revision: str = "") -> str:
     allow = json.dumps(list(SHELL_ASSETS))
-    return f"""const V='smoothcast-shell-{CACHE_VERSION}',OK=new Set({allow});
+    name = f"smoothcast-shell-{CACHE_VERSION}" + (f"-{revision}" if revision.isalnum() else "")
+    return f"""const V='{name}',OK=new Set({allow});
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll([...OK]))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n!==V).map(n=>caches.delete(n))))));
-self.addEventListener('fetch',e=>{{const u=new URL(e.request.url);
-if(e.request.method!=='GET'||u.origin!==location.origin||u.search||!OK.has(u.pathname))return;
-e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)))}});
-self.addEventListener('fetch',e=>{{if(e.request.mode==='navigate')e.respondWith(fetch(e.request).catch(()=>caches.match('/offline.html')))}});
+self.addEventListener('fetch',e=>{{const r=e.request,u=new URL(r.url);
+if(r.mode==='navigate'){{e.respondWith(fetch(r).catch(()=>caches.match('/offline.html',{{cacheName:V}})));return}}
+if(r.method!=='GET'||u.origin!==location.origin||u.search||!OK.has(u.pathname))return;
+e.respondWith(caches.match(r,{{cacheName:V}}).then(c=>c||fetch(r)))}});
 """

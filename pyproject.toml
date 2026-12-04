@@ -452,6 +452,7 @@ py-modules = [
     "progress_model",
     "pseudo_locale",
     "pwa_manifest",
+    "pwa_offline",
     "pychromecast_backend",
     "queue_accessibility",
     "queue_component",
