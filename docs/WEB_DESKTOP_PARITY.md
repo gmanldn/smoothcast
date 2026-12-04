@@ -34,6 +34,10 @@ name the tracking issue. Browser controls are named by `#id` or by the
 | Find and link acquisition | `src/link_acquisition.py` | `#findPanel` | present |
 | Room activity and mesh health | `src/cast_control.py::_reload_services` | `#meshPanel` `#localLivePanel` | present |
 | Stream health | `src/cast_ui.py::stream_health_view.rows(` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` | present |
+| Info tab: stream diagnostics | `src/cast_ui.py::_build_details_card` | `#streamHealth` `#healthThroughput` `#healthLatency` `#healthDecoder` `#healthSegments` `#healthRecoveries` `#state` `#elapsed` | partial (Mode, Encoder, Buffer health, Encoder segments, Video, Audio, Subtitles and Stream URL tracked by #3058) |
+| Info tab: Python threads | `src/cast_ui.py::PYTHON THREADS` | none | gap (#3187) |
+| Info tab: mesh heartbeat | `src/cast_ui.py::_build_mesh_heartbeat_card` | `#meshPanel` | present |
+| Keyboard shortcuts | `src/cast_ui.py::_install_shortcuts` | shared map in `src/shortcut_map.py`, `#shortcutsHelp`, `#findInput` | partial (k, comma, period and digit seek-to-percent tracked by #3186) |
 
 See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal steps (#2007).
 
@@ -43,6 +47,14 @@ See [GTK retirement plan](GTK_RETIREMENT.md) for the dependency-ordered removal 
 publishes (`src/state_parity.py`): the browser page script must read it, or it is a
 reasoned exemption (`STATUS_EXEMPT`), or a shrink-only known gap
 (`STATUS_KNOWN_GAPS`). The known status-field gap list is now empty. The Now Playing Stream health disclosure renders recent measured throughput, latency, decoder state, segment counts and recoveries without extra polling. Buffer and encoder-specific facts not yet published remain tracked by #3058.
+
+## Native-control ratchets (#3065)
+
+`tests/test_native_button_inventory.py` covers labelled buttons plus `_text_button` and
+`_icon_button`. `tests/test_native_shortcut_info_inventory.py` covers every
+`Gtk.ShortcutController` binding and every Info-tab row, heading and card: each needs a
+served web control, a shared shortcut, or a `KNOWN_GAPS` entry with a ticket and the date
+recorded. Desktop drag-and-drop is out of scope (dropped by the owner).
 
 ## Row-level ratchet (#2094)
 
