@@ -22,13 +22,14 @@ import guest_messages
 import headless_library
 import headless_links
 import portal
+import portal_cast_upload
 import portal_commands
 import portal_dispatch
 import portal_host_ops
 import portal_status
 import portal_uploads
 import room_presence
-from cast_portal_queue import PortalQueueMixin
+from cast_portal_queue import PortalQueueController, PortalQueueMixin
 import config_defaults
 import paths
 from config_persistence import configure, flush_config, load_config, save_config
@@ -49,6 +50,7 @@ class HeadlessPortalHost(PortalQueueMixin):
 
     busy = False
     selected_index = None
+    _upload_contributor: str | None = None  # the guest behind the cast-now upload (#3507)
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
@@ -175,6 +177,30 @@ class HeadlessPortalHost(PortalQueueMixin):
             return portal_dispatch.dispatch(self, operation, payload, scheduler=scheduler)
         return run
 
+    def _portal_upload_target(self) -> dict:
+        view = self.owner.receiver_view()
+        return portal_host_ops.upload_target(
+            self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
+            state=view["state"], has_info=view["has_info"], active=view["active"])
+
+    def _cast_upload(self, payload: dict) -> str:
+        """A guest's finished upload, cast now: the desktop's ``portal_cast_upload`` (#3507)."""
+        if payload.get("early"):
+            # No growing-file HLS here, and a partial file must never be direct-cast.
+            # Transient: the finished upload is cast when it completes.
+            raise PortalRequestError(409, "Casting starts when the upload finishes.")
+        self._upload_contributor = PortalQueueController(self)._portal_contributor(payload)
+        return portal_cast_upload.cast_upload(self, payload)
+
+    def set_selection(self, path: str) -> None:
+        """Select a cast-now upload, adding it to Up Next for its guest if needed."""
+        if path not in self.queue:
+            PortalQueueController(self)._portal_enqueue_contributed(
+                path, self._upload_contributor, "upload")
+            if path not in self.queue:
+                raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
+        self.selected_index = self.queue.index(path)
+
     def _portal_handle(self, operation: str, payload: dict) -> object:
         if self._closing:
             raise PortalRequestError(503, "SmoothCast is shutting down")
@@ -192,10 +218,9 @@ class HeadlessPortalHost(PortalQueueMixin):
         if operation == "music_autogain":
             return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
         if operation == "upload_target":
-            view = self.owner.receiver_view()
-            return portal_host_ops.upload_target(
-                self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
-                state=view["state"], has_info=view["has_info"], active=view["active"])
+            return self._portal_upload_target()
+        if operation == "cast_upload":
+            return self._cast_upload(payload)
         if operation == "status":
             return self.status()
         if operation in TRANSPORT_OPERATIONS:
