@@ -224,3 +224,16 @@ Directories, `-n`, 4+ files, testpaths and `SMOOTHCAST_BROWSER_SMOKE` runs stay 
 ## Conflict-marker guard (#3441)
 
 `agent.py ship` scans the files changed against develop with `scripts/ci/conflict_markers.py`. The scan takes no permit and also runs under `--skip-checks` and on the queue path. It exits 1 naming each file and line for a column-0 `<<<<<<< ` or `>>>>>>> ` line, or for `=======` / `|||||||` inside an open block. The fast CI lane runs the same check over the tracked tree. When a parse failure forces `impact_select` to select the full suite, it prints a `WARNING` naming the file.
+
+## Browser-journey closure evidence (#3595)
+
+The portable regression lanes always skip the opt-in real-browser suites (the files
+`scripts/ci/major_browser_smoke.py` runs), and a skipped case is never a pass, so a
+deferred-closure receipt that names one without a platform can never close. Name it
+`linux:tests/test_major_browser_journeys_x.py[::test]` in `finish --defer-close --tests`.
+`reconcile --check-tests` then checks that selector only against the
+`browser-journeys-<sha>` JUnit uploaded by qualify-test's advisory "Browser journeys
+(advisory evidence)" job in the same run. A missing artifact, a missing case, or a
+failed, errored or skipped case still refuses, and the error says which. That job runs
+`major_browser_smoke.py` on hosted Ubuntu with Chromium, never gates promotion and
+never disqualifies the run. Portable selectors still need all three platforms.

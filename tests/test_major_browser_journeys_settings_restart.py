@@ -23,7 +23,8 @@ import headless_e2e as e2e  # noqa: E402
 from browser_journeys import OPT_IN, SKIP_REASON, chromium  # noqa: E402
 from fakecast.receiver import FakeCastReceiver  # noqa: E402
 
-pytestmark = [pytest.mark.integration, pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 
 class _GuestClient(e2e.PortalClient):
