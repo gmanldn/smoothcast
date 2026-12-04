@@ -1771,7 +1771,8 @@ def test_finish_retries_stale_pending_pr_without_releasing_on_conflict(monkeypat
     assert "pending_pr" in task
 
 
-def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path):
+@pytest.mark.parametrize("stale", [False, True])
+def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path, stale):
     remote, coordinator, worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
@@ -1783,6 +1784,11 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     monkeypatch.setattr(agent, "complete_ticket_pr", lambda *args: pytest.fail("independent merge"))
     commit(worker, "queued.txt", "source\n")
     source = run(worker, "rev-parse", "HEAD")
+    if stale:
+        commit(coordinator, "incoming.txt", "independent\n")
+        run(coordinator, "push", "-q", "origin", "develop")
+    monkeypatch.setattr(agent, "merge_origin_develop",
+                        lambda *a: pytest.fail("source-only submission must not merge develop"))
     state = {"number": 9, "headRefName": branch, "headRefOid": source,
              "baseRefName": "develop", "isCrossRepository": False,
              "isDraft": False, "state": "OPEN", "labels": [], "autoMergeRequest": None}
@@ -1822,7 +1828,8 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     # A distinct coordinator allocates the version and integrates the source.
     base = run(coordinator, "rev-parse", "HEAD")
     run(coordinator, "fetch", "-q", "origin", branch)
-    run(coordinator, "checkout", "-qb", "allocation", "FETCH_HEAD")
+    run(coordinator, "checkout", "-qb", "allocation", base)
+    run(coordinator, "merge", "--no-ff", "-qm", "Merge queued source", "FETCH_HEAD")
     head = agent.ship_patch.assign_shipment_patch(coordinator, base)
     run(coordinator, "push", "-q", "origin", f"HEAD:{branch}")
     run(coordinator, "checkout", "-q", "develop")
@@ -1839,6 +1846,9 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     assert len(handovers) == 2 and all(row[1] == merge for row in handovers)
     assert "integrated tree UNVERIFIED" in handovers[-1][3]
     assert "PATCH = 52" in run(worker, "show", "HEAD:src/version.py")
+    assert (worker / "queued.txt").read_text() == "source\n"
+    if stale:
+        assert (worker / "incoming.txt").read_text() == "independent\n"
 
 
 def test_queued_receipt_never_enters_legacy_reallocation(monkeypatch):
