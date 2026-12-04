@@ -1590,6 +1590,41 @@ def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bo
                                         phase=task.get("lease_phase", "exclusive"))) == 0
 
 
+def ship_queue() -> "agent_leases.ShipQueue | None":
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    return agent_leases.ShipQueue((ROOT / common).resolve() / "sc-ship-queue.json") if common else None
+
+
+def wait_for_ship_leases(task: dict, files) -> bool:
+    """Wait (bounded, host FIFO) for other tickets' ship leases on these files to clear (#3513).
+
+    Only reads leases: never extends, edits or releases another agent's claim.
+    Same-ticket rivals and work scopes are left to ``ensure_live_task_claim``.
+    A lookup failure stops waiting and lets the normal claim check decide.
+    """
+    number, me = task["issue"], agent_id()
+    paths = lease_paths(set(files))
+    budget = agent_leases.ship_wait_budget()
+    if not paths or not budget:
+        return True  # SC_SHIP_LEASE_WAIT=0: the claim check refuses at once, as before #3513
+
+    def blockers() -> list[str]:
+        try:
+            live = active_claims(parse_events(recent_comments()), utcnow())
+        except (td.DigestError, SystemExit, OSError):
+            return []
+        others = [c for c in live if c["issue"] != number]
+        return agent_leases.ship_conflicts(paths, others, me, number, lease_paths, now=utcnow())
+
+    queue = ship_queue()
+    ok = agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
+                                      issue=number, queue=queue)
+    if queue is not None:
+        import atexit
+        atexit.register(queue.leave, me)  # a refused or crashed ship never holds its place
+    return ok
+
+
 _SHIP_LEASE: "agent_leases.ShipLease | None" = None
 
 
@@ -1609,7 +1644,11 @@ def begin_ship_lease(task: dict, changed: list[str]) -> bool:
     if _SHIP_LEASE is None or _SHIP_LEASE.issue != number:
         _SHIP_LEASE = agent_leases.ShipLease(acquire, drop, pid_dir=(ROOT / common / "sc-ship-pids"),
                                              agent=me, issue=number)
-    return _SHIP_LEASE.begin(lease_paths(set(changed)))
+    held = _SHIP_LEASE.begin(lease_paths(set(changed)))
+    queue = ship_queue() if held else None
+    if queue is not None:
+        queue.leave(me)  # our lease now fences the files; let the next waiter queue on it
+    return held
 
 
 def end_ship_lease() -> None:
@@ -3090,7 +3129,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
             if not isinstance(state, dict) or state.get("state") != "open":
                 print(f"issue #{task['issue']} is no longer open; review latest state before shipping")
                 return 3
-            if not ensure_live_task_claim(task, branch_diff()):
+            diff = branch_diff()
+            if not wait_for_ship_leases(task, diff) or not ensure_live_task_claim(task, diff):
                 print("worktree preserved; review current claims before shipping")
                 return 3
         branch = task.get("branch") if task else None
@@ -3150,7 +3190,8 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 0
         if task is not None and not ensure_task_scope(task, changed):
             return 3
-        if task is not None and not begin_ship_lease(task, changed):
+        if task is not None and not (wait_for_ship_leases(task, changed)
+                                     and begin_ship_lease(task, changed)):
             print("files in this diff are leased by another shipment; worktree preserved, rerun ship shortly")
             try:
                 held = agent_leases.ship_conflicts(
