@@ -238,3 +238,53 @@ def test_every_host_receivers_op_is_handled_under_the_daemon(monkeypatch):
     with pytest.raises(PortalRequestError) as err:
         op("bogus")
     assert err.value.status == 400
+
+
+def test_receiver_switch_reserves_owner_until_previous_port_is_retired():
+    d, owner, cfg, saved, ports = make()
+    d.refresh()
+    d.select("cast:192.168.1.20:8009")
+    d._cast.append(cast_contract.Device("Den", "192.168.1.21", 8009))
+    seen = []
+
+    def retire():
+        seen.append(owner.handle("play", {"media": "a"}))
+        seen.append(owner.attach(FakePort("unexpected:8009")))
+        ports[0].closed = True
+
+    ports[0].close = retire
+    d.select("cast:192.168.1.21:8009")
+    assert seen == [{"accepted": False, "reason": "no_receiver_owner", "command": "play"}, False]
+    assert ports[0].closed
+    assert owner.snapshot()["receiver"] == "192.168.1.21:8009"
+    assert cfg["device"] == saved[-1]["device"] == "Den"
+
+
+def test_pending_load_refuses_receiver_switch_without_persisting():
+    d, owner, cfg, saved, ports = make()
+    d.refresh()
+    d.select("cast:192.168.1.20:8009")
+    d._cast.append(cast_contract.Device("Den", "192.168.1.21", 8009))
+    work = []
+    owner._spawn = work.append
+    owner.handle("play", {"media": "a"})
+    with pytest.raises(PortalRequestError) as err:
+        d.select("cast:192.168.1.21:8009")
+    assert err.value.status == 409
+    assert owner.snapshot()["receiver"] == "192.168.1.20:8009"
+    assert cfg["device"] == "Living Room" and len(saved) == 1
+    assert not ports[0].closed and len(work) == 1
+    work.pop()()
+
+
+def test_detach_during_receiver_cleanup_cancels_replacement():
+    d, owner, cfg, saved, ports = make()
+    d.refresh()
+    d.select("cast:192.168.1.20:8009")
+    d._cast.append(cast_contract.Device("Den", "192.168.1.21", 8009))
+    ports[0].close = owner.detach
+    with pytest.raises(PortalRequestError) as err:
+        d.select("cast:192.168.1.21:8009")
+    assert err.value.status == 409
+    assert not owner.has_receiver
+    assert cfg["device"] == "Living Room" and len(saved) == 1

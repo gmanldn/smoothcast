@@ -26,7 +26,6 @@ from typing import Any
 import cast_contract
 import device_discovery_core
 import error_log
-import headless_owner
 from portal_errors import PortalRequestError
 
 DEFAULT_CAST_PORT = 8009
@@ -115,6 +114,7 @@ class ReceiverDirectory:
         self._port_factory = port_factory
         self._run, self._on_change, self._clock = run, on_change, clock
         self._lock = threading.RLock()
+        self._selection_lock = threading.Lock()
         self._cast: list = []
         self._dlna: list = []
         self._scanned_at: float | None = None
@@ -195,30 +195,24 @@ class ReceiverDirectory:
         return cast_receiver_port.CastReceiverPort(address)
 
     def _switch(self, address: str, name: str, uuid: str) -> None:
-        if address == self._bound():
+        # Serialize selection and persistence, including local-API interleavings.
+        with self._selection_lock:
+            if self._closing:
+                raise PortalRequestError(409, "Receiver discovery is closing.")
+            if address != self._bound():
+                port = self._make_port(address)
+                if not self.owner.switch_idle(port, self._retire):
+                    raise PortalRequestError(409, "Stop this cast before switching receivers.")
             self._persist(name, uuid)
-            return
-        port = self._make_port(address)
-        previous = self._swap(port)
-        self._persist(name, uuid)
-        if previous is not None and hasattr(previous, "close"):
+
+    @staticmethod
+    def _retire(previous) -> None:
+        close = getattr(previous, "close_idle", None) or getattr(previous, "close", None)
+        if close is not None:
             try:
-                previous.close()
-            except Exception:  # noqa: BLE001 - a failed release of the old receiver must not undo the switch
+                close()
+            except Exception:  # noqa: BLE001 - report cleanup failure; never undo selection
                 error_log.log("Headless receiver close failed", exc_info=True, code="cast.backend_failure")
-
-    def _swap(self, port):
-        """Replace the bound receiver; 409 while this core owns a running cast. Returns the old one.
-
-        Host operations share the one owner scheduler with play, so check-then-swap is serial.
-        """
-        playback = self.owner.room.snapshot()["playback"]
-        if playback["owner"] == headless_owner.OWNER_ID and playback["status"] != "idle":
-            raise PortalRequestError(409, "Stop this cast before switching receivers.")
-        previous = getattr(self.owner, "_port", None)
-        self.owner.detach()  # releases a stale idle claim; the queue is kept
-        self.owner.attach(port)
-        return previous
 
     def _persist(self, name: str, uuid: str) -> None:
         self.cfg["device"], self.cfg["device_uuid"] = name, uuid
@@ -263,7 +257,7 @@ class ReceiverDirectory:
     def _restore(self) -> None:
         """After a scan: bind the saved receiver by uuid, else by a unique name."""
         saved_uuid, saved = str(self.cfg.get("device_uuid") or ""), str(self.cfg.get("device") or "")
-        if self.owner.has_receiver or not (saved_uuid or saved):
+        if self._closing or self.owner.has_receiver or not (saved_uuid or saved):
             return
         with self._lock:
             matches = [d for d in self._cast if d.host and saved_uuid and d.uuid == saved_uuid]

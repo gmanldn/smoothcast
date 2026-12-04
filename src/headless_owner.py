@@ -88,6 +88,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         """Drop the receiver and release ownership; the queue is kept."""
         with self._lock:
             if self._detaching:
+                self._load_generation += 1  # cancel any reserved replacement
                 return
             self._detaching = True
             port, self._port = self._port, None
@@ -101,6 +102,34 @@ class HeadlessOwner(ReceiverStatusMixin):
         finally:
             with self._lock:
                 self._detaching = False
+
+    def switch_idle(self, port: ReceiverPort, retire: Callable[[ReceiverPort], None]) -> bool:
+        """Reserve the owner during idle receiver replacement, including old-port cleanup."""
+        with self._lock:
+            state = self.room.snapshot()["playback"]
+            if self._detaching or not self._load_idle.is_set() or state["status"] != "idle":
+                return False
+            self._detaching = True
+            previous, self._port = self._port, None
+            self._load_generation += 1
+            generation = self._load_generation
+            self._pending_status = None
+            self._disarm()
+            if state["owner"] == OWNER_ID:
+                self._send("release")
+        installed = False
+        try:
+            self._close_status()
+            if previous is not None:
+                retire(previous)
+            with self._lock:
+                if generation == self._load_generation:
+                    self._port = port
+                    installed = True
+        finally:
+            with self._lock:
+                self._detaching = False
+        return installed
 
     def snapshot(self) -> dict:
         snap = self.room.snapshot()
