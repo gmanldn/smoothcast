@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import streamer
 import video_policy as vp
 from video_policy import Crop, Idet, Plan
+from gui_source import requires_gui_modules
 
 LETTERBOX = Crop(640, 360, 0, 60)
 
@@ -286,8 +287,15 @@ def test_preview_runs_both_detectors_regardless_of_the_flags_and_never_caches(tm
     assert quiet == vp.Detection()                                 # a failed pass means 'nothing found'
 
 
+def test_preferences_expose_the_switches():
+    import settings_catalog
+    assert "auto_crop" in settings_catalog.HOST_CONTROLS
+    assert "auto_deinterlace" in settings_catalog.HOST_CONTROLS
+
+
+@requires_gui_modules("preferences_ui.py", "preferences_picture_ui.py", "picture_check.py")
 def test_preferences_expose_the_switches_and_the_film_check():
-    # The film-check card lives in PicturePreferencesMixin (preferences_picture_ui).
+    # The film-check card lived in PicturePreferencesMixin (preferences_picture_ui).
     prefs = "\n".join((ROOT / "src" / name).read_text(encoding="utf-8")
                       for name in ("preferences_ui.py", "preferences_picture_ui.py"))
     assert '"auto_crop"' in prefs and '"auto_deinterlace"' in prefs
