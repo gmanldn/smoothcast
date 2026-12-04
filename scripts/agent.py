@@ -160,6 +160,8 @@ def parse_events(comments: list[dict]) -> list[dict]:
             events.append({"kind": marker.group(1), "issue": issue, "agent": fields.get("agent", "?"),
                            "at": at,
                            "ttl": (agent_leases.clamp_ship_ttl(fields.get("ttl")) if fields.get("phase") == "ship"
+                                   else agent_leases.clamp_work_ttl(fields.get("ttl"))
+                                   if fields.get("phase") == "work" and not fields.get("files")
                                    else safe_claim_ttl(fields.get("ttl"))),
                            "phase": ("work" if fields.get("phase") == "work" and not fields.get("files")
                                      else "ship" if fields.get("phase") == "ship" else "exclusive"),
@@ -1362,6 +1364,16 @@ def post_claim(number: int, body: str) -> int:
         f"Claim on #{number} could not be confirmed. Check issue comments before retrying.")
 
 
+def _local_lease_table():
+    """Host-wide lease table in the git common dir; None when unavailable (comment protocol only)."""
+    if os.environ.get("SC_LOCAL_LEASES") == "0":
+        return None
+    try:
+        return agent_leases.LocalLeaseTable(ROOT / git("rev-parse", "--git-common-dir").strip() / "sc-local-leases")
+    except (OSError, subprocess.SubprocessError, SystemExit):
+        return None
+
+
 def cmd_claim(a: argparse.Namespace) -> int:
     a.retry_selection = False
     me = agent_id()
@@ -1379,8 +1391,15 @@ def cmd_claim(a: argparse.Namespace) -> int:
         return 3
     files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
     phase = getattr(a, "phase", "exclusive")
-    ttl = agent_leases.clamp_ship_ttl(a.ttl) if phase == "ship" else proportional_ttl(files, a.ttl)
+    ttl = (agent_leases.clamp_ship_ttl(a.ttl) if phase == "ship"
+           else agent_leases.clamp_work_ttl(a.ttl) if phase == "work" else proportional_ttl(files, a.ttl))
     a.effective_ttl = ttl
+    if phase != "ship" and (local := _local_lease_table()):
+        state, holder = local.acquire(a.number, me, ttl)  # host-wide fast path (#3269)
+        if state == "held":
+            print(f"CONFLICT: #{a.number} already claimed by {holder} on this host")
+            a.retry_selection = True
+            return 3
 
     def check() -> list[str]:
         return conflicts(a.number, files, me, active_claims(parse_events(recent_comments()), utcnow()))
@@ -1497,7 +1516,7 @@ def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bo
                                                 ttl=safe_claim_ttl(task.get("lease_ttl", mine[-1]["ttl"])),
                                                 phase=task.get("lease_phase", "exclusive"))) == 0
         remaining = (mine[-1]["at"] + timedelta(minutes=mine[-1]["ttl"]) - utcnow()).total_seconds()
-        if remaining < 900:
+        if remaining < min(900, mine[-1]["ttl"] * 30):
             return cmd_heartbeat(argparse.Namespace(number=number)) == 0
         return True
     # Claim expiry grants no ownership. Existing race arbitration must win.
@@ -1690,6 +1709,8 @@ def local_agent_ids() -> set[str]:
 
 def release(number: int, note: str, as_agent: str | None = None) -> None:
     me = as_agent or agent_id()
+    if (local := _local_lease_table()) is not None:
+        local.release(number, me)
     posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                 f"body=Released: {me}. {note}\n<!-- sc-release v1 agent={me} -->")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
