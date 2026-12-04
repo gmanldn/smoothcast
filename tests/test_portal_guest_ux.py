@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
+import re
 from types import SimpleNamespace
 
 import portal
@@ -1084,7 +1085,13 @@ def test_web_fine_transport_buttons_use_authoritative_fences():
         assert any(tag == "button" and attrs.get("id") == ident and "disabled" in attrs
                    for tag, attrs in page.elements)
     text = portal._HTML
-    assert "shortcutState=s;renderExtraTransport(s)" in text
+    # The fine transport renders from the same authoritative status the render just stored:
+    # nothing between storing it and rendering may replace either (other renders may sit there).
+    stored = text.split("shortcutState=s;", 1)
+    assert len(stored) == 2 and "renderExtraTransport(s)" in stored[1]
+    between = stored[1].split("renderExtraTransport(s)", 1)[0]
+    assert len(between) < 200, between
+    assert not re.search(r"(?<![=!<>])\b(?:s|shortcutState)\s*=(?!=)", between), between
     assert "expected_session_id:state.session_id,expected_revision:state.revision" in text
     assert "void act(transportAction,undefined,envelope)" in text
 
