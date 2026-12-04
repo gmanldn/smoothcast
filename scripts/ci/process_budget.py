@@ -17,6 +17,7 @@ a crashed worker can never leak a permit and no expiry clock is needed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import os
 import random
@@ -273,13 +274,22 @@ def _drain_after_kill(proc: subprocess.Popen, partial: bytes | str | None) -> st
 
 
 def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: int | None = None,
-                root: Path | None = None, cwd: Path | None = None, weight: int = 1) -> Result:
-    """Run *cmd* under a host-wide permit; the whole process group dies on timeout."""
-    try:
-        permit = acquire(slots, wait, root, weight=weight)
-    except BudgetWaitExceeded as exc:
-        return Result("budget-wait", None, str(exc))
-    with permit:
+                root: Path | None = None, cwd: Path | None = None, weight: int = 1,
+                permit: Permit | None = None) -> Result:
+    """Run *cmd* under a host-wide permit; the whole process group dies on timeout.
+
+    A caller that already holds a *permit* (a batch running several commands) passes it in:
+    it is used, never re-queued for, and left held for the caller to release.
+    """
+    if permit is None:
+        try:
+            permit = acquire(slots, wait, root, weight=weight)
+        except BudgetWaitExceeded as exc:
+            return Result("budget-wait", None, str(exc))
+        guard = permit
+    else:
+        guard = contextlib.nullcontext()
+    with guard:
         flags = {"start_new_session": True} if os.name == "posix" else {
             "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

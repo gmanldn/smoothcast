@@ -121,6 +121,21 @@ def test_deferral_is_recorded_durably_and_replaced_by_verdict(tmp_path):
     assert json.loads(ledger.read_text())["abc"]["verdict"] == "certified"
 
 
+class _Permit:
+    released = 0
+
+    def release(self):
+        type(self).released += 1
+
+
+def _fake_permit(monkeypatch, slots=3):
+    acquired = []
+    monkeypatch.setattr(bc.process_budget, "default_slots", lambda *a, **k: slots)
+    monkeypatch.setattr(bc.process_budget, "acquire",
+                        lambda s, wait, root=None, weight=1: acquired.append(weight) or _Permit())
+    return acquired
+
+
 def _fake_budget(monkeypatch, script):
     """Replace process_budget.run_bounded; *script* maps a test file to a (status, rc, out) result."""
     calls = []
@@ -132,6 +147,7 @@ def _fake_budget(monkeypatch, script):
         return bc.process_budget.Result(*script[f])
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    _fake_permit(monkeypatch)
     return calls
 
 
@@ -250,6 +266,36 @@ def test_status_requires_unambiguous_sha_and_prints_identity(tmp_path, monkeypat
     assert json.loads(capsys.readouterr().out)["verdict"] == "unverified"
 
 
+<<<<<<< HEAD
+def test_one_slot_means_one_shard_one_permit_held_for_the_whole_batch(monkeypatch):
+    ran = []
+
+    def fake(cmd, *, timeout, wait, permit=None, **kw):
+        ran.append(permit)
+        return bc.process_budget.Result("ok", 0, "")
+
+    monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    acquired = _fake_permit(monkeypatch, slots=1)
+    _Permit.released = 0
+    run = bc.pytest_runner(shards=3, files_per_run=1)
+    assert run(["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]) == []
+    assert acquired == [1]  # one acquisition, weight 1, not one per shard or per group
+    assert len(ran) == 3 and all(p is ran[0] and p is not None for p in ran)  # shared, never re-queued
+    assert _Permit.released == 1
+
+
+def test_batch_permit_wait_is_unverified_not_green(monkeypatch):
+    def refuse(*a, **k):
+        raise bc.process_budget.BudgetWaitExceeded("no permit")
+
+    monkeypatch.setattr(bc.process_budget, "default_slots", lambda *a, **k: 2)
+    monkeypatch.setattr(bc.process_budget, "acquire", refuse)
+    try:
+        bc.pytest_runner(shards=3)(["tests/test_a.py"])
+        raise AssertionError("expected Incomplete")
+    except bc.Incomplete as exc:
+        assert "budget-wait" in str(exc)
+=======
 def test_batch_reuses_selection_for_identical_path_sets_and_stamp_flag(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     select = imp.select
@@ -268,3 +314,4 @@ def test_batch_reuses_selection_for_identical_path_sets_and_stamp_flag(tmp_path,
     assert len(calls) == 1
     assert len(results) == 200
     assert all(row["selection_groups"] == 1 for row in results.values())
+>>>>>>> origin/develop
