@@ -162,3 +162,30 @@ def test_matching_but_invalid_sha_cannot_admit_upgrade():
                              committed_schema=3).allowed
     assert not verify_staged(StagedBuild(SHA, -1), expected_sha=SHA,
                              committed_schema=-1).allowed
+
+
+def test_nonvoter_cannot_activate_without_an_authoritative_majority():
+    nodes = [node("n1"), node("n2", healthy=False), node("n3", healthy=False),
+             node("client", voter=False)]
+    assert admit(nodes, target_id="client").code == "quorum_at_risk"
+    assert admit(nodes, target_id="client", safe_override=True).code == "quorum_at_risk"
+    assert admit([node("client", voter=False)], target_id="client").code == "quorum_at_risk"
+
+
+def test_observed_drain_blocks_even_a_safe_second_activation():
+    from dataclasses import replace
+
+    nodes = [node("n1"), node("n2"), node("n3"),
+             replace(node("client", voter=False), draining=True)]
+    assert admit(nodes).code == "drain_in_progress"
+    assert admit(nodes, target_id="client", safe_override=True).code == "drain_in_progress"
+    assert admit([replace(n, draining=False) for n in nodes]).allowed
+
+
+def test_draining_voter_is_not_a_leadership_successor():
+    from dataclasses import replace
+
+    nodes = (node("writer", log=10), replace(node("draining", log=12), draining=True),
+             node("ready", log=10))
+    assert choose_successor(nodes, writer_id="writer", committed_index=10).node_id == "ready"
+    assert choose_successor(nodes[:2], writer_id="writer", committed_index=10) is None
