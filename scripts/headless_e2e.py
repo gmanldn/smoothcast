@@ -119,10 +119,24 @@ def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
     return Path(path).read_text("utf-8", "replace") if path else ""
 
 
+def _portal_answers(port: int) -> bool:
+    """True once the portal serves HTTP (the socket appears first: it takes the singleton lock)."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        conn.request("GET", "/api/session", headers={"Host": f"127.0.0.1:{port}"})
+        conn.getresponse().read()
+        return True
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
 def wait_for_socket(sandbox: Sandbox, proc: subprocess.Popen, timeout: float = 30.0) -> bool:
+    """Ready means the local socket exists and the portal answers HTTP."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and proc.poll() is None:
-        if sandbox.socket_path.exists():
+        if sandbox.socket_path.exists() and _portal_answers(sandbox.portal_port):
             return True
         time.sleep(0.05)
     return False
@@ -146,7 +160,7 @@ class PortalClient:
         if isinstance(body, dict):
             head["Content-Type"] = "application/json"
             body = json.dumps(body).encode()
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=5)
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=30)  # upload finalise runs ffprobe
         try:
             conn.request(method, path, body=body, headers=head)
             reply = conn.getresponse()
