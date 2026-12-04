@@ -245,3 +245,43 @@ def test_windows_taskkill_timeout_still_attempts_leader_kill(monkeypatch):
     pb._kill_group(proc)
     assert kill.call_args.kwargs["timeout"] == pb.CLEANUP_SECONDS
     proc.kill.assert_called_once()
+
+
+def test_waiters_are_served_in_arrival_order(tmp_path):
+    """FIFO: with one slot, early waiters win even if a later one polls at a luckier moment."""
+    import threading
+    first = pb.acquire(slots=1, wait=5, root=tmp_path)
+    order, threads = [], []
+
+    def waiter(name):
+        with pb.acquire(slots=1, wait=20, root=tmp_path):
+            order.append(name)
+            time.sleep(0.05)
+
+    for name in "BCDE":
+        t = threading.Thread(target=waiter, args=(name,))
+        t.start()
+        threads.append(t)
+        time.sleep(0.15)  # distinct arrival times
+    first.release()
+    for t in threads:
+        t.join(30)
+    assert order == list("BCDE")
+
+
+def test_dead_waiter_does_not_block_the_queue(tmp_path):
+    """A waiter that crashed (ticket lock gone) is skipped, never a head-of-line blocker."""
+    (tmp_path / "q-00000000000000000001-1-dead").write_text("")  # no live lock holder
+    with pb.acquire(slots=1, wait=5, root=tmp_path):
+        pass
+    assert not list(tmp_path.glob("q-*dead"))
+
+
+def test_timed_out_waiter_leaves_no_ticket(tmp_path):
+    held = pb.acquire(slots=1, wait=5, root=tmp_path)
+    try:
+        pb.acquire(slots=1, wait=0.3, root=tmp_path)
+    except pb.BudgetWaitExceeded:
+        pass
+    held.release()
+    assert not list(tmp_path.glob("q-*"))
