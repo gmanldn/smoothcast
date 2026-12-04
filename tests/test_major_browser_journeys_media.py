@@ -4,7 +4,8 @@
 away: the first page arrives quickly with exact per-tab counts, the tablist follows
 the arrow keys, search narrows every count and says when nothing matches, Show more
 pages without losing focus, away copies offer a request, and every control is a
-44 px target with no sideways scrolling at 320 px. Run through
+44 px target with no sideways scrolling at 320 px. Media links to Find's folder
+browser for drill-down by folder (#3584). Run through
 ``scripts/ci/major_browser_smoke.py``.
 """
 from __future__ import annotations
@@ -46,6 +47,15 @@ class HouseLibrary:
             {"id": "local", "name": "This computer", "online": True, "folders": [{"label": "Films", "count": FILMS}]},
             {"id": "den", "name": "Den PC", "online": True, "folders": [{"label": "Music", "count": TRACKS}]},
         ]}
+
+    def browse(self, origin, folder, path="", cursor=None):
+        """Den PC / Music holds one folder per album, each with one disc folder."""
+        if (origin, folder) != ("den", "Music"):
+            return None
+        self.calls.append(("browse", origin, folder, path))
+        dirs = ([{"name": f"Album {i}", "count": 12} for i in range(3)] if not path
+                else [{"name": "Disc 1", "count": 12}] if path.count("/") == 0 else [])
+        return {"origin": origin, "folder": folder, "path": path, "dirs": dirs, "items": [], "next": None}
 
     def pool(self, kind=None, offset=0, limit=PAGE, text=""):
         self.calls.append((kind, offset, text))
@@ -136,6 +146,38 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaMore", "Show more keeps focus"
             assert page.evaluate(PANE)["sideways"] == 0
             assert ("video", 240, "") in library.calls, "paging asks the library for the next page only"
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("viewport", [(320, 800), (1280, 900)], ids=["phone-320", "desktop"])
+def test_media_links_to_the_folder_browser_for_drill_down(viewport):
+    room = Room([])
+    library = HouseLibrary()
+    room.server.library_browser = library
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", viewport)
+            page = ann.page
+            ann.open("mediaPanel")
+            _wait_rows(page, "n === 120")
+            link = page.locator("#mediaPanel a[href='#libraries']")
+            assert link.count() == 1, "Media has no way to browse by folder"
+            assert page.evaluate(PANE)["small"] == []
+            link.click()
+            page.wait_for_function(
+                "() => document.getElementById('dashboard').getAttribute('data-room-blade') === 'findPanel'"
+                " && document.getElementById('libraries').open", timeout=8000)
+            assert page.evaluate("() => document.activeElement === document.querySelector('#libraries > summary')"), \
+                "focus is left on the hidden Media link"
+            body = page.locator("#libBody")
+            body.locator("h3", has_text="Den PC").wait_for(timeout=8000)
+            body.locator("li", has_text="Music").locator("button", has_text="Browse").click()
+            body.locator("p", has_text="Den PC / Music").wait_for(timeout=8000)
+            body.locator("li", has_text="Album 1").locator("button", has_text="Open").click()
+            body.locator("p", has_text="Den PC / Music / Album 1").wait_for(timeout=8000)
+            assert ("browse", "den", "Music", "Album 1") in library.calls
             ann.assert_clean()
     finally:
         room.close()
