@@ -1,0 +1,125 @@
+"""Link acquisition for the daemon-hosted web room (#3439, #2007). GTK-free.
+
+The desktop builds ``portal.Portal``, whose constructor gives the room server a
+``link_readiness_provider`` and, when a worker is ready, a ``LinkJobs``;
+``portal_service.PortalService`` then qualifies external search off the UI
+thread and publishes ``LinkJobs`` once it passes. The daemon binds the room
+server directly, so ``DaemonLinks`` does the same three things for it:
+
+- the provider comes from the same owner switches (``portal_link_youtube`` /
+  ``portal_link_magnet``, read once: they apply after a room restart);
+- finished downloads join Up Next through the server's own ``queue_add``
+  dispatch with the requesting session as owner, never cast at once;
+- search qualification (``link_setup.prepare_room``) runs on its own daemon
+  thread, never blocks serving and never raises into the daemon.
+
+Nothing external runs until a provider reports a capability. Under
+``SMOOTHCAST_TEST_CONTEXT=1`` qualification is skipped unless injected, as in
+``PortalService``.
+"""
+from __future__ import annotations
+
+import os
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+import link_acquisition
+
+KINDS = ("youtube", "magnet")
+
+
+def link_kinds(cfg: dict) -> tuple[str, ...]:
+    """The link kinds the owner allows guests to acquire (explicit ``True`` only)."""
+    return tuple(kind for kind in KINDS if cfg.get("portal_link_" + kind) is True)
+
+
+def _start_thread(name: str, target: Callable[[], None]) -> None:
+    threading.Thread(target=target, name=name, daemon=True).start()
+
+
+class DaemonLinks:
+    """Attach link acquisition to a bound room server; ``close`` cancels its jobs."""
+
+    def __init__(self, server, uploads_root: Path, cfg: dict, *,
+                 provider_factory: Callable | None = None,
+                 prepare: Callable | None = None,
+                 spawn: Callable[[str, Callable[[], None]], None] = _start_thread,
+                 log: Callable[[str], object] = print) -> None:
+        self.server = server
+        self.root = Path(uploads_root) / "link-acquisitions"
+        self.cfg = cfg
+        self._factory = provider_factory
+        self._prepare = prepare
+        self._spawn = spawn
+        self._log = log
+        self._lock = threading.Lock()
+        self._closed = False
+        self.provider: Any = None
+
+    def attach(self) -> None:
+        """Publish the provider, jobs when a worker is ready, then qualify search off-thread."""
+        try:
+            factory = self._factory or link_acquisition.CommandProvider
+            provider = self.provider = factory(link_kinds(self.cfg))
+            self.server.link_readiness_provider = provider
+            if any(provider.capabilities().values()):
+                self._publish()
+        except Exception as exc:  # noqa: BLE001 - optional; the room serves without links
+            self._report("SmoothCast link acquisition unavailable: " + type(exc).__name__)
+            return
+        self._start_search(provider)
+
+    def _start_search(self, provider) -> None:
+        prepare = self._prepare
+        if prepare is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            return
+        if not provider.kinds:
+            return
+        if prepare is None:
+            from link_setup import prepare_room
+            prepare = prepare_room
+
+        def work() -> None:
+            try:
+                _ok, message = prepare(provider)
+                self._report("SmoothCast external search: " + message)
+                self._publish()
+            except Exception as exc:  # noqa: BLE001 - optional search must not stop the room
+                self._report("SmoothCast external search setup failed: " + type(exc).__name__)
+
+        self._spawn("room-search-qualification", work)
+
+    def _publish(self) -> None:
+        server, provider = self.server, self.provider
+        with self._lock:
+            if self._closed or provider is None or server.link_jobs is not None:
+                return
+            stopping = getattr(server, "stopping", None)
+            if stopping is not None and stopping.is_set():
+                return
+            if not (provider.search_available() or provider.magnet_search_available()
+                    or any(provider.capabilities().values())):
+                return
+
+            def deliver(owner, path) -> None:
+                # The room's authenticated queue authority; never cast now.
+                server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
+                                              "_portal_source": "link",
+                                              "_portal_auth_key": owner})
+
+            server.link_jobs = link_acquisition.LinkJobs(
+                self.root, provider, deliver, server.session_key_active)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            jobs = getattr(self.server, "link_jobs", None)
+        if jobs is not None:
+            jobs.close()
+
+    def _report(self, message: str) -> None:
+        try:
+            self._log(message)
+        except (BrokenPipeError, OSError):
+            pass
