@@ -12,7 +12,7 @@ def refresh_peer_links(window: Any, peers: list[dict[str, Any]], *,
     if box is None:
         return
     if gtk is None:
-        from gi.repository import Gtk as gtk
+        from gi_lazy import Gtk as gtk  # desktop-only adapter, loaded on first use (#3572)
 
     name_counts: dict[str, int] = {}
     for peer in peers:

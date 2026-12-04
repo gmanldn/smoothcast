@@ -29,7 +29,7 @@ class _WindowSettingsEffects:
         self.w = window
 
     def color_scheme(self, value: object) -> None:
-        from gi.repository import GLib  # desktop app only
+        from gi_lazy import GLib  # desktop app only; keeps cast_portal below the UI layer (#3572)
         self.w.app.scheme_action.set_state(GLib.Variant("s", value))
         self.w._apply_color_scheme()
 
