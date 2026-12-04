@@ -178,6 +178,38 @@ address, port and `house_pin_enabled` from the profile; `start`/`attach` are the
 BLOCKER for the default flip: the daemon has no receiver discovery or selection (only
 `SMOOTHCAST_RECEIVER`), and `LocalApiServer` needs `os.getuid`/AF_UNIX (no Windows).
 
+**The flip is one line.** `DEFAULT_MODE = "daemon"` in `setup/daemon_default.py` (default
+`"native"`; `SMOOTHCAST_LAUNCH=daemon` or `--web-daemon` opts in today). The desktop entry
+derives `StartupNotify` from it (`scripts/install_desktop.py`). Prepared before the flip:
+`launch.gui_instances` also matches `sc_core_daemon.py` (a native launch beside a daemon
+prints its web URL and never reclaims it); `auto_update.request_primary_quit` sends SIGTERM
+only to a pid named by `core.json`, owned by this user and running `sc_core_daemon.py`
+(a GTK pid keeps gdbus); `managed_probe.entry_present` accepts either entry; `--minimised`
+starts or attaches without opening a browser. Windows/macOS process discovery (psutil, `ps`)
+and the SIGTERM path are UNVERIFIED (no host).
+
+### Decisions for the owner before the flip (#2007 cutover prep)
+
+1. **Daemon shutdown and a live cast.** `sc_core_daemon.run` clears the endpoint, saves the
+   queue, calls `owner.detach()` (room `release`, not stop) and exits; the streamer server,
+   encoder and caster run in their own sessions and keep serving (the e2e sandbox has to
+   `reap_strays` them). The later `port.close()` never runs because `detach()` already cleared
+   `owner._port`, so today a direct/HLS cast survives a daemon stop and the updater's
+   restart. That is by accident of ordering: fixing the dead branch would call `Session.stop`
+   and end the cast. Keep it dead, or make the intent explicit with a test (follow-up).
+   Not verified: that a restarted daemon re-adopts the surviving stream (UNVERIFIED, needs a
+   fakecast restart test).
+2. **Version skew.** The first update across the flip is run by the previous generation's
+   updater, whose `gui_instances` only knows `cast_control.py`: after relaunching the daemon
+   it sees no primary, reports the live build unverified and may roll back. Decision: ship
+   the daemon-aware updater (`launch`, `auto_update`, `managed_probe` above) in at least one
+   release before `DEFAULT_MODE` flips, so the updater that performs the flip understands it.
+3. **Rollback to a pre-cutover generation.** The mode is read from each generation's own
+   `daemon_default.py`, so a rolled-back generation launches what it launched then (GTK).
+   The updater stops the daemon first (SIGTERM above) so the old GTK app does not meet a live
+   core lock. A generation older than #3239 has a portal-less `--core` daemon: never start
+   it from a newer launcher (`launch_failed` prints the log path; no silent fallback).
+
 ## Open parity evidence before step 5
 
 - #2094 web controls now exist for every item once listed here (see
