@@ -16,18 +16,18 @@ from test_discovery_identity import device, window
 
 
 def test_default_device_is_empty_and_survives_config_loading():
-    import cast_widgets
+    import config_defaults
+    import config_persistence
 
     assert castctl.DEFAULT_DEVICE == ""
-    assert cast_widgets.DEFAULTS["device"] == ""
-    defaults = cast_widgets.DEFAULTS
+    assert config_defaults.DEFAULTS["device"] == ""
+    defaults = config_defaults.DEFAULTS
     for raw in ({}, {"device": ""}, {"device": "   "}):
         assert config_control.sanitise_config(raw, defaults)["device"] == ""
     kept = config_control.sanitise_config({"device": "Kitchen"}, defaults)
     assert kept["device"] == "Kitchen"
 
-    with mock.patch.object(cast_widgets, "CONFIG_FILE", ROOT / "missing-test-config.json"):
-        assert cast_widgets.load_config()["device"] == ""
+    assert config_persistence.load_config(ROOT / "missing-test-config.json")["device"] == ""
 
 
 @pytest.mark.parametrize("blank", ["", "  "])

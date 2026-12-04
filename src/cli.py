@@ -136,5 +136,6 @@ def _main() -> int:
     import daemon_launch
     return daemon_launch.main(sys.argv[1:], opener=browser_open.make_opener())
 
+
 if __name__ == "__main__":
     sys.exit(main())

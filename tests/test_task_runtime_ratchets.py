@@ -39,13 +39,7 @@ def test_every_runtime_task_names_an_owner_scope():
 
 # Raw GLib.idle_add call sites per file. Hot paths use ui_dispatcher.CoalescingDispatcher,
 # owner_loop, or a source-id guard; new raw idle_add calls need a justification here.
-IDLE_ADD_ALLOWED = {
-    "cast_control.py": 6,  # startup/one-shot lifecycle hops
-    "find_ui.py": 1,  # batched rendering; single tracked source id
-    "music_import_ui.py": 2,  # progress already throttled (PROGRESS_INTERVAL, every 16 tags)
-    "preferences_update_ui.py": 4,  # one-shot completion of a user-started check
-    "preferences_link_ui.py": 1,  # one-shot setup completion
-}
+IDLE_ADD_ALLOWED: dict[str, int] = {}  # the GTK window's raw hops went with it (#2007)
 
 
 def test_raw_idle_add_does_not_grow():

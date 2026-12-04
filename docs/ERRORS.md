@@ -258,15 +258,6 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed.
   2. Check that the SmoothCast data folder is writable.
 
-<a id="errors-ui-main-loop-stall"></a>
-## `ui.main_loop_stall`
-
-- Severity: warning; retryable: yes
-- Message: The SmoothCast window stopped responding briefly. Include Copy diagnostics if it keeps happening.
-- Try:
-  1. Wait a moment for the window to recover.
-  2. Use Copy diagnostics and include it in a bug report.
-
 <a id="errors-ui-join-slate-failed"></a>
 ## `ui.join_slate_failed`
 
@@ -371,15 +362,6 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 
 - Severity: info; retryable: yes
 - Message: A background job in SmoothCast failed. Playback is not affected.
-- Try:
-  1. No action is needed.
-  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
-
-<a id="errors-runtime-glib-callback-failed"></a>
-## `runtime.glib_callback_failed`
-
-- Severity: info; retryable: yes
-- Message: A background callback in the SmoothCast window failed. Playback is not affected.
 - Try:
   1. No action is needed.
   2. Use Copy diagnostics and include it in a bug report if it keeps happening.

@@ -78,7 +78,9 @@ def test_psutil_style_listing_finds_the_daemon(tree):
         assert launch.gui_instances(NO_PROC, target=tree / "src" / "cast_control.py") == [21]
 
 
-def test_native_launch_beside_a_daemon_points_at_the_web_ui_and_never_reclaims(capsys):
+def test_launch_beside_a_daemon_goes_on_to_attach_and_never_reclaims():
+    # Since the cutover (#2007) a second launch attaches to the running daemon and opens
+    # its web UI (launch.main -> daemon_launch.attach); it is never activated or reclaimed.
     reclaimed = []
     endpoint = {"pid": 5, "url": "http://h:1/"}
     with mock.patch.object(launch, "gui_instances", return_value=[5]), \
@@ -86,9 +88,8 @@ def test_native_launch_beside_a_daemon_points_at_the_web_ui_and_never_reclaims(c
          mock.patch.object(launch, "activate_existing",
                            side_effect=AssertionError("a daemon has no window to activate")):
         assert launch.ensure_single_instance([], Path("/x/src/cast_control.py"),
-                                             reclaim=reclaimed.append) == 3
+                                             reclaim=reclaimed.append) is None
     assert reclaimed == []
-    assert "http://h:1/" in capsys.readouterr().err
 
 
 def test_a_gtk_primary_beside_the_daemon_endpoint_is_not_mistaken_for_it():

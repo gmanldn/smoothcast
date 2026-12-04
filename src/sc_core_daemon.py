@@ -65,6 +65,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
         core.start()
+        sc_core_steps.start_install_store()
         daemon_launch.publish_build_identity()
         while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
             pass

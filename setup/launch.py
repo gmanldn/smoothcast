@@ -415,12 +415,6 @@ def _only_the_daemon(pids: list[int]) -> bool:
     return bool(endpoint) and set(pids) == {endpoint["pid"]}
 
 
-def _daemon_url_hint() -> str:
-    """`` at <url>`` from the daemon's published endpoint, or an empty string."""
-    endpoint = _daemon_endpoint()
-    return f" at {endpoint['url']}" if endpoint else ""
-
-
 def ensure_single_instance(args: list[str], target: Path | None = None,
                            reclaim=None) -> int | None:
     """Exit code to stop launching, or None to start a new instance.
@@ -433,10 +427,9 @@ def ensure_single_instance(args: list[str], target: Path | None = None,
         return None
     if _only_the_daemon(pids):
         # A headless daemon owns the receivers. It has no D-Bus window to activate and
-        # must never be reclaimed as "hung"; point at its web UI instead (#2007).
-        print("SmoothCast is already running as the background service. Open its web UI"
-              f"{_daemon_url_hint()} or stop that process first.", file=sys.stderr)
-        return 3
+        # must never be reclaimed as "hung": the launch goes on and attaches to it, which
+        # opens its web UI (daemon_launch.attach, #2007 cutover).
+        return None
     # Do not mistake successful activation of a different source tree for
     # successful startup of the selected installed runtime.
     if target is None:
@@ -699,19 +692,30 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     # An activated generation (managed install) runs instead of the flat tree; the
     # launcher stays resident to acknowledge the commit the new daemon publishes.
     target = managed_target()
+    app = target[1] if target is not None else ROOT / "src" / "cast_control.py"
+    # Always look for a running primary BEFORE checking the venv: an old GTK primary
+    # from before the cutover is activated and given the request; a running daemon is
+    # attached to below. Its environment may have moved during an update.
+    if not prechecked:
+        guarded = ensure_single_instance(args, app)
+        if guarded is not None:
+            return guarded
+    try:
+        installed = target[0] if target is not None else python_path()
+    except FileNotFoundError as exc:
+        print(f"SmoothCast: {exc}", file=sys.stderr, flush=True)
+        return _desktop_exit(1)
     try:
         env = runtime_environment()
         if target is not None:
-            command = desktop_command([str(target[0]), str(target[1]), *media_args])
+            command = desktop_command([str(installed), str(app), *media_args])
             return _desktop_exit(run_managed(ROOT, command, env))
-        try:
-            interpreter = python_path()
-        except FileNotFoundError:
-            interpreter = Path(sys.executable)  # the daemon needs no GUI runtime
-        return daemon_default.run(media_args, python=interpreter, root=ROOT, env=env)
+        # A service that cannot start still leaves the browser recovery path.
+        return _desktop_exit(daemon_default.run(media_args, python=installed, root=ROOT, env=env))
     except (OSError, RuntimeError) as exc:
         print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
         return _desktop_exit(1)
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
