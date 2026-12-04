@@ -48,6 +48,38 @@ from ui_async import Async
 
 
 class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
+    def _sync_encoder_supervision(self, session) -> None:
+        """Expose the current HLS encoder to the app supervisor (#2901).
+
+        The session remains the owner of recovery and shutdown. The supervisor
+        observes the process and reports an exit; it does not invent a second
+        cast restart path.
+        """
+        previous = getattr(self, "_supervised_encoder_session", None)
+        if previous is session:
+            return
+        if previous is not None:
+            import app_supervisor
+            app_supervisor.release(self, "encoder")
+        self._supervised_encoder_session = None
+        if (session is None or getattr(session, "mode", None) != "transcode"
+                or getattr(session, "ffmpeg", None) is None):
+            return
+        import app_supervisor
+        from encoder_supervised import EncoderSupervised
+
+        def restart() -> None:
+            raise RuntimeError("encoder restart is owned by the cast session")
+
+        adapter = EncoderSupervised(
+            start=restart,
+            stop=lambda: None,
+            process=lambda: getattr(session, "ffmpeg", None),
+        )
+        app_supervisor.adopt(self, "encoder", adapter)
+        self._supervised_encoder_session = session
+
+
     def cast_selected(self) -> None:
         path = None
         if self.selected_index is not None and self.selected_index < len(self.queue):
@@ -113,6 +145,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         stop_context = (attempt, state)
         self._stop_context = stop_context
         self.session = None
+        self._sync_encoder_supervision(None)
 
         renderer = self._dlna_renderer(device)
 
@@ -558,6 +591,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if getattr(self, "_restart_token", None) is restart_token:
                 self._restart_token = None
             _session, media_result = result
+            self._sync_encoder_supervision(_session)
             self.media = media_result
             self._update_audio_choices(media_result)
             self.busy = False
@@ -655,6 +689,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         self._set_levels_hint("")
         item = self.now_playing
         session, self.session = self.session, None
+        self._sync_encoder_supervision(None)
         # Block new commands until the old HLS server and media are cleaned up.
         self.busy = session is not None
         self._refresh_controls()
@@ -914,6 +949,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if session.mode == "direct":
                 session._smoothcast_direct_content_id = state.direct_content_id
             self.session = session
+            self._sync_encoder_supervision(session)
             self.external = False
             self.now_playing = state.file
             if state.file not in self.queue:

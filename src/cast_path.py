@@ -497,6 +497,7 @@ class CastPathMixin:
             self._dlna_cancel = None
             if self._closing:
                 self.session = session
+                self._sync_encoder_supervision(session)
                 reliability_metrics.accept_attempt(self, session, Async.run)
                 reliability_metrics.finish_active(self, "interrupted", Async.run)
                 self.busy = False
@@ -519,6 +520,7 @@ class CastPathMixin:
                 else ("", None)
             )
             self.session = session
+            self._sync_encoder_supervision(session)
             self.media = media
             self._update_embedded_choices(media)
             self._update_audio_choices(media)
