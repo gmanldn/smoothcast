@@ -59,6 +59,7 @@ from cast_ui import UiMixin
 from cast_settings import SettingsCardController
 from cast_discovery import DeviceDiscoveryController
 from cast_queue import QueueController
+from cast_remote_url import RemoteUrlCastMixin
 from queue_component import QueueComponent
 from music_import_ui import MusicImportController
 from playlist_ui import PlaylistController
@@ -87,7 +88,7 @@ def _log_glib_failure(message, **kw):
     error_log.log(message, code="runtime.glib_callback_failed", **kw)
 
 
-class MainWindow(UiMixin, SessionMixin, Adw.ApplicationWindow):
+class MainWindow(UiMixin, SessionMixin, RemoteUrlCastMixin, Adw.ApplicationWindow):
     def __init__(self, app) -> None:
         super().__init__(application=app)
         self._queue_component = QueueComponent()
