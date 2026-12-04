@@ -801,6 +801,13 @@ class MediaInfo:
         return f"{self.bitrate / 1_000_000:.1f} Mbps"
 
 
+def _is_loopback_ipv4(value: str) -> bool:
+    try:
+        return ipaddress.IPv4Address(value).is_loopback
+    except ipaddress.AddressValueError:
+        return False
+
+
 def _usable_ipv4(value: str) -> bool:
     try:
         addr = ipaddress.IPv4Address(value)
@@ -848,6 +855,10 @@ def host_ip(device_host: str | None = None) -> str:
         # The demo receiver is loopback-only and refuses non-loopback media
         # URLs (#1987). A device-less prewarm must still advertise 127.0.0.1,
         # never this host's LAN address.
+        return "127.0.0.1"
+    if device_host and _is_loopback_ipv4(device_host):
+        # A loopback receiver (the headless e2e fake, #3225) can only reach
+        # loopback media URLs; this host's LAN address would be refused.
         return "127.0.0.1"
     if device_host and _usable_ipv4(device_host):
         try:
