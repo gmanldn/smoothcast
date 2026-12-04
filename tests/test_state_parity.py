@@ -65,9 +65,10 @@ def desktop_published_keys() -> set[str]:
                     for target in inner.targets:
                         keys |= _state_subscripts(target)
     # The room module adds receiver-reported fields to the same document.
-    # (#3070 moved the GTK-free body into portal_room_core; the old module stays a shim.)
-    for module in ("cast_portal_room.py", "portal_room_core.py"):
-        room = ast.parse((ROOT / "src" / module).read_text(encoding="utf-8"))
+    # Since the GTK-free host/room split (#3070) that code lives in
+    # portal_room_core as well as cast_portal_room.
+    for module in ("cast_portal_room", "portal_room_core"):
+        room = ast.parse((ROOT / f"src/{module}.py").read_text(encoding="utf-8"))
         for node in ast.walk(room):
             if isinstance(node, ast.Assign):
                 for target in node.targets:
