@@ -51,8 +51,6 @@ def needs(slice_name: str):
 
 OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
 OWNER_LOCK = needs("7: per-user owner lock shared with the GTK app (agent E, headless_owner)")
-QUEUE_STATE = needs("7: queue is in-memory in the daemon; lifecycle_core.shutdown(reason='signal') "
-                    "state flush/restore is not wired into sc_core_daemon")
 LIFECYCLE = needs("3+7: lifecycle_core shutdown/checkpoint/restart_scope with a live owner")
 MPRIS = needs("8: MPRIS wiring in the daemon (dbus-fast, agent E)")
 
@@ -351,7 +349,6 @@ def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_childre
     assert not own_processes(service.sandbox.root, "ffmpeg")
 
 
-@QUEUE_STATE
 def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
     service = running(fleet["idle"])
     assert service.api("queue.add", {"media": str(service.media[0])})["result"]["accepted"] is True

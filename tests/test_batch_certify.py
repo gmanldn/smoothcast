@@ -166,3 +166,85 @@ def test_timeout_keeps_progress_and_records_unverified_then_resume_skips(tmp_pat
     assert rc.ResultCache(tmp_path / "rc.json").passed.get("tests/test_a.py")  # persisted on disk
     out = bc.certify(["c1"], {"c1": ["src/a.py"]}, runner=lambda t: seen.append(list(t)) or [], **kw)
     assert seen[1] == ["tests/test_b.py"] and out["c1"]["verdict"] == "certified"
+
+
+def test_red_group_retries_only_unproven_files(monkeypatch):
+    calls = []
+    def fake(cmd, **kwargs):
+        files = [s for s in cmd if s.startswith("tests/")]
+        calls.append(files)
+        if len(files) == 2:
+            return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x - AssertionError")
+        return bc.process_budget.Result("ok", 0, "1 passed")
+    monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    passed = []
+    run = bc.pytest_runner(shards=1, files_per_run=8)
+    run.on_pass = passed.extend
+    assert run(["tests/test_a.py", "tests/test_b.py"]) == ["tests/test_a.py::test_x"]
+    assert calls == [["tests/test_a.py", "tests/test_b.py"], ["tests/test_b.py"]]
+    assert passed == ["tests/test_b.py"]
+
+
+def test_collection_error_never_checkpoints_a_pass(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    _fake_budget(monkeypatch, {"tests/test_a.py": ("failed", 2, "ERROR tests/test_a.py")})
+    cache = rc.ResultCache(None)
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="c1", repo=repo,
+                     runner=bc.pytest_runner(shards=1), cache=cache)
+    assert out["c1"]["verdict"] == "unverified"
+    assert not cache.passed
+
+
+def test_cli_refuses_wrong_or_dirty_checkout(monkeypatch):
+    for head, status in [("other", ""), ("tip", " M src/a.py")]:
+        def fake(*args):
+            if args == ("rev-parse", "target"):
+                return "tip"
+            if args == ("rev-parse", "HEAD"):
+                return head
+            if args == ("status", "--porcelain"):
+                return status
+            raise AssertionError(args)
+        monkeypatch.setattr(bc, "_git", fake)
+        assert bc.main(["run", "--base", "base", "--tip", "target"]) == 1
+
+
+def test_concurrent_deferrals_preserve_all_records(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ledger = tmp_path / "ledger.json"
+
+    def write(i):
+        bc.record_deferral(f"sha{i}", [f"tests/test_{i}.py"], ledger)
+        bc.record_deferral("shared", [f"tests/test_{i}.py"], ledger)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(24)))
+    records = json.loads(ledger.read_text())
+    assert len(records) == 25
+    assert records["shared"]["tests"] == sorted(f"tests/test_{i}.py" for i in range(24))
+    for i in range(24):
+        assert records[f"sha{i}"]["tests"] == [f"tests/test_{i}.py"]
+
+
+def test_corrupt_ledger_is_not_overwritten(tmp_path):
+    import pytest
+
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text("{broken")
+    with pytest.raises(ValueError):
+        bc.record_deferral("sha", ["tests/test_a.py"], ledger)
+    assert ledger.read_text() == "{broken"
+
+
+def test_status_requires_unambiguous_sha_and_prints_identity(tmp_path, monkeypatch, capsys):
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"abc123": {"verdict": "certified"},
+                                  "abc456": {"verdict": "unverified"}}))
+    monkeypatch.setattr(bc, "ledger_path", lambda: ledger)
+    assert bc.main(["status", "abc"]) == 1
+    assert "ambiguous" in capsys.readouterr().out
+    assert bc.main(["status", "abc123"]) == 0
+    assert json.loads(capsys.readouterr().out)["sha"] == "abc123"
+    assert bc.main(["status", "abc4"]) == 1
+    assert json.loads(capsys.readouterr().out)["verdict"] == "unverified"

@@ -180,8 +180,19 @@ BLOCKER for the default flip: the daemon has no receiver discovery or selection 
 
 ## Open parity evidence before step 5
 
-- #2094 open items: per-series `language_overrides`, bookmark/speed/sleep UI polish,
-  import/export controls (host import API landed in #2598), folder pickers.
+- #2094 web controls now exist for every item once listed here (see
+  `docs/WEB_DESKTOP_PARITY.md`): per-series `language_overrides` (05b7c812), speed with
+  the configured custom speed kept, sleep timer plus `sleep_fade_seconds`, bookmarks
+  (`portal_host_playback`), settings export and watched-state import (7eeecd01, #2598),
+  and root-confined folder pickers (`portal_host_folders`, #3177). Owner rulings: no
+  custom-speed dialog, About, tray, notifications, global shortcuts and desktop
+  drag-and-drop are dropped. Ratchet gaps for shortcuts (#3186), Python threads (#3187)
+  and the audio meter (#3064) are closed or in flight separately.
+- Open: the daemon does not serve the host playback ops. `portal_host_playback.apply`
+  calls `MainWindow` methods `HeadlessPortalHost` lacks (`_set_speed`, `_sleep_timer`,
+  `_bookmark_current`, `open_recent`, `seek_to` and the favourites, shuffle and
+  receiver-pin calls), so speed, sleep, bookmark add/open, recents and favourites work
+  only under GTK. Folder ops and bookmark clear only touch `cfg` (headless UNVERIFIED).
 - Controls exist is not behaviour verified: no real-receiver or Xvfb comparison is on
   file. Mark as UNVERIFIED until a headless end-to-end cast test passes against fakecast.
 
@@ -204,3 +215,11 @@ advertises the LAN address to a loopback receiver (`streamer.host_ip`), which th
 needs a loopback branch in that protected file. MPRIS is published by the daemon (`headless_portal.start_mpris`, a logged no-op without
 dbus-fast or a session bus); its commands run through the owner scheduler. The GTK/daemon single-owner guard is in flight
 separately (`owner_arbitration`). The daemon contract it expects is `Sandbox.service_env`.
+
+## Daemon queue persistence (#3261)
+
+`src/headless_state.py` saves the daemon's queue to the desktop's `room-checkpoint.json`
+through `queue_core.save_checkpoint` (same private atomic writer) after every local-API or
+portal queue change and at exit, and restores it once the singleton is held (never resuming
+playback, as the desktop's recovery does). `status.room.checkpoint` reports what was
+recovered; an unreadable checkpoint is kept for inspection, not replaced by an empty queue.
