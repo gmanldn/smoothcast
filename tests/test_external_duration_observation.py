@@ -208,3 +208,49 @@ def test_window_wires_library_index_without_consent_or_main_thread_work():
     assert clock.duration == 1300.0
     window._library_indexer = None  # index closed: stage disappears, no crash
     assert observe_window(window, info, submit=submit) == (None, None)
+
+
+def test_external_duration_defaults_match_web_and_missing_config():
+    from config_defaults import DEFAULTS
+    from settings_catalog import HOST_CONTROLS
+
+    for key in ("external_duration_lookup", "external_title_duration_lookup"):
+        assert DEFAULTS[key] is True
+        assert HOST_CONTROLS[key]["default"] is True
+
+    provider, jobs = Provider(), []
+    window = SimpleNamespace(
+        cfg={}, _device=lambda: "TV",
+        _portal=SimpleNamespace(server=SimpleNamespace(link_readiness_provider=provider)))
+    def submit(work, *, done, domain):
+        jobs.append(work)
+        return True
+
+    observe_window(window, INFO, submit=submit)
+    assert len(jobs) == 1
+    jobs.pop()()
+    assert provider.calls == [VIDEO]
+    window.cfg["external_duration_lookup"] = False
+    observe_window(window, INFO, submit=submit)
+    assert not jobs
+
+
+def test_invalid_provider_duration_falls_through_to_next_stage():
+    class Invalid(Provider):
+        def youtube_duration(self, identity, cancelled):
+            return float("nan")
+
+        def library_duration(self, query, cancelled):
+            return 0
+
+        def title_duration(self, query, cancelled):
+            assert query == ("episode", "example show", 1, 2)
+            return 1200.0
+
+    info = {**INFO, "title": "Example.Show.S01E02.mkv"}
+    jobs = []
+    observation = Observation(Invalid(), jobs.append)
+    observation.observe(info, "TV", enabled=True, title_enabled=True)
+    jobs.pop()()
+    metadata, generation = observation.observe(info, "TV", enabled=True, title_enabled=True)
+    assert external_display_duration(info, metadata, generation=generation) == (1200.0, "provider")

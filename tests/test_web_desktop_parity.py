@@ -171,10 +171,7 @@ STATUS_EXEMPT = {
     "state_description": "presentation variant of state_label for GTK accessibility",
     "state_icon": "GTK icon name; the web draws its own status styling",
 }
-STATUS_KNOWN_GAPS = {
-    "stream_health": "desktop stream health rows (throughput, HLS latency, segments) "
-                     "have no web display yet (#635)",
-}
+STATUS_KNOWN_GAPS = {}
 
 
 def _unread_status_fields() -> set[str]:
@@ -203,3 +200,50 @@ def test_status_gaps_are_rows_in_the_parity_matrix():
     gap_rows = {row[0] for row in _rows() if row[3].startswith("gap")}
     for field in STATUS_KNOWN_GAPS:
         assert field.replace("_", " ").capitalize() in gap_rows, field
+
+
+def test_stream_health_is_wired_to_the_primary_player():
+    import portal_page_js
+
+    page = PORTAL.read_text(encoding="utf-8")
+    assert page.index('id="playback"') < page.index('id="streamHealth"') < page.index('id="quickCastCard"')
+    script = portal_page_js.JS
+    assert "renderStreamHealth(s.stream_health);" in script
+    for ident in ("healthThroughput", "healthLatency", "healthDecoder", "healthSegments",
+                  "healthRecoveries"):
+        assert f'id="{ident}">Not measured' in page
+        assert f'monitorText("{ident}",' in script
+
+
+def test_stream_health_browser_renderer_clears_missing_measurements():
+    import shutil
+    import subprocess
+    import pytest
+    import portal_page_js
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js not installed")
+    source = portal_page_js.JS
+    start = source.index("function renderStreamHealth(")
+    end = source.index("function applyStatus(", start)
+    harness = """
+const assert=require("node:assert/strict"), fields={};
+const monitorText=(id,value)=>fields[id]=value;
+""" + source[start:end] + """
+renderStreamHealth({
+  throughput_kbps:{last:2500,median:2000,p95:3000,samples:5},
+  latency_ms:{last:11,median:10,p95:20,samples:8},
+  decoder:"playing",segments_ok:8,segments_failed:2,recoveries:0
+});
+assert.match(fields.healthThroughput,/2.5 Mbit/);
+assert.match(fields.healthLatency,/11 ms/);
+assert.equal(fields.healthDecoder,"playing");
+assert.equal(fields.healthSegments,"8 served / 2 failed");
+assert.equal(fields.healthRecoveries,"0");
+renderStreamHealth(null);
+assert.ok(Object.values(fields).every(x=>x==="Not measured"));
+renderStreamHealth({throughput_kbps:{last:-1,median:0,p95:0,samples:0}, decoder:"private"});
+assert.equal(fields.healthThroughput,"Not measured");
+assert.equal(fields.healthDecoder,"Not measured");
+"""
+    subprocess.run(["node", "-e", harness], check=True, timeout=10)

@@ -329,8 +329,8 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
         def wait(self, timeout=None):
             return 0
 
-    def fake_spawn(argv, env):
-        seen.update(argv=argv, env=env, cwd=None)
+    def fake_spawn(argv, env, *, installed):
+        seen.update(argv=argv, env=env, cwd=str(installed))
         return _Done()
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "boot-cache"))
@@ -338,6 +338,7 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
     assert installed_update.refresh(world.root, "linux", lambda: []) == 0
     assert seen["argv"][1:] == [str(world.root / "setup/auto_update.py"), "--run",
                                 "--installed", str(world.root)]
+    assert seen["cwd"] == str(world.root)
     assert not _mentions(seen["argv"]) and not _mentions(seen["env"]) and not _mentions(seen["cwd"])
     assert "SMOOTHCAST_LAUNCH_SOURCE" not in os.environ
     assert not any(k.startswith("GIT_") for k in seen["env"])

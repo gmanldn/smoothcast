@@ -98,6 +98,18 @@ def _controls(host: StatusHost, active: bool) -> dict:
     }
 
 
+def _recovery_offer(host) -> dict | None:
+    """One-click recovery for the latest failed cast (#3062); never raises."""
+    feedback = getattr(host, "_cast_feedback", None)
+    retry = getattr(host, "_retry", None)
+    if not (feedback and feedback.get("state") == "failed" and hasattr(retry, "web_offer")):
+        return None
+    try:
+        return retry.web_offer()
+    except Exception:  # noqa: BLE001 - status must never fail because of an optional offer
+        return None
+
+
 def build(host: StatusHost, *, title: str) -> dict:
     """The full status document for one poll; reads host state, never mutates it."""
     position, duration = host._portal_timing()
@@ -117,6 +129,7 @@ def build(host: StatusHost, *, title: str) -> dict:
         "can_toggle_subtitles": can_toggle_subtitles,
         "cast_feedback": (feedback if feedback and feedback.get("receiver") == host._device()
                           else None),
+        "cast_recovery": _recovery_offer(host),
         "title": title, "receiver": host._device(), "state": host.device_state,
         "state_label": label.label, "state_short": label.short,
         "state_description": label.accessible, "state_icon": label.icon,

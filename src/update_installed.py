@@ -20,6 +20,7 @@ from contextlib import nullcontext
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 
@@ -192,6 +193,35 @@ def main(argv: list[str] | None = None, *, path: Path | None = None) -> int:
     else:
         print(report["message"])
     return 0
+
+
+_START_FAILURE_CODES = {
+    "transaction_unavailable": "app.update_transaction_busy",
+    "qualification_refused": "app.update_qualification_refused",
+    "missing_stage": "app.update_stage_missing",
+    "health_refused": "app.update_health_refused",
+    "revision_refused": "app.update_revision_refused",
+    "snapshot_failed": "app.update_prepare_failed",
+    "generation_prepare_failed": "app.update_prepare_failed",
+    "readiness_failed": "app.update_readiness_failed",
+}
+
+
+def _report_start_failure(path, tip, before, started):
+    """Only a new receipt for this attempt may explain a failed helper startup."""
+    receipt = _read_receipt(path)
+    phase = None
+    if (receipt is not None and receipt != before and receipt["target"] == tip
+            and started <= receipt["at"] <= int(time.time())
+            and receipt["phase"] in _START_FAILURE_CODES):
+        phase = receipt["phase"]
+    code = _START_FAILURE_CODES.get(phase, "app.update_helper_failed")
+    try:
+        import error_log
+        error_log.log("Manual update helper did not acknowledge readiness", code=code)
+    except Exception:  # noqa: BLE001 - diagnostics must not block safe refusal
+        pass
+    return phase
 
 
 class InstalledRunner:
@@ -378,12 +408,21 @@ class InstalledRunner:
                     "message": "Something is playing. Updating restarts SmoothCast and interrupts it."}
         # The helper must own the cross-process lock and pass its own checks
         # before we write a restart intent or request GUI shutdown.
+        previous_receipt = _read_receipt(self._outcome_path)
+        started = int(time.time())
         try:
             spawned = self._spawn(tip, os.getpid())
         except Exception:  # noqa: BLE001 - helper startup failure must allow retry
             spawned = False
         if not spawned:
-            self._set("failed", "The update could not be started. Nothing was changed.", 0)
+            phase = _report_start_failure(self._outcome_path, tip, previous_receipt, started)
+            if phase == "transaction_unavailable":
+                self._set("available", "Another update is finishing. Retry shortly; nothing was changed.", 1, tip)
+            elif phase is not None:
+                self._set("failed", _OUTCOME_LABELS[phase] + " Nothing was changed.", 0)
+            else:
+                self._set("failed", "The update helper did not acknowledge readiness. Nothing was changed. "
+                          "Check update diagnostics and retry.", 0)
             return {"ok": False, "message": self.message}
         # A stream may start while the helper is acquiring its lock/probing.
         playback = self._playback_safety()

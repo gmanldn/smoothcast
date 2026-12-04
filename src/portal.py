@@ -1048,7 +1048,7 @@ class _Handler(BaseHTTPRequestHandler):
             "preview_id", "can_preview",
             "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details", "media_kind",
-            "preparing", "cast_feedback", "library_copies",
+            "preparing", "cast_feedback", "cast_recovery", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
             "can_select_subtitle_track", "picture", "picture_bounds",
@@ -2280,6 +2280,15 @@ __SC_ROOM_GLANCE__
 <div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
 <div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
+<details id="streamHealth" class="help np-diagnostics"><summary>Stream health</summary><div class="help-body">
+<p class="field-hint">Recent measurements from the SmoothCast streaming server. Direct or external playback may not produce these measurements.</p>
+<dl aria-label="Stream measurements">
+<div class="row"><dt>Throughput</dt><dd id="healthThroughput">Not measured</dd></div>
+<div class="row"><dt>HLS request latency</dt><dd id="healthLatency">Not measured</dd></div>
+<div class="row"><dt>Receiver decoder</dt><dd id="healthDecoder">Not measured</dd></div>
+<div class="row"><dt>Segments served / failed</dt><dd id="healthSegments">Not measured</dd></div>
+<div class="row"><dt>Recoveries</dt><dd id="healthRecoveries">Not measured</dd></div>
+</dl></div></details>
 <details class="help np-diagnostics"><summary>Playback activity</summary><ol id="activityLog" aria-label="Activity" aria-live="off"></ol></details>
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
 </section>

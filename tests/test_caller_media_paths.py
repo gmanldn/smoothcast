@@ -16,19 +16,21 @@ import launch
 
 
 def command_line_method():
-    """Extract the real GApplication handler but never import gi or start GTK."""
+    """Extract the command-line and activation handlers without importing GTK."""
     source = (ROOT / "src" / "cast_control.py").read_text("utf-8")
     tree = ast.parse(source)
     app = next(n for n in tree.body
                if isinstance(n, ast.ClassDef) and n.name == "CastControlApp")
-    method = next(n for n in app.body
-                  if isinstance(n, ast.FunctionDef) and n.name == "do_command_line")
-    # Only this method's source is needed; GTK-independent fake window.
-    text = ast.get_source_segment(source, method)
-    code = "class TestApp:\n" + textwrap.indent(textwrap.dedent(text), "    ")
-    # The real launch-intent parser (#2100): pure, so the handler keeps its behaviour.
+    handlers = ("do_command_line", "do_activate")
+    methods = {node.name: ast.get_source_segment(source, node)
+               for node in app.body if isinstance(node, ast.FunctionDef)
+               and node.name in handlers}
+    code = "class TestApp:\n" + "\n".join(
+        textwrap.indent(textwrap.dedent(methods[name]), "    ") for name in handlers
+    )
     namespace = {"os": os, "pathlib": __import__("pathlib"), "GLib": mock.MagicMock(),
-                 "start_minimised": __import__("start_minimised")}
+                 "start_minimised": __import__("start_minimised"),
+                 "startup_timeline": mock.Mock()}
     exec(compile(code, "<real-command-line-handler>", "exec"), namespace)
     return namespace["TestApp"]
 
@@ -95,22 +97,33 @@ class CallerMediaPathTests(unittest.TestCase):
             (caller / "film.mkv").touch()
             (other / "film.mkv").touch()
             app = cls()
-            app.activate = mock.Mock()
+            app.activate = mock.Mock(wraps=app.do_activate)
             window = mock.Mock()
             app._window = lambda: window
             app.window = None  # first launch: no window yet (#2100 launch intent)
-            app._show_launch_window = mock.Mock()
+            observed_modes = []
+
+            def show_launch_window(_window):
+                observed_modes.append(app._launch_window_mode)
+                app._launch_window_mode = "show"  # the real presenter consumes the intent
+
+            app._show_launch_window = show_launch_window
+            app._publish_activation_ready = mock.Mock()
+            app._show_stale_runtime_notice = mock.Mock()
+            app._start_startup_cleanup = mock.Mock()
+            app._pending_files = []
             command = mock.Mock()
             command.get_arguments.return_value = ["smoothcast", "film.mkv"]
             for passed_cwd in (str(caller), os.fsencode(str(caller))):
                 with self.subTest(cwd_type=type(passed_cwd).__name__):
                     command.get_cwd.return_value = passed_cwd
-                    with mock.patch.object(Path, "cwd", return_value=other):
+                    with mock.patch.object(Path, "cwd", return_value=other), \
+                         mock.patch.dict(os.environ, {"SMOOTHCAST_NATIVE_WINDOW": "0"}):
                         self.assertEqual(app.do_command_line(command), 0)
                     window.open_paths.assert_called_with([str(caller / "film.mkv")])
             self.assertEqual(window.open_paths.call_count, 2)
             self.assertEqual(app.activate.call_count, 2)
-            app._show_launch_window.assert_called_with(window)
+            self.assertEqual(observed_modes, ["web", "web"])
 
     def test_forwarded_missing_caller_file_does_not_use_decoy(self):
         cls = command_line_method()
