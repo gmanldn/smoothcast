@@ -1,0 +1,365 @@
+"""Headless daemon gate against fakecast: the cutover precondition (#2007, item 3 of GTK_RETIREMENT).
+
+``src/sc_core_daemon.py`` runs as a bounded subprocess with ``gi`` blocked, an isolated
+HOME/XDG tree and a ``FakeCastReceiver`` on loopback. Assertions go over the local API
+socket and the authenticated portal. Scenarios the daemon can honour today are plain
+tests. Scenarios that need the not-yet-built receiver owner are written in full and marked
+``xfail(strict=True)``: the day the owner lands they XPASS, fail the run, and the marker
+(with its reason) must be deleted, so readiness is never claimed by hand.
+
+The daemon is told about the fake through ``SMOOTHCAST_RECEIVER`` (``Sandbox.service_env``);
+today it ignores that variable. A GTK app is never launched: the "GTK probe" of scenario 7
+is a second process with its own runtime dir but the same HOME, which is exactly what a GTK
+app instance would be to the owner lock. Subprocesses live in this e2e file only.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "setup"))
+sys.path.insert(0, str(ROOT))
+
+import headless_e2e as e2e  # noqa: E402
+import local_api_transport  # noqa: E402
+from fakecast.receiver import FakeCastReceiver  # noqa: E402
+
+pytestmark = pytest.mark.integration
+
+DAEMON = ROOT / "src" / "sc_core_daemon.py"
+ALREADY_RUNNING = 3
+STEP_ERRORS = (AssertionError, OSError, http.client.HTTPException, KeyError, TypeError)
+NS_CONNECTION = "urn:x-cast:com.google.cast.tp.connection"
+MPRIS_NAME = "org.mpris.MediaPlayer2.smoothcast"
+
+
+def needs(slice_name: str):
+    return pytest.mark.xfail(
+        strict=True, raises=STEP_ERRORS,
+        reason=f"needs #2007 slice {slice_name}")
+
+
+OWNER = needs("7: SessionReceiverAdapter + real make_ports (daemon attaches SMOOTHCAST_RECEIVER)")
+OWNER_LOCK = needs("7: per-user owner lock shared with the GTK app (agent E, headless_owner)")
+LIFECYCLE = needs("3+7: lifecycle_core shutdown/checkpoint/restart_scope with a live owner")
+MPRIS = needs("8: MPRIS wiring in the daemon (dbus-fast, agent E)")
+
+
+def until(condition, timeout: float = 4.0, step: float = 0.05):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        time.sleep(step)
+    return condition()
+
+
+class Service:
+    """One daemon subprocess, its sandbox and its fake receiver; torn down by ``close``."""
+
+    def __init__(self, extra_env: dict[str, str] | None = None, *, sandbox=None) -> None:
+        self.sandbox = sandbox or e2e.Sandbox()
+        self.receiver = FakeCastReceiver(port=0).start()
+        self.extra_env = extra_env or {}
+        self.media = [e2e.tiny_wav(self.sandbox.media / f"clip{i}.wav", 0.2 + i / 10)
+                      for i in range(3)]
+        self.proc: subprocess.Popen | None = None
+        self.client = e2e.PortalClient(self.sandbox.portal_port)
+
+    @property
+    def socket(self) -> Path:
+        return self.sandbox.socket_path
+
+    def spawn(self) -> subprocess.Popen:
+        sandbox = self.sandbox
+        err = sandbox.root / f"daemon{time.monotonic_ns()}.err"
+        self.proc = subprocess.Popen(
+            [sys.executable, str(DAEMON)], cwd=sandbox.root,
+            env={**sandbox.service_env(self.receiver.port), **self.extra_env},
+            stdout=subprocess.DEVNULL, stderr=err.open("wb"), start_new_session=True)
+        self.proc.err_path = err  # type: ignore[attr-defined]
+        return self.proc
+
+    def ready(self, timeout: float = 30.0) -> bool:
+        return bool(self.proc) and e2e.wait_for_socket(self.sandbox, self.proc, timeout)
+
+    def api(self, command: str, args: dict | None = None) -> dict:
+        return local_api_transport.request(self.socket, command, args or {})
+
+    def status(self) -> dict:
+        reply = self.api("status")
+        assert reply["ok"] is True, reply
+        return reply["result"]
+
+    def play(self, media: Path) -> dict:
+        reply = self.api("play", {"media": str(media)})
+        assert reply["ok"] is True, reply
+        return reply["result"]
+
+    def calls(self, kind: str) -> list[dict]:
+        return [data for _, data in list(self.receiver.calls) if data.get("type") == kind]
+
+    def stderr(self) -> str:
+        path = getattr(self.proc, "err_path", None)
+        return Path(path).read_text("utf-8", "replace")[-1500:] if path else ""
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            e2e.stop_process(self.proc)
+
+    def close(self) -> None:
+        self.stop()
+        self.receiver.stop()
+        self.sandbox.close()
+
+
+def own_processes(root: Path, name: str) -> list[str]:
+    """Live processes named *name* whose command line mentions *root* (leak probe)."""
+    found = []
+    for entry in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            argv = entry.read_bytes().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        if argv and Path(argv[0]).name == name and any(str(root) in arg for arg in argv):
+            found.append(" ".join(argv))
+    return found
+
+
+@pytest.fixture(scope="module")
+def fleet():
+    """Daemons are slow to import, so start them together and share the wait."""
+    names = {"main": {}, "term": {}, "idle": {}}
+    services = {name: Service(extra) for name, extra in names.items()}
+    bus = start_private_bus(services)
+    for service in services.values():
+        service.spawn()
+    try:
+        for name, service in services.items():
+            assert service.ready(), f"{name} daemon did not come up:\n{service.stderr()}"
+        yield services
+    finally:
+        for service in services.values():
+            service.close()
+        if bus is not None:
+            bus.terminate()
+            bus.wait(5)
+
+
+def start_private_bus(services: dict) -> subprocess.Popen | None:
+    """A private session bus for scenario 9 only; never the desktop bus."""
+    services["mpris"] = Service()
+    try:
+        bus = subprocess.Popen(
+            ["dbus-daemon", "--session", "--nofork", "--print-address=1",
+             f"--address=unix:path={services['mpris'].sandbox.root}/bus"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return None
+    address = (bus.stdout.readline() or "").strip()
+    services["mpris"].extra_env = {"DBUS_SESSION_BUS_ADDRESS": address}
+    return bus
+
+
+@pytest.fixture
+def main(fleet):
+    return fleet["main"]
+
+
+# -- 1: refusal before an owner is attached ------------------------------------------------
+
+def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(main):
+    blocked = subprocess.run([sys.executable, "-c", "import gi"], env=main.sandbox.env(),
+                             capture_output=True, text=True, timeout=10)
+    assert blocked.returncode != 0 and "gi is blocked" in blocked.stderr
+    assert str(main.socket).startswith(str(main.sandbox.root))  # never the real runtime dir
+    for command, args in (("play", {"media": str(main.media[0])}), ("pause", {}), ("resume", {}),
+                          ("stop", {}), ("seek", {"position": 1.0}), ("volume", {"level": 0.5})):
+        reply = main.api(command, args)
+        assert reply["ok"] is True and reply["result"]["accepted"] is False, (command, reply)
+        assert reply["result"]["reason"] == "no_receiver_owner", (command, reply)
+    assert main.status()["room"]["playback"]["owner"] is None
+    assert not main.receiver.calls, "a refused command must not reach the receiver"
+
+
+# -- 2/3/5/6: the receiver owner (not built yet) -------------------------------------------
+
+@OWNER
+def test_scenario2_select_queue_play_reaches_the_fake_and_media_is_fetched(main):
+    main.api("queue.add", {"media": str(main.media[0])})
+    assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: main.calls("LOAD"), 6), "fake never received LOAD"
+    assert main.calls("CONNECT") and main.calls("LAUNCH")
+    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, 6)
+    assert not main.receiver.media_fetch_errors
+    assert any(r.bytes_received > 0 for r in main.receiver.media_fetch_results)
+    assert main.status()["room"]["playback"]["owner"] == "core"
+
+
+@OWNER
+def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
+    assert main.play(main.media[0])["accepted"] is True
+    for command, args, wire in (("pause", {}, "PAUSE"), ("resume", {}, "PLAY"),
+                                ("seek", {"position": 0.1}, "SEEK"),
+                                ("volume", {"level": 0.25}, "SET_VOLUME")):
+        before = len(main.calls(wire))
+        reply = main.api(command, args)
+        assert reply["ok"] and reply["result"]["accepted"] is True, (command, reply)
+        assert until(lambda: len(main.calls(wire)) > before), f"fake never saw {wire}"
+    assert main.receiver._volume == pytest.approx(0.25)
+
+
+@OWNER
+def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(main):
+    main.client.login()
+    for path in main.media[:2]:
+        main.client.upload(path)
+    first, second = main.client.queue_ids()[:2]
+    main.client.action("queue_play", id=first)
+    assert until(lambda: len(main.calls("LOAD")) >= 2, 10), "finish did not advance to item 2"
+    assert main.client.state()["active"] is True
+    assert main.api("stop")["result"]["accepted"] is True
+    playback = main.status()["room"]["playback"]
+    assert playback["owner"] is None and playback["status"] == "idle"
+    assert until(lambda: not own_processes(main.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
+
+
+@OWNER
+def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(main):
+    main.receiver.error_command("LOAD", "fake refusal")
+    refused = main.api("play", {"media": str(main.media[0])})["result"]
+    assert refused["accepted"] is False and refused["reason"] != "no_receiver_owner", refused
+    assert main.status()["room"]["playback"]["owner"] is None, "ownership held for failed media"
+    main.receiver.command_errors.clear()
+    assert main.play(main.media[0])["accepted"] is True
+    main.receiver.stop()  # the receiver disappears mid-play
+    state = until(lambda: main.status()["room"]["playback"]["status"] != "playing"
+                  and main.status()["room"]["playback"], 8)
+    assert state, "receiver drop left the room claiming it was still playing"
+
+
+# -- 4: authenticated portal: runs today ---------------------------------------------------
+
+def test_scenario4_portal_guest_join_queue_add_remove_and_cas_conflict(main):
+    host = e2e.PortalClient(main.sandbox.portal_port)
+    host.login("Host")
+    for path in main.media[:2]:
+        host.upload(path)
+    guest = e2e.PortalClient(main.sandbox.portal_port)
+    joined = guest.login("Guest")
+    assert joined["ok"] is True and joined["csrf"] != host.csrf  # separate session
+    ids = guest.queue_ids()
+    assert len(ids) >= 2
+    stale = guest.state()["queue_revision"]
+    status, data, _ = guest.request("POST", "/api/action", {
+        "action": "queue_remove", "id": ids[0], "queue_command_id": "e2e-stale",
+        "queue_revision": stale + 99})
+    assert status == 409 and data.get("conflict") is True, (status, data)
+    assert guest.queue_ids() == ids, "a rejected CAS edit must not change the queue"
+    guest.queue_edit("queue_remove", id=ids[0])
+    assert guest.queue_ids() == ids[1:]
+    assert host.queue_ids() == ids[1:]  # the host sees the guest's edit
+    guest.upload(main.media[2])
+    assert len(host.queue_ids()) == len(ids)
+
+
+# -- 7: single owner -----------------------------------------------------------------------
+
+def test_scenario7_second_daemon_gets_already_running(main):
+    twin = subprocess.Popen(
+        [sys.executable, str(DAEMON)], cwd=main.sandbox.root, env=main.sandbox.service_env(
+            main.receiver.port), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        start_new_session=True)
+    try:
+        assert twin.wait(45) == ALREADY_RUNNING, twin.stderr.read()
+    finally:
+        if twin.poll() is None:
+            os.killpg(twin.pid, signal.SIGKILL)
+        twin.stderr.close()
+    assert main.proc.poll() is None and main.status()["room"]["queue"] is not None
+
+
+@OWNER_LOCK
+def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(main):
+    """The stand-in for a GTK app: another runtime dir, same HOME/config, same fake receiver."""
+    rival_box = e2e.Sandbox()
+    rival = Service({"HOME": str(main.sandbox.home),
+                     "XDG_CONFIG_HOME": str(main.sandbox.root / "config"),
+                     "XDG_DATA_HOME": str(main.sandbox.root / "data")}, sandbox=rival_box)
+    rival.receiver.stop()
+    rival.receiver = main.receiver
+    try:
+        rival.spawn()
+        assert rival.ready(), rival.stderr()
+        replies = [main.api("play", {"media": str(main.media[0])})["result"],
+                   rival.api("play", {"media": str(main.media[1])})["result"]]
+        assert sum(1 for r in replies if r["accepted"]) == 1, replies
+        assert len({d.get("sessionId") for d in main.calls("LAUNCH")}) <= 1
+    finally:
+        rival.stop()
+        rival.sandbox.close()
+
+
+# -- 8: shutdown and restart ---------------------------------------------------------------
+
+def test_scenario8_sigterm_while_idle_exits_cleanly_and_removes_the_socket(fleet):
+    service = fleet["idle"]
+    os.kill(service.proc.pid, signal.SIGTERM)
+    assert service.proc.wait(10) == 0, service.stderr()
+    assert not service.socket.exists()
+
+
+@LIFECYCLE
+def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpoint(fleet):
+    term = fleet["term"]
+    term.api("queue.add", {"media": str(term.media[1])})
+    assert term.play(term.media[0])["accepted"] is True
+    assert until(lambda: term.calls("LOAD"), 6)
+    os.kill(term.proc.pid, signal.SIGTERM)
+    assert term.proc.wait(10) == 0, term.stderr()
+    assert term.calls("STOP"), "the receiver was left playing after SIGTERM"
+    checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
+    assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
+    assert not own_processes(term.sandbox.root, "ffmpeg")
+    term.spawn()
+    assert term.ready(), term.stderr()
+    assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"
+
+
+@LIFECYCLE
+def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(main):
+    import restart_scope
+    assert main.play(main.media[0])["accepted"] is True
+    stops = len(main.calls("STOP"))
+    reply = main.api("restart", {"scope": restart_scope.SCOPE_NONE})
+    assert reply["ok"] and reply["result"]["accepted"] is True, reply
+    assert main.proc.poll() is None
+    assert len(main.calls("STOP")) == stops
+    assert main.status()["room"]["playback"]["status"] in ("playing", "buffering")
+
+
+# -- 9: MPRIS ------------------------------------------------------------------------------
+
+@MPRIS
+def test_scenario9_mpris_name_is_owned_on_the_private_bus(fleet):
+    service = fleet["mpris"]
+    address = service.extra_env.get("DBUS_SESSION_BUS_ADDRESS", "")
+    assert address.startswith("unix:") and str(service.sandbox.root) in address  # never the desktop bus
+    names = until(lambda: MPRIS_NAME in subprocess.run(
+        ["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.DBus",
+         "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames"],
+        env={**service.sandbox.env(), "DBUS_SESSION_BUS_ADDRESS": address},
+        capture_output=True, text=True, timeout=10).stdout, 5)
+    assert names, "daemon never claimed the MPRIS name"
+
