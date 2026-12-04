@@ -16,10 +16,10 @@ drag-drop are dropped; cutover is one step once `tests/test_headless_e2e.py` is 
 
 | Measure | Value |
 |---|---|
-| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 3) | 43 modules, 12008 lines, plus `gi_lazy` (63); 29 modules import `gi_lazy` |
-| Verdicts in A1 | DELETE 33, KEEP-EDIT 1, MOVE-FIRST 9 |
+| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 3) | 43 modules, 11908 lines, plus `gi_lazy` (63); 29 modules import `gi_lazy` |
+| Verdicts in A1 | DELETE 34, KEEP-EDIT 1, MOVE-FIRST 8 |
 | Engine/helper modules only reachable through `cast_control` (A2) | 63 |
-| Tests importing `gi`, a doomed module or `gui_source` (section B) | 154 files (67 import gi/doomed modules, 60 import `gui_source`, overlap counted once) |
+| Tests importing `gi`, a doomed module or `gui_source` (section B) | 152 files (65 import gi/doomed modules, 60 import `gui_source`, overlap counted once) |
 | Tests using `gui_source` (reads GUI source text) | 60; these all break on deletion unless `GUI_MODULES` is cut first (risk 1) |
 | Non-test scripts importing a doomed module | 1 (`scripts/gui_checks_child.py`: cast_control, mesh_ui, panel_ui, text_fit) |
 | Modules named in `pyproject.toml` `py-modules` | 43 to remove (lines 79-516), plus A2 deletions |
@@ -58,7 +58,7 @@ land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Ou
 | `cli` | 144 | KEEP-EDIT | `src/frozen_entry.py:8` | 12 | GTK-free dispatcher that must stay: drop the `import gi` package-check branch (lines 42-53), the `--self-test` guard (133-137) and replace the final `from cast_control import main` fall-through (139-140) with the daemon start; `frozen_entry.py` imports `cli.main` |
 | `error_banner_ui` | 39 | DELETE | `src/store_notice.py:27` | 1 | importers: `cast_app_lifecycle`:17, `cast_control`:40, `store_notice`:27 (`announce(window)`): give `store_notice` a portal banner first; the `error_banner` model stays |
 | `find_ui` | 144 | DELETE | none | 0 | FindController window; `find_results` and the portal find route stay |
-| `gui_link_add` | 182 | MOVE-FIRST | none | 2 | `is_youtube`, `attach`, `submit`, `describe`, `unavailable_message`, `Submission` are GTK-free LinkJobs glue (tests/test_mesh_acquisition_app.py): move to `link_acquisition` or `new:src/link_add.py`; `add_link`/`_prefill`/`show_dialog` die; imported by `cast_remote_url` |
+| `gui_link_add` | 82 | DELETE | none | 0 | GTK dialog glue only (`add_link`/`_prefill`/`show_dialog`); the GTK-free core (`is_youtube`, `attach`, `submit`, `describe`, `unavailable_message`, `Submission`) moved to `src/link_add.py` (#3328); imported by `cast_remote_url` |
 | `idle_chrome` | 125 | DELETE | none | 1 | fullscreen idle auto-hide |
 | `interaction_benchmark` | 227 | DELETE | none | 1 | Xvfb driver (#627); also delete `interaction_probe`, scripts/interaction_latency_benchmark.py and its CI use (verify.yml:211) |
 | `jank_ui` | 176 | DELETE | none | 1 | GLib scheduling; second-order: `stall_diagnostics` (only importer is jank_ui); `jank_watchdog` core is GTK-free, keep if core_liveness does not cover it |
@@ -216,7 +216,6 @@ verify by running each file after PR 1 of section E).
 | `tests/test_frozen_runtime.py` | KEEP-EDIT | cli stays; check package-check assertions once gi is dropped from cli |
 | `tests/test_gtk_retirement.py` | KEEP-EDIT | shrink lists in every deletion PR; delete with gi_lazy at the end (step 6) |
 | `tests/test_gui_a11y_walk.py` | DELETE | AT-SPI walk isolation guard and selftest_hold; GUI only |
-| `tests/test_gui_link_add.py` | PORT | is_youtube/submit/describe are pure link-add logic; move to link_acquisition (or new:src/link_add.py) and keep the tests [6 of 6 tests name a doomed module] |
 | `tests/test_host_room_lock_2887.py` | PORT | host lock/unlock via cast_portal_host seam; retarget to portal_room_lock/portal_host_core [1 of 7 tests name a doomed module] |
 | `tests/test_hw_encoder_state.py` | KEEP-EDIT | cli stays |
 | `tests/test_idle_chrome.py` | DELETE | fullscreen idle-chrome auto-hide, GTK only |
@@ -230,7 +229,6 @@ verify by running each file after PR 1 of section E).
 | `tests/test_keyboard_journey.py` | DELETE | keyboard-only GTK journey (cast_lifecycle_actions) |
 | `tests/test_library_index.py` | KEEP-EDIT | cli stays |
 | `tests/test_link_acquisition.py` | KEEP-EDIT | cli stays |
-| `tests/test_mesh_acquisition_app.py` | PORT | gui_link_add provider glue end to end; retarget when gui_link_add logic moves [1 of 14 tests name a doomed module] |
 | `tests/test_mesh_security.py` | KEEP-EDIT | no change: 'gi' appears only in a forbidden-import blocklist (line 230) |
 | `tests/test_mesh_ui_acquisition.py` | DELETE | network popover opt-ins (mesh_ui) |
 | `tests/test_mesh_ui_refresh.py` | DELETE | GTK event-loop non-blocking read in mesh_ui |
@@ -443,7 +441,7 @@ tooling, CI and packaging PRs. Each core PR retargets the B tests listed for its
 |---|---|---|---|
 | 0 | this manifest + `tests/test_gtk_deletion_manifest.py` | none | manifest ratchet |
 | 1 | SHIPPED (#3170): `tests/gui_source.py` tolerates missing GUI modules (`requires_gui_modules`, `SMOOTHCAST_GUI_ABSENT=doomed` simulation, `tests/test_gui_source_tolerance.py` ratchet); `GUI_MODULES` itself stays whole so every assertion still runs while a module exists. See the B3 result below | none | 60 reader files declare tolerance: 48 skip with a reason, 12 read only surviving engine modules (risk 1) |
-| 2 | Move-first logic with no owner yet: `store_notice` portal banner; `cast_remote_url` logic into session/`url_control`; `gui_link_add` logic into `link_acquisition`; `cast_widgets` alias callers (`cast_portal_room` 28/154/169, `cast_ui`, `mesh_ui`, `preferences_ui`) onto `config_persistence`/`ui_async`/`castctl`; `cast_lifecycle` drops `LifecycleActionsController` | none | outside-importer allowlist in `tests/test_gtk_deletion_manifest.py` shrinks; `tests/test_gui_link_add.py`, `test_mesh_acquisition_app.py`, `test_store_notice.py` |
+| 2 | Move-first logic with no owner yet: `store_notice` portal banner; `cast_remote_url` logic into session/`url_control`; `gui_link_add` logic into `src/link_add.py` (SHIPPED #3328); `cast_widgets` alias callers (`cast_portal_room` 28/154/169, `cast_ui`, `mesh_ui`, `preferences_ui`) onto `config_persistence`/`ui_async`/`castctl`; `cast_lifecycle` drops `LifecycleActionsController` | none | outside-importer allowlist in `tests/test_gtk_deletion_manifest.py` shrinks; `tests/test_link_add.py` and `test_mesh_acquisition_app.py` (retargeted to `link_add`), `test_store_notice.py` |
 | 3 | Core re-hosting already planned (steps 2.1-2.7 of GTK_RETIREMENT): `queue_core`, `lifecycle_core` (landed), `portal_host_core`, `portal_room_core`, `PortalController` on `HeadlessHost`, `device_discovery_core`, real `make_ports` | #3041, #3057, #3070, #2007 agent-887bbf8d | B1 PORT rows (`test_queue_port`, `test_cast_shutdown`, `test_portal*`, `test_settings_host_dispatch`, `test_playhead_projection`, `test_service_reload`, `test_install_store`, `test_volume_feedback`); `tests/test_headless_gi_static_ratchet.py` `ENTRIES` grow |
 | 4 | MPRIS on dbus-fast: `mpris_service` landed (#3120); remaining: host adapter in the daemon, `dbus-fast` (optional extra `mpris`) carried by `pyproject.toml`, `python3-deps.json`, spec hidden imports, bootstrap; `mpris.py` then DELETE | #3111 / #3120 | `tests/test_mpris.py` (retarget to `mpris_service`), `tests/test_action_parity.py` MPRIS column; Linux-only import guard |
 | 5 | Gate: `tests/test_headless_e2e.py` has no `xfail` and passes on a runner without PyGObject | none | strict-xfail ratchet in that file |
