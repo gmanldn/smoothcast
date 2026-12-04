@@ -245,8 +245,9 @@ def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     # The GTK adapter wires its GLib dispatcher into the GTK-free ui_async owner (#2007).
     widget_source = "".join((root / "src" / name).read_text("utf-8")
                             for name in ("cast_widgets.py", "ui_async.py"))
-    queue_source = "".join((root / "src" / name).read_text("utf-8")
-                           for name in ("cast_queue.py", "cast_discovery.py"))
+    # Queue and discovery work moved verbatim into the GTK-free cores (#3171, slice 7a);
+    # the desktop adapters hand them the same Async.run owner.
+    queue_source = (root / "src" / "queue_core.py").read_text("utf-8")
     session_source = "".join((root / "src" / name).read_text("utf-8")
                              for name in ("cast_session.py", "cast_path.py"))
     assert "async_jobs.WorkDomains(" in widget_source
@@ -256,8 +257,12 @@ def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
     assert "_owner(), on_error=_log_job_error" in widget_source
     assert "runtime.shutdown(budget=0.75)" in widget_source
     assert 'domain="media"' in queue_source
+    adapter_source = (root / "src" / "cast_queue.py").read_text("utf-8")
+    assert "queue_core.enqueue(" in adapter_source and "run_async=Async.run" in adapter_source
     discovery_source = (root / "src" / "cast_discovery.py").read_text("utf-8")
-    assert 'domain="discovery"' in discovery_source
+    discovery_core = (root / "src" / "device_discovery_core.py").read_text("utf-8")
+    assert "ScanScheduler(\n            w, Async.run," in discovery_source
+    assert 'domain="discovery"' in discovery_core
     assert 'domain="status"' in discovery_source
     for domain in ("transport", "status", "media", "cast_start"):
         assert f'domain="{domain}"' in session_source
