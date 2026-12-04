@@ -721,14 +721,40 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
             return None
         return float(value * multiplier)
 
+    def film_duration(year=None):
+        if cancelled():
+            return None
+        data = fetch("https://itunes.apple.com/search?" + urlencode(
+            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
+        rows = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return None
+        matches = {(row["releaseDate"][:4], seconds(row.get("trackTimeMillis"), .001))
+                   for row in rows[:50]
+                   if isinstance(row, dict) and row.get("kind") == "feature-movie"
+                   and normalized(row.get("trackName")) == normalized(name)
+                   and isinstance(row.get("releaseDate"), str)
+                   and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
+                   and (year is None or row["releaseDate"][:4] == str(year))}
+        if len(matches) != 1:
+            return None
+        return next(iter(matches))[1]
+
     if kind in {"episode", "programme"}:
-        rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
+        try:
+            rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
+        except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+            rows = None
         if not isinstance(rows, list):
             return None
         ids = {row["show"]["id"] for row in rows[:50]
                if isinstance(row, dict) and isinstance(row.get("show"), dict)
                and normalized(row["show"].get("name")) == normalized(name)
                and type(row["show"].get("id")) is int and row["show"]["id"] > 0}
+        if not ids and kind == "programme":
+            # Bare titles may identify feature films rather than TV series.
+            # Only accept a unique exact release and runtime, never a remake guess.
+            return film_duration()
         if len(ids) != 1 or cancelled():
             return None
         show_id = next(iter(ids))
@@ -756,17 +782,7 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
             return seconds(episode.get("runtime"), 60)
         return None
     if kind == "film":
-        data = fetch("https://itunes.apple.com/search?" + urlencode(
-            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
-        rows = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
-            return None
-        matches = {seconds(row.get("trackTimeMillis"), .001) for row in rows[:50]
-                   if isinstance(row, dict) and row.get("kind") == "feature-movie"
-                   and normalized(row.get("trackName")) == normalized(name)
-                   and isinstance(row.get("releaseDate"), str)
-                   and row["releaseDate"][:4] == str(first)}
-        return next(iter(matches)) if len(matches) == 1 and None not in matches else None
+        return film_duration(first)
     return None
 
 
