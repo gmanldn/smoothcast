@@ -237,6 +237,18 @@ file in the endpoint directory, polled by the daemon loop (`request_stop`);
 `terminate()` callers in `setup/launch.py` and the updater still hard-kill there.
 UNVERIFIED on a real service manager or Windows host (fakes only).
 
+**Opt-in service definitions.** `python3 scripts/install_service.py` prints the
+definition for this OS and writes nothing; `--check`, `--install` (writes and
+enables for next login; `--start` also starts it) and `--remove` (deletes only a
+file it generated) are explicit. Linux: `~/.config/systemd/user/smoothcast.service`
+(`Restart=on-failure`, `RestartPreventExitStatus=3`, journal logging, `KillMode=mixed`;
+run `loginctl enable-linger $USER` once to start at boot; `systemd-analyze --user
+verify` passes). macOS: `~/Library/LaunchAgents/local.smoothcast.daemon.plist`
+(`KeepAlive.SuccessfulExit=false`; launchd cannot exempt status 3, so another
+owner means throttled retries). Windows: a logon Scheduled Task XML (`schtasks
+/XML`, restart 5 x 1 min); Task Scheduler's End is a hard kill. Only the unit
+syntax is verified; launchd and Task Scheduler behaviour is UNVERIFIED.
+
 `python3 sc.py --boot` explicitly selects the headless daemon even if the
 legacy launch preference is native. It starts or attaches to the singleton,
 serves the configured web room and prints its URL without opening a browser
