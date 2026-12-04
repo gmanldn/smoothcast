@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import guest_messages
+import headless_library
 import headless_links
 import portal
 import portal_commands
@@ -242,6 +243,9 @@ class HostedPortal:
         # YouTube and magnet links, as portal.Portal and PortalService give the desktop room.
         self.links = headless_links.DaemonLinks(self.server, uploads.root, host.cfg)
         self.links.attach()
+        # The host's shared library folders, as cast_portal starts them for the desktop room.
+        self.library = headless_library.DaemonLibrary(host)
+        self.library.attach()
         self.thread = threading.Thread(target=self.server.serve_forever, name="sc-core-portal",
                                        kwargs={"poll_interval": 0.1}, daemon=True)
         self.thread.start()
@@ -256,6 +260,7 @@ class HostedPortal:
         self.host._closing = True
         self.server.stopping.set()
         self.links.close()
+        self.library.close()
         self.server.shutdown()
         self.server.server_close()
         self.scheduler.shutdown()
