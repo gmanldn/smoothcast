@@ -53,10 +53,10 @@ GTK_RUNTIME = GTK_DEPENDENT | frozenset({
 
 # Grow-only. The headless service path; none of these may need GTK.
 SERVICE_CORE = (
-    "async_jobs", "cast_host", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna",
+    "async_jobs", "cast_host", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna", "dlna_receiver_port",
     "library_index", "lifecycle_core", "link_acquisition", "local_api", "local_playback", "media_catalogue",
     "mesh_service", "mpris_service", "playback_state", "portal", "portal_cast_upload", "portal_commands", "portal_dispatch",
-    "portal_host_core", "portal_host_ops", "portal_library_attach", "portal_room_core", "portal_status_view", "portal_update_runner", "portal_uploads", "queue_core", "room_service", "sc_core", "server", "session_plan", "settings", "store", "streamer",
+    "portal_host_core", "portal_host_ops", "portal_library_attach", "portal_room_core", "portal_status_view", "portal_update_runner", "portal_uploads", "queue_core", "receiver_ports", "room_service", "sc_core", "server", "session_plan", "settings", "store", "streamer",
     "ui_async", "update_installed",
 )
 
