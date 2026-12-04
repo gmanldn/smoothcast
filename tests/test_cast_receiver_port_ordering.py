@@ -61,3 +61,20 @@ def test_transport_timeout_does_not_send_to_unsettled_receiver(monkeypatch):
     assert port.seek(5) is False
     assert port.set_volume(0.5) is False
     assert not sent
+
+
+def test_idle_close_never_sends_stop_to_a_receiver(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    sent = []
+    monkeypatch.setattr(port, "stop", lambda: sent.append("stop"))
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_cast_helper", lambda helper: sent.append(helper))
+    port.close_idle()
+    assert not sent  # a never-connected candidate cannot clear another port's helper
+
+    class Backend:
+        def close(self):
+            sent.append("close")
+
+    port._backend = Backend()
+    port.close_idle()
+    assert sent == [None, "close"]
