@@ -65,6 +65,7 @@ import portal_pool
 import portal_pool_panel
 import portal_queue_http
 import portal_browser_ranges
+import portal_cover
 import portal_preview
 from browser_range_transport import RangeRegistry
 from growing_file import Stalled
@@ -1045,7 +1046,7 @@ class _Handler(BaseHTTPRequestHandler):
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
-            "preview_id", "can_preview",
+            "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",
             "length_label", "media_size", "media_details", "media_kind",
             "preparing", "cast_feedback", "cast_recovery", "library_copies",
@@ -1475,6 +1476,9 @@ class _Handler(BaseHTTPRequestHandler):
         handler_name = route.handler
         if handler_name == "preview":
             portal_preview.route(self, "POST", path)
+            return
+        if handler_name == "cover":
+            portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
