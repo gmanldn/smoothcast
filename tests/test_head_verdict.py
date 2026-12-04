@@ -275,3 +275,28 @@ class MalformedCountTests(unittest.TestCase):
         runs = [None, 7, "x", _gate(status=None, conclusion=None)]
         result = verdict.inspect(api=_api(runs=runs))
         self.assertNotEqual(result["verdict"], "green")
+
+    def test_patch_policy_pass_with_no_suites_run_is_untested_not_qualified(self):
+        """#3555: a PATCH-class gate passes by policy (29 Nov 2026) with every suite skipped."""
+        jobs = [_job("Classify release bump"), _job("Regression suite (${{ matrix.os }})", "skipped"),
+                _job("Regression suite (isolated GTK)", "skipped"),
+                _job("Windows artifact qualification (native and Wine)", "skipped"),
+                _job(verdict.PATCH_VERDICT_JOB)]
+        result = verdict.inspect(api=_api(jobs=jobs))
+        self.assertEqual(result["verdict"], "green")  # the policy pass itself is unchanged
+        self.assertEqual(result["suites"], "not_run")
+        self.assertFalse(result["software_qualified"])
+        with patch.object(verdict, "inspect", return_value=result):
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(verdict.main(["--software-only"]), 2)  # untested, not failed
+            self.assertIn("not qualified (no suites run)", out.getvalue())
+        full = verdict.inspect(api=_api())
+        self.assertEqual(full["suites"], "ran")
+        self.assertTrue(full["software_qualified"])
+
+    def test_gate_workflow_labels_the_patch_free_pass_honestly(self):
+        text = (ROOT / ".github" / "workflows" / "develop-regressions.yml").read_text("utf-8")
+        self.assertIn(verdict.PATCH_VERDICT_JOB, text)
+        self.assertIn("this run is not test evidence", text)
+        self.assertIn("'Exact-SHA regression verdict'", text)  # full runs keep the name auto_update reads
