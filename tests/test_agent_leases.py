@@ -92,3 +92,27 @@ def test_ship_hook_claims_only_diff_lease_paths_with_short_ttl_and_releases(monk
     seen.clear()
     monkeypatch.setattr(agent, "_SHIP_LEASE", None)
     assert agent.begin_ship_lease({"issue": 8}, ["docs/x.md"]) and not seen
+
+
+def test_ship_time_check_ignores_stale_predicted_scope_but_blocks_real_overlap(monkeypatch):
+    legacy = claim(1, 2, "other", ["src/stale.py", "src/hot.py"], "exclusive", 90)
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [])
+    monkeypatch.setattr(agent, "recent_comments", lambda *a, **k: [legacy])
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "cmd_heartbeat", lambda ns: 0)
+    monkeypatch.setattr(agent, "cmd_claim", lambda ns: 0)
+    task = {"issue": 9, "files": ["src/stale.py"]}
+    assert agent.ensure_live_task_claim(task) is False                  # old predicted-scope behaviour
+    assert agent.ensure_live_task_claim(task, {"src/mine.py"}) is True  # real diff does not overlap
+    assert agent.ensure_live_task_claim(task, {"src/hot.py"}) is False  # real overlap with a live lease
+
+
+def test_expired_foreign_lease_never_blocks(monkeypatch):
+    old = claim(1, 2, "other", ["src/hot.py"], "exclusive", 30, ago=45)
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [])
+    monkeypatch.setattr(agent, "recent_comments", lambda *a, **k: [old])
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "cmd_claim", lambda ns: 0)
+    assert agent.ensure_live_task_claim({"issue": 9, "files": []}, {"src/hot.py"}) is True
