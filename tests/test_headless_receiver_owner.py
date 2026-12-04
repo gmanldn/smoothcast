@@ -87,3 +87,54 @@ def test_cast_helper_parses_catt_arguments_with_the_url_before_no_subs():
     with pytest.raises(ValueError):
         helper.parse(["-d", "Dev", "cast"])
 
+
+
+class FakeBus:
+    def __init__(self):
+        self.published, self.closed = 0, False
+
+    def publish(self, *a, **k):
+        self.published += 1
+
+    def emit_properties_changed(self, *a, **k):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_mpris_commands_reach_the_receiver_through_the_owner_scheduler_and_stop_is_safe():
+    import mpris_service
+    port = Port()
+    port.gate.set()
+    owner = headless_owner.HeadlessOwner(port=port)
+    host = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    host._enqueue(["/m/a.wav"])
+    host._cast_path("/m/a.wav", 0.0)
+    served = hp.HostedPortal(host, ("127.0.0.1", 0), "246810")
+    bus = FakeBus()
+    try:
+        service = hp.start_mpris(served, bus=bus)
+        assert service is not None and bus.published == 1
+        service._controller.pause()  # the same call a D-Bus Pause makes
+        assert owner.room.snapshot()["playback"]["status"] == "paused"
+        service._controller.play_pause()
+        assert owner.room.snapshot()["playback"]["status"] == "playing"
+        service._controller.stop()
+        assert owner.room.snapshot()["playback"]["status"] == "idle"
+    finally:
+        mpris_service.stop()
+        mpris_service.stop()
+        served.close()
+    assert bus.closed
+
+
+def test_transport_without_a_receiver_is_an_honest_409():
+    host = hp.HeadlessPortalHost(headless_owner.HeadlessOwner(), cfg={}, save=lambda cfg: None)
+    for operation in ("play_pause", "stop"):
+        with pytest.raises(PortalRequestError) as err:
+            host._portal_handle(operation, {})
+        assert err.value.status == 409
+    with pytest.raises(PortalRequestError) as err:
+        host._portal_handle("seek", {"value": "x"})
+    assert err.value.status == 400
