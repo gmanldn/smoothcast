@@ -319,7 +319,15 @@ linux = pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="micro lane n
 _ALLOC = "import time;x=bytearray({mib}*2**20);x[::4096]=b'1'*len(x[::4096]);time.sleep({secs})"
 
 
-def test_micro_slots_need_memory_above_the_heavy_reserve_and_have_no_floor():
+def _with_proc(monkeypatch, present: bool) -> None:
+    """Pin whether /proc exists, so the lane arithmetic is tested on every OS (#3607)."""
+    real = os.path.isdir
+    monkeypatch.setattr(pb.os.path, "isdir",
+                        lambda path: present if path == "/proc/self" else real(path))
+
+
+def test_micro_slots_need_memory_above_the_heavy_reserve_and_have_no_floor(monkeypatch):
+    _with_proc(monkeypatch, True)
     assert pb.micro_slots(available_mib=pb.MICRO_RESERVE_MIB + pb.MICRO_MIB - 1, cpus=64) == 0
     assert pb.micro_slots(available_mib=0, cpus=64) == 0
     assert pb.micro_slots(available_mib=pb.MICRO_RESERVE_MIB + 2 * pb.MICRO_MIB, cpus=64) == 2
@@ -432,11 +440,21 @@ def test_busy_micro_lane_tries_a_free_heavy_slot_once(tmp_path, monkeypatch):
 
 # --- tiny lane for compile/ruff (#3533) --------------------------------------------------
 
-def test_tiny_slots_need_memory_above_the_heavy_reserve_and_have_no_floor():
+def test_tiny_slots_need_memory_above_the_heavy_reserve_and_have_no_floor(monkeypatch):
+    _with_proc(monkeypatch, True)
     assert pb.tiny_slots(available_mib=pb.MICRO_RESERVE_MIB + pb.TINY_MIB - 1, cpus=64) == 0
     assert pb.tiny_slots(available_mib=pb.MICRO_RESERVE_MIB + 3 * pb.TINY_MIB, cpus=64) == 3
     assert pb.tiny_slots(available_mib=10**6, cpus=64) == pb.TINY_MAX
     assert pb.tiny_slots(available_mib=10**6, cpus=1) == 1
+
+
+def test_without_proc_both_small_lanes_are_unavailable_and_runs_fall_back(monkeypatch):
+    # macOS/Windows: no per-process cap can be enforced, so no micro or tiny lane; the
+    # heavy pool still sizes itself (never below one slot) without /proc/meminfo.
+    _with_proc(monkeypatch, False)
+    assert pb.micro_slots(available_mib=10**6, cpus=64) == 0
+    assert pb.tiny_slots(available_mib=10**6, cpus=64) == 0
+    assert pb.default_slots(cpus=8) >= 1
 
 
 @pytest.mark.parametrize("cmd, eligible", [
