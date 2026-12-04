@@ -3855,7 +3855,8 @@ def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
     """Every portable regression suite job ran and passed, and nothing failed (#3551).
 
     *prefix* is the reusable-workflow job prefix ("Regressions / " in qualify-test).
-    The optional isolated GTK lane may be skipped (#3313). *promote* also requires
+    The optional isolated GTK lane may be skipped (#3313); the advisory closure sweep
+    and browser-journeys evidence lane (#3595) never decide it. *promote* also requires
     qualify-test's promotion job.
     """
     results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
@@ -3865,7 +3866,7 @@ def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
             and results.get(f"{prefix}Regression suite (isolated GTK)") in (None, "success", "skipped")
             and not any(result in ("failure", "cancelled", "timed_out")
                         for name, result in results.items()
-                        if name != "Close verified tickets (advisory)"))
+                        if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
 
 
 def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
@@ -3994,6 +3995,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise
+                closure_evidence.add_browser_report(reports, REPO, tested, int(run.rsplit("/", 1)[-1]), required)
                 evidence = closure_evidence.check(reports, required)
             except closure_evidence.EvidenceError as exc:
                 print(f"#{number}: WAIT — {exc}")

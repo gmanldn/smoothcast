@@ -5,7 +5,10 @@ selector must actually match a passing case on each declared platform.
 """
 from __future__ import annotations
 
+import fnmatch
+import functools
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -13,6 +16,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -23,6 +27,33 @@ MAX_SELECTORS = 32
 MAX_CASES = 100_000
 _SHA = re.compile(r"[0-9a-f]{40}")
 _FILE = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py")
+
+
+# Opt-in browser journeys (#3595). The portable lanes always skip them, so a selector
+# naming one is proved only when the receipt scopes it to ``linux:``, against the JUnit
+# that qualify-test's advisory browser-journeys job uploads for the same run.
+BROWSER = "browser"
+BROWSER_JOB = "Browser journeys (advisory evidence)"
+BROWSER_XML = "browser-journeys.xml"
+
+
+@functools.lru_cache(maxsize=1)
+def _browser_suites() -> tuple[str, ...]:
+    """The gate's own file list (scripts/ci/major_browser_smoke.py), never a copy."""
+    path = Path(__file__).with_name("major_browser_smoke.py")
+    spec = importlib.util.spec_from_file_location("_sc_major_browser_smoke", path)
+    if spec is None or spec.loader is None:
+        raise EvidenceError("browser journey list unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses resolve their module through sys.modules
+    spec.loader.exec_module(module)
+    return (module.JOURNEYS, *module.EXISTING_BROWSER_SUITES)
+
+
+def is_browser_journey(module: str) -> bool:
+    """*module* as ``selectors`` reports it (dotted); True for an opt-in browser suite."""
+    file = module.replace(".", "/") + ".py"
+    return any(fnmatch.fnmatchcase(file, pattern) for pattern in _browser_suites())
 
 
 class EvidenceError(RuntimeError):
@@ -96,20 +127,37 @@ def check(reports: dict[str, list[tuple[str, str, str]]], required: str) -> str:
     """Return compact actual case counts, or raise on missing/skipped/red cases."""
     totals = {}
     for platforms, module, node in selectors(required):
+        journey = is_browser_journey(module)
+        label = f"{module} {'::'.join(node)}"
         for platform in platforms:
             cls = ".".join((module, *node[:-1])) if node else module
             name = node[-1] if node else ""
+            source = reports.get(platform, [])
+            if journey and platforms == ("linux",):
+                source = reports.get(BROWSER)
+                if source is None:
+                    raise EvidenceError(f"linux: no browser-journeys evidence for this run: {label} is an "
+                                        f"opt-in browser journey proved only by the '{BROWSER_JOB}' job's "
+                                        "exact-run artifact")
             matched = [
                 (case_cls, case_name, status)
-                for case_cls, case_name, status in reports.get(platform, [])
+                for case_cls, case_name, status in source
                 if ((case_cls == cls or case_cls.startswith(cls + ".")) if not node else case_cls == cls)
                 and (not name or case_name == name or ("[" not in name and case_name.startswith(name + "[")))
             ]
             if not matched:
                 raise EvidenceError(f"{platform}: required selector missing: {module} {'::'.join(node)}")
-            if any(status != "passed" for _, _, status in matched):
-                raise EvidenceError(f"{platform}: required selector has failed, errored or skipped cases: "
-                                    f"{module} {'::'.join(node)}")
+            bad = sorted({status for _, _, status in matched if status != "passed"})
+            if bad:
+                why = f"{platform}: required selector has {'/'.join(bad)} cases: {label}"
+                if "skipped" in bad:
+                    why += "; a skipped case is never a pass"
+                    if journey and platforms != ("linux",):
+                        scoped = "linux:" + module.replace(".", "/") + ".py" + "".join("::" + p for p in node)
+                        why += (f". It is an opt-in browser journey (SMOOTHCAST_BROWSER_SMOKE) that the portable "
+                                f"lanes always skip: name it as {scoped} so the '{BROWSER_JOB}' job's "
+                                "exact-run JUnit is checked")
+                raise EvidenceError(why)
             identities = {(case_cls, case_name) for case_cls, case_name, _ in matched}
             if len(identities) != len(matched):
                 raise EvidenceError(f"{platform}: ambiguous duplicate testcase identity")
@@ -245,6 +293,35 @@ def _cached_reports(repository, sha, run_id, root, run):
     if _artifact_index(repository, sha, run_id, run) != index:
         raise EvidenceError("exact-run artifact identities changed during review")
     return result
+
+
+def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, required: str, *,
+                       run=subprocess.run) -> None:
+    """Fetch the run's browser-journeys JUnit once, only if *required* names a linux: journey.
+
+    A missing or unreadable artifact is recorded as None, so ``check`` refuses with the
+    reason instead of trying again per ticket. It never replaces a portable report.
+    """
+    if BROWSER in reports or not any(platforms == ("linux",) and is_browser_journey(module)
+                                     for platforms, module, _node in selectors(required)):
+        return
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not _SHA.fullmatch(sha) \
+            or type(run_id) is not int or run_id <= 0:
+        raise EvidenceError("invalid exact run identity")
+    reports[BROWSER] = None
+    with tempfile.TemporaryDirectory(prefix="sc-closure-browser-") as scratch:
+        try:
+            proc = run(["gh", "run", "download", str(run_id), "--repo", repository,
+                        "--name", f"browser-journeys-{sha}", "--dir", scratch],
+                       capture_output=True, timeout=90, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if proc.returncode:
+            return
+        try:
+            reports[BROWSER] = load_report(Path(scratch) / BROWSER_XML)
+        except EvidenceError:
+            return
 
 
 def fetch_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run, cache_dir=None):
