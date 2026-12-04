@@ -506,10 +506,12 @@ function addAbRepeat(){
   const row=document.getElementById("audioTrackRow");
   if(!row||document.getElementById("abRepeatRow"))return;
   const box=document.createElement("div");box.id="abRepeatRow";box.setAttribute("role","group");box.setAttribute("aria-label","A–B loop");
-  const abButton=(id,label,title)=>{const b=document.createElement("button");b.id=id;b.type="button";b.className="secondary";b.disabled=true;b.title=title;b.textContent=label;return b};
-  const markA=abButton("abMarkA","Mark A","Set the loop start at the current position"),
-    markB=abButton("abMarkB","Mark B","Set the loop end at the current position"),
-    clear=abButton("abClear","Clear A–B","Stop looping and forget both marks");
+  const abButton=(label,title)=>{const b=document.createElement("button");b.type="button";b.className="secondary";b.disabled=true;b.title=title;b.textContent=label;return b};
+  const markA=abButton("Mark A","Set the loop start at the current position"),
+    markB=abButton("Mark B","Set the loop end at the current position"),
+    clear=abButton("Clear A–B","Stop looping and forget both marks");
+  // Literal ids, so the parity ratchet can see them in the served page.
+  markA.id="abMarkA";markB.id="abMarkB";clear.id="abClear";
   box.append(markA,markB,clear);
   const send=op=>{
     const state=shortcutState;
