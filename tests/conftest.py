@@ -191,6 +191,13 @@ _REAL_RUNTIME_ROOTS = _real_runtime_roots()
 sys.addaudithook(_real_runtime_audit)
 
 
+@pytest.fixture
+def short_ipc_path():
+    """Private short IPC root, independent of the pytest scratch path."""
+    with tempfile.TemporaryDirectory(prefix="sci-", dir="/tmp" if os.name != "nt" else None) as root:
+        yield Path(root)
+
+
 @pytest.fixture(autouse=True)
 def _never_touch_real_runtime_dir():
     """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""

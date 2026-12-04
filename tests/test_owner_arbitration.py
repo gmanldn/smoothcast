@@ -23,8 +23,8 @@ def _release_held():
 
 
 @pytest.fixture
-def sock(tmp_path):
-    return tmp_path / "smoothcast" / "core.sock"
+def sock(short_ipc_path):
+    return short_ipc_path / "smoothcast" / "core.sock"
 
 
 def test_paths_are_siblings_of_the_socket(sock):
