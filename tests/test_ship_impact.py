@@ -101,3 +101,44 @@ def test_config_only_pyproject_edit_is_narrowed_at_ship_and_in_the_deferral(tmp_
     extra, _ = si.extra_tests(["pyproject.toml"], [], root=repo, sha="ghi", ledger=ledger, texts=(old, deps))
     entry = json.loads(ledger.read_text())["ghi"]
     assert extra == [] and entry["files"] == ["pyproject.toml"] and len(entry["tests"]) == 4  # fail-closed
+
+
+# --- ship pytest files left UNVERIFIED become owed deferrals (#3539) -------------------
+
+def test_unverified_ship_files_are_recorded_and_merged_never_overwriting(tmp_path):
+    repo, ledger = _repo(tmp_path), tmp_path / "l.json"
+    si.extra_tests(["src/leaf.py"], ["tests/test_leaf.py"], root=repo, sha="abc" * 14, ledger=ledger)
+    owed = si.defer_unverified(["-q", "tests/test_leaf.py"], ["src/leaf.py"], issue=3539, root=repo,
+                               sha="abc" * 14, ledger=ledger)
+    assert owed == ("abc" * 14)[:12]
+    entry = json.loads(ledger.read_text())["abc" * 14]
+    assert entry["verdict"] == "deferred" and entry["issue"] == 3539
+    assert entry["unverified"] == ["tests/test_leaf.py"]
+    assert {"tests/test_leaf.py", "tests/test_mid.py"} <= set(entry["tests"])  # importer deferral kept
+    assert si.defer_unverified(["ruff", "check", "src/leaf.py"], ["src/leaf.py"], root=repo,
+                               sha="x", ledger=ledger) is None
+
+
+def test_consume_runs_owed_files_and_a_red_points_at_the_ship_and_its_issue(tmp_path):
+    repo, ledger = _repo(tmp_path), tmp_path / "l.json"
+    # tests/test_top.py is not selected by a docs-only change: only the owed record makes it run.
+    bc.record_deferral("s1", [], ledger, files=["docs/x.md"], issue=77, unverified=["tests/test_top.py"])
+    bc.record_deferral("s2", [], ledger, files=["docs/y.md"])
+    ran = []
+    out = bc.consume(repo=repo, tip="tip", ledger=ledger, cache=rc.ResultCache(None),
+                     runner=lambda t: ran.extend(t) or ["tests/test_top.py::test_x"])
+    assert "tests/test_top.py" in ran
+    assert out["s1"]["verdict"] == "suspect" and out["s1"]["issue"] == 77
+    assert out["s2"]["verdict"] == "certified"  # did not reach the red file
+    lines = bc.board_lines(ledger)
+    assert lines[0] == "batch certification: no pending deferrals"
+    assert any(line.startswith("  SUSPECT s1 #77: tests/test_top.py::test_x") for line in lines)
+
+
+def test_board_shows_pending_deferrals_and_that_consume_is_manual(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a", ["tests/test_a.py"], ledger, files=["src/a.py"], unverified=["tests/test_a.py"])
+    bc.record_deferral("b", ["tests/test_b.py"], ledger, files=["src/b.py"])
+    line = bc.board_lines(ledger)[0]
+    assert line.startswith("batch certification: 2 pending deferral(s), 1 with ship-UNVERIFIED files")
+    assert "batch_certify.py consume" in line
