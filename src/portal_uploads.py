@@ -19,7 +19,7 @@ import stat
 import threading
 import time
 import unicodedata
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 import cache_privacy
 import early_cast_policy
@@ -351,7 +351,8 @@ class UploadManager:
 
     def __init__(self, root: Path | None = None, *, disk_usage=shutil.disk_usage,
                  clock=time.time, early_cast_min_bytes: int = EARLY_CAST_MIN_BYTES,
-                 checkpoint: Path | None = None) -> None:
+                 checkpoint: Path | None = None,
+                 active_playback_path: Callable[[], object] | None = None) -> None:
         self.root = Path(root or default_upload_root())
         # Explicit staging roots (tests/isolated rooms) must not inherit the
         # host room checkpoint unless their caller supplies it.
@@ -361,6 +362,7 @@ class UploadManager:
         self._disk_usage = disk_usage
         self._clock = clock
         self._early_cast_min_bytes = max(0, int(early_cast_min_bytes))
+        self._active_playback_path = active_playback_path
         self._uploads: dict[str, _Upload] = {}
         # Queue additions acquire these pins before publishing a path to the
         # queue. They remain until the queue checkpoint is durable.
@@ -475,14 +477,16 @@ class UploadManager:
             return  # an upload holds the lock; retry on a later request
         try:
             self._last_sweep = now
+            pinned = self._checkpoint_pins()
+            active = self._active_playback_pin()
+            if pinned is None or active is None:
+                return  # uncertain queue or playback ownership must not delete media
             # Expire tracked transfers using their own activity/ownership,
             # not filesystem timestamps (a paused decoder may not touch disk).
             self._expire_uploads()
-            pinned = self._checkpoint_pins()
-            if pinned is not None:
-                pinned = pinned | frozenset(self._pending_queue_pins)
-                self._remove_expired_partials(pinned)
-                self._remove_stale_completed(pinned)
+            pinned = pinned | active | frozenset(self._pending_queue_pins)
+            self._remove_expired_partials(pinned)
+            self._remove_stale_completed(pinned)
         finally:
             self._lock.release()
 
@@ -533,6 +537,29 @@ class UploadManager:
             return frozenset(pinned)
         except (OSError, RuntimeError, ValueError):
             return None
+
+    def _active_playback_pin(self) -> frozenset[str] | None:
+        """Return the current uploaded-media lease, failing closed on owner errors."""
+        provider = self._active_playback_path
+        if provider is None:
+            return frozenset()
+        try:
+            value = provider()
+        except Exception:  # noqa: BLE001 - unknown owner state must block reclamation
+            return None
+        if value is None:
+            return frozenset()
+        if not isinstance(value, (str, os.PathLike)):
+            return None
+        try:
+            path = Path(value)
+            if (path.parent.resolve() != self.root.resolve()
+                    or not _UPLOAD_STEM.fullmatch(path.stem)
+                    or path.suffix.lower() not in VIDEO_SUFFIXES | AUDIO_SUFFIXES):
+                return frozenset()
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return None
+        return frozenset({path.stem})
 
     def _metadata_path(self, upload_id: str) -> Path:
         return self.root / f"{upload_id}{_UPLOAD_META_SUFFIX}"
