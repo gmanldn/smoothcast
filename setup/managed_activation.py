@@ -539,10 +539,19 @@ def write_install_marker(root: Path, *, hook: Callable[[str], None] = _noop) -> 
     """Record, explicitly, the activation sequence a manual install observed.
 
     A generation activated at or before this sequence predates the flat tree the
-    installer just wrote and must not shadow it. No mtimes are involved.
+    installer just wrote and must not shadow it. No mtimes are involved. A
+    transaction still open at install time is recorded too: rolling it back later
+    restores a pre-install reference, which must stay shadowed.
     """
     root = Path(root)
-    _atomic_write(root / MARKER, {"active_seq": read_active(root)["seq"]}, hook)
+    marker = {"active_seq": read_active(root)["seq"]}
+    try:
+        journal = _load_journal(root)
+    except ActivationError:
+        journal = None
+    if journal is not None and journal.get("state") not in TERMINAL:
+        marker["open_txn"] = journal.get("txn")
+    _atomic_write(root / MARKER, marker, hook)
 
 
 def generation_shadowed(root: Path) -> bool:
@@ -559,8 +568,21 @@ def generation_shadowed(root: Path) -> bool:
         active = read_active(root)
     except ActivationError:
         return False
-    return ((active["current"] is not None or active["previous"] is not None)
-            and active["seq"] <= marker["active_seq"])
+    if active["current"] is None and active["previous"] is None:
+        return False
+    if active["seq"] <= marker["active_seq"]:
+        return True
+    # The only reference change since the install undid a switch that was already
+    # in flight then: the restored generation predates the install.
+    open_txn = marker.get("open_txn")
+    if not isinstance(open_txn, str) or active["seq"] != marker["active_seq"] + 1:
+        return False
+    try:
+        journal = _load_journal(Path(root))
+    except ActivationError:
+        return False
+    return (journal is not None and journal.get("txn") == open_txn
+            and journal.get("state") == "rolled_back")
 
 
 def reconcile_install(root: Path, *, clock: Callable[[], float] = time.time,
