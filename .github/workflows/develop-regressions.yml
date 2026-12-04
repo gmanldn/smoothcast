@@ -143,6 +143,15 @@ jobs:
         run: |
           python -m compileall -q src scripts setup tests
           python -m py_compile sc.py smoothcast
+      - name: Install FFmpeg with bounded signed-mirror failover
+        if: runner.os == 'Linux'  # ensure_ffmpeg.py is Ubuntu-only; macOS/Windows are open on #3604
+        # The headless e2e gate (tests/test_headless_e2e*.py) probes uploads and
+        # transcodes with the real ffmpeg/ffprobe; without them every upload is a
+        # 422 and no LOAD is sent (#3604). Failure is not a pass: no skip.
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
       - name: Run full portable regression suite
         run: python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml
       - name: Summarise regression cost from existing JUnit
