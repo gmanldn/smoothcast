@@ -255,6 +255,22 @@ maintenance. Coordinated rolling service updates are the next milestone, not
 a capability claimed by this initial unit. No service is enabled automatically
 during setup; the global GTK cutover remains separately gated.
 
+### Portless LAN entry
+
+The primary room claims `smoothcast.local` over mDNS. Browsers do not use
+the DNS-SD service port when a user types a plain HTTP URL. When port 80
+can be bound on the room's private interface, SmoothCast serves a bounded
+GET/HEAD root redirect to its actual room port and reports the portless
+entry URL. Authentication stays on the original portal. If the port is
+occupied or requires privilege, the explicit high-port link remains
+authoritative; no privileged process, OS-wide policy change, or takeover
+of an existing web server is attempted. A separately configured,
+administrator-owned LAN-only HTTP redirect to the actual room port can
+provide the same entry on hosts where direct binding is unavailable.
+Clients still require working multicast DNS (or equivalent local DNS)
+and LAN reachability; isolated guest networks and clients that do not
+resolve .local need the numeric room URL.
+
 ### Unattended boot (before the default cutover)
 
 The launcher selects a verified daemon entry from the current or previous
