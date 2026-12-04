@@ -1978,3 +1978,43 @@ def test_qualification_evidence_job_names_match_the_workflows():
     assert "  regressions:\n    name: Regressions\n" in qualify
     assert "    name: Regression suite (${{ matrix.os }})\n" in gate
     assert "name: regressions-${{ github.sha }}-${{ matrix.os }}" in gate
+
+
+@pytest.mark.parametrize("expires", [0, 1, 9999999999])
+def test_enrolled_clone_queues_without_network_probe(monkeypatch, expires):
+    monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
+    monkeypatch.setattr(agent, "coordinator_lease", lambda: {"holder": "host:1", "expires": expires})
+    monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: pytest.fail("redundant remote probe"))
+    assert agent.use_integration_queue()
+
+
+def test_first_coordinator_observation_enrols_clone(monkeypatch):
+    observations = iter([None, {"holder": "host:1", "expires": 0}])
+    monkeypatch.setattr(agent, "coordinator_lease", lambda: next(observations))
+    monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: True)
+    assert agent.coordinator_configured()
+
+
+def test_unenrolled_clone_preserves_classic_fallback(monkeypatch):
+    monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
+    monkeypatch.setattr(agent, "coordinator_lease", lambda: None)
+    monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: False)
+    assert not agent.use_integration_queue()
+
+
+@pytest.mark.parametrize("policy,explicit,expected", [
+    ("0", False, False), ("1", False, True), ("0", True, True),
+])
+def test_queue_policy_explicit_override(monkeypatch, policy, explicit, expected):
+    monkeypatch.setenv("SC_INTEGRATION_QUEUE", policy)
+    monkeypatch.setattr(agent, "coordinator_configured", lambda: pytest.fail("unneeded discovery"))
+    assert agent.use_integration_queue(explicit) is expected
+
+
+@pytest.mark.parametrize("payload", ['{}', '{"holder":"", "expires":0}',
+                                   '{"holder":"h","expires":true}',
+                                   '{"holder":"h","expires":-1}', 'not-json'])
+def test_invalid_coordinator_observation_is_not_enrolment(monkeypatch, payload):
+    monkeypatch.setattr(agent.subprocess, "run", lambda *a, **kw:
+                        subprocess.CompletedProcess(a, 0, payload, ""))
+    assert agent.coordinator_lease() is None
