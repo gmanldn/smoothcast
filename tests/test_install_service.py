@@ -37,12 +37,12 @@ def target(kind, tmp_path, runner=None, monkeypatch=None):
 
 def test_systemd_unit_supervises_foreground_and_never_logs_a_pin():
     unit = svc.systemd_unit(PY, LAUNCHER)
-    assert 'ExecStart="/opt/py thon/bin/python3" "/home/u/.local/opt/SmoothCast/sc.py" --boot' in unit
+    assert 'ExecStart="/opt/py thon/bin/python3" "/home/u/.local/opt/SmoothCast/sc.py" --boot --foreground' in unit
     for line in ("Restart=on-failure", "RestartPreventExitStatus=3", "WantedBy=default.target",
-                 "StandardOutput=journal", "KillMode=mixed", "Environment=SMOOTHCAST_BOOT_FOREGROUND=1",
+                 "StandardOutput=journal", "KillMode=mixed",
                  "Environment=SMOOTHCAST_NO_BROWSER=1"):
         assert line in unit
-    assert "pin" not in unit.lower() and "--foreground" not in unit
+    assert "pin" not in unit.lower() and "BOOT_FOREGROUND" not in unit
     assert svc.MARKER in unit and "Restart=always" not in unit
 
 
@@ -53,9 +53,9 @@ def test_systemd_quoting_escapes_specifiers_and_quotes():
 
 def test_launchd_plist_round_trips_and_keeps_alive_only_on_failure(tmp_path):
     plist = plistlib.loads(svc.launchd_plist(PY, LAUNCHER, tmp_path / "s.log"))
-    assert plist["ProgramArguments"] == [str(PY), str(LAUNCHER), "--boot"]
+    assert plist["ProgramArguments"] == [str(PY), str(LAUNCHER), "--boot", "--foreground"]
     assert plist["KeepAlive"] == {"SuccessfulExit": False} and plist["RunAtLoad"] is True
-    assert plist["EnvironmentVariables"]["SMOOTHCAST_BOOT_FOREGROUND"] == "1"
+    assert "SMOOTHCAST_BOOT_FOREGROUND" not in plist["EnvironmentVariables"]
     assert plist["StandardErrorPath"] == str(tmp_path / "s.log")
 
 
@@ -68,7 +68,7 @@ def test_task_xml_is_utf16_valid_xml_for_the_logon_user_only():
     assert root.find("t:Principals/t:Principal/t:RunLevel", ns).text == "LeastPrivilege"
     assert root.find("t:Settings/t:RestartOnFailure/t:Count", ns).text == "5"
     arguments = root.find("t:Actions/t:Exec/t:Arguments", ns).text
-    assert "SMOOTHCAST_BOOT_FOREGROUND=1" in arguments and arguments.endswith('sc.py" --boot"')
+    assert "BOOT_FOREGROUND" not in arguments and arguments.endswith('sc.py" --boot --foreground"')
     assert svc.MARKER in root.find("t:RegistrationInfo/t:Description", ns).text
 
 
