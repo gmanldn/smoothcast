@@ -16,7 +16,7 @@ HELPERS = frozenset({"gi_lazy"})
 
 # module -> UI modules it imports although it is itself not UI (today's debt).
 KNOWN: dict[str, set[str]] = {
-    "cast_portal_host": {"mesh_ui", "peer_discovery_ui"},
+    "cast_portal_host": {"mesh_ui"},
     "frozen_entry": {"cli"},
 }
 
