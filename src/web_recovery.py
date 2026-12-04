@@ -1,7 +1,8 @@
 """GUI-free one-click failure recovery shared by the desktop toast and the web room (#3062).
 
 Pure rules: whether a recovery offered after a failed cast is still safe to run,
-and the small public view the room page renders. Nothing here touches a widget,
+and the small public view the room page renders; plus the offer/recover glue the
+``RetryController`` delegates to (it reads host state only). Nothing here touches a widget,
 a receiver or the network; the host still re-enters its normal cast path, so all
 preflight, ownership and replace rules apply.
 """
@@ -52,3 +53,38 @@ def public_offer(pending: Pending | None, blocked: str | None) -> dict | None:
         return None
     return {"token": pending.token, "kind": pending.kind, "label": pending.label,
             "reason": pending.reason if pending.kind != "retry" else "", "device": pending.device}
+
+
+def host_refusal(retry, pending: Pending) -> str | None:
+    """``refusal`` read from the live host behind a ``RetryController`` (no widgets touched)."""
+    w = retry.w
+    return refusal(
+        pending, closing=getattr(w, "_closing", False),
+        current_token=getattr(w, "_cast_failure_id", 0), busy=w.busy,
+        external=getattr(w, "external", False),
+        session_active=w.session is not None and w.session.active(),
+        current_selection=w._device(),
+        current_identity=retry.receiver_identity() if pending.identity is not None else None)
+
+
+def offer(retry) -> dict | None:
+    """The controller's pending offer for the room page, or None when stale or unsafe."""
+    pending = getattr(retry, "pending", None)
+    return public_offer(pending, host_refusal(retry, pending) if pending else None)
+
+
+def recover(retry, token) -> str | None:
+    """Run the controller's offered recovery for ``token`` once; a refusal message or None."""
+    pending = getattr(retry, "pending", None)
+    if pending is None or token != pending.token:
+        return STALE
+    reason = host_refusal(retry, pending)
+    if reason is None and pending.kind == "alternate_target" and not any(
+            row.name == pending.device for row in retry.w.devices):
+        reason = f"{pending.device} is not available right now"
+    if reason is not None:
+        return reason
+    retry.pending = None  # one click, one attempt
+    retry.retry_cast(pending.token, pending.path, pending.position, pending.kind,
+                     pending.device, pending.selection, pending.identity)
+    return None
