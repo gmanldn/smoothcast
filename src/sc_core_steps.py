@@ -1,7 +1,8 @@
 """The windowless daemon's individual steps, kept GTK-free (#1232, #2007).
 
 ``sc_core_daemon.run`` composes these in order: build the owner and the local
-API handler, claim the per-user singleton (refusing beside a GTK owner), then
+API handler, claim the per-user singleton (refusing beside a GTK owner), claim
+the profile (receivers and saved queue) when no other process owns it, then
 tear everything down. Nothing here opens a receiver connection itself.
 """
 from __future__ import annotations
@@ -10,7 +11,9 @@ import sys
 from typing import Any
 
 import daemon_launch
+import headless_lifecycle
 import headless_owner
+import headless_restart
 import headless_state
 import local_api
 import local_api_transport
@@ -38,6 +41,8 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
             if checkpoint is not None and checkpoint.offer:
                 room["checkpoint"] = checkpoint.offer  # what the restart recovered
             return {**core.snapshot(), "room": room}
+        if command == "restart":
+            return headless_restart.restart(owner, args["scope"])
         if command in local_api.COMMANDS:
             reply = owner.handle(command, args)
             if on_change is not None:
@@ -47,13 +52,59 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
     return handle
 
 
-def make_owner(receiver: str) -> headless_owner.HeadlessOwner:
-    """The room owner, attached to ``receiver`` when one is named."""
-    owner = headless_owner.HeadlessOwner(spawn=headless_owner.run_in_thread)
-    if receiver:
-        import cast_receiver_port  # engine imports stay out of a receiver-less daemon
-        owner.attach(cast_receiver_port.CastReceiverPort(receiver))
-    return owner
+def make_owner() -> headless_owner.HeadlessOwner:
+    """The room owner; ``claim_profile`` attaches the receiver once the profile is ours."""
+    return headless_owner.HeadlessOwner(spawn=headless_owner.run_in_thread)
+
+
+def make_receiver(receiver: str):
+    """The named receiver's port, lazy (no I/O until the first LOAD); None when none is named."""
+    if not receiver:
+        return None
+    import cast_receiver_port  # engine imports stay out of a receiver-less daemon
+    return cast_receiver_port.CastReceiverPort(receiver)
+
+
+class ProfileCheckpoint:
+    """The profile's saved queue, read and written only while this core owns the profile.
+
+    A core that finds another process (any runtime dir) owning the profile must never
+    restore that owner's queue as its own or overwrite it with its own.
+    """
+
+    def __init__(self, inner: headless_state.QueueCheckpoint) -> None:
+        self.inner = inner
+        self.owned = False
+
+    @property
+    def offer(self) -> dict | None:
+        return self.inner.offer if self.owned else None
+
+    def restore(self) -> dict | None:
+        return self.inner.restore() if self.owned else None
+
+    def save(self) -> None:
+        if self.owned:
+            self.inner.save()
+
+    def bind_portal(self, portal_host) -> None:
+        if self.owned:
+            self.inner.bind_portal(portal_host)
+
+
+def claim_profile(owner, receiver_port, checkpoint: ProfileCheckpoint) -> int | None:
+    """After ``claim``: take the profile's owner lock, then attach the receiver and enable
+    the checkpoint. Held elsewhere: say so and stay up owning nothing (play is refused
+    ``no_receiver_owner``). Returns the lock fd to ``owner_arbitration.release`` at exit."""
+    try:
+        fd = owner_arbitration.claim_owner()
+    except owner_arbitration.AlreadyRunning:
+        print(f"smoothcast: {owner_arbitration.REFUSE_OWNER}", file=sys.stderr)
+        return None
+    checkpoint.owned = True
+    if receiver_port is not None:
+        owner.attach(receiver_port)
+    return fd
 
 
 def publisher(checkpoint, hosted):
@@ -84,14 +135,18 @@ def claim(server: local_api_transport.LocalApiServer, path) -> bool:
 
 
 def shutdown(owner, hosted, server, core, checkpoint) -> None:
-    """Save the queue, drop the endpoint, then stop MPRIS, portals, receiver, API and core."""
-    checkpoint.save()  # before the portal closes: its uploads confirm their pins
+    """Signal exit: stop a live cast and save the queue, then drop the endpoint and stop
+    MPRIS, portals, receiver, API and core."""
+    # lifecycle_core's ordered exit with reason='signal' (owner ruling: SIGTERM/SIGINT stop a
+    # live cast cleanly without asking). It saves the queue while the portal (its upload
+    # pins) is still up.
+    headless_lifecycle.shutdown(owner, save_state=checkpoint.save, stop_core=core.stop)
     daemon_launch.clear_endpoint()
     mpris_service.stop()
     for portal_host in hosted:
         portal_host.close()
+    port = getattr(owner, "_port", None)  # read before detach() drops it
     owner.detach()
-    port = getattr(owner, "_port", None)
     if port is not None and hasattr(port, "close"):
         port.close()
     server.close()

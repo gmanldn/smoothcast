@@ -117,7 +117,7 @@ def test_unknown_diagnostic_code_uses_catalogue_fallback():
 
 
 def test_desktop_store_notice_toast_for_future_and_corrupt(monkeypatch):
-    """Native-window glue for the set-aside notice; goes with GTK (#3384)."""
+    """Native-window glue for the set-aside notice, moved out of store_notice; goes with GTK (#3384)."""
     import store
     shown = []
     monkeypatch.setattr(error_banner_ui, "present", lambda w, f: shown.append(f.code))
@@ -134,3 +134,11 @@ def test_desktop_store_notice_toast_for_future_and_corrupt(monkeypatch):
     monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
     error_banner_ui.announce_store_notice(window)
     assert len(shown) == 2
+
+
+def test_store_notice_no_longer_imports_the_gtk_glue():
+    import ast
+    import store_notice
+    tree = ast.parse(Path(store_notice.__file__).read_text(encoding="utf-8"))
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert "error_banner_ui" not in imported

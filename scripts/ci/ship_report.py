@@ -43,7 +43,14 @@ def summarize(rows: list[dict], pr_seconds: list[float] | None = None) -> dict:
     samples: dict[str, list[float]] = collections.defaultdict(list)
     refusals: collections.Counter = collections.Counter()
     retries = 0
+    lease = {"runs": 0, "conflicted": 0, "gave_up": 0, "waits": []}
     for row in rows:
+        stats = row.get("lease")
+        if isinstance(stats, dict) and stats.get("attempts"):
+            lease["runs"] += 1
+            lease["conflicted"] += 1 if stats.get("conflicts") else 0
+            lease["gave_up"] += 0 if stats.get("acquired") else 1
+            lease["waits"].append(float(stats.get("waited") or 0))
         key = row.get("cmd", "?")
         samples[f"{key}.total"].append(float(row.get("total") or 0))
         for name, secs in row["phases"].items():
@@ -57,8 +64,11 @@ def summarize(rows: list[dict], pr_seconds: list[float] | None = None) -> dict:
               for k, v in samples.items()}
     sinks = sorted((k for k in phases if not k.endswith(".total") and k != "pr.open_to_merge"),
                    key=lambda k: -phases[k]["sum"])[:3]
+    waits = lease.pop("waits")
+    if waits:
+        lease.update(wait_p50=pct(waits, 0.5), wait_p95=pct(waits, 0.95), wait_total=round(sum(waits), 1))
     return {"runs": len(rows), "retries": retries, "phases": phases, "top_sinks": sinks,
-            "refusals": refusals.most_common(5)}
+            "refusals": refusals.most_common(5), "lease": lease}
 
 
 def render(summary: dict) -> str:
@@ -67,6 +77,11 @@ def render(summary: dict) -> str:
     for name, stat in sorted(summary["phases"].items()):
         lines.append(f"{name:<24}{stat['n']:>5}{stat['p50']:>10}{stat['p95']:>10}{stat['sum']:>10}")
     lines.append("top time sinks: " + (", ".join(summary["top_sinks"]) or "none recorded"))
+    lease = summary.get("lease") or {}
+    if lease.get("runs"):
+        lines.append(f"ship leases: {lease['runs']} runs, {lease['conflicted']} hit a conflict, "
+                     f"{lease['gave_up']} gave up; wait p50 {lease['wait_p50']}s p95 {lease['wait_p95']}s "
+                     f"total {lease['wait_total']}s")
     for text, count in summary["refusals"]:
         lines.append(f"  refused x{count}: {text}")
     return "\n".join(lines)

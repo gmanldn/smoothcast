@@ -116,3 +116,8 @@ def test_portal_host_playback_apply_runs_on_a_headless_host(tmp_path):
     assert host.cast == [str(film)]
     with pytest.raises(Exception, match="local video"):
         portal_host_playback.apply(host, {**base, "op": "bookmark_target"})
+
+
+def test_page_shows_speed_note_when_speed_is_not_applied_live():
+    import portal_host_maintenance as hm
+    assert "if(d.speed_note)mnote.textContent=d.speed_note" in hm.panel_html()

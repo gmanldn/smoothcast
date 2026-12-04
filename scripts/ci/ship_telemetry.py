@@ -136,6 +136,7 @@ def session(command: str, namespace: dict, ring: Path | None = None) -> Iterator
     tee, real = _Tee(sys.stdout), sys.stdout
     sys.stdout = tee
     started, wall = time.monotonic(), time.time()
+    getattr(namespace.get("agent_leases"), "LAST_STATS", {}).clear()
     try:
         yield rec
     finally:
@@ -149,6 +150,9 @@ def session(command: str, namespace: dict, ring: Path | None = None) -> Iterator
         record = {"v": 1, "ts": int(wall), "cmd": command, "total": total,
                   "phases": rec.phases, "calls": rec.counts,
                   "retries": max(0, rec.counts.get("patch_alloc", 1) - 1)}
+        lease = dict(getattr(namespace.get("agent_leases"), "LAST_STATS", None) or {})
+        if lease:
+            record["lease"] = lease
         if getattr(rec, "exit_code", None) is not None:
             record["exit"] = rec.exit_code
             if rec.exit_code:

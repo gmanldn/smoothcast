@@ -10,6 +10,7 @@ portal reads (host, state, has_info, active).
 """
 from __future__ import annotations
 
+import math
 import pathlib
 import sys
 import threading
@@ -25,6 +26,7 @@ import streamer
 from pychromecast_backend import PyChromecastBackend
 
 DEFAULT_APP = "CC1AD845"  # the default media receiver
+LOAD_SETTLE_TIMEOUT = 60.0  # longest a transport command waits for an accepted play's LOAD
 
 
 class CastReceiverPort:
@@ -79,6 +81,11 @@ class CastReceiverPort:
         until it settles, so an immediate pause is ordered after the LOAD, not refused."""
         self._loaded.clear()
 
+    def wait_loaded(self, timeout: float = LOAD_SETTLE_TIMEOUT) -> bool:
+        """Block until a pending LOAD settles (bounded). The owner calls this *before*
+        taking its lock, so one slow LOAD does not serialise every other command (#3343)."""
+        return self._loaded.wait(timeout)
+
     def load(self, media: str) -> bool:
         try:
             return self._load(media)
@@ -105,7 +112,7 @@ class CastReceiverPort:
         return True
 
     def _command(self, *args: str) -> bool:
-        self._loaded.wait(60)  # bounded: a wedged LOAD must not wedge the owner forever
+        self._loaded.wait(LOAD_SETTLE_TIMEOUT)  # backstop; bounded so a wedged LOAD cannot wedge the owner
         if not self._device:
             return False
         return bool(castctl.command(self._device, *args)[0])
@@ -120,7 +127,10 @@ class CastReceiverPort:
         return self._command("seek", str(position))
 
     def set_volume(self, level: float) -> bool:
-        return self._command("volume", str(level))
+        """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
+        if not math.isfinite(level):  # never send a guessed level
+            return False
+        return self._command("volume", str(max(0, min(100, round(level * 100)))))
 
     def stop(self) -> bool:
         with self._lock:

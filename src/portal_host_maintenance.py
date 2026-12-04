@@ -202,7 +202,7 @@ ACTIONS = {
 
 
 def store_notice_response(handler) -> None:
-    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#3384)."""
+    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#2094)."""
     import portal_host_store_notice
     portal_host_store_notice.store_notice_response(handler)
 
@@ -320,7 +320,7 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <details id="hostSignal" class="host-setting"><summary><strong>Audio signal</strong> <span class="field-hint">Real-time input, processed output and headroom</span></summary>
 <p id="hostSignalHint" class="field-hint" role="status">Meter becomes active while analysing audio.</p>
 <div id="hostSignalBars" role="group" aria-label="Audio signal levels" style="display:grid;grid-template-columns:7em 1fr 5em;gap:4px 8px;align-items:center;margin:6px 0"></div></details>
-__THREADS_PANEL____STORE_NOTICE_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+__THREADS_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
@@ -400,7 +400,7 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done);if(d.speed_note)mnote.textContent=d.speed_note}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
   const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
   const recents=document.getElementById("hostRecentList");
@@ -459,7 +459,7 @@ function addDesktopShortcuts(){
   };
   window.addEventListener("keydown",event=>{
     if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
     if(document.querySelector("dialog[open]"))return;
     const key=event.key.length===1?event.key.toLowerCase():event.key,shift=event.shiftKey;
     let handled=true;
@@ -505,10 +505,11 @@ function addAbRepeat(){
   const row=document.getElementById("audioTrackRow");
   if(!row||document.getElementById("abRepeatRow"))return;
   const box=document.createElement("div");box.id="abRepeatRow";box.setAttribute("role","group");box.setAttribute("aria-label","A–B loop");
-  box.innerHTML='<button id="abMarkA" type="button" class="secondary" disabled title="Set the loop start at the current position">Mark A</button>'
-    +'<button id="abMarkB" type="button" class="secondary" disabled title="Set the loop end at the current position">Mark B</button>'
-    +'<button id="abClear" type="button" class="secondary" disabled title="Stop looping and forget both marks">Clear A–B</button>';
-  const markA=box.querySelector("#abMarkA"),markB=box.querySelector("#abMarkB"),clear=box.querySelector("#abClear");
+  const abButton=(id,label,title)=>{const b=document.createElement("button");b.id=id;b.type="button";b.className="secondary";b.disabled=true;b.title=title;b.textContent=label;return b};
+  const markA=abButton("abMarkA","Mark A","Set the loop start at the current position"),
+    markB=abButton("abMarkB","Mark B","Set the loop end at the current position"),
+    clear=abButton("abClear","Clear A–B","Stop looping and forget both marks");
+  box.append(markA,markB,clear);
   const send=op=>{
     const state=shortcutState;
     if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -621,16 +622,21 @@ save.addEventListener("click",async()=>{
   finally{save.disabled=false}
 });
 })();
-__THREADS_SCRIPT____STORE_NOTICE_SCRIPT__</script></section>"""
+__THREADS_SCRIPT__</script></section>"""
 
 
 def _with_threads(html: str) -> str:
-    import portal_host_store_notice
     import portal_host_threads
     return (html.replace("__THREADS_PANEL__", portal_host_threads.PANEL)
-                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT)
-                .replace("__STORE_NOTICE_PANEL__", portal_host_store_notice.PANEL)
-                .replace("__STORE_NOTICE_SCRIPT__", portal_host_store_notice.SCRIPT))
+                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
 
 
 _PANEL = _with_threads(_PANEL)
+
+
+def _with_store_notice(html: str) -> str:
+    import portal_host_store_notice
+    return html + portal_host_store_notice.PANEL
+
+
+_PANEL = _with_store_notice(_PANEL)

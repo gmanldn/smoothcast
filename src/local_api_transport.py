@@ -5,6 +5,11 @@ Newline-delimited JSON over a Unix domain socket. The socket lives in a private
 uid equals the daemon's uid (SO_PEERCRED / LOCAL_PEERCRED). It never binds a
 network interface. Request framing and validation live in ``local_api``.
 
+Windows has no ``getuid``/peer credentials, so there the same server listens on
+127.0.0.1 only (OS-chosen port) and publishes ``{port, token, pid}`` to the private endpoint
+file at ``path``; each connection must send that token as its first line. The split
+lives in ``ipc_platform``; the Windows branch is UNVERIFIED on a real host.
+
 Per-user singleton: ``start`` takes an exclusive ``flock`` on ``<socket>.lock``
 before touching the socket path. The kernel drops the lock when its holder dies,
 so a socket file left by a crashed core is provably stale and is replaced, while
@@ -13,16 +18,19 @@ live socket alone. A socket file or PID alone is never trusted as ownership.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import secrets
 import socket
-import stat
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import ipc_platform
 import local_api
+import store
 import task_runtime
 from local_api_guard import AlreadyRunning, _acquire_lock, peer_uid  # noqa: F401 - AlreadyRunning re-exported
 
@@ -42,6 +50,31 @@ def _read_line(conn: socket.socket) -> bytes | None:
         if end >= 0:
             return bytes(buf[:end])
     return None
+
+
+def _read_lines(conn: socket.socket, count: int) -> list[bytes] | None:
+    """``count`` newline-terminated lines (Windows: token, then request), else None."""
+    buf = bytearray()
+    while len(buf) <= local_api.MAX_MESSAGE_BYTES + 128:
+        chunk = conn.recv(4096)
+        if not chunk:
+            return None
+        buf += chunk
+        if buf.count(b"\n") >= count:
+            return bytes(buf).split(b"\n")[:count]
+    return None
+
+
+def _read_endpoint(path: str | os.PathLike[str]) -> tuple[int, str]:
+    """Port and token published by a Windows-style daemon; ConnectionError if absent or malformed."""
+    try:
+        data = json.loads(Path(path).read_bytes()[:1024])
+        port, token = data["port"], data["token"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ConnectionError("no core endpoint published") from None
+    if isinstance(port, bool) or not isinstance(port, int) or not isinstance(token, str) or not token:
+        raise ConnectionError("no core endpoint published")
+    return port, token
 
 
 def handle_line(raw: bytes, handler: Handler) -> dict:
@@ -77,7 +110,8 @@ class LocalApiServer:
                  allowed_uid: int | None = None) -> None:
         self.path = Path(path)
         self._handler = handler
-        self._uid = os.getuid() if allowed_uid is None else allowed_uid
+        self._uid = ipc_platform.current_user() if allowed_uid is None else allowed_uid
+        self._token: str | None = None  # set only on the loopback-TCP (Windows) transport
         self._sock: socket.socket | None = None
         self._lock_fd: int | None = None
         self._owns_path = False
@@ -88,24 +122,18 @@ class LocalApiServer:
     def start(self) -> "LocalApiServer":
         parent = self.path.parent
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = parent.stat()
-        if info.st_uid != self._uid or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise PermissionError("socket directory must be private to the daemon user")
+        ipc_platform.check_private_dir(parent, self._uid)
         lock_fd = _acquire_lock(self.path.with_name(self.path.name + ".lock"))
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock: socket.socket | None = None
         try:
-            if self.path.is_socket():
-                self.path.unlink()  # we hold the lock, so any old socket is stale
-            sock.bind(str(self.path))
-            self._owns_path = True
-            os.chmod(self.path, 0o600)
+            sock = self._bind_tcp() if ipc_platform.is_windows() else self._bind_unix()
             sock.listen(8)
         except BaseException:
-            sock.close()
+            if sock is not None:
+                sock.close()
             if self._owns_path:
                 self._unlink_path()
-            if lock_fd is not None:
-                os.close(lock_fd)
+            ipc_platform.release_lock(lock_fd)
             raise
         self._lock_fd = lock_fd
         sock.settimeout(0.2)
@@ -114,6 +142,37 @@ class LocalApiServer:
         self._thread = task_runtime.shared().spawn_daemon(
             "local-api", self._scope, lambda _scope: self._serve(), thread_name="local-api")
         return self
+
+    def _bind_unix(self) -> socket.socket:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            if self.path.is_socket():
+                self.path.unlink()  # we hold the lock, so any old socket is stale
+            sock.bind(str(self.path))
+            self._owns_path = True
+            os.chmod(self.path, 0o600)
+        except BaseException:
+            sock.close()
+            raise
+        return sock
+
+    def _bind_tcp(self) -> socket.socket:
+        """Loopback only, OS-chosen port, token in a private file replacing any stale one."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows: no port sharing
+            if exclusive is not None:
+                sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+            sock.bind(("127.0.0.1", 0))
+            token = secrets.token_hex(ipc_platform.TOKEN_BYTES)
+            payload = {"port": sock.getsockname()[1], "token": token, "pid": os.getpid()}
+            self._owns_path = True
+            store.replace_bytes(self.path, json.dumps(payload).encode("utf-8"), mode=0o600)
+            self._token = token
+        except BaseException:
+            sock.close()
+            raise
+        return sock
 
     def close(self) -> None:
         self._stop.set()
@@ -126,7 +185,7 @@ class LocalApiServer:
         if self._owns_path:  # never unlink a socket another live core owns
             self._unlink_path()
         if self._lock_fd is not None:
-            os.close(self._lock_fd)
+            ipc_platform.release_lock(self._lock_fd)
             self._lock_fd = None
 
     def _unlink_path(self) -> None:
@@ -156,10 +215,16 @@ class LocalApiServer:
     def _client(self, conn: socket.socket) -> None:
         with conn:
             conn.settimeout(READ_TIMEOUT)
-            if peer_uid(conn) != self._uid:
+            if self._token is None and peer_uid(conn) != self._uid:
                 return  # unknown or foreign peer: drop silently, no information leak
             try:
-                raw = _read_line(conn)
+                if self._token is None:
+                    raw = _read_line(conn)
+                else:
+                    lines = _read_lines(conn, 2)
+                    if lines is None or not hmac.compare_digest(lines[0], self._token.encode("ascii")):
+                        return  # no or wrong token: drop silently
+                    raw = lines[1]
                 reply = (local_api.error("bad_request", "Request too large or incomplete.")
                          if raw is None else handle_line(raw, self._handler))
                 conn.sendall(_encode(reply))
@@ -171,11 +236,19 @@ def request(path: str | os.PathLike[str], command: str, args: dict | None = None
             request_id: int | str = 1, timeout: float = READ_TIMEOUT) -> dict:
     """Minimal client used by tests, the CLI and the web gateway."""
     message = {"v": local_api.API_VERSION, "id": request_id, "cmd": command, "args": args or {}}
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        sock.connect(str(path))
-        sock.sendall(json.dumps(message).encode("utf-8") + b"\n")
-        data = _read_line(sock)
+    payload = json.dumps(message).encode("utf-8") + b"\n"
+    if ipc_platform.is_windows():
+        port, token = _read_endpoint(path)
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(token.encode("ascii") + b"\n" + payload)
+            data = _read_line(sock)
+    else:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(path))
+            sock.sendall(payload)
+            data = _read_line(sock)
     if data is None:
         raise ConnectionError("no reply from core")
     return json.loads(data.decode("utf-8"))

@@ -32,10 +32,11 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_dispatch  # noqa: E402
 import agent_leases  # noqa: E402
+import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -458,6 +459,7 @@ def cmd_board(_a: argparse.Namespace) -> int:
                   "run 'agent.py prune' from any worktree to release it")
     except (OSError, subprocess.SubprocessError, SystemExit):
         print("  (stale-lease check skipped)")
+    print("\n".join(queue_health.report(gh)))
     hot = sorted(hot_files())
     print(f"hot files (develop, last {HOT_MINUTES}m): {', '.join(hot[:12]) or 'none'}")
     # CI is deliberately lazy. Running head_verdict here consumes multiple
@@ -1129,6 +1131,7 @@ def cmd_fleet(a: argparse.Namespace) -> int:
     print(f"Fleet: {WORKER_SLOTS} slots; {len(claims)} live claims; "
           f"{len(ready)} ready; {len(ranked) - len(ready)} dependency-blocked; "
           f"{len(skipped)} excluded ({pending} pending delivery); {len(lanes)} advisory lanes")
+    print("\n".join(queue_health.report(gh)))
     for slot in range(1, WORKER_SLOTS + 1):
         if slot > len(lanes):
             print(f"  slot {slot:02}: idle; no independent lane")
@@ -1883,7 +1886,7 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
-def plan_checks(changed: list[str], tests: dict[str, str]) -> list[tuple[str, list[str]]]:
+def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()) -> list[tuple[str, list[str]]]:
     py = [f for f in changed if f.endswith(".py") and (ROOT / f).exists()]
     steps: list[tuple[str, list[str]]] = []
     if py:
@@ -1892,6 +1895,7 @@ def plan_checks(changed: list[str], tests: dict[str, str]) -> list[tuple[str, li
     if any(f in mypy_gated() for f in changed):
         steps.append(("mypy", ["mypy"]))
     chosen = tests_for(changed, tests)
+    chosen += [t for t in extra if t not in chosen]
     if chosen:
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *xdist, *chosen]))
@@ -2982,6 +2986,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 3
         if task is not None and not begin_ship_lease(task, changed):
             print("files in this diff are leased by another shipment; worktree preserved, rerun ship shortly")
+            try:
+                held = agent_leases.ship_conflicts(
+                    changed, active_claims(parse_events(recent_comments()), utcnow()),
+                    agent_id(), task["issue"], lease_paths, now=utcnow())
+            except (OSError, subprocess.SubprocessError, SystemExit):
+                held = []
+            for line in held[:3]:
+                print(f"  wait for: {line}")
             return 3
         # Source work must not edit release metadata; the final allocator owns it.
         # Legacy generated tail commits were recovered above; refuse anything
@@ -3019,7 +3031,10 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if not a.skip_checks and recheck:
             tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
-            for label, cmd in plan_checks(changed, tests):
+            near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
+            if note:
+                print(f"  {note}")
+            for label, cmd in plan_checks(changed, tests, near):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd)
                 if res is None:

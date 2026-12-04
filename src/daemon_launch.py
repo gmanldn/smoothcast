@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TextIO
 
+import ipc_platform
 import owner_arbitration
 import paths
 import settings
@@ -52,23 +53,18 @@ def write_endpoint(url: str, pin: str | None, *, path: Path | None = None,
 
 
 def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:  # EPERM: exists, another user's process
-        return True
-    return True
+    return ipc_platform.pid_alive(pid)  # os.kill(pid, 0) would terminate it on Windows
 
 
 def read_endpoint(path: Path | None = None) -> dict | None:
     """The published ``{pid, url[, pin]}``, or None when missing, malformed or stale."""
     target = path or endpoint_path()
     try:
+        ipc_platform.check_private_dir(target.parent, ipc_platform.current_user())
         with target.open("rb") as stream:
             raw = stream.read(MAX_ENDPOINT_BYTES + 1)
         data = json.loads(raw) if len(raw) <= MAX_ENDPOINT_BYTES else None
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # includes PermissionError: an endpoint we cannot trust
         return None
     if not isinstance(data, dict):
         return None

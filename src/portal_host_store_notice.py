@@ -1,50 +1,62 @@
-"""Host-only room banner for saved records ``store`` set aside at start-up (#701, #3384).
+"""Host-only room banner for data files set aside at start-up (#2094, #701).
 
-Web replacement for the desktop toast that ``error_banner_ui`` showed for the same
-notice, so the warning survives GTK (GTK deletion manifest, section E PR 2). The host
-session asks once when its controls appear; guests never see it, and the reply holds
-only catalogued copy and file names, never a path.
+Web counterpart of the desktop toast (``error_banner_ui.announce_store_notice``): when a damaged or
+newer-schema record was set aside and defaults were used, the host session sees
+the same catalogued banner (message, ordered fix steps, code) at the top of the
+room. Guests never receive it, because the notice names host-local files.
+Read-only, fetched once when the host controls appear; no polling.
 """
 from __future__ import annotations
 
-import store_notice
-
-PANEL = r"""<div id="hostStoreNotice" class="host-setting" role="alert" hidden>
-<strong>Some saved SmoothCast files were set aside</strong>
-<p id="hostStoreNoticeText"></p>
-<ul id="hostStoreNoticeSteps"></ul>
-<button id="hostStoreNoticeDismiss" type="button" class="secondary">Dismiss</button></div>
-"""
-
-SCRIPT = r"""(()=>{
-  const node=document.getElementById("hostStoreNotice"),gate=document.getElementById("hostSettingsControls");
-  if(!node||!gate)return;
-  const home=document.getElementById("homePanel");
-  if(home&&home.parentNode)home.parentNode.insertBefore(node,home);
+PANEL = r"""<section id="hostStoreNotice" class="host-notice" role="alert" hidden aria-labelledby="hostStoreNoticeHeading">
+<h3 id="hostStoreNoticeHeading">Some saved data was reset</h3>
+<p id="hostStoreNoticeMessage"></p>
+<ol id="hostStoreNoticeSteps"></ol>
+<p class="field-hint">Code: <code id="hostStoreNoticeCode"></code></p>
+<button id="hostStoreNoticeDismiss" type="button" class="secondary">Dismiss</button>
+</section>
+<script type="text/javascript">
+(()=>{
+  const box=document.getElementById("hostStoreNotice"),gate=document.getElementById("hostSettingsControls");
+  const dash=document.getElementById("dashboard");
+  if(!box||!gate)return;
+  // Above the pane switcher, so every pane shows it (pane CSS hides other dashboard children).
+  if(dash)dash.before(box);
+  const KEY="sc_store_notice_dismissed";
   let asked=false;
   async function load(){
     if(asked||gate.hidden)return;asked=true;
     try{
-      const d=await post("/api/update",{action:"store_notice"}),n=d.notice;
-      if(!n){node.hidden=true;return}
-      document.getElementById("hostStoreNoticeText").textContent=n.message;
-      document.getElementById("hostStoreNoticeSteps").replaceChildren(...n.steps.map(s=>{const li=document.createElement("li");li.textContent=s;return li}));
-      node.hidden=false;
-    }catch(error){asked=false}
+      const d=await post("/api/update",{action:"store_notice"});
+      const n=d.notice;if(!n||typeof n.message!=="string")return;
+      const seen=n.code+"\n"+n.message;
+      try{if(sessionStorage.getItem(KEY)===seen)return}catch(_){}
+      document.getElementById("hostStoreNoticeMessage").textContent=n.message;
+      document.getElementById("hostStoreNoticeSteps").replaceChildren(...(Array.isArray(n.steps)?n.steps:[]).map(s=>{const li=document.createElement("li");li.textContent=String(s);return li}));
+      document.getElementById("hostStoreNoticeCode").textContent=String(n.code||"");
+      box.dataset.seen=seen;box.hidden=false;
+    }catch(_){asked=false}
   }
-  document.getElementById("hostStoreNoticeDismiss").addEventListener("click",()=>{node.hidden=true});
-  new MutationObserver(()=>void load()).observe(gate,{attributes:true,attributeFilter:["hidden"]});
+  document.getElementById("hostStoreNoticeDismiss").addEventListener("click",()=>{
+    box.hidden=true;try{sessionStorage.setItem(KEY,box.dataset.seen||"")}catch(_){}
+  });
+  new MutationObserver(()=>{if(gate.hidden)box.hidden=true;else void load()}).observe(gate,{attributes:true,attributeFilter:["hidden"]});
   void load();
 })();
+</script>
 """
 
 
 def notice() -> dict | None:
-    """Catalogued, display-safe set-aside notice, or None when nothing was set aside."""
+    """The catalogued set-aside banner as plain data, or None when nothing was set aside."""
+    import error_banner
+    import store_notice
     failure = store_notice.set_aside_failure()
     if failure is None:
         return None
-    return {"code": failure.code, "message": failure.message, "steps": list(failure.steps)}
+    banner = error_banner.build(failure)
+    return {"code": banner.code, "message": banner.message,
+            "steps": list(banner.steps), "severity": banner.severity}
 
 
 def store_notice_response(handler) -> None:

@@ -35,8 +35,9 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
     core = sc_core.ScCore(ports=make_ports(stop))
     receiver = os.environ.get("SMOOTHCAST_RECEIVER", "").strip()
-    owner = sc_core_steps.make_owner(receiver)
-    checkpoint = headless_state.QueueCheckpoint(owner)
+    owner = sc_core_steps.make_owner()
+    receiver_port = sc_core_steps.make_receiver(receiver)
+    checkpoint = sc_core_steps.ProfileCheckpoint(headless_state.QueueCheckpoint(owner))
     hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
     publish = sc_core_steps.publisher(checkpoint, hosted)
     path = path or socket_path()
@@ -44,8 +45,9 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
         path, make_handler(core, owner, publish, checkpoint))
     if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
+    owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
     try:
-        checkpoint.restore()  # only the owner reads the queue a previous run saved
+        checkpoint.restore()  # only the profile owner reads the queue a previous run saved
         try:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
@@ -60,16 +62,21 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             return 1
         core.start()
         daemon_launch.publish_build_identity()
-        stop.wait()
+        while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
+            pass
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
+        owner_arbitration.release(owner_fd)
     return 0
 
 
 def main() -> int:
     stop = threading.Event()
-    for name in ("SIGINT", "SIGTERM"):
-        signal.signal(getattr(signal, name), lambda *_: stop.set())
+    # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            signal.signal(number, lambda *_: stop.set())
     return run(stop=stop)
 
 

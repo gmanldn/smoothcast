@@ -14,6 +14,7 @@ import json
 import os
 import signal
 import threading
+from datetime import timedelta
 import time
 from pathlib import Path
 
@@ -21,6 +22,7 @@ SHIP_TTL = 8          # minutes; extended every SHIP_BEAT seconds while ship run
 SHIP_TTL_MIN, SHIP_TTL_MAX = 3, 15
 SHIP_BEAT = 180
 ACQUIRE_TRIES, ACQUIRE_WAIT = 3, 15
+LAST_STATS: dict = {}  # lease conflict/wait metrics of the latest ShipLease.begin (read by ship_telemetry)
 WORK_TTL = 15         # minutes; work leases are advisory and lapse unless the worker beats (#3269)
 WORK_TTL_MIN, WORK_TTL_MAX = 10, 15
 
@@ -117,7 +119,7 @@ def clamp_ship_ttl(raw) -> int:
         return SHIP_TTL_MAX
 
 
-def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths) -> list[str]:
+def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths, now=None) -> list[str]:
     """Other agents' live exclusive/ship leases that overlap the files really changed.
 
     Advisory work-phase scopes never block; only held leases on actual diff files do.
@@ -129,7 +131,11 @@ def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths
             continue
         hit = files & lease_paths(c["files"])
         if hit:
-            out.append(f"#{c['issue']} ({c['agent']}) holds {', '.join(sorted(hit)[:3])}")
+            eta = ""
+            if now is not None and c.get("at") is not None and c.get("ttl"):
+                mins = max(0, int((c["at"] + timedelta(minutes=c["ttl"]) - now).total_seconds() // 60) + 1)
+                eta = f"; frees in at most ~{mins} min"
+            out.append(f"#{c['issue']} ({c['agent']}) holds {', '.join(sorted(hit)[:3])}{eta}")
     return out
 
 
@@ -196,6 +202,7 @@ class ShipLease:
         self.pid_dir, self.agent, self.issue = pid_dir, agent, issue
         self.sleep, self.beat = sleep, beat
         self.held = False
+        self.stats = {"attempts": 0, "conflicts": 0, "waited": 0.0, "acquired": False}
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._hooked = False
@@ -206,13 +213,21 @@ class ShipLease:
             return True  # nothing lease-worthy in the diff
         if self.held:
             return True
+        LAST_STATS.clear()
+        LAST_STATS.update(self.stats)
         for attempt in range(ACQUIRE_TRIES):
+            self.stats["attempts"] += 1
             if self.acquire_fn(files, False):
                 break
+            self.stats["conflicts"] += 1
             if attempt + 1 < ACQUIRE_TRIES:
+                self.stats["waited"] = round(self.stats["waited"] + ACQUIRE_WAIT, 3)
                 self.sleep(ACQUIRE_WAIT)
+            LAST_STATS.update(self.stats)
         else:
             return False
+        self.stats["acquired"] = True
+        LAST_STATS.update(self.stats)
         self.held = True
         self._stop.clear()
         if self.pid_dir:

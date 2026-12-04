@@ -1,0 +1,210 @@
+"""GTK-free DLNA ``ReceiverPort`` for the headless daemon (#2007 step 3, DLNA parity).
+
+``DlnaReceiverPort`` binds one UPnP MediaRenderer and drives it with the code the
+desktop uses: ``dlna.negotiate_media_type``, ``dlna.Session`` (prepare, serve over
+the progressive HTTP server, ``SetAVTransportURI`` + ``Play``) and the
+AVTransport/RenderingControl calls ``dlna.pause/play/seek/volume/stop``. It adds
+no second engine. ``view()`` is the status view the portal reads (host, state,
+has_info, active); ``DlnaStatusPoller`` feeds the renderer's transport state and
+position into the room through ``RoomService.observe_receiver_status`` (the same
+call the desktop status watcher makes), so the published status follows a TV.
+
+Failures are refused, never raised, like ``CastReceiverPort``: a refused LOAD logs
+the catalogue code the desktop path surfaces (``cast.no_supported_format``,
+``dlna.*``) and leaves a plain sentence in ``last_error``.
+"""
+from __future__ import annotations
+
+import pathlib
+import threading
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urlsplit
+
+import config_defaults
+import dlna
+import error_log
+import streamer
+
+POLL_INTERVAL_S = 1.5
+NO_FORMAT = "The receiver advertises no supported MP4 or MPEG-TS format. Choose another receiver."
+REFUSED = "The receiver did not accept the media."
+
+
+def resolve_renderer(location: str) -> dlna.Renderer:
+    """Fetch and parse a renderer description (private LAN only, as discovery does)."""
+    host = urlsplit(location).hostname or ""
+    return dlna.parse_renderer(dlna._http_get(location, expected_host=host), location, host)
+
+
+class DlnaReceiverPort:
+    def __init__(self, renderer: dlna.Renderer, *, cfg: dict | None = None,
+                 session_factory: Callable[[], Any] = dlna.Session,
+                 probe: Callable[[pathlib.Path], Any] | None = None,
+                 local_ip: Callable[[str], str] | None = None) -> None:
+        self.renderer = renderer
+        self.host = renderer.host
+        self.name = renderer.key
+        self.last_error = ""
+        self._cfg = dict(config_defaults.DEFAULTS if cfg is None else cfg)
+        self._session_factory = session_factory
+        self._probe = probe or (lambda path: streamer.ffprobe(path))
+        self._local_ip = local_ip or (lambda host: streamer.host_ip(host))
+        self._session: Any = None
+        self._lock = threading.RLock()
+        self._loaded = threading.Event()  # clear while an accepted play is still loading
+        self._loaded.set()
+        self._poller: DlnaStatusPoller | None = None
+
+    # -- ReceiverPort -------------------------------------------------------
+    def begin_load(self) -> None:
+        self._loaded.clear()
+
+    def load(self, media: str) -> bool:
+        try:
+            return self._load(media)
+        finally:
+            self._loaded.set()
+
+    def _load(self, media: str) -> bool:
+        self.last_error = ""
+        path = pathlib.Path(media)
+        session = None
+        try:
+            try:
+                media_type = dlna.negotiate_media_type(self.renderer)
+            except dlna.DlnaError:
+                self._refuse(NO_FORMAT, "cast.no_supported_format")
+                return False
+            info = self._probe(path)
+            session = self._session_factory()
+            session.start(
+                info, renderer=self.renderer, local_ip=self._local_ip(self.renderer.host),
+                offset=0.0, title=path.stem, audio_profile=self._cfg["audio"],
+                media_type=media_type)
+        except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+            code = getattr(exc, "code", None) or "dlna.load_failed"
+            self._refuse(REFUSED, code)
+            error_log.log("Headless DLNA load failed", exc_info=True, code=code)
+            return False
+        with self._lock:
+            previous, self._session = self._session, session
+        if previous is not None:
+            self._stop_session(previous, send_stop=False)
+        return True
+
+    def _refuse(self, sentence: str, code: str) -> None:
+        self.last_error = sentence
+        error_log.log(f"Headless DLNA refused ({code})", code=code)
+
+    def _command(self, action: Callable[..., None], *args) -> bool:
+        self._loaded.wait(60)  # bounded: a wedged LOAD must not wedge the owner forever
+        try:
+            action(self.renderer, *args)
+        except dlna.DlnaError:
+            return False
+        return True
+
+    def pause(self) -> bool:
+        return self._command(dlna.pause)
+
+    def resume(self) -> bool:
+        return self._command(dlna.play)
+
+    def seek(self, position: float) -> bool:
+        return self._command(dlna.seek, position)
+
+    def set_volume(self, level: float) -> bool:
+        """``level`` is 0..1 (the portal scale); RenderingControl wants a percentage."""
+        if not self.renderer.supports_rendering_control:
+            return False  # the desktop hides the volume control for such a renderer
+        return self._command(dlna.volume, max(0.0, min(1.0, float(level))) * 100)
+
+    def stop(self) -> bool:
+        self._loaded.wait(60)
+        with self._lock:
+            session, self._session = self._session, None
+        if session is None:
+            return False
+        # Session.stop sends Stop only if this session owns the renderer (SetAVTransportURI
+        # succeeded), then closes the HTTP server and scratch; a late failure is not an error.
+        self._stop_session(session, send_stop=True)
+        return True
+
+    def _stop_session(self, session, *, send_stop: bool) -> None:
+        try:
+            session.stop(self.name, send_stop=send_stop)
+        except Exception:  # noqa: BLE001 - cleanup must not mask the operation result
+            error_log.log("Headless DLNA session stop failed", exc_info=True, code="dlna.stop_failed")
+
+    # -- status ---------------------------------------------------------------
+    @property
+    def has_session(self) -> bool:
+        with self._lock:
+            return self._session is not None
+
+    def poll(self) -> dict | None:
+        """One transport read (state, current_time, duration, volume_level) or None if unreachable."""
+        try:
+            return dlna.info(self.renderer)
+        except Exception:  # noqa: BLE001 - a status probe must not raise into the portal
+            return None
+
+    def view(self) -> dict:
+        """Host, state, has_info and active, as ``portal_host_ops.upload_target`` reads them."""
+        info = self.poll()
+        state = str(info["player_state"]) if info else "OFFLINE"
+        return {"host": self.host, "state": state, "has_info": info is not None,
+                "active": state in {"PLAYING", "BUFFERING"}}
+
+    def start_polling(self, observe: Callable[[str, dict | None], None],
+                      publish: Callable[[], None] = lambda: None,
+                      interval: float = POLL_INTERVAL_S) -> None:
+        """Feed ``observe(receiver, info)`` (``RoomService.observe_receiver_status``) while a
+        session is live, then ``publish`` the portal status."""
+        with self._lock:
+            if self._poller is None:
+                self._poller = DlnaStatusPoller(self, observe, publish, interval)
+                self._poller.start()
+
+    def close(self) -> None:
+        with self._lock:
+            poller, self._poller = self._poller, None
+        if poller is not None:
+            poller.stop()
+        self.stop()
+
+
+class DlnaStatusPoller:
+    """Polls one port on a daemon thread; ``tick`` is the unit tests drive directly."""
+
+    def __init__(self, port: DlnaReceiverPort, observe: Callable[[str, dict | None], None],
+                 publish: Callable[[], None], interval: float) -> None:
+        self._port, self._observe, self._publish = port, observe, publish
+        self._interval = interval
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="sc-dlna-poll", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._done.set()
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=self._interval + dlna.SOAP_TIMEOUT_S + 1)
+
+    def tick(self) -> bool:
+        """Observe once while a session is live (the loop stops reading a TV nothing plays on)."""
+        if not self._port.has_session or not self._port._loaded.is_set():
+            return False
+        self._observe(self._port.name, self._port.poll())
+        self._publish()
+        return True
+
+    def _run(self) -> None:
+        while not self._done.wait(self._interval):
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001 - one bad observation must not end polling
+                error_log.log_throttled("dlna-poll", "DLNA status poll failed",
+                                        code="dlna.poll_failed")

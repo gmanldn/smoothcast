@@ -1,7 +1,7 @@
 """Start-up notice for records ``store`` set aside (#701): a catalogued failure for the banner.
 
 GTK-free: the host room banner is ``portal_host_store_notice``; the native window's toast
-glue is ``error_banner_ui.announce_store_notice`` and goes with GTK.
+glue is ``error_banner_ui.announce_store_notice`` and goes with GTK (#3384).
 """
 from __future__ import annotations
 
