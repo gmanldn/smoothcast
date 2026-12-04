@@ -15,6 +15,7 @@ from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
 
+import daemon_launch
 import local_api
 import mpris_service
 import portal
@@ -90,13 +91,18 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
                 hosted.append(portal_host)
+                portal_host.persist_port()
                 headless_portal.start_mpris(portal_host)
+                daemon_launch.write_endpoint(
+                    portal_host.url, portal_host.pin if portal_host.pin_required else None)
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
         core.start()
+        daemon_launch.publish_build_identity()
         stop.wait()
     finally:
+        daemon_launch.clear_endpoint()
         mpris_service.stop()
         for portal_host in hosted:
             portal_host.close()

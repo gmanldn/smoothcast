@@ -169,6 +169,15 @@ Step 2 progress (GTK-free services, all in `SERVICE_CORE`; no module has left
   pure decisions, tested with `gi` blocked. Wiring `cast_session` and `cast_portal` to
   `session_plan` / `portal_cast_upload` is a follow-up (those files were leased).
 
+## Cutover plumbing (#3239)
+
+`src/daemon_launch.py` (GTK-free): the daemon publishes `core.json` (pid, URL, PIN only when
+required) in the runtime dir after the portal binds, persists `portal_port`, and writes the
+live-build and activation receipts the updater waits for. `portal_environment` derives bind
+address, port and `house_pin_enabled` from the profile; `start`/`attach` are the launcher side.
+BLOCKER for the default flip: the daemon has no receiver discovery or selection (only
+`SMOOTHCAST_RECEIVER`), and `LocalApiServer` needs `os.getuid`/AF_UNIX (no Windows).
+
 ## Open parity evidence before step 5
 
 - #2094 open items: per-series `language_overrides`, bookmark/speed/sleep UI polish,
