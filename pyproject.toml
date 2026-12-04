@@ -224,6 +224,7 @@ py-modules = [
     "headless_mesh",
     "headless_owner",
     "headless_owner_status",
+    "headless_recovery",
     "headless_playback_ops",
     "headless_portal",
     "headless_restart",

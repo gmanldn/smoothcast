@@ -147,6 +147,7 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "state_label": room["status"].title(), "active": active,
                 "receiver": self.owner.snapshot()["receiver"] or "",
                 "busy": False, "last_error": self.owner.last_error,
+                "cast_recovery": self.owner.recovery_offer(closing=self._closing),
                 "position": room["position"], "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None}
@@ -229,6 +230,11 @@ class HeadlessPortalHost(PortalQueueMixin):
             return self.status()
         if operation in TRANSPORT_OPERATIONS:
             return self._transport(operation, payload)
+        if operation == "recover":  # the room page's one-click recovery (#3579, #3062)
+            refused = self.owner.recover(payload.get("token"), closing=self._closing)
+            if refused:
+                raise PortalRequestError(409, refused)
+            return "Recovery started; the dashboard will refresh with receiver state."
         handled = self._portal_queue_action(operation, payload)
         if handled is None:
             raise PortalRequestError(400, "Unsupported action")

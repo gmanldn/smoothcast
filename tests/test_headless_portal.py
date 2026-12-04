@@ -155,3 +155,63 @@ def test_play_now_on_the_current_item_is_idempotent_and_keeps_its_position():
     h._portal_queue_action("queue_play", {"id": b})
     assert len([call for call in receiver.calls if call[0] == "load"]) == len(loads) + 1, \
         "a stopped item plays again from the start"
+
+
+def test_served_portal_offers_and_runs_one_click_recovery_after_a_refused_load():
+    """#3579 / #3062: a refused LOAD under the daemon shows cast_recovery, and the room
+    page's ``recover`` command retries through the owner once (409 when stale)."""
+    class TV:
+        name, host, ok, loads = "fake-tv", "127.0.0.1", False, []
+
+        def load(self, media):
+            self.loads.append(media)
+            return self.ok
+
+        pause = resume = stop = lambda self, *a: True
+        seek = set_volume = lambda self, *a: True
+
+    tv = TV()
+    owner = headless_owner.HeadlessOwner(port=tv)
+    served = hp.HostedPortal(hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None),
+                             ("127.0.0.1", 0), "246810")
+    try:
+        csrf = {}
+
+        def call(method, path, body=None, cookie=""):
+            conn = http.client.HTTPConnection("127.0.0.1", served.port, timeout=10)
+            head = {"Host": f"127.0.0.1:{served.port}", "Origin": f"http://127.0.0.1:{served.port}",
+                    "Content-Type": "application/json", **({"Cookie": cookie} if cookie else {}),
+                    **csrf}
+            conn.request(method, path, json.dumps(body) if body is not None else None, head)
+            reply = conn.getresponse()
+            return reply.status, json.loads(reply.read() or b"{}"), reply.getheader("Set-Cookie", "")
+
+        status, login, cookie = call("POST", "/api/login", {"pin": "246810", "name": "Host"})
+        assert status == 200
+        csrf["X-CSRF-Token"] = login["csrf"]
+        cookie = cookie.split(";", 1)[0]
+        assert not owner.handle("play", {"media": "/m/a.wav"})["accepted"]
+        served.publish()
+        _, data, _ = call("GET", "/api/status", cookie=cookie)
+        state = data["state"]
+        offer = state["cast_recovery"]
+        assert offer["kind"] == "retry" and offer["label"] == "Try again" and state["last_error"]
+
+        def recover(token, command_id):
+            _, data, _ = call("GET", "/api/status", cookie=cookie)
+            return call("POST", "/api/action", {
+                "client_id": "phone", "command_id": command_id, "action": "recover",
+                "expected_session_id": data["state"]["session_id"],
+                "expected_revision": data["state"]["revision"],
+                "payload": {"token": token}}, cookie=cookie)[:2]
+
+        tv.ok = True
+        status, reply = recover(offer["token"], "r1")
+        assert status == 202 and reply["ok"], reply
+        assert tv.loads == ["/m/a.wav", "/m/a.wav"]
+        _, data, _ = call("GET", "/api/status", cookie=cookie)
+        assert data["state"]["active"] is True and data["state"]["cast_recovery"] is None
+        status, reply = recover(offer["token"], "r2")  # one click, one attempt
+        assert status == 409 and tv.loads == ["/m/a.wav", "/m/a.wav"], reply
+    finally:
+        served.close()

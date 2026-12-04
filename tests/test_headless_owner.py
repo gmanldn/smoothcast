@@ -227,3 +227,76 @@ def test_a_status_outcome_republishes_like_a_command_does():
     o.handle("play", {"media": "a"})
     status.on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
     assert changes == ["The receiver stopped answering."]  # the portal sees the report
+
+
+# -- one-click recovery (#3579, #3062) ----------------------------------------
+def failed_owner():
+    r = FakeReceiver(ok=False)
+    o = ho.HeadlessOwner(port=r)
+    assert not o.handle("play", {"media": "a"})["accepted"]
+    return o, r
+
+
+def test_a_refused_load_offers_retry_on_the_same_receiver_once():
+    import web_recovery
+    o, r = failed_owner()
+    offer = o.recovery_offer()
+    assert offer["kind"] == "retry" and offer["label"] == "Try again"
+    assert offer["device"] == "fake-tv"
+    assert set(offer) == {"token", "kind", "label", "reason", "device"}  # no media path published
+    assert o.snapshot()["last_error"]  # reported, not silent
+    r.ok = True
+    assert o.recover(offer["token"]) is None  # same receiver: not refused as changed
+    assert r.calls.count(("load", "a")) == 2
+    assert o.snapshot()["playback"]["status"] == "playing" and o.recovery_offer() is None
+    assert o.recover(offer["token"]) == web_recovery.STALE  # one click, one attempt
+
+
+def test_recovery_never_loops_the_same_receiver_and_media():
+    o, r = failed_owner()
+    assert o.recover(o.recovery_offer()["token"])  # retried, refused again by the TV
+    assert r.calls.count(("load", "a")) == 2
+    assert o.recovery_offer() is None  # failed twice on this receiver: nothing to offer
+
+
+def test_a_stale_or_unsafe_offer_is_withdrawn_and_refused():
+    import web_recovery
+    o, r = failed_owner()
+    token = o.recovery_offer()["token"]
+    assert o.recover(token + 1) == web_recovery.STALE
+    o.room.command({"kind": "claim", "key": "x", "owner": "gui", "receiver": "tv"})  # another caster
+    assert o.recovery_offer() is None
+    assert o.recover(token) == web_recovery.PLAYBACK_CHANGED and r.calls == [("load", "a")]
+    o2, _ = failed_owner()
+    token = o2.recovery_offer()["token"]
+    o2.detach()
+    other = FakeReceiver()
+    other.name = "kitchen"
+    o2.attach(other)
+    assert o2.recovery_offer() is None
+    assert o2.recover(token) == web_recovery.RECEIVER_CHANGED and other.calls == []
+
+
+def test_a_new_play_clears_the_offer():
+    o, r = failed_owner()
+    r.ok = True
+    o.handle("queue.add", {"media": "b"})
+    assert o.handle("play", {"media": "b"})["accepted"] and o.recovery.pending is None
+
+
+def test_a_watched_failure_or_loss_offers_recovery():
+    o, r, status, rw = watched_owner()
+    o.handle("play", {"media": "a"})
+    status.on_event(rw.WatchEvent(rw.LOST, "a", "The receiver stopped answering."))
+    offer = o.recovery_offer()
+    assert offer["kind"] == "retry" and offer["device"] == "fake-tv"
+    assert o.recover(offer["token"]) is None and r.calls.count(("load", "a")) == 2
+
+
+def test_an_async_load_failure_offers_recovery_and_republishes():
+    work, published = [], []
+    o = ho.HeadlessOwner(port=FakeReceiver(ok=False), spawn=work.append)
+    o.on_change = lambda: published.append(o.recovery_offer())
+    assert o.handle("play", {"media": "a"})["accepted"]
+    work.pop()()
+    assert published and published[-1]["kind"] == "retry"
