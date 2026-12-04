@@ -199,6 +199,18 @@ def main(fleet):
     return fleet["main"]
 
 
+@pytest.fixture
+def auto_advance_service():
+    """Start with an empty queue and a receiver untouched by transport scenarios."""
+    service = Service()
+    try:
+        service.spawn()
+        assert service.ready(), service.stderr()
+        yield service
+    finally:
+        service.close()
+
+
 # -- 1: refusal before an owner is attached ------------------------------------------------
 
 def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
@@ -243,33 +255,27 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
     assert main.receiver._volume == pytest.approx(0.25)
 
 
-def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(main):
-    main.client.login()
-    # Auto-advance is the user's "Play next film automatically" (default off). The desktop
-    # stops at the end of an item without it (cast_session._on_finished, auto_next=
-    # cfg["autonext"]), so the scenario turns it on, as a user would, and back off.
-    main.client.set_setting("autonext", True)
-    try:
-        for path in main.media[:2]:
-            main.client.upload(path)
-        first, _second = main.client.queue_ids()[:2]
-        queued = [entry["item"] for entry in main.status()["room"]["queue"]["items"]]
-        assert len(queued) >= 2, queued
-        loads = len(main.calls("LOAD"))
-        main.client.action("queue_play", id=first)
-        # Count of LOADs alone passed spuriously (a re-LOAD of item 1 satisfies ``>= 2``):
-        # require the core to report item 2 as the playing item (#3238), and both LOADs
-        # of this scenario on the wire (earlier scenarios' LOADs do not count).
-        assert until(lambda: main.status()["room"]["playback"]["item"] == queued[1]
-                     and len(main.calls("LOAD")) >= loads + 2,
-                     2 * LOAD_WAIT + PLAY_PACE), "finish did not advance to item 2"
-        assert main.client.state()["active"] is True
-        assert main.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
-        playback = main.status()["room"]["playback"]
-        assert playback["owner"] is None and playback["status"] == "idle"
-        assert until(lambda: not own_processes(main.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
-    finally:
-        main.client.set_setting("autonext", False)
+def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(auto_advance_service):
+    service = auto_advance_service
+    service.client.login()
+    service.client.set_setting("autonext", True)  # opt in to "Play next film automatically"
+    for path in service.media[:2]:
+        service.client.upload(path)
+    assert until(lambda: len(service.client.queue_ids()) == 2), "uploads never reached the queue"
+    first, _second = service.client.queue_ids()
+    queued = [entry["item"] for entry in service.status()["room"]["queue"]["items"]]
+    assert len(queued) == 2, queued
+    assert not service.calls("LOAD")
+    service.client.action("queue_play", id=first)
+    # A replay of item 1 could also send two LOADs. Require the core to report item 2 (#3238).
+    assert until(lambda: service.status()["room"]["playback"]["item"] == queued[1]
+                 and len(service.calls("LOAD")) >= 2,
+                 2 * LOAD_WAIT + PLAY_PACE), "finish did not advance to item 2"
+    assert service.client.state()["active"] is True
+    assert service.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
+    playback = service.status()["room"]["playback"]
+    assert playback["owner"] is None and playback["status"] == "idle"
+    assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
 @OWNER
