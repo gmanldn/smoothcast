@@ -12,28 +12,22 @@ import signal
 import sys
 import threading
 from pathlib import Path
-from collections.abc import Mapping
 from typing import Any
 
 import local_api
+import mpris_service
 import portal
 import headless_owner
 import headless_portal
 import local_api_transport
+import owner_arbitration
 import sc_core
 
-MAX_SOCKET_PATH = 100
+MAX_SOCKET_PATH = owner_arbitration.MAX_SOCKET_PATH
 ALREADY_RUNNING = 3  # exit status when another live core owns this user's socket
 
 
-def socket_path(env: Mapping[str, str] | None = None) -> Path:
-    source: Mapping[str, str] = os.environ if env is None else env
-    fallback = Path(f"/tmp/smoothcast-{os.getuid()}") / "smoothcast" / "core.sock"
-    runtime = source.get("XDG_RUNTIME_DIR")
-    path = Path(runtime) / "smoothcast" / "core.sock" if runtime else fallback
-    # AF_UNIX paths are limited (~104 bytes on macOS, 108 on Linux): a long
-    # XDG_RUNTIME_DIR made bind() raise, so fall back to the private /tmp dir.
-    return path if len(os.fsencode(path)) <= MAX_SOCKET_PATH else fallback
+socket_path = owner_arbitration.socket_path
 
 
 def make_ports(stop: threading.Event) -> sc_core.CorePorts:
@@ -61,26 +55,6 @@ def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | Non
     return handle
 
 
-def start_mpris(portal_host: headless_portal.HostedPortal) -> object | None:
-    """Publish MPRIS2 over the portal's status and owner path; None when unavailable.
-
-    Commands take the portal's own serialized owner scheduler, so media keys and
-    the web room cannot race. ``mpris_service.start`` logs once and returns None
-    without dbus-fast or a session bus; any fault here is non-fatal.
-    """
-    import mpris_service  # deferred: pulls asyncio, which must not delay the socket
-
-    host = portal_host.host
-    send = host.dispatch(portal_host.scheduler)
-    try:
-        return mpris_service.start(mpris_service.Ports(
-            state=mpris_service.StatusState(lambda: host._portal_status.read()),
-            commands=mpris_service.PortalCommands(send)))
-    except Exception as exc:  # noqa: BLE001 - media keys are optional, never block the daemon
-        print(f"smoothcast core: MPRIS unavailable: {type(exc).__name__}", file=sys.stderr)
-        return None
-
-
 def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     stop = stop or threading.Event()
     core = sc_core.ScCore(ports=make_ports(stop))
@@ -95,8 +69,9 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
         for portal_host in hosted:
             portal_host.publish()
 
+    path = path or socket_path()
     server = local_api_transport.LocalApiServer(
-        path or socket_path(), make_handler(core, owner, publish))
+        path, make_handler(core, owner, publish))
     try:
         # Take the per-user singleton lock before the coordinator (and its
         # liveness beat) starts, so a refused duplicate never runs one.
@@ -104,21 +79,25 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     except local_api_transport.AlreadyRunning:
         print("smoothcast core is already running for this user", file=sys.stderr)
         return ALREADY_RUNNING
+    # The core lock is held, so a GTK app that starts now sees it and refuses;
+    # one already running keeps the receivers and this daemon steps aside.
+    if owner_arbitration.gtk_owns(path):
+        server.close()
+        print(f"smoothcast: {owner_arbitration.REFUSE_CORE}", file=sys.stderr)
+        return ALREADY_RUNNING
     try:
         try:
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
                 hosted.append(portal_host)
+                headless_portal.start_mpris(portal_host)
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
-        for portal_host in hosted:
-            start_mpris(portal_host)
         core.start()
         stop.wait()
     finally:
-        if "mpris_service" in sys.modules:
-            sys.modules["mpris_service"].stop()
+        mpris_service.stop()
         for portal_host in hosted:
             portal_host.close()
         owner.detach()
