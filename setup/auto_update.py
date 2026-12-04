@@ -493,7 +493,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
     """
     import sys
     stage = Path(stage)
-    if not (stage / "src" / "cast_control.py").is_file():
+    import managed_probe
+    if not managed_probe.entry_present(stage):
         return False
     try:
         done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
@@ -1756,9 +1757,51 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
                      env=env, **detach)
 
 
-def request_primary_quit(pid: int, *, run=subprocess.run) -> bool:
-    """Send quit to the exact primary via the session bus, not the GUI launcher."""
+def _verified_daemon_pid(pid: int, *, read_endpoint=None, cmdline=None) -> bool:
+    """True only when ``pid`` is this user's own live SmoothCast daemon (#2007).
+
+    The daemon publishes ``core.json`` (pid + URL) only after binding its portal and
+    removes it on exit, so the endpoint must name this pid. Where ``/proc`` exists the
+    process must also be owned by this user and run ``sc_core_daemon.py``, which makes a
+    recycled pid or a forged endpoint file fail closed. Off Linux the endpoint alone
+    decides (UNVERIFIED: no Windows/macOS host).
+    """
+    import daemon_launch
+    try:
+        endpoint = (read_endpoint or daemon_launch.read_endpoint)()
+    except OSError:
+        return False
+    if not endpoint or endpoint.get("pid") != pid:
+        return False
+    if cmdline is None:
+        proc = Path("/proc") / str(pid)
+        if not proc.is_dir():
+            return not Path("/proc").is_dir()
+        try:
+            if proc.stat().st_uid != os.getuid():
+                return False
+            argv = [part.decode("utf-8", "replace")
+                    for part in (proc / "cmdline").read_bytes().split(b"\0") if part]
+        except OSError:
+            return False
+    else:
+        argv = cmdline(pid)
+    return any(Path(part.replace("\\", "/")).name == "sc_core_daemon.py" for part in argv[1:3])
+
+
+def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_check=None) -> bool:
+    """Ask the exact primary to quit: SIGTERM for the verified headless daemon, else the session bus.
+
+    The daemon traps SIGTERM and shuts down in order (endpoint cleared, owner detached).
+    A GTK primary is addressed over D-Bus, never by signal, never through the launcher.
+    """
     import launch
+    if (daemon_check or _verified_daemon_pid)(pid):
+        try:
+            (kill or os.kill)(pid, signal.SIGTERM)
+        except OSError:
+            return False
+        return True
     base = ["gdbus", "call", "--session"]
     bus = ["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"]
     try:
