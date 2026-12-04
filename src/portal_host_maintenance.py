@@ -197,7 +197,14 @@ ACTIONS = {
     "signal": "signal_response",
     "music_order": "music_order_response",
     "threads": "threads_response",
+    "store_notice": "store_notice_response",
 }
+
+
+def store_notice_response(handler) -> None:
+    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#3384)."""
+    import portal_host_store_notice
+    portal_host_store_notice.store_notice_response(handler)
 
 
 def threads_response(handler) -> None:
@@ -313,7 +320,7 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <details id="hostSignal" class="host-setting"><summary><strong>Audio signal</strong> <span class="field-hint">Real-time input, processed output and headroom</span></summary>
 <p id="hostSignalHint" class="field-hint" role="status">Meter becomes active while analysing audio.</p>
 <div id="hostSignalBars" role="group" aria-label="Audio signal levels" style="display:grid;grid-template-columns:7em 1fr 5em;gap:4px 8px;align-items:center;margin:6px 0"></div></details>
-__THREADS_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+__THREADS_PANEL____STORE_NOTICE_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
@@ -614,13 +621,16 @@ save.addEventListener("click",async()=>{
   finally{save.disabled=false}
 });
 })();
-__THREADS_SCRIPT__</script></section>"""
+__THREADS_SCRIPT____STORE_NOTICE_SCRIPT__</script></section>"""
 
 
 def _with_threads(html: str) -> str:
+    import portal_host_store_notice
     import portal_host_threads
     return (html.replace("__THREADS_PANEL__", portal_host_threads.PANEL)
-                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
+                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT)
+                .replace("__STORE_NOTICE_PANEL__", portal_host_store_notice.PANEL)
+                .replace("__STORE_NOTICE_SCRIPT__", portal_host_store_notice.SCRIPT))
 
 
 _PANEL = _with_threads(_PANEL)

@@ -37,3 +37,11 @@ def show_details(window, failure, *, retry=None) -> None:
 
     dialog.connect("response", answered)
     dialog.present(window)
+
+
+def announce_store_notice(window) -> None:
+    """Tell the user once: the catalogued banner for ``.future``/``.corrupt`` set-asides."""
+    import store_notice
+    failure = store_notice.set_aside_failure()
+    if failure:
+        present(window, failure)

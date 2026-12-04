@@ -114,3 +114,23 @@ def test_unknown_diagnostic_code_uses_catalogue_fallback():
     text = error_banner.diagnostics_text(failure, recent=[])
     assert f"Code: {errors.FALLBACK.code}" in text
     assert "private.unknown" not in text
+
+
+def test_desktop_store_notice_toast_for_future_and_corrupt(monkeypatch):
+    """Native-window glue for the set-aside notice; goes with GTK (#3384)."""
+    import store
+    shown = []
+    monkeypatch.setattr(error_banner_ui, "present", lambda w, f: shown.append(f.code))
+    toasts = []
+    window = SimpleNamespace(toast=lambda t, error=False: toasts.append(t))
+    monkeypatch.setattr(store, "QUARANTINED", ["bad.json"])
+    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
+    error_banner_ui.announce_store_notice(window)
+    assert shown == ["app.store_corrupt_set_aside"] and not toasts
+    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", ["new.json"])
+    error_banner_ui.announce_store_notice(window)
+    assert shown[-1] == "app.store_future_schema" and not toasts
+    monkeypatch.setattr(store, "QUARANTINED", [])
+    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
+    error_banner_ui.announce_store_notice(window)
+    assert len(shown) == 2
