@@ -281,3 +281,19 @@ def test_non_text_message_type_is_refused_without_raising(kind):
             "target": WORK, "target_boot": BOOT_W, "msg": {"v": 1, "t": kind}}
     assert p.net.nodes[WORK](ADDR[HOST], body) is None
     assert p.started == []
+
+
+def test_dispatch_refusal_does_not_wait_for_a_nonexistent_reply(monkeypatch):
+    p = pair()
+    attempts = []
+
+    class NoWait:
+        def wait(self, timeout):
+            pytest.fail("refused dispatch must not wait for an RPC reply")
+
+    monkeypatch.setattr(bridge.threading, "Event", NoWait)
+    p.hb.call_soon = lambda fn: attempts.append(fn) or False
+    with pytest.raises(ConnectionError, match="mesh loop refused acquisition dispatch"):
+        p.hb.send(WORK, wire.build("cancel", job=JOB, gen=1))
+    assert len(attempts) == 1
+    assert not p.started
