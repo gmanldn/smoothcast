@@ -9,7 +9,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -181,11 +180,6 @@ def _record_source_revision(source: Path, destination: Path, before: str | None)
             marker.write_text(
                 before + "\n" + (commit_date + "\n" if commit_date else ""),
                 encoding="ascii")
-            # Local installation provenance only. It is not remote trust
-            # evidence and is never copied from another installed tree.
-            (marker.parent / SOURCE_MARKER).write_text(
-                json.dumps(str(source.resolve())) + "\n", encoding="utf-8",
-            )
 
 
 class InstallBusy(OSError):
