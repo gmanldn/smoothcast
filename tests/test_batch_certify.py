@@ -338,3 +338,45 @@ def test_cli_run_narrows_a_config_only_pyproject_commit(monkeypatch):
     monkeypatch.setattr(bc, "worktree_fails_at", lambda: None)
     bc.main(["run", "--base", "base", "--tip", "target"])
     assert seen == {"c1": ["src/a.py", imp.PYPROJECT_CONFIG, "src/b.py"], "c2": ["pyproject.toml"]}
+
+
+
+def test_cache_context_invalidated_by_config_and_test_mode(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(None)
+    test = "tests/test_b.py"
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    idx = imp.build_index(repo)
+    cache.record(test, idx, True)
+    assert cache.hit(test, idx)
+    (repo / "pytest.ini").write_text("[pytest]\naddopts = -x\n")
+    assert not cache.hit(test, imp.build_index(repo))
+    cache.record(test, imp.build_index(repo), True)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "0")
+    assert not cache.hit(test, imp.build_index(repo))
+
+
+def test_cache_context_fingerprints_installed_dependency_versions(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    repo = _repo(tmp_path)
+    version = ["1"]
+    monkeypatch.setattr(rc.metadata, "distributions", lambda: [
+        SimpleNamespace(metadata={"Name": "example"}, version=version[0])])
+    before = rc.key_for("tests/test_b.py", imp.build_index(repo))
+    version[0] = "2"
+    assert rc.key_for("tests/test_b.py", imp.build_index(repo)) != before
+
+
+def test_cache_context_unknown_is_never_a_hit(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(None)
+
+    def unavailable(root):
+        raise OSError("missing context")
+
+    monkeypatch.setattr(rc, "context_fingerprint", unavailable)
+    idx = imp.build_index(repo)
+    cache.record("tests/test_b.py", idx, True)
+    assert not cache.hit("tests/test_b.py", idx)
+    assert not cache.passed

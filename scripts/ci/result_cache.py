@@ -7,18 +7,54 @@ test's import closure (or the interpreter version / conftest) changes the key.
 from __future__ import annotations
 
 import hashlib
+from importlib import metadata
 import json
 import os
+import platform
 from pathlib import Path
 import sys
 
 import impact_select as imp
 
-VERSION = 1
+VERSION = 2
+CONFIG_FILES = ("pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini",
+                "setup.py", "MANIFEST.in", "uv.lock", "poetry.lock", "Pipfile.lock")
+TEST_ENV = ("PYTEST_ADDOPTS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_PLUGINS",
+            "SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_TEST_ALLOW_LAN",
+            "SMOOTHCAST_TEST_ALLOW_GUI", "PYTHONHASHSEED")
 
 
-def key_for(test: str, idx: imp.Index) -> str:
-    h = hashlib.sha256(f"{VERSION}|py{sys.version_info[:2]}".encode())
+def context_fingerprint(root: Path) -> str:
+    """Read one local execution context; no network or credential discovery."""
+    h = hashlib.sha256()
+    packages = sorted((str(d.metadata["Name"]), str(d.version))
+                      for d in metadata.distributions())
+    h.update(json.dumps([VERSION, sys.version, sys.implementation.cache_tag,
+                         sys.platform, platform.machine(), packages,
+                         [(name, os.environ.get(name)) for name in TEST_ENV]],
+                        separators=(",", ":")).encode())
+    paths = sorted(set(CONFIG_FILES) | {p.name for p in root.glob("requirements*.txt")})
+    for rel in paths:
+        path = root / rel
+        try:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            digest = "absent"
+        h.update(json.dumps([rel, digest]).encode())
+    return h.hexdigest()
+
+
+def key_for(test: str, idx: imp.Index) -> str | None:
+    # Index is a snapshot; compute global context once, not for every test.
+    if not hasattr(idx, "_result_cache_context"):
+        try:
+            idx._result_cache_context = context_fingerprint(idx.root)
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+            idx._result_cache_context = None
+    context = idx._result_cache_context
+    if context is None:
+        return None
+    h = hashlib.sha256(context.encode())
     shared = sorted(r for r in idx.records if Path(r).name == "conftest.py")
     for rel in (test, *sorted(idx.dependencies(test)), *shared):
         h.update(f"|{rel}={idx.blob_of(rel)}".encode())
@@ -38,11 +74,13 @@ class ResultCache:
                 pass
 
     def hit(self, test: str, idx: imp.Index) -> bool:
-        return self.passed.get(test) == key_for(test, idx)
+        key = key_for(test, idx)
+        return key is not None and self.passed.get(test) == key
 
     def record(self, test: str, idx: imp.Index, passed: bool) -> None:
-        if passed:
-            self.passed[test] = key_for(test, idx)
+        key = key_for(test, idx) if passed else None
+        if key is not None:
+            self.passed[test] = key
         else:
             self.passed.pop(test, None)
 
