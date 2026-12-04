@@ -96,6 +96,14 @@ Status: SHIPPED = on develop; TARGET = not started.
       (`host.settings_effects`, `host.ui.peer_links`). Queue logic reuses `QueueController`
       methods by adapter until `queue_core` lands. Gap for slice 7: `_poll_device`/`_poll_done`
       (widget-heavy in `cast_discovery`) is the `poll_port` hook.
+   DLNA parity (so TV users keep casting): `src/dlna_receiver_port.py` is the GTK-free DLNA
+   `ReceiverPort` over `dlna.Session` and the AVTransport/RenderingControl calls, with
+   `DlnaStatusPoller` feeding position and state into `RoomService.observe_receiver_status`;
+   `src/receiver_ports.py` picks cast or dlna by spec (`host:port`, `DLNA · name · host`
+   catalogue key, or description URL). Tested against the fake renderer
+   (`tests/test_dlna_receiver_port.py`, `tests/test_headless_e2e_dlna.py`); UNVERIFIED on a
+   real TV. Still TARGET: daemon wiring (`make_receiver_port` in `sc_core_daemon`, start the
+   poller) and selecting a renderer from the web Receivers panel, both after discovery lands.
    6. Characterisation tests for the session engine with fakecast (cast, pause, seek,
       stop, next, finish, failed LOAD, receiver drop/adopt). This is the safety net
       before any `cast_session` edit, which then needs its own plan-mode PR.
