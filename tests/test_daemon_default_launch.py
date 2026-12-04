@@ -120,8 +120,7 @@ def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)  # legacy switch: ignored since the cutover
     monkeypatch.setattr(sc, "_target", lambda: "linux")
     monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
-    # The only single-instance probe left looks for a running daemon (or a pre-cutover
-    # window to hand over to); it must not activate a GTK application.
+    # The daemon owns its singleton: sc.py never probes for, or activates, a native window.
     probed = []
     monkeypatch.setattr(launch, "ensure_single_instance",
                         lambda *a, **k: probed.append(a[0]) or None)
@@ -130,7 +129,7 @@ def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     seen = []
     monkeypatch.setattr(launch, "main", lambda args, **kw: seen.append((args, kw)) or 7)
     assert sc.main(args) == 7
-    assert probed == [args[1:]]
+    assert probed == []
     assert seen == [(args[1:], {"prechecked": True})]
 
 
