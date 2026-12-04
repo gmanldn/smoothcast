@@ -59,6 +59,9 @@ class ReceiverWatch:
     def __init__(self, on_event: Callable[[WatchEvent], None], *,
                  miss_limit: int = MISS_LIMIT) -> None:
         self._on_event = on_event
+        # ``on_sample(info, active)`` sees only our stream's samples: active ones carry a
+        # position, inactive ones (idle, offline, an outcome) freeze it (#3631).
+        self.on_sample: Callable[[dict | None, bool], None] | None = None
         self._miss_limit = miss_limit
         self._lock = threading.Lock()
         self._item: str | None = None
@@ -94,13 +97,21 @@ class ReceiverWatch:
     def feed(self, info: dict | None) -> WatchEvent | None:
         """One status read; returns (and reports) the outcome it settled, if any."""
         with self._lock:
-            event = self._classify(info) if self._item is not None else None
+            armed = self._item is not None
+            event = self._classify(info) if armed else None
             if event is not None:
                 event = replace(event, generation=self._generation)
                 self._item = None
             state = castctl.player_state(info)
             if state not in ("OFFLINE", "UNKNOWN"):
                 self._last = (state, str((info or {}).get("content_id") or ""))
+            content = str((info or {}).get("content_id") or "")
+            # Any outcome freezes our clock; otherwise only our own content counts.
+            ours = armed and self._ours is not None and (event is not None or (
+                state != "UNKNOWN" and (not content or not self._ours or content == self._ours)))
+            active = ours and event is None and state in ("PLAYING", "PAUSED", "BUFFERING")
+        if ours and self.on_sample is not None:
+            self.on_sample(info, active)
         if event is not None:
             self._on_event(event)
         return event
@@ -218,6 +229,10 @@ class ReceiverStatus:
 
     def arm(self, item: str, *, generation: int | None = None) -> None:
         self.watch.arm(item, generation=generation)
+
+    def observe_samples(self, on_sample: Callable[[dict | None, bool], None]) -> None:
+        """Route our stream's status samples (``ReceiverWatch.on_sample``)."""
+        self.watch.on_sample = on_sample
 
     def disarm(self) -> None:
         self.watch.disarm()

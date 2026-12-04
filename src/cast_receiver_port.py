@@ -22,6 +22,7 @@ from typing import Any
 import castctl
 import config_defaults
 import error_log
+import headless_position
 import streamer
 from pychromecast_backend import PyChromecastBackend
 
@@ -44,6 +45,7 @@ class CastReceiverPort:
         self._backend: Any = None
         self._device = ""
         self._session: Any = None
+        self.clock = headless_position.StreamClock()  # source position of the current stream
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
@@ -92,13 +94,14 @@ class CastReceiverPort:
         taking its lock, so one slow LOAD does not serialise every other command (#3343)."""
         return self._loaded.wait(timeout)
 
-    def load(self, media: str) -> bool:
+    def load(self, media: str, start: float = 0.0) -> bool:
+        """Start ``media`` at source second ``start`` (the desktop's transcode ``-ss``)."""
         try:
-            return self._load(media)
+            return self._load(media, start)
         finally:
             self._loaded.set()
 
-    def _load(self, media: str) -> bool:
+    def _load(self, media: str, start: float) -> bool:
         # The owner arms cancellation before handing the LOAD to the worker.
         # Standalone synchronous callers retain the original probe contract.
         cancel = self._load_cancel if not self._loaded.is_set() else None
@@ -120,6 +123,7 @@ class CastReceiverPort:
         # record), so stopping it after the new start reset the new stream (#3369).
         with self._lock:
             previous, self._session = self._session, None
+            self.clock.clear()
         if previous is not None:
             self._stop_session(previous, send_stop=False)
         if cancel is not None and cancel.is_set():
@@ -129,7 +133,7 @@ class CastReceiverPort:
             session = self._session_factory()
             cfg = self._cfg
             session.start_transcode(
-                info, 0.0, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
+                info, start, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False, title=pathlib.Path(media).stem,
                 device_ip=self.host, **cancel_kw)
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
@@ -140,8 +144,14 @@ class CastReceiverPort:
             if session is not None:
                 self._stop_session(session, send_stop=False)
             return False
+        state = getattr(session, "state", None)
+        offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)
+        duration = getattr(info, "duration", None)
         with self._lock:
             self._session = session
+            self.clock.start(offset if isinstance(offset, (int, float)) else start,
+                             duration if isinstance(duration, (int, float)) else 0.0,
+                             speed if isinstance(speed, (int, float)) else 1.0)
         return True
 
     def _command(self, *args: str) -> bool:
@@ -157,7 +167,26 @@ class CastReceiverPort:
         return self._command("play")
 
     def seek(self, position: float) -> bool:
-        return self._command("seek", str(position))
+        """``position`` is source time; the stream's clock began at its offset. Before
+        that offset the desktop restarts the transcode at the target, and so do we."""
+        stream = self.clock.stream_time(position)
+        return stream is not None and self._command("seek", str(stream))
+
+    def reload_at_seek(self, position: float) -> bool:
+        """The current HLS stream cannot seek before its source offset."""
+        return self.clock.stream_time(position) is None
+
+    def observe(self, info: dict | None, active: bool) -> None:
+        """A status sample of the current stream (from ``receiver_watch``)."""
+        self.clock.observe(info, active)
+
+    def position(self) -> float | None:
+        """Last confirmed source second of the current stream, or None."""
+        return self.clock.value()
+
+    def duration(self) -> float | None:
+        """Source runtime of the current stream, or None."""
+        return self.clock.duration()
 
     def set_volume(self, level: float) -> bool:
         """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
@@ -175,6 +204,7 @@ class CastReceiverPort:
         may already be playing, so the desktop never stops then either."""
         with self._lock:
             session, self._session = self._session, None
+            self.clock.clear()
         if session is not None:
             self._stop_session(session, send_stop=False)
 
@@ -183,6 +213,7 @@ class CastReceiverPort:
             return False  # never clear a session while its LOAD is still preparing
         with self._lock:
             session, self._session = self._session, None
+            self.clock.clear()
         if session is not None:
             # Session.stop already sends STOP and returns its actual verdict.
             # Never issue a second STOP after the receiver may have changed apps.
