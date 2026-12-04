@@ -1,7 +1,7 @@
 """#2094 host start-up notice in a real headless browser: set-aside data files.
 
 The desktop told the user once, in its error banner, when a damaged or
-newer-schema data file was set aside (``store_notice.announce``). The room page
+newer-schema data file was set aside (``error_banner_ui.announce_store_notice`` on the desktop). The room page
 must show the same catalogued banner to the host. Run through
 ``scripts/ci/major_browser_smoke.py``; it fails closed on skips.
 """
