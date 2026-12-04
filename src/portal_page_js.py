@@ -3206,13 +3206,28 @@ function syncMediaSession(s){
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
   async function load(){
-    if(document.hidden||typeof csrf==="undefined"||!csrf||loading)return;
+    if(document.hidden||stalePage||loading)return;
     loading=true;
+    const controller=new AbortController();
+    const deadline=setTimeout(()=>controller.abort(),8000);
     try{
-      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-      show(r.ok?await r.json():null);
-    }catch(_){show(null)}
-    finally{loading=false}
+      if(!csrf){
+        const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(r.ok)reloadForChangedBuild(await r.json());
+        return;
+      }
+      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
+      const d=await r.json();
+      if(reloadForChangedBuild(d))return;
+      show(r.ok?d:null);
+      if(!r.ok){
+        // A restarted host may have invalidated the old session. Check the
+        // public build endpoint rather than depending on room traffic.
+        const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(config.ok)reloadForChangedBuild(await config.json());
+      }
+    }catch(_){if(csrf&&!stalePage)show(null)}
+    finally{clearTimeout(deadline);loading=false}
   }
   btn.addEventListener("click",async()=>{
     if(busy||btn.disabled||btn.hidden)return;
@@ -3243,7 +3258,15 @@ function syncMediaSession(s){
       busy=false;btn.disabled=false;
     }
   });
-  let last=0;
-  window.updateTick=function(){const n=Date.now();if(n-last<60000)return;last=n;load()};
+  let last=-Infinity;
+  window.updateTick=function(){
+    if(document.hidden||stalePage||loading)return;
+    const n=Date.now();if(n-last<15000)return;last=n;void load();
+  };
+  // Independent of SSE traffic: an idle room and an unjoined tab both
+  // discover changes, including after losing a session during restart.
+  setInterval(window.updateTick,15000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden){last=-Infinity;window.updateTick()}});
+  window.addEventListener("online",()=>{last=-Infinity;window.updateTick()});
 })();
 """
