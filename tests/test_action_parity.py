@@ -103,7 +103,7 @@ def real_identifiers() -> dict[str, set[str]]:
             and 'connect("notify::selected", w._on_embedded_track)' in settings_source
             and "def _apply_subtitle_track_choice(" in audio_source):
         desktop.add("embedded_dropdown")
-    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris.py").read_text(encoding="utf-8")))
+    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris_service.py").read_text(encoding="utf-8")))
     cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
     found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}
     return {s: ids - NOT_PLAYBACK.get(s, set()) for s, ids in found.items()}
