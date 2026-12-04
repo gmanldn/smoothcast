@@ -78,7 +78,6 @@ import portal_screens_http
 import portal_uploads
 import link_acquisition
 import magnet_sources
-import tracker_book
 import shortcut_map
 import version
 
@@ -1678,14 +1677,7 @@ class _Handler(BaseHTTPRequestHandler):
             return portal_room_access.respond(self, body)
         if handler_name == "magnet_settings_update":
             try:
-                body = dict(body) if isinstance(body, dict) else body
-                harvested = body.pop("use_harvested_trackers", None) if isinstance(body, dict) else None
-                clean = magnet_sources.validate_policy(body)
-                if harvested is not None and type(harvested) is not bool:
-                    raise ValueError("Harvested trackers must be on or off.")
-                magnet_sources.Policy().save(clean)
-                if harvested is not None and not tracker_book.Book().set_enabled(harvested):
-                    raise OSError("tracker book")
+                magnet_sources.save_settings(body)
             except ValueError as exc:
                 return self._error(400, str(exc))
             except OSError:

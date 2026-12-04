@@ -136,6 +136,32 @@ class Policy:
         return clean
 
 
+def save_settings(body: object, *, policy: Policy | None = None, book=None) -> dict:
+    """Validate and persist the host's magnet settings as one unit (#2143).
+
+    Everything is validated before anything is written. The catalogue policy and the
+    managed-tracker switch live in two files, so a failed second write restores the
+    first: a 503 never leaves half the settings applied. Raises ``ValueError`` for bad
+    input and ``OSError`` when nothing could be saved.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("Supply all magnet discovery settings.")
+    body = dict(body)
+    harvested = body.pop("use_harvested_trackers", None)
+    if harvested is not None and type(harvested) is not bool:
+        raise ValueError("Harvested trackers must be on or off.")
+    clean = validate_policy(body)
+    policy = policy if policy is not None else Policy()
+    book = book if book is not None else tracker_book.Book()
+    previous = policy.read()
+    policy.save(clean)
+    if harvested is not None and not book.set_enabled(harvested):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save magnet discovery settings.")
+    return clean
+
+
 def tracker_options(policy: dict, harvested=()) -> list[str]:
     """Owner trackers first, then ``harvested`` in priority order; worker must be qualified."""
     clean = validate_policy(policy)

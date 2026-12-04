@@ -121,3 +121,48 @@ def test_magnet_settings_script_lives_in_its_module_and_is_spliced_into_the_page
     assert script.startswith("let magnetSettingsLoaded") and not script.endswith("\n")
     assert "__SC_MAGNET_SCRIPT__" not in portal._HTML and script in portal._HTML
     assert "function renderMagnetSettings" not in open(portal.__file__, encoding="utf-8").read()
+
+
+class _FailingBook:
+    def __init__(self):
+        self.calls = []
+
+    def set_enabled(self, value):
+        self.calls.append(value)
+        return False
+
+
+def test_settings_save_is_all_or_nothing_when_the_tracker_switch_cannot_be_saved(tmp_path):
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    before = policy.read()
+    wanted = {**magnet_sources.DEFAULT_POLICY, "archive": False, "result_limit": 2,
+              "use_harvested_trackers": False}
+    with pytest.raises(OSError):
+        magnet_sources.save_settings(wanted, policy=policy, book=_FailingBook())
+    assert policy.read() == before, "a failed second write must not leave the first applied"
+
+
+def test_settings_save_validates_everything_before_writing(tmp_path):
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    book = _FailingBook()
+    for bad in ({**magnet_sources.DEFAULT_POLICY, "use_harvested_trackers": "yes"},
+                {**magnet_sources.DEFAULT_POLICY, "trackers": ["https://user:pw@tracker.example.org/announce"]},
+                "not a dict"):
+        with pytest.raises(ValueError):
+            magnet_sources.save_settings(bad, policy=policy, book=book)
+    assert book.calls == [] and not (tmp_path / "policy.json").exists()
+
+
+def test_settings_save_applies_both_parts_when_both_writes_succeed(tmp_path):
+    class Book:
+        enabled = None
+
+        def set_enabled(self, value):
+            Book.enabled = value
+            return True
+
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    clean = magnet_sources.save_settings({**magnet_sources.DEFAULT_POLICY, "dht": False,
+                                   "trackers": ["https://tracker.example.org/announce"],
+                                   "use_harvested_trackers": False}, policy=policy, book=Book())
+    assert policy.read() == clean and clean["dht"] is False and Book.enabled is False
