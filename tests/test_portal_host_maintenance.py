@@ -203,7 +203,8 @@ def test_console_is_host_only_redacted_bounded_and_coalesced(monkeypatch):
 def test_console_repeats_coalesce_and_clear_bumps_revision():
     import console_log
     log = console_log.ConsoleLog(clock=lambda: 5.0)
-    log.add("Retry"); log.add("Retry"); log.add("Retry")
+    for _ in range(3):
+        log.add("Retry")
     snap = log.snapshot()
     assert [(r["text"], r["count"]) for r in snap["lines"]] == [("Retry", 3)]
     assert console_log.format_line(snap["lines"][0]).endswith("Retry (x3)")
