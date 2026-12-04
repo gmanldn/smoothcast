@@ -91,6 +91,36 @@ def _await_status(path, proc, seconds=20.0):
     raise AssertionError("core never answered status")
 
 
+def test_repeated_stop_signals_through_teardown_still_exit_cleanly():
+    """SIGTERM then SIGINT every 20 ms until exit: teardown must not die from SIG_DFL (#3292)."""
+    import shutil
+    import signal as _signal
+    import tempfile
+
+    tmp_path = tempfile.mkdtemp(prefix="scc", dir="/tmp")  # short: AF_UNIX path limit
+    path = daemon.socket_path({"XDG_RUNTIME_DIR": tmp_path})
+    proc = _spawn_core(tmp_path)
+    try:
+        _await_status(path, proc, seconds=120.0)
+        proc.send_signal(_signal.SIGTERM)
+        deadline = time.monotonic() + 60
+        while proc.poll() is None and time.monotonic() < deadline:
+            try:
+                proc.send_signal(_signal.SIGINT)
+            except ProcessLookupError:
+                break
+            time.sleep(0.02)
+        assert proc.wait(10) == 0, proc.stderr.read()
+        assert not path.exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(10)
+        proc.stdout.close()
+        proc.stderr.close()
+        shutil.rmtree(tmp_path, ignore_errors=True)
+
+
 def test_process_harness_duplicate_launch_refused_then_crash_leaves_recoverable_stale_socket():
     import shutil
     import signal as _signal

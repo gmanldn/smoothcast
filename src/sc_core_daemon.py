@@ -80,11 +80,18 @@ def main() -> int:
     portal_host_failures.install()  # escaped failures reach the host's page, not only the log (#3413)
     stop = threading.Event()
     # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
-        number = getattr(signal, name, None)
-        if number is not None:
-            signal.signal(number, lambda *_: stop.set())
-    return run(stop=stop)
+    numbers = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGBREAK")
+               if hasattr(signal, name)]
+    for number in numbers:
+        signal.signal(number, lambda *_: stop.set())
+    try:
+        return run(stop=stop)
+    finally:
+        # Interpreter teardown resets Python-installed handlers to SIG_DFL, so a
+        # repeated stop signal (double Ctrl+C, SIGTERM then SIGINT) would kill an
+        # already-clean exit with -SIG. SIG_IGN survives teardown (#3292).
+        for number in numbers:
+            signal.signal(number, signal.SIG_IGN)
 
 
 if __name__ == "__main__":
