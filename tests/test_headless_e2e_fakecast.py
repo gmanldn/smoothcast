@@ -38,6 +38,12 @@ pytestmark = pytest.mark.integration
 
 DAEMON = ROOT / "src" / "sc_core_daemon.py"
 ALREADY_RUNNING = 3
+# A first LOAD runs CONNECT, ffprobe, the HLS transcode, its verification and the cast
+# helper subprocess: 9-44 s measured on a 4-core host at load 40-50 (``until`` returns early).
+LOAD_WAIT = 60.0
+# A transport command right after play waits (CastReceiverPort.LOAD_SETTLE_TIMEOUT, 60 s) for
+# that LOAD to settle before it replies, so the client must outwait that hold (#3343).
+TRANSPORT_WAIT = 75.0
 STEP_ERRORS = (AssertionError, OSError, http.client.HTTPException, KeyError, TypeError)
 NS_CONNECTION = "urn:x-cast:com.google.cast.tp.connection"
 MPRIS_NAME = "org.mpris.MediaPlayer2.smoothcast"
@@ -71,7 +77,11 @@ class Service:
                  bare: bool = False) -> None:
         self.bare = bare  # True: no SMOOTHCAST_RECEIVER, so the daemon has no receiver owner
         self.sandbox = sandbox or e2e.Sandbox()
-        self.receiver = FakeCastReceiver(port=0).start()
+        self.receiver = FakeCastReceiver(port=0)
+        # Several daemons transcode at once here; give the fake's HLS client a real
+        # player's patience, not the 2 s unit-test default (a timeout read as "network").
+        self.receiver.fetch_timeout = 10.0
+        self.receiver.start()
         self.extra_env = extra_env or {}
         self.media = [e2e.tiny_wav(self.sandbox.media / f"clip{i}.wav", 0.2 + i / 10)
                       for i in range(3)]
@@ -98,8 +108,9 @@ class Service:
     def ready(self, timeout: float = 30.0) -> bool:
         return bool(self.proc) and e2e.wait_for_socket(self.sandbox, self.proc, timeout)
 
-    def api(self, command: str, args: dict | None = None) -> dict:
-        return local_api_transport.request(self.socket, command, args or {})
+    def api(self, command: str, args: dict | None = None, *,
+            timeout: float = local_api_transport.READ_TIMEOUT) -> dict:
+        return local_api_transport.request(self.socket, command, args or {}, timeout=timeout)
 
     def status(self) -> dict:
         reply = self.api("status")
@@ -200,28 +211,26 @@ def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
     assert not main.receiver.calls, "a refused command must not reach the receiver"
 
 
-# -- 2/3/5/6: the receiver owner (not built yet) -------------------------------------------
+# -- 2/3/5/6: the receiver owner -------------------------------------------------------
 
-@OWNER
 def test_scenario2_select_queue_play_reaches_the_fake_and_media_is_fetched(main):
     main.api("queue.add", {"media": str(main.media[0])})
     assert main.play(main.media[0])["accepted"] is True
-    assert until(lambda: main.calls("LOAD"), 6), "fake never received LOAD"
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), "fake never received LOAD"
     assert main.calls("CONNECT") and main.calls("LAUNCH")
-    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, 6)
+    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, LOAD_WAIT)
     assert not main.receiver.media_fetch_errors
     assert any(r.bytes_received > 0 for r in main.receiver.media_fetch_results)
     assert main.status()["room"]["playback"]["owner"] == "core"
 
 
-@OWNER
 def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
     assert main.play(main.media[0])["accepted"] is True
     for command, args, wire in (("pause", {}, "PAUSE"), ("resume", {}, "PLAY"),
                                 ("seek", {"position": 0.1}, "SEEK"),
                                 ("volume", {"level": 0.25}, "SET_VOLUME")):
         before = len(main.calls(wire))
-        reply = main.api(command, args)
+        reply = main.api(command, args, timeout=TRANSPORT_WAIT)
         assert reply["ok"] and reply["result"]["accepted"] is True, (command, reply)
         assert until(lambda: len(main.calls(wire)) > before), f"fake never saw {wire}"
     assert main.receiver._volume == pytest.approx(0.25)
