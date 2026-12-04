@@ -3482,7 +3482,7 @@ def qualification_run(sha: str) -> str | None:
     for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
                       key=lambda r: r["id"], reverse=True):
         if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
-                or run.get("event") not in ("push", "workflow_dispatch")
+                or run.get("event") not in ("push", "schedule", "workflow_dispatch")
                 or run.get("status") != "completed" or run.get("conclusion") != "success"):
             continue
         jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
