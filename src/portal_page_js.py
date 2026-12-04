@@ -2648,16 +2648,20 @@ queuePanel?.addEventListener("drop",event=>{
     $("queueFeedback").textContent="Finish or cancel your existing transfer before adding more files.";
     return;
   }
+  selectQueueFiles(event.dataTransfer.files,text=>{$("queueFeedback").textContent=text});
+});
+// Selects dropped files for review into Up Next; never uploads or casts by itself.
+function selectQueueFiles(files,say){
   try{
     quickCastIntent=false;
     $("uploadQueue").checked=true;
-    $("videoFile").files=event.dataTransfer.files;
+    $("videoFile").files=files;
     $("videoFile").dispatchEvent(new Event("change"));
-    $("queueFeedback").textContent="Files selected. Review and choose Upload and add.";
+    say("Files selected. Review and choose Upload and add.");
     uploadPanel.scrollIntoView({block:"nearest"});
     $("uploadButton").focus({preventScroll:true});
-  }catch(_){$("queueFeedback").textContent="Use Choose files to select media in this browser."}
-});
+  }catch(_){say("Use Choose files to select media in this browser.")}
+}
 uploadPanel.addEventListener("dragover",event=>{
   if(!canDropQueueFiles(event))return;
   event.preventDefault();event.dataTransfer.dropEffect="copy";
@@ -2676,6 +2680,23 @@ uploadPanel.addEventListener("drop",event=>{
   }
   try{$("videoFile").files=event.dataTransfer.files;$("videoFile").dispatchEvent(new Event("change"));}
   catch(_){showError("uploadStatus","This browser cannot accept dropped files. Use Choose files instead.");}
+});
+// A file dropped anywhere else would make the browser open it and leave the room
+// (#3367). Keep the page, and send joined guests' files to the Up Next review.
+function fileDrag(event){return !!event.dataTransfer?.types?.includes("Files")}
+function roomAcceptsDrops(){return !!csrf&&!uploadPanel.hidden}
+window.addEventListener("dragover",event=>{
+  if(event.defaultPrevented||!fileDrag(event))return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect=roomAcceptsDrops()&&canDropQueueFiles(event)?"copy":"none";
+});
+window.addEventListener("drop",event=>{
+  if(event.defaultPrevented||!fileDrag(event))return;
+  event.preventDefault();
+  if(!roomAcceptsDrops()||!event.dataTransfer.files?.length)return;
+  location.hash="#uploadCard";
+  if(!canDropQueueFiles(event)){showError("uploadStatus","Finish or cancel your existing transfer before adding more files.");return}
+  selectQueueFiles(event.dataTransfer.files,text=>showError("uploadStatus",text));
 });
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
