@@ -85,6 +85,53 @@ def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
     assert "disk" in q.pressure(str(ok_mem), calm, small)
     assert q.pressure(str(tmp_path / "missing"), calm, big) == ""  # no probe, no false alarm
 
+def _gates(tmp_path):
+    mem = tmp_path / "mem"
+    mem.write_text("MemAvailable:    4096000 kB\n")
+    big = lambda p: type("U", (), {"free": 10 * 1024**3})
+    return str(mem), big
+
+
+def test_cpu_gate_opens_after_the_starvation_cap_and_logs_it(tmp_path, capsys):
+    mem, big = _gates(tmp_path)
+    busy, now = (lambda: (40.0, 0, 0)), [1000.0]
+    q._cpu_since[0] = None
+    assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
+    now[0] += q.CPU_STARVATION_CAP - 1
+    assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
+    now[0] += 1
+    assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
+    assert "proceeding despite load: starvation cap" in capsys.readouterr().out
+
+
+def test_starvation_cap_never_bypasses_memory_or_disk(tmp_path):
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    _, big = _gates(tmp_path)
+    small = lambda p: type("U", (), {"free": 10 * 1024**2})
+    busy = lambda: (40.0, 0, 0)
+    q._cpu_since[0] = 0.0  # CPU has been starved for ages
+    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: 10**6)
+    mem, _ = _gates(tmp_path)
+    assert "disk" in q.pressure(mem, busy, small, clock=lambda: 10**6)
+
+
+def test_calm_load_or_an_attempted_ticket_rearms_the_cap(tmp_path, monkeypatch):
+    mem, big = _gates(tmp_path)
+    busy, calm = (lambda: (40.0, 0, 0)), (lambda: (0.1, 0, 0))
+    q._cpu_since[0] = 0.0
+    assert q.pressure(mem, calm, big, clock=lambda: 10**6) == ""
+    assert q._cpu_since[0] is None
+    q._cpu_since[0] = 0.0
+    monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 1}]')
+    real = q.pressure
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "integrate", lambda n, a, h: True)
+    q.sweep(True, 20, "host")
+    assert q._cpu_since[0] is None
+    assert "CPU" in real(mem, busy, big, clock=lambda: 10**6 + 1)
+
+
 @pytest.mark.parametrize("loss_at, expected_pushes", [(1, 0), (2, 0), (3, 1)])
 def test_integration_fences_each_mutation(monkeypatch, loss_at, expected_pushes):
     base, head, candidate = "a" * 40, "b" * 40, "c" * 40

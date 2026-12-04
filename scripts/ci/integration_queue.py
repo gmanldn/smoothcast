@@ -32,6 +32,12 @@ LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
 MAX_LOAD_PER_CPU = 1.5
+# The queue only moves git objects and calls gh, so sustained CPU load must not starve it
+# forever (a host at load 40 never merged anything). After this many seconds of continuous
+# CPU stand-down the gate opens; it re-arms after a ticket has been attempted. Memory and
+# disk gates are never bypassed.
+CPU_STARVATION_CAP = 600.0
+_cpu_since: list = [None]  # monotonic time the CPU gate first stood down, or None
 MIN_FREE_DISK_MIB = 1024
 BUSY_POLL, IDLE_POLL_MAX = 5, 60
 
@@ -309,7 +315,7 @@ def integrate(number, apply, holder=None):
     return True
 
 
-def pressure(meminfo="/proc/meminfo", load=None, disk=None) -> str:
+def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic) -> str:
     """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
 
     The worker only moves Git objects and calls gh, so it must never be the process that
@@ -327,7 +333,14 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None) -> str:
     load = load if load is not None else getattr(os, "getloadavg", None)
     try:
         if load is not None and load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
-            return "CPU load is high"
+            now = clock()
+            if _cpu_since[0] is None:
+                _cpu_since[0] = now
+            if now - _cpu_since[0] < CPU_STARVATION_CAP:
+                return "CPU load is high"
+            print("proceeding despite load: starvation cap", flush=True)
+        else:
+            _cpu_since[0] = None
     except (OSError, AttributeError):
         pass
     try:
@@ -446,6 +459,7 @@ def sweep(apply, limit, holder=None):
         if reason:
             print(f"standing down between tickets: {reason}", flush=True)
             break
+        _cpu_since[0] = None  # a ticket is being attempted: re-arm the starvation cap
         try:
             if not integrate_with_retry(number, apply, holder):
                 break  # keep the allocated head stable while required checks run
