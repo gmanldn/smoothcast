@@ -2704,14 +2704,38 @@ def queue_json(*args):
         raise td.DigestError("invalid queue PR response") from exc
 
 
+INTEGRATION_MERGE = "chore(integration): merge current develop into source"
+
+
+def coordinator_tail(head: str, tip: str) -> bool:
+    """True when *tip* is the serial coordinator's integration of exactly *head*.
+
+    That is one generated PATCH commit touching only the version file, on top of
+    *head* itself or of the coordinator's object-only merge of develop into it.
+    """
+    parents = git("show", "-s", "--format=%P", tip, check=False).split()
+    if (len(parents) != 1
+            or not git("show", "-s", "--format=%s", tip, check=False).strip().endswith(ship_patch.MARKER)
+            or git("diff", "--name-only", parents[0], tip, check=False).split() != ["src/version.py"]):
+        return False
+    if parents[0] == head:
+        return True
+    pair = git("show", "-s", "--format=%P", parents[0], check=False).split()
+    return (len(pair) == 2 and pair[1] == head
+            and git("show", "-s", "--format=%s", parents[0], check=False).strip() == INTEGRATION_MERGE)
+
+
 def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
-    """Re-point a queued receipt at the owner's rebased head (#3426); None fails closed.
+    """Re-point a queued receipt at the owner's rebased head (#3426, #3461); None fails closed.
 
     After a queue merge conflict the owner rebases its own ticket branch, so the
     PR head no longer equals the receipt's source. Accept the new head only when
-    it is this ticket's open same-repo PR to develop, the remote branch and PR
-    head both equal local HEAD, and the net change against develop is still
-    source-only (no version or changelog edit, not a generated PATCH head).
+    it is this ticket's same-repo PR to develop and the net change against
+    develop is still source-only (no version or changelog edit, not a generated
+    PATCH head). An open PR's head and the remote branch must equal local HEAD.
+    A PR the coordinator already merged (so ``finish`` can reconcile it) must
+    have the remote branch equal to its head, and that head must be HEAD or the
+    coordinator's integration of exactly HEAD (``coordinator_tail``).
     """
     number, branch = receipt.get("pr"), task["branch"]
     if type(number) is not int or number < 1 or not re.fullmatch(r"[0-9a-f]{40}", head):
@@ -2720,18 +2744,27 @@ def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
         git("fetch", "-q", "origin", "develop")
         probe = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"],
                                cwd=ROOT, capture_output=True, text=True)
-        if probe.returncode or (probe.stdout.split() or [""])[0] != head:
-            return None
+        remote_tip = "" if probe.returncode else (probe.stdout.split() or [""])[0]
         row = queue_json("pr", "view", str(number), "--json",
-                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state")
+                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,"
+                         "mergeCommit")
     except (td.DigestError, SystemExit, OSError):
         return None
-    if (not isinstance(row, dict) or row.get("number") != number or row.get("state") != "OPEN"
-            or row.get("headRefName") != branch or row.get("headRefOid") != head
-            or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
-            or row.get("isDraft") is not False):
+    if (not isinstance(row, dict) or row.get("number") != number
+            or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
+            or row.get("isCrossRepository") is not False or row.get("isDraft") is not False
+            or not remote_tip or row.get("headRefOid") != remote_tip):
         return None
-    base = git("merge-base", "origin/develop", head, check=False).strip()
+    develop = "origin/develop"
+    if row.get("state") == "MERGED":
+        merge = str((row.get("mergeCommit") or {}).get("oid") or "")
+        if (not re.fullmatch(r"[0-9a-f]{40}", merge)
+                or (remote_tip != head and not coordinator_tail(head, remote_tip))):
+            return None
+        develop = merge + "^1"
+    elif row.get("state") != "OPEN" or remote_tip != head:
+        return None
+    base = git("merge-base", develop, head, check=False).strip()
     if (not re.fullmatch(r"[0-9a-f]{40}", base) or ship_patch.is_generated_head(ROOT)
             or git("diff", "--name-only", base, head, "--", "src/version.py", "CHANGELOG.md",
                    check=False).strip()):
@@ -2740,8 +2773,9 @@ def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
     newer.update(sha=head, remote_sha=head)
     if not queue_journal(task, newer):
         return None
+    action = "reconciling its merge" if row.get("state") == "MERGED" else "re-handing"
     print(f"queued receipt re-pointed {str(receipt.get('sha'))[:12]} -> {head[:12]} "
-          f"(own rebased branch, source-only); re-handing PR #{number}")
+          f"(own rebased branch, source-only); {action} PR #{number}")
     return newer
 
 
