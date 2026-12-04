@@ -147,7 +147,26 @@ def _isolated(tmp_path, monkeypatch, micro_slots):
     monkeypatch.setattr(plugin, "skip_reason", lambda *a, **k: None)
     monkeypatch.setattr(process_budget, "default_slots", lambda *a, **k: 1)
     monkeypatch.setattr(process_budget, "micro_slots", lambda *a, **k: micro_slots)
+    # The real watchdog samples this xdist worker's own memory and os._exit()s it over the
+    # 320 MiB micro cap, which a long-lived worker can pass: "worker crashed" (#3601). Its
+    # breach path is tested with an injected exit below; here only record that it started.
+    watched: list[int] = []
+
+    def watch(cap_mib, stop, exit=None):
+        watched.append(cap_mib)
+        stop.wait()
+
+    monkeypatch.setattr(plugin, "_watch", watch)
     plugin._STATE.clear()
+    return watched
+
+
+def _wait_for(predicate, seconds=10.0):
+    import time
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.01)
 
 
 def small_session():
@@ -158,13 +177,14 @@ def small_session():
 
 @linux
 def test_small_run_proceeds_on_the_micro_lane_while_the_heavy_pool_is_full(tmp_path, monkeypatch):
-    _isolated(tmp_path, monkeypatch, micro_slots=2)
+    watched = _isolated(tmp_path, monkeypatch, micro_slots=2)
     monkeypatch.setenv(plugin.WAIT, "0.5")
     lane = process_budget.micro_root(tmp_path)
     with process_budget.acquire(1, 0, tmp_path):
         plugin.pytest_sessionstart(small_session())
         assert plugin._STATE["permit"].indices == (1,)  # slot 0 stays free for ship checks
         assert plugin._STATE["stop"] is not None
+        _wait_for(lambda: watched == [process_budget.MICRO_MIB])  # the micro run is memory-capped
         process_budget.acquire(2, 0, lane).release()   # a ship check still gets slot 0 at once
         with pytest.raises(process_budget.BudgetWaitExceeded):
             process_budget.acquire(2, 0.2, lane, weight=2)
