@@ -90,6 +90,11 @@ jobs:
             echo "Full gate forced by the caller." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Mandatory splash and tab recovery regression (all releases)
+        run: |
+          node --version
+          python3 tests/test_portal_refresh_splash.py
+
   portable:
     name: Regression suite (${{ matrix.os }})
     needs: classify
