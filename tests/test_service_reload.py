@@ -20,11 +20,14 @@ sys.path.insert(0, str(ROOT / "setup"))  # setup/launch.py is GTK-free by design
 
 def _reload_window():
     """A bare ``Window`` carrying the real ``reload_house_services`` method."""
-    import cast_portal_room
+    import functools
+
+    import portal_room_core
 
     class Window:
         def __init__(self):
-            self.reload_house_services = cast_portal_room.PortalRoomController(self).reload_house_services
+            # The GTK controller's method is a one-line delegation to this core function.
+            self.reload_house_services = functools.partial(portal_room_core.reload_house_services, self)
 
     return Window()
 
