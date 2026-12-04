@@ -263,6 +263,7 @@ py-modules = [
     "library_runtime",
     "lifecycle_core",
     "link_acquisition",
+    "link_add",
     "link_diagnostics",
     "link_egress",
     "link_provision",
