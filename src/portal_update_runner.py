@@ -101,6 +101,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 preflight=lambda tip: (
                     auto_update.validate_staged(stage_root / tip[:12], tip, effective_revision())
                     and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
+                classify_scope=lambda tip: auto_update.scope_for_stage(install_root, stage_root / tip[:12]),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
             if persistent:

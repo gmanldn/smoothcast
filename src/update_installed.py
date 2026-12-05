@@ -231,12 +231,15 @@ class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
                  qualified=lambda _sha: True, preflight=lambda _sha: True, transaction=nullcontext,
-                 outcome_path=None, activation=acknowledged_activation, applied_revision=lambda: None) -> None:
+                 outcome_path=None, activation=acknowledged_activation, applied_revision=lambda: None,
+                 classify_scope=None) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
         self._intent, self._quit, self._qualified = intent, quit_app, qualified
         self._preflight = preflight
+        self._classify_scope = classify_scope
+        self._scope = None
         self._transaction = transaction
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
@@ -263,6 +266,7 @@ class InstalledRunner:
                 return False
             self.state, self.message, self.behind, self.tip = "current", "Update applied without restarting.", 0, None
             self.target_version = self.candidate_label = self._last_attempt = None
+            self._scope = None
             return True
 
     def snapshot(self) -> dict:
@@ -276,12 +280,15 @@ class InstalledRunner:
             message += " " + self._last_attempt
         return {"state": self.state, "message": message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
-                "target_version": self.target_version, "candidate_label": self.candidate_label}
+                "target_version": self.target_version, "candidate_label": self.candidate_label,
+                "restart_scope": self._scope if self.state == "available" else None}
 
     def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
-             target_version: str | None = None, candidate_label: str | None = None) -> None:
+             target_version: str | None = None, candidate_label: str | None = None,
+             restart_scope: str | None = None) -> None:
         with self._lock:
             self.state, self.message = state, message
+            self._scope = restart_scope if state == "available" else None
             # A deferred apply of the same candidate must retain its badge.
             if not (target_version is None and tip is not None and tip == self.tip
                     and state in ("available", "waiting")):
@@ -370,8 +377,25 @@ class InstalledRunner:
             self._set("failed", "A newer build is downloaded but failed local verification. Check again.",
                       1, tip, target_version, candidate_label)
             return self.snapshot()
+        # Advisory UI scope is computed only after exact candidate preflight.
+        # A stale baseline or missing proof must never promise no restart.
+        scope = None
+        if self._classify_scope is not None:
+            try:
+                verdict = self._classify_scope(tip)
+                if (isinstance(verdict, dict) and verdict.get("scope_for") == tip
+                        and verdict.get("scope_against") == running
+                        and running is not None and self._rev(self.root) == running):
+                    value = verdict.get("scope")
+                    reason = verdict.get("reason")
+                    if value == "none" and reason in ("identical", "non_loaded_only"):
+                        scope = "none"
+                    elif value == "core" and reason == "loaded_path_changed":
+                        scope = "core"
+            except Exception:  # noqa: BLE001 - advisory proof is unavailable
+                pass
         self._set("available", "A newer build is downloaded and ready; installing takes a moment.",
-                  1, tip, target_version, candidate_label)
+                  1, tip, target_version, candidate_label, restart_scope=scope)
         return self.snapshot()
 
     def _playback_safety(self) -> tuple[bool, bool] | None:
