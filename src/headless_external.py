@@ -179,13 +179,19 @@ class ExternalPlayback:
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
             key = (receiver, state, info.get("current_time"), info.get("media_session_id"),
-                   content, info.get("duration"))
+                   content, info.get("duration"), info.get("playback_rate"))
             fresh = key != self._sample_key or self._tracker is None
             self._info, self._receiver, self._state = dict(info), receiver, state
             self._receiver_label = label or receiver
             self._sample_key = key
             self._total, self._provenance = playback_state.external_display_duration(
                 info, metadata, generation=generation)
+            if not fresh and self._provenance in {"provider", "estimate"}:
+                # Cached receiver samples may lag the projected source time.
+                # An estimated length must never rewind a running clock.
+                position = self._tracker.value()
+                if position is not None and position > self._total:
+                    self._total, self._provenance = 0.0, "unknown"
             if fresh:
                 self._tracker = playback_state.external_display_clock(
                     info, state, metadata, generation=generation)
@@ -268,6 +274,8 @@ class ExternalPlayback:
                 "duration_label": self._label,
                 "duration_provenance": self._provenance,
                 "paused": self._state == "PAUSED",
+                "buffering": self._state == "BUFFERING",
+                "rate": self._tracker.rate if self._tracker is not None else 1.0,
                 "can_pause": can_pause,
                 "can_seek": can_seek,
                 "can_stop": True,

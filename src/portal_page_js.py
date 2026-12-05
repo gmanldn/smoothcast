@@ -284,9 +284,10 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
     can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:title,cover_year:app,queue_playing_id:null};
   if(!x)return {...v,state:"EXTERNAL",state_label:"External · "+(app||"another app"),position:0,duration:0,length_label:"",can_play_pause:false,can_stop:false,can_seek:false};
   const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
-  // An unknown position never runs a clock: BUFFERING holds it while Pause stays offered.
-  return {...v,state:paused?"PAUSED":position===null?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":"Playing"),
-    position:position===null?0:position,duration:duration===null?0:duration,length_label:str(x.duration_label),
+  const buffering=x.buffering===true||position===null,rate=num(x.rate);
+  // A buffering receiver or unknown position never advances the displayed clock.
+  return {...v,state:paused?"PAUSED":buffering?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":buffering?"Buffering":"Playing"),
+    position:position===null?0:position,duration:duration===null?0:duration,rate:rate!==null&&rate>=0.05&&rate<=4?rate:1,length_label:str(x.duration_label),
     can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
     volume:volume===null?null:Math.round(Math.min(100,volume))}}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
@@ -1005,6 +1006,7 @@ function paintIncoming(){
     const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
     rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
       received:Number(r.received)||0,size:Number(r.size)||0,
+      committed:Number.isSafeInteger(r.committed)&&r.committed>=0&&r.committed<=r.received?r.committed:null,
       note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · "),
       cancel:own?{kind:"upload"}:null});
   }
@@ -1012,6 +1014,24 @@ function paintIncoming(){
     received:l.received,size:l.size,note:"From this device",cancel:{kind:"upload"}})});
   for(const job of queueLinkJobs)rows.push({id:"j"+job.id,cls:"incoming",title:job.title||"Download",stage:job.stage,
     received:Number(job.received)||0,size:Number(job.total)||0,note:"Link download",cancel:{kind:"link",id:String(job.id)},cancelling:!!job.cancelling});
+  const transfers=rows.filter(row=>row.cls==="incoming");
+  const badge=$("barTransfers");
+  if(badge){
+    const attention=transfers.some(row=>["paused","retry"].includes(row.stage));
+    const allKnown=transfers.length>0&&transfers.every(row=>Number.isSafeInteger(row.size)&&row.size>0&&Number.isSafeInteger(row.received)&&row.received>=0&&row.received<=row.size);
+    const total=allKnown?transfers.reduce((sum,row)=>sum+row.size,0):0;
+    const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
+    const pct=total>0&&Number.isSafeInteger(total)?Math.floor(received*100/total):null;
+    const progress=attention?"Paused / retry":pct===100?"Checking":pct===null?"Active":pct+"%";
+    badge.hidden=transfers.length===0;
+    if(transfers.length){
+      monitorText("barTransferCount",transfers.length+" ↑");
+      monitorText("barTransferProgress",progress);
+      const label=transfers.length+" file transfer"+(transfers.length===1?"":"s")+" · "+progress+" · Open Queue";
+      if(badge.getAttribute("aria-label")!==label)badge.setAttribute("aria-label",label);
+      badge.title=label;
+    }
+  }
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
   if(summary){
     const count=rows.filter(row=>row.cls==="incoming").length;
@@ -1049,7 +1069,8 @@ function paintIncoming(){
       if(row.stage==="receiving"){const m=meterTransfer(row.id,row.received,performance.now());live=transferLine(row.received,row.size,m.rate,m.elapsed)}
       else live=fileUnits(row.received)+" / "+fileUnits(row.size);
     }
-    const detail=[row.note,live].filter(Boolean).join(" · ");
+    const durable=row.committed!==null&&row.committed!==undefined?"Durably saved "+fileUnits(row.committed):"";
+    const detail=[row.note,live,durable].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     if(chip.textContent!==label)chip.textContent=label;
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
@@ -2415,7 +2436,7 @@ function transferLine(received,total,rate,elapsed){
   const known=Number.isFinite(received)&&received>=0,sized=Number.isFinite(total)&&total>0&&known&&received<=total;
   const rated=Number.isFinite(rate)&&rate>0;
   const parts=[Number.isFinite(elapsed)&&elapsed>=0?clock(elapsed)+" elapsed":"",
-    (rated?(rate/1048576).toFixed(1):"—")+" MB/s",
+    (rated?(rate/1048576).toFixed(1):"—")+" MiB/s",
     !known?"Waiting for progress":sized?fileUnits(received)+" / "+fileUnits(total):fileUnits(received)+" so far (total unknown)"];
   if(rated&&sized&&received<total)parts.push("about "+clock((total-received)/rate)+" left");
   return parts.filter(Boolean).join(" · ");

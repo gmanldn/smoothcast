@@ -152,7 +152,7 @@ def _read(path: Path) -> Art | None:
 
 
 def find_art(cover: Cover, *, embedded=None) -> Art | None:
-    """A poster next to the file, else (audio only) its embedded picture; None when there is none."""
+    """Sidecar, embedded audio art or one bounded non-black video still."""
     folder, stem = cover.path.parent, cover.path.stem
     names = [f"{stem}-poster", stem] + list(_STEMS)
     for name in names:
@@ -160,14 +160,23 @@ def find_art(cover: Cover, *, embedded=None) -> Art | None:
             art = _read(folder / (name + ext))
             if art is not None:
                 return art
-    if cover.audio and cover.embedded and embedded is not None:
-        try:
+    # No artwork: decode only once, on the existing bounded cover worker.
+    # For audio, never decode a motion-video frame; honour the cover setting.
+    if cover.audio and not cover.embedded:
+        return None
+    try:
+        if cover.audio:
+            if embedded is None:
+                from screenshot import cover_art
+                embedded = cover_art
             data = embedded(cover.path)
-        except Exception:  # noqa: BLE001 - a miss is normal; never fail the room
-            return None
-        mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
-        return Art(data, mime) if mime else None
-    return None
+        else:
+            from screenshot import poster_frame
+            data = poster_frame(cover.path)
+    except Exception:  # noqa: BLE001 - a miss is normal; never fail the room
+        return None
+    mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
+    return Art(data, mime) if mime else None
 
 
 class CoverBridge:

@@ -378,3 +378,60 @@ def test_checkpoint_temp_from_shared_writer_is_swept_on_restart(tmp_path):
     portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0).close()
     assert not temp.exists()
     first.close()
+
+
+def test_orderly_bounce_preserves_identity_and_committed_bytes(tmp_path, monkeypatch):
+    now = [100.0]
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
+    previous, replacement = "p" * 43, "n" * 43
+    uid = first.create(previous, "film.mkv", 9)["id"]
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    first.append(previous, uid, "bytes 0-2/9", 3, BytesIO(b"abc"))
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 100)
+    first.append(previous, uid, "bytes 3-5/9", 3, BytesIO(b"def"))
+    first.close()
+    now[0] += 6 * 24 * 60 * 60
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
+    assert second.rebind_recovered_owner(previous, replacement) == 1
+    status = second.status(replacement, uid)
+    assert status["id"] == uid
+    assert (status["received"], status["committed"]) == (3, 3)
+    assert status["queue_only"] and not status["complete"]
+    assert (tmp_path / f"{uid}.partial").read_bytes() == b"abc"
+    with pytest.raises(portal_uploads.UploadError):
+        second.status(previous, uid)
+    second.append(replacement, uid, "bytes 3-8/9", 6, BytesIO(b"defghi"))
+    assert (tmp_path / f"{uid}.partial").read_bytes() == b"abcdefghi"
+    second.close()
+
+
+def test_published_catalogue_media_is_not_evicted_by_age_alone(tmp_path):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    uid = first.create("owner", "film.mkv", 3)["id"]
+    first.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = first.finalize("owner", uid)
+    first.finish_dispatch("owner", uid, accepted=True)
+    first.close()
+    os.utime(final, (100, 100))
+    second = portal_uploads.UploadManager(
+        tmp_path, clock=lambda: 101 + portal_uploads.COMPLETED_TTL_SECONDS)
+    try:
+        assert final.read_bytes() == b"abc"
+        assert second.completed_media()[0]["id"] == uid
+    finally:
+        second.close()
+
+
+def test_cancel_is_not_undone_by_graceful_bounce(tmp_path):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    uid = first.create("owner", "film.mkv", 6, queue_only=True)["id"]
+    first.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    first.cancel("owner", uid)
+    first.close()
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        with pytest.raises(portal_uploads.UploadError):
+            second.status("owner", uid)
+        assert not (tmp_path / f"{uid}.partial").exists()
+    finally:
+        second.close()

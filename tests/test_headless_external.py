@@ -572,3 +572,36 @@ def test_observers_are_released_once_a_receiver_is_bound_and_gone_ones_retired()
     host.external_watch.tick()
     assert ports["192.168.1.20:8009"].released == 1
     assert host.external_watch.port_for("192.168.1.20:8009") is None
+
+
+def test_external_buffering_and_rate_are_preserved(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    model.observe("tv", {**YOUTUBE, "playback_rate": 2.0}, ours=False)
+    now[0] += 3
+    assert model.snapshot()["position"] == pytest.approx(67.0)
+    assert model.snapshot()["rate"] == 2.0
+    model.observe("tv", {**YOUTUBE, "player_state": "BUFFERING", "current_time": 67.0},
+                  ours=False)
+    now[0] += 5
+    assert model.snapshot()["buffering"] is True
+    assert model.snapshot()["position"] == pytest.approx(67.0)
+
+
+def test_late_short_runtime_cannot_rewind_repeated_cached_sample(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model, pending, _ = _lookup_model({}, Provider())
+    sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
+    model.observe("tv", sample, ours=False)
+    now[0] += 200
+    work, done = pending.pop()
+    work()
+    done()
+    assert model.snapshot()["position"] == pytest.approx(261.0)
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(261.0)
+    assert model.snapshot()["duration"] is None
