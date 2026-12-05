@@ -558,7 +558,7 @@ function renderQueue(items,revision=queueRevision){
   if(!rows.length){
     const empty=document.createElement("li");
     empty.className="empty";
-    empty.textContent="Up Next is empty. Add a file, link or media below.";
+    empty.textContent="Queue is empty. Add media below.";
     nodes.push(empty);
   }else rows.slice(0,queueLimit).forEach((item,index)=>{
     const itemTitle=typeof item.title==="string"&&item.title?item.title:"Video";
@@ -579,7 +579,8 @@ function renderQueue(items,revision=queueRevision){
         button.dataset.queueAction=action;
         actions.append(button);
       }
-      li.append(text,actions);
+      const inspect=document.createElement("div");inspect.className="queue-row-inspect";
+      li.append(text,actions,inspect);li.tabIndex=0;
       const select=document.createElement("input");
       select.type="checkbox";
       select.className="queue-select";
@@ -605,6 +606,8 @@ function renderQueue(items,revision=queueRevision){
       item.contributor?"Added by "+item.contributor:"",
       {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
+    appendQueueFacts(li.children[2],[["Type",mediaKindLabel(item.media_kind)||"Unknown"],["Length",item.duration?clock(item.duration):"Unknown"],["Source",({upload:"Upload",library:"Shared library",link:"Link",local:"Local"}[item.source_kind]||"Unknown")],["Contributor",item.contributor||"Not recorded"],["Preparation",item.crawl?.state||"Not reported"]]);
+    li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
@@ -991,10 +994,10 @@ function renderLinkJobs(state){
   updateLinkControls();
   const list=$("linkJobs");if(!list||typeof list.replaceChildren!=="function")return;
   const jobs=Array.isArray(state.link_jobs)?state.link_jobs.slice(-24):[];
-  const panel=$("linkJobPanel");if(panel)panel.hidden=!jobs.length;
+  const panel=$("linkJobPanel");if(panel)panel.hidden=!jobs.some(job=>!["pending","resolving","downloading","verifying","queueing"].includes(job.stage));
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
-  queueLinkJobs=jobs.filter(job=>job.can_cancel);paintIncomingSoon();
+  queueLinkJobs=jobs.filter(job=>["pending","resolving","downloading","verifying","queueing"].includes(job.stage));paintIncomingSoon();
   const stages={pending:"Waiting to start",resolving:"Resolving source / torrent metadata",downloading:"Downloading",verifying:"Checking completed media",queueing:"Submitting to Up Next",ready:"Added to Up Next",failed:"Failed",cancelled:"Cancelled",delivery_uncertain:"Queue acceptance uncertain — check Up Next"};
   // Progress-only snapshots must not destroy a focused or pending action.
   const previous=new Map(Array.from(list.children,row=>[row.dataset.linkJobId,row]));
@@ -1076,11 +1079,12 @@ let libraryCopySignature="";
 function renderLibraryCopies(state){
   const list=$("libraryCopyRows");if(!list)return;
   const rows=Array.isArray(state.library_copies)?state.library_copies.slice(-24).reverse():null;
-  const panel=$("libraryCopiesPanel");if(panel)panel.hidden=!rows?.length;
+  const panel=$("libraryCopiesPanel");if(panel)panel.hidden=!rows?.some(row=>row.stage!=="copying");
+  queueLibraryCopies=(rows||[]).filter(row=>row.stage==="copying");paintIncomingSoon();
   const signature=JSON.stringify(rows);if(signature===libraryCopySignature)return;libraryCopySignature=signature;
   if(!rows||!rows.length){list.replaceChildren();return}
   const labels={copying:"Copying and verifying media",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
-  list.replaceChildren(...rows.map(row=>{
+  list.replaceChildren(...rows.filter(row=>row.stage!=="copying").map(row=>{
     const li=document.createElement("li"),title=document.createElement("strong"),detail=document.createElement("p");
     title.textContent=row.title||"Shared media";
     detail.className="field-hint";
@@ -1088,7 +1092,7 @@ function renderLibraryCopies(state){
     li.append(title,detail);return li;
   }));
 }
-let queueLinkJobs=[];const linkCancelling=new Set();
+let queueLinkJobs=[],queueLibraryCopies=[];const linkCancelling=new Set();
 // Declared before paintIncoming() prunes it: a later top-level const would be in its TDZ if a paint ran during load.
 const transferMeters=new Map();
 // Cancel from the queue row itself: the same owner-checked endpoint as the Downloads panel.
@@ -1100,7 +1104,7 @@ async function cancelLinkJob(id){
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
+const INCOMING_CHIPS={copying:"Copying from mesh",pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
@@ -1140,6 +1144,23 @@ function paintIncomingSoon(){
   if(incomingPaint)return;
   incomingPaint=requestAnimationFrame(()=>{incomingPaint=0;paintIncoming()});
 }
+function queueTransferFacts(row,rate,label){
+  const bytes=Number.isFinite(row.received)&&row.received>=0,known=bytes&&row.size>0&&row.received<=row.size;
+  const running=["receiving","buffering","downloading","copying"].includes(row.stage);
+  const speed=running&&Number.isFinite(rate)&&rate>0;
+  const facts=[["Size",row.size>0?fileUnits(row.size):"Unknown"],["Progress",known?Math.floor(row.received*100/row.size)+"% · "+fileUnits(row.received):bytes?fileUnits(row.received)+" received":"Unknown"],
+    ["Rate",speed?(rate/1000000).toFixed(2)+" MB/s":"—"],["Time left",speed&&known&&row.received<row.size?clock((row.size-row.received)/rate):"—"],
+    ["Type",mediaKindLabel(row.kind)||({youtube:"YouTube",magnet:"BitTorrent"}[row.kind])||"Unknown"],["Status",label],["Mesh / route",row.source||"Not reported"],
+    ["Durable bytes",Number.isFinite(row.committed)?fileUnits(row.committed):"Not reported"]];
+  if(row.local)for(const [name,id] of [["Operation","transferOperation"],["Elapsed","transferElapsed"],["In flight","transferInFlight"],["Host response","transferResponse"],["Delivery","transferDelivery"],["Confirmed offset","transferAck"]])facts.push([name,$(id)?.textContent||"—"]);
+  return facts;
+}
+function appendQueueFacts(node,facts){
+  const key=JSON.stringify(facts);if(node.dataset.facts===key)return;node.dataset.facts=key;
+  const grid=document.createElement("dl");grid.className="queue-facts";
+  for(const [name,value] of facts){const cell=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=name;dd.textContent=value;cell.append(dt,dd);grid.append(cell)}
+  node.replaceChildren(grid);
+}
 function paintIncoming(){
   const q=queueElement;if(!q)return;
   const byId=new Map(localUploads.filter(l=>l?.transferId).map(l=>[l.transferId,l]));
@@ -1152,15 +1173,16 @@ function paintIncoming(){
     const own=byId.get(r.id);
     const stage=r.stage!=="receipt_pending"&&own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
     rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
-      received:Number(r.received)||0,size:Number(r.size)||0,
+      received:Number(r.received)||0,size:Number(r.size)||0,kind:r.media_kind,source:own?"This device → room":"Guest → room",local:!!own&&stage!=="waiting",
       committed:Number.isSafeInteger(r.committed)&&r.committed>=0&&r.committed<=r.received?r.committed:null,
       note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · "),
       cancel:own?{kind:"upload"}:null});
   }
   localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
-    received:l.received,size:l.size,note:"From this device",cancel:{kind:"upload"}})});
+    received:l.received,size:l.size,kind:/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(l.name)?"audio":"video",source:"This device → room",local:i===localUploadIndex&&l.stage!=="waiting",note:"From this device",cancel:{kind:"upload"}})});
   for(const job of queueLinkJobs)rows.push({id:"j"+job.id,cls:"incoming",title:job.title||"Download",stage:job.stage,
-    received:Number(job.received)||0,size:Number(job.total)||0,note:"Link download",cancel:{kind:"link",id:String(job.id)},cancelling:!!job.cancelling});
+    received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Link acquisition",note:"Link download",cancel:job.can_cancel?{kind:"link",id:String(job.id)}:null,cancelling:!!job.cancelling});
+  for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:"copying",received:null,size:0,source:copy.origin||"Mesh peer",note:"Shared-library copy"});
   const transfers=rows.filter(row=>row.cls==="incoming");
   const badge=$("barTransfers");
   if(badge){
@@ -1189,7 +1211,7 @@ function paintIncoming(){
   }
   const old=new Map(Array.from(q.querySelectorAll(":scope > li.pinned"),li=>[li.dataset.incomingId,li]));
   const empty=q.querySelector(":scope > li.empty");
-  if(empty&&empty.hidden!==rows.length>0)empty.hidden=rows.length>0;
+  if(empty&&empty.hidden!==(rows.length>0))empty.hidden=rows.length>0;
   rows.forEach((row,index)=>{
     let li=old.get(row.id);
     if(!li){
@@ -1204,22 +1226,23 @@ function paintIncoming(){
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
       side.append(chip,stop);
-      li.append(text,side,document.createElement("progress"));
+      const inspect=document.createElement("div");inspect.className="queue-row-inspect";
+      li.append(text,side,document.createElement("progress"),inspect);li.tabIndex=0;
     }
     old.delete(row.id);
-    const [text,side,meter]=li.children,chip=side.firstChild;
-    const upload=row.cls==="incoming",pct=row.size>0?Math.floor(row.received*100/row.size):0;
+    const [text,side,meter,inspect]=li.children,chip=side.firstChild;
+    li.dataset.expanded="true";
+    const upload=row.cls==="incoming",known=Number.isFinite(row.received)&&row.received>=0&&row.size>0&&row.received<=row.size,pct=known?Math.floor(row.received*100/row.size):null;
     const byteProgress=upload&&["receiving","buffering","paused","retry","downloading"].includes(row.stage);
-    const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&row.size>0?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
+    const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&pct!==null?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
     if(text.children[0].textContent!==row.title)text.children[0].textContent=row.title;
-    let live="";
-    if(byteProgress&&row.size>0){
-      if(row.stage==="receiving"){const m=meterTransfer(row.id,row.received,performance.now());live=transferLine(row.received,row.size,m.rate,m.elapsed)}
-      else live=fileUnits(row.received)+" / "+fileUnits(row.size);
-    }
+    const m=byteProgress&&Number.isFinite(row.received)&&["receiving","buffering"].includes(row.stage)?meterTransfer(row.id,row.received,performance.now()):null;
+    const rate=Number.isFinite(row.rate)&&row.rate>0?row.rate:m?.rate;
+    const live=byteProgress?transferLine(row.received,row.size,rate,row.elapsed??m?.elapsed):"";
     const durable=row.committed!==null&&row.committed!==undefined?"Durably saved "+fileUnits(row.committed):"";
     const detail=[row.note,live,durable].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
+    appendQueueFacts(inspect,upload?queueTransferFacts(row,rate,label):[["Status",label],["Position",clock(row.pos)],["Length",row.dur>0?clock(row.dur):"Unknown"],["Route",row.note||"Not reported"]]);
     if(chip.textContent!==label)chip.textContent=label;
     chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current receiver playback state reported by the room.";
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
@@ -1235,10 +1258,11 @@ function paintIncoming(){
       const aria="Cancel "+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
       stop.title=aria+". This does not remove media already accepted into Up Next.";
     }
-    const total=upload?(byteProgress?row.size:1):row.dur,value=upload?(byteProgress?row.received:(row.stage==="waiting"?0:1)):row.pos;
-    meter.title=upload?"Received bytes or current transfer stage; media checks and acceptance can follow.":"Playback progress against the known duration.";
-    meter.hidden=!(total>0);
-    if(total>0){if(meter.max!==total)meter.max=total;if(meter.value!==value)meter.value=value}
+    const total=upload?row.size:row.dur,value=upload?row.received:row.pos;
+    meter.title=upload?"Received bytes only; media checks and queue acceptance can follow.":"Playback progress against the known duration.";
+    meter.hidden=!upload&&!(total>0);
+    if(total>0&&Number.isFinite(value)&&value>=0&&value<=total){if(meter.max!==total)meter.max=total;if(!meter.hasAttribute("value")||meter.value!==value)meter.value=value}
+    else if(meter.hasAttribute("value"))meter.removeAttribute("value");
     const current=q.children[index]||null;
     if(current!==li)q.insertBefore(li,current);
   });
@@ -1734,7 +1758,8 @@ async function saveHostSetting(key,input){
 })();
 function renderRoomIdentity(room){
   const canRename=room?.can_rename===true;
-  const hostControls=$("hostSettingsControls");
+  const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
+  if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
   if(canRename)void loadHostSettings();
   const magnetSettings=$("magnetSettingsPanel");
@@ -3139,6 +3164,7 @@ function chooseQueueUpload(){
 }
 $("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault()});
 $("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
+$("queueAddNext")?.addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault()});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
   // is created. Retain the file input, discard only the obsolete cast intent.
@@ -3286,7 +3312,6 @@ $("uploadButton").addEventListener("click",async()=>{
           void refresh();
           continue;
         }
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.

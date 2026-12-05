@@ -250,3 +250,14 @@ def test_queue_feedback_has_no_idle_approval_message():
     assert 'id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>' in html
     assert "#queuePanel #queueFeedback:empty{" in html
     assert "Changes are confirmed by the room." not in html
+
+
+def test_queue_adaptive_detail_has_all_contribution_routes():
+    page = Layout()
+    page.feed(portal._HTML)
+    for ident, target in (("openUploadEntry", "#uploadCard"), ("queueAddNext", "#uploadCard"),
+                          ("openLinkAcquisition", "#linkAcquisition"), ("openFindEntry", "#findPanel"),
+                          ("queueShareFolder", "#hostFolders")):
+        assert page.ids[ident]["href"] == target
+    assert "hidden" in page.ids["queueShareFolder"]
+    assert "open" not in page.ids["queueTransferDiagnostics"]

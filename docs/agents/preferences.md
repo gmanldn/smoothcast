@@ -102,3 +102,7 @@ Tracked worker-lifecycle follow-up:
   searchable grouped settings with standard accessible rows.
 - [GTK threading](https://docs.gtk.org/gtk4/section-threading.html):
   UI object access is restricted to the main loop.
+
+
+### Adaptive Queue workspace (5 December 2026)
+The Queue list is the primary transfer and playback workspace. No separate Up Next heading or duplicate live transfer dashboard. Automatically expand active playback, preparation, upload, download and mesh-copy rows; compact accepted idle rows and reveal known detail on hover or keyboard focus. Display size, received and durable offsets, measured rate, remaining time, type, route and real status; unknown data remains unknown. Preserve cancellation, pause/resume, reorder, permissions, stable identities and diagnostic history. Keep contribution routes for Add To Queue, Add To Up Next, Paste A Link, Find Media and host-only Add A Library Folder As A Mesh Shared Source. Distinct priority insertion requires a durable server-side intent, not a client guess or filename match.

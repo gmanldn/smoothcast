@@ -532,7 +532,7 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             rows.nth(3).wait_for()
             before = rows.locator("strong").all_text_contents()
             # Chromium starts an HTML5 drag only after intermediate pointer moves.
-            rows.nth(0).locator("[data-queue-drag]").hover()
+            rows.nth(0).locator("strong[data-queue-drag]").hover()
             page.mouse.down()
             target = rows.nth(2).bounding_box()
             page.mouse.move(target["x"] + target["width"] / 2, target["y"] + target["height"] / 2, steps=8)
@@ -688,6 +688,48 @@ def test_global_transfer_badge_persists_on_other_blades(width):
                 page.locator("#barTransfers").click()
                 page.locator("#queuePanel").wait_for()
                 assert page.locator("#queue").inner_text().find("Durably saved 40 B") >= 0
+            finally:
+                browser.close()
+    finally:
+        rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width", [320, 1440])
+def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
+    from playwright.sync_api import sync_playwright, expect
+
+    rig = PortalRig(queue=[{"id": "accepted", "title": "Accepted film", "media_kind": "video", "duration": 90}])
+    rig.server.pin_required = False
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block", reduced_motion="reduce")
+            try:
+                page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Adaptive queue")
+                page.locator("#loginForm button").click()
+                page.locator('nav a[href="#queuePanel"]').first.click()
+                accepted = page.locator('#queue [data-queue-id="accepted"]')
+                expect(accepted).to_be_visible()
+                expect(accepted).to_have_attribute("data-expanded", "false")
+                compact = accepted.bounding_box()["height"]
+                accepted.focus()
+                assert accepted.bounding_box()["height"] > compact
+                page.locator("#queueHeading").focus()
+                page.evaluate("""() => renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]})""")
+                active = page.locator('#queue [data-incoming-id="stransfer"]')
+                expect(active).to_have_attribute("data-expanded", "true")
+                expect(active).to_contain_text("50%")
+                expect(active).to_contain_text("Durable bytes")
+                expect(active).to_contain_text("Time left")
+                assert active.locator("progress").evaluate("e => e.value") == 5000000
+                page.evaluate("""() => renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'verifying', received:10000000, committed:10000000, size:10000000, media_kind:'video', intent:'queue'}]})""")
+                expect(active).to_contain_text("Checking")
+                page.evaluate("() => renderRoomTransfers({room_transfers:[]})")
+                expect(active).to_have_count(0)
+                expect(accepted).to_have_attribute("data-expanded", "false")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             finally:
                 browser.close()
     finally:
