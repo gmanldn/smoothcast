@@ -463,6 +463,12 @@ jobs:
         # Measured 98% (focused run) on 5 Dec 2026 for #3148; floor may only be raised.
         run: python -m coverage report --include="src/settings_catalog.py" --fail-under=97
 
+      - name: Profile existing portable regression evidence
+        if: always()
+        run: |
+          python scripts/ci/junit_profile.py verify-results.xml >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Portable regression cost profile unavailable"
+
       - name: Preserve JUnit evidence for baseline-relative qualification
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
