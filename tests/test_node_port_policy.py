@@ -176,3 +176,27 @@ def test_preferred_port_retry_is_bounded(monkeypatch):
             room.server_close()
     finally:
         holder.close()
+
+
+def test_helper_budget_is_the_documented_startup_cap():
+    assert portal.NODE_HELPER_BUDGET_S == 2.5
+
+
+def test_missing_v2_helper_skips_every_helper_launch(monkeypatch):
+    attempts, probes = [], []
+
+    def server(address, *args, **kwargs):
+        attempts.append(address[1])
+        if address[1] < 1024:
+            raise PermissionError(errno.EACCES, "privileged")
+        return SimpleNamespace(server_address=address)
+
+    monkeypatch.setattr(portal, "_PortalHTTPServer", server)
+    monkeypatch.setattr(lan80_provider, "node_helper_available",
+                        lambda ip: probes.append(ip) or False)
+    monkeypatch.setattr(lan80_provider, "bind_private_port",
+                        lambda *a, **k: pytest.fail("helper must not launch when absent"))
+    monkeypatch.setattr(portal.error_log, "log", lambda *a, **kw: None)
+    room, fallback = portal.bind_room_server(("192.168.1.9", 666), "123456", None)
+    assert len(probes) == 1
+    assert 8080 in attempts and fallback
