@@ -65,6 +65,20 @@ host takes the browser to that host's own join prompt. Discovery alone cannot
 transfer a file or issue Cast commands. If multicast discovery is unavailable,
 the UI reports that state rather than implying that no peers exist.
 
+The Room pane's **Around this room** survey merges those two sources with the Cast
+and DLNA receivers SmoothCast already discovers and the targets other mesh nodes
+report. For the host it also lists other devices on the local subnet with their IP,
+hostname and an inferred device type, marked **On the mesh** or **Seen on LAN**.
+Guests see only SmoothCast computer names and receiver names and types: never an IP
+address, model or other device (`GET /api/survey` redacts by role on the server).
+The host can turn the light scan off in that pane (`POST /api/survey`, default on); the
+pane says plainly that it scans the local network lightly. The scan is a few ICMP
+pings per second at most over this computer's own private subnet (never wider than a
+/24), one sweep every 5-10 minutes plus passive neighbour-table reads, skipped while a
+cast is starting or the machine is loaded. It opens no TCP or UDP port, never shows or
+keeps a MAC address, and results expire after ten minutes. If a source is unavailable
+the pane says so instead of showing an empty list.
+
 The address is a friendly mDNS name such as
 `http://smoothcast-lounge.local:PORT/`. SmoothCast derives the name from the
 machine hostname, prefixes it with `smoothcast`, and advertises it with

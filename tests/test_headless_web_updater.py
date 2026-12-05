@@ -198,7 +198,7 @@ def test_persistent_update_bounces_only_after_idle_admission(monkeypatch):
     runner = portal_update_runner.PersistentStageRunner(
         inner, lambda: True, busy=lambda: busy[0],
         bounce=lambda tip: calls.append(tip) or True,
-        quit_app=lambda: calls.append("quit"))
+        quit_app=lambda: calls.append("quit"), min_uptime=0)
     assert runner.check()["state"] == "deferred"
     assert not calls
     busy[0] = False
@@ -222,7 +222,31 @@ def test_persistent_update_failed_exit_releases_admission(monkeypatch):
 
     runner = portal_update_runner.PersistentStageRunner(
         inner, lambda: True, busy=lambda: False,
-        bounce=lambda tip: True, quit_app=fail)
+        bounce=lambda tip: True, quit_app=fail, min_uptime=0)
     assert runner.check()["state"] == "deferred"
     assert gate.reserve(lambda: False)
     gate.release()
+
+
+def test_persistent_update_bounces_at_most_once_per_two_minutes_of_uptime(monkeypatch):
+    """Owner ruling 2026-12-05: a restarted service stays up >= 120 s before the next bounce."""
+    import update_admission
+
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    now = [1000.0]
+    calls = []
+    inner = SimpleNamespace(tip="b" * 40, check=lambda: None,
+                            snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False,
+        bounce=lambda tip: calls.append(tip) or True,
+        quit_app=lambda: calls.append("quit"), clock=lambda: now[0])
+    assert portal_update_runner.PersistentStageRunner.MIN_UPTIME_S == 120.0
+    now[0] += 119.0
+    assert runner.check()["state"] == "deferred"
+    assert not calls and gate.reserve(lambda: False)  # admission was never taken
+    gate.release()
+    now[0] += 1.0
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["b" * 40, "quit"]

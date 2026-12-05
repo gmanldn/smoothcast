@@ -27,7 +27,12 @@ import cast_host
 @pytest.fixture()
 def host(monkeypatch):
     import ui_async
+    import task_runtime
     monkeypatch.setattr(ui_async, "_dispatcher", None)  # restored after the test
+    # HeadlessHost() installs a never-pumped owner dispatcher on the process-wide task runtime and
+    # ui_async work domains; restore both so later tests' results are not queued forever.
+    monkeypatch.setattr(task_runtime.shared(), "_deliver", task_runtime.shared()._deliver)
+    monkeypatch.setattr(ui_async.Async, "_domains", ui_async.Async._domains)
     monkeypatch.setattr("config_persistence.save_config", lambda cfg: None)
 
     def make(device="TV", renderers=None, devices=None, cfg=None):

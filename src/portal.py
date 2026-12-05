@@ -65,6 +65,8 @@ import portal_host_welcome
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
+import portal_survey
+import portal_survey_panel
 import portal_pool_panel
 import portal_queue_http
 import portal_browser_ranges
@@ -106,6 +108,7 @@ MIN_PORT = 49152
 MAX_PORT = 65535
 DEFAULT_ROOM_PORT = 666
 FALLBACK_ROOM_PORT = 8080
+NODE_HELPER_BUDGET_S = 2.5
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
@@ -143,8 +146,10 @@ def bind_room_server(address, pin, dispatch, **kwargs):
                 raise
             return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
-    from lan80_provider import bind_private_port
+    from lan80_provider import bind_private_port, node_helper_available
     denied = False
+    helper_deadline = None
+    helper_available = None
     for port in range(DEFAULT_ROOM_PORT, DEFAULT_ROOM_PORT + 10):
         try:
             return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), port != DEFAULT_ROOM_PORT
@@ -154,7 +159,17 @@ def bind_room_server(address, pin, dispatch, **kwargs):
             if exc.errno not in (errno.EACCES, errno.EPERM):
                 raise
             denied = True
-            listener = bind_private_port(address[0], port)
+            # A missing v2 helper cannot bind any of the ten node ports.
+            # A slow or wedged helper must not multiply startup delay by ten.
+            if helper_available is None:
+                helper_available = node_helper_available(address[0])
+                helper_deadline = time.monotonic() + NODE_HELPER_BUDGET_S
+            if not helper_available:
+                continue
+            remaining = helper_deadline - time.monotonic()
+            if remaining <= 0:
+                continue
+            listener = bind_private_port(address[0], port, timeout=remaining)
             if listener is not None:
                 try:
                     return _PortalHTTPServer((address[0], port), pin, dispatch,
@@ -194,7 +209,7 @@ def page_build() -> str:
     return version.__version__ + "-" + hashlib.sha256(
         (_HTML + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
-         + shortcut_map.browser_json()).encode("utf-8")
+         + portal_survey_panel.panel_html() + shortcut_map.browser_json()).encode("utf-8")
     ).hexdigest()[:12]
 
 
@@ -211,7 +226,8 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     markup = _HTML.replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
     markup = markup.replace(dashboard_close, portal_screen_page.panel_html()
-                            + portal_pool_panel.panel_html() + dashboard_close, 1)
+                            + portal_pool_panel.panel_html() + portal_survey_panel.panel_html()
+                            + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_VERSION__", _display_version())
@@ -311,6 +327,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.update_runner = None   # UpdateRunner, attached by the app (#711)
         self.update_allow_remote = False
         self.mesh_feed = None       # set by the app when the mesh runs (#402/#405)
+        self.survey_receivers = None  # callable -> (cast, dlna) from the app's discovery (#710)
+        self.room_survey = None
+        self.survey_sweeper = None   # lan_sweep.Sweeper (host-toggled light scan)
+        self.survey_prefs_save = None
         self._attempts: dict[str, deque[float]] = {}
         self._lockouts: dict[str, float] = {}
         self.failures = failure_boundary.Notifier()
@@ -1477,7 +1497,14 @@ class _Handler(BaseHTTPRequestHandler):
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
+        "survey": lambda self, path: self._survey_read(path),
     }
+
+    def _survey_read(self, path: str) -> None:
+        """Passive site survey, redacted by role (#710)."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        portal_survey.get(self, path)
 
     def _pool_read(self, path: str) -> None:
         """Media pool and network facts for paired room members (#2093)."""
@@ -1539,7 +1566,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "cover":
             portal_cover.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update", "state_import",
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
@@ -1731,6 +1758,8 @@ class _Handler(BaseHTTPRequestHandler):
             return portal_host_receivers.respond(self, body)
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
+        if handler_name == "survey_prefs":
+            return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
             try:
                 magnet_sources.save_settings(body)

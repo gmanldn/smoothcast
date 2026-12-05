@@ -224,6 +224,41 @@ class DeadlineTests(unittest.TestCase):
         delayed["future"].set_result(delayed_result)
         self.assertEqual(found, before_late_completion)
 
+    def test_real_nested_description_path_survives_saturated_network_pool(self):
+        # #3872: the real dlna.discover runs inside a discovery protocol worker
+        # and nests its description GETs; a saturated general network pool and
+        # several slow descriptions must not starve the fast renderer.
+        import device_discovery_core
+        import task_runtime
+
+        runtime = task_runtime.Runtime()
+        release = threading.Event()
+        self.addCleanup(runtime.shutdown)
+        self.addCleanup(release.set)
+        busy = [threading.Event() for _ in range(task_runtime.LIMITS["network"])]
+        for ready in busy:
+            runtime.submit("network", runtime.scope(),
+                           lambda _s, ready=ready: (ready.set(), release.wait(5)))
+        self.assertTrue(all(ready.wait(2) for ready in busy))
+
+        fake = FakeSsdpSocket([reply("192.168.12.10"), reply("192.168.12.11"),
+                               reply("192.168.12.12"), reply("192.168.12.13")])
+
+        def fetch(url, *, expected_host, timeout=4.0):
+            if expected_host != "192.168.12.13":
+                release.wait(5.0)  # outlives the scan budget
+            return DESCRIPTION
+
+        started = time.monotonic()
+        with mock.patch.object(dlna.socket, "socket", return_value=fake), \
+             mock.patch.object(dlna.task_runtime, "shared", return_value=runtime), \
+             mock.patch.object(dlna, "_http_get", side_effect=fetch):
+            cast, renderers = device_discovery_core.scan_receivers(
+                lambda: [], lambda: dlna.discover(timeout=0.5), runtime)
+        self.assertLess(time.monotonic() - started, 3.0)  # hang guard only
+        self.assertEqual(cast, [])
+        self.assertEqual([device.host for device in renderers], ["192.168.12.13"])
+
 
 class RescanOwnershipTests(unittest.TestCase):
     def make_window(self, *, cast_scan=None, dlna_discover=None):

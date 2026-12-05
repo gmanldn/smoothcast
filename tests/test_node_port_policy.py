@@ -34,8 +34,9 @@ def test_low_port_permission_denial_uses_prebound_listener(monkeypatch):
         return SimpleNamespace(server_address=address)
 
     monkeypatch.setattr(portal, "_PortalHTTPServer", server)
+    monkeypatch.setattr(lan80_provider, "node_helper_available", lambda _: True)
     monkeypatch.setattr(lan80_provider, "bind_private_port",
-                        lambda ip, port: requested.append((ip, port)) or listener)
+                        lambda ip, port, **kw: requested.append((ip, port)) or listener)
     room, fallback = portal.bind_room_server(("192.168.1.9", 666), "123456", None)
     assert attempts == [(666, None), (666, listener)]
     assert requested == [("192.168.1.9", 666)]
@@ -52,7 +53,10 @@ def test_privileged_range_unavailable_reports_safe_fallback(monkeypatch):
         return SimpleNamespace(server_address=address)
 
     monkeypatch.setattr(portal, "_PortalHTTPServer", server)
-    monkeypatch.setattr(lan80_provider, "bind_private_port", lambda *a: None)
+    monkeypatch.setattr(lan80_provider, "node_helper_available", lambda _: False)
+    def unexpected(*a, **kw):
+        raise AssertionError("missing helper must not be invoked")
+    monkeypatch.setattr(lan80_provider, "bind_private_port", unexpected)
     monkeypatch.setattr(portal.error_log, "log", lambda msg, **kw: errors.append(kw["code"]))
     room, fallback = portal.bind_room_server(("192.168.1.9", 666), "123456", None)
     assert attempts == [*range(666, 676), 8080]
@@ -82,3 +86,29 @@ def test_server_adopts_existing_listener_without_rebinding():
             assert server.server_port == address[1]
         finally:
             server.server_close()
+
+
+def test_slow_helper_consumes_one_aggregate_budget(monkeypatch):
+    attempts, helper_calls = [], []
+    now = [100.0]
+
+    def server(address, *args, **kwargs):
+        attempts.append(address[1])
+        if address[1] < 1024:
+            raise PermissionError(errno.EACCES, "privileged")
+        return SimpleNamespace(server_address=address)
+
+    def bind(ip, port, *, timeout):
+        helper_calls.append((port, timeout))
+        now[0] += timeout
+        return None
+
+    monkeypatch.setattr(portal, "_PortalHTTPServer", server)
+    monkeypatch.setattr(portal, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(lan80_provider, "node_helper_available", lambda _: True)
+    monkeypatch.setattr(lan80_provider, "bind_private_port", bind)
+    monkeypatch.setattr(portal.error_log, "log", lambda *a, **kw: None)
+    room, fallback = portal.bind_room_server(("192.168.1.9", 666), "123456", None)
+    assert helper_calls == [(666, portal.NODE_HELPER_BUDGET_S)]
+    assert attempts == [*range(666, 676), 8080]
+    assert room.server_address[1] == 8080 and fallback
