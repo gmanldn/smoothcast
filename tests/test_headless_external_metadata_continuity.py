@@ -106,3 +106,19 @@ def test_sparse_sample_does_not_retain_reported_seek_authority(tmp_path):
     assert not model.snapshot()["can_seek"]
     _drain(jobs)
     assert not model.snapshot()["can_seek"]
+
+
+def test_retained_length_is_display_only_until_receiver_reports_length_again(tmp_path):
+    model, jobs, _ = _model(tmp_path / "metadata.sqlite3", Provider())
+    model.observe("tv", {**SAMPLE, "duration": 5400.0, "supported_media_commands": 3}, ours=False)
+    assert model.snapshot()["can_seek"]
+    model.observe("tv", _sparse(supported_media_commands=3), ours=False)
+    assert model.snapshot()["duration"] == 5400.0
+    assert model.snapshot()["duration_provenance"] == "receiver"
+    assert not model.snapshot()["can_seek"]
+    _drain(jobs)
+    assert not model.snapshot()["can_seek"]
+    model.observe("tv", _sparse(duration=5400.0, supported_media_commands=3), ours=False)
+    assert model.snapshot()["can_seek"]
+    model.observe("other-tv", _sparse(supported_media_commands=3), ours=False)
+    assert not model.snapshot()["can_seek"]
