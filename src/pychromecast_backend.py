@@ -592,10 +592,12 @@ class PyChromecastBackend:
                 status["stream_volume"] = True
             # Facts about media another sender started (#3920): emitted only when the
             # receiver reported them with the expected type, so absent stays unknown.
-            for field in ("stream_type", "content_type"):
-                value = getattr(media_status, field, None)
-                if isinstance(value, str) and value:
-                    status[field] = value[:64]
+            stream_type = getattr(media_status, "stream_type", None)
+            if isinstance(stream_type, str) and stream_type:
+                status["stream_type"] = stream_type[:64]
+            content_type = getattr(media_status, "content_type", None)
+            if isinstance(content_type, str) and content_type:
+                status["content_type"] = content_type[:64]
             commands = getattr(media_status, "supported_media_commands", None)
             if type(commands) is int and commands >= 0:
                 status["supported_media_commands"] = commands
