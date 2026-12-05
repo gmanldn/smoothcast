@@ -8,7 +8,6 @@ the top-level ``volume``; ``art`` is shown only when it is a same-origin path (p
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import shutil
 import subprocess
