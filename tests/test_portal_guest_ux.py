@@ -308,7 +308,9 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
     assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
-    assert 'id="queueHeading" class="queue-sr-heading" tabindex="-1">Queue</h2>' in portal._HTML
+    assert 'id="queueHeading" tabindex="-1"' in portal._HTML
+    assert '">Up Next</h2>' in portal._HTML
+    assert portal._HTML.index('id="queue"') < portal._HTML.index('id="selectVisibleQueue"')
     assert 'id="homeHeading" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
         pytest.skip("Node.js required to test focus transitions")
@@ -1232,7 +1234,7 @@ def test_web_skip_thirty_buttons_are_wired_to_fenced_seek():
 
 def test_empty_states_tell_new_guests_what_to_do_next():
     source = portal._page().decode("utf-8")
-    up_next = "Up Next is empty. Find something to play and add it; everyone in the room will see it."
+    up_next = "Up Next is empty. Add a file, link or media below."
     # The static markup and the JS renderer must agree so the text never flickers.
     assert source.count(up_next) == 2
     assert "Nothing in Up Next yet" not in source
