@@ -29,3 +29,8 @@ def test_frozen_mpris_collection_is_linux_only(platform):
     assert ("dbus_fast" in calls) == (platform == "linux")
     assert ("dbus_fast.test_module" in result) == (platform == "linux")
     assert "pychromecast.test_module" in result
+    assert not any(name == "gi" or name.startswith("gi.") or name == "cast_portal"
+                   for name in result)
+    excludes = next(keyword.value for keyword in analysis.keywords if keyword.arg == "excludes")
+    assert {"gi", "gi_lazy"} <= set(ast.literal_eval(excludes))
+    assert not any(keyword.arg == "hooksconfig" for keyword in analysis.keywords)
