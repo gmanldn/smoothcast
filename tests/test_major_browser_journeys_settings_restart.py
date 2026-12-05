@@ -73,10 +73,29 @@ def _host_page(browser, origin):
     page.wait_for_function("() => { const c = document.getElementById('hostSettingsControls');"
                            " return c && !c.hidden && !c.querySelector('[id^=hostSetting-]:disabled'); }",
                            timeout=20000)
-    page.locator("#magnetSettingsPanel").wait_for(state="visible", timeout=20000)
     return context, page
 
 
+
+
+def _select_group(page, anchor):
+    """Use the same Settings controls as the operator, not forced clicks."""
+    link = page.locator(f'#settingsJump a[href="#{anchor}"]')
+    link.wait_for(state="attached")
+    page.wait_for_function("anchor => !Array.from(document.querySelectorAll('#settingsJump a')).find(a => a.hash === '#' + anchor).hidden",
+                           arg=anchor, timeout=20000)
+    picker = page.locator("#settingsGroupSelect")
+    if picker.is_visible():
+        picker.select_option(anchor)
+    else:
+        link.click()
+
+
+def _show_control(page, control):
+    group = control.evaluate("el => el.closest('[data-settings-group]').dataset.settingsGroup.split(' ')[0]")
+    anchor = page.locator("#settingsJump a[data-settings-jump]").nth(int(group)).get_attribute("href")[1:]
+    _select_group(page, anchor)
+    control.wait_for(state="visible", timeout=20000)
 
 
 def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are_refused():
@@ -105,17 +124,22 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
         with chromium() as browser:
             context, page = _host_page(browser, origin)
             box = page.locator("[id^=hostSetting-][type=checkbox]").first
+            _show_control(page, box)
             key = box.get_attribute("id")
             want = not box.is_checked()
             box.set_checked(want)
             page.wait_for_function("() => /Saved on this computer/.test(document.getElementById('hostSettingsStatus').textContent)")
 
+            _select_group(page, "settingsYou")
             page.locator("#roomNameInput").fill("Den")
             page.locator("#saveRoomName").click()
             page.wait_for_function("() => !/Saving/.test(document.getElementById('roomNameStatus').textContent)")
             assert "updated" in page.locator("#roomNameStatus").text_content(), page.locator("#roomNameStatus").text_content()
             page.wait_for_function("() => document.getElementById('homeHeading').textContent === 'Den'")
 
+            assert not page.locator("#roomLockPanel").is_visible()
+            _select_group(page, "roomAccessPanel")
+            page.locator("#roomLockPanel").wait_for(state="visible")
             limit = page.locator("#magnetSettingLimit")
             new_limit = "3" if limit.input_value() != "3" else "5"
             limit.fill(new_limit)
@@ -137,8 +161,11 @@ def test_host_settings_saved_in_the_page_survive_a_daemon_restart_and_guests_are
             proc = _start(sandbox, receiver)
 
             context, page = _host_page(browser, origin)
+            _show_control(page, page.locator(f"#{key}"))
             assert page.locator(f"#{key}").is_checked() is want, f"{key} reverted after restart"
             assert page.locator("#homeHeading").text_content() == "Den", "room name reverted"
+            _select_group(page, "roomAccessPanel")
+            page.locator("#magnetSettingLimit").wait_for(state="visible")
             assert page.locator("#magnetSettingLimit").input_value() == new_limit, "magnet limit reverted"
             state = page.evaluate("async () => JSON.stringify(await post('/api/update', {action: 'folders', op: 'state'}))")
             assert str(shelf) in state, f"library folder lost after restart: {state}"
@@ -179,6 +206,7 @@ def test_room_lock_and_removed_guests_stay_in_force_across_a_daemon_restart():
         with chromium() as browser:
             context, page = _host_page(browser, origin)
             page.on("dialog", lambda dialog: dialog.accept())
+            _select_group(page, "roomAccessPanel")
             page.locator("#roomLockToggle[aria-pressed='false']:enabled").wait_for(timeout=20000)
             page.locator("#roomLockToggle").click()
             page.locator("#roomLockToggle[aria-pressed='true']").wait_for(timeout=8000)
@@ -191,6 +219,7 @@ def test_room_lock_and_removed_guests_stay_in_force_across_a_daemon_restart():
             proc = _restart(sandbox, receiver, proc)
 
             context, page = _host_page(browser, origin)
+            _select_group(page, "roomAccessPanel")
             page.locator("#roomLockToggle[aria-pressed='true']:enabled").wait_for(timeout=20000)
             assert "locked" in page.locator("#roomLockState").text_content()
             context.close()
@@ -221,6 +250,7 @@ def test_sign_everyone_out_stays_in_force_across_a_daemon_restart():
         with chromium() as browser:
             context, page = _host_page(browser, origin)
             page.on("dialog", lambda dialog: dialog.accept())
+            _select_group(page, "roomAccessPanel")
             page.locator("#roomAccessSignOutAll").click()
             page.locator("#roomAccessStatus").filter(has_text="Everyone was signed out").wait_for(timeout=8000)
             context.close()
