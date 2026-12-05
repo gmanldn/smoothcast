@@ -1156,10 +1156,12 @@ class _Job:
     size: int = 0
     digest: str = ""
     home: str = ""  # id of the job whose directory holds the media (reuse jobs)
+    interrupted: bool = False  # stopped by room shutdown, not by a user (#3900)
     cancel: threading.Event = field(default_factory=threading.Event)
 
 
 JOURNAL_SCHEMA = 1
+INTERRUPTED_MESSAGE = "Interrupted by a room restart. Submit it again to retry."
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -1265,17 +1267,22 @@ class _JobJournal:
                 raise ValueError("Noncanonical acquisition source")
             seen.add(ident)
             error = ""
+            interrupted = False
             if stage in {"queueing", "delivery_uncertain"}:
                 stage = "delivery_uncertain"
                 error = "Previous queue delivery was not confirmed. Check recovered Up Next; not replayed."
             elif stage == "ready":
                 error = "Previously accepted by the room; check recovered Up Next."
+            elif stage == "cancelled" and record.get("interrupted") is True:
+                # Additive field: older journals lack it and stay plain cancelled.
+                interrupted, error = True, INTERRUPTED_MESSAGE
             elif stage not in TERMINAL:
                 stage = "failed"
                 error = "Interrupted by a room restart. Submit a new authorised request to retry."
             elif stage == "failed":
                 error = "Previous acquisition failed. Submit a new authorised request to retry."
-            job = _Job(ident, "", "", source, stage=stage, title=source.label, error=error)
+            job = _Job(ident, "", "", source, stage=stage, title=source.label, error=error,
+                       interrupted=interrupted)
             size, digest, home = (record.get(k) for k in ("size", "sha256", "home"))
             if (stage == "ready" and type(size) is int and 0 < size <= MAX_BYTES
                     and isinstance(digest, str) and SHA256.fullmatch(digest)
@@ -1293,6 +1300,7 @@ class _JobJournal:
             "schema": JOURNAL_SCHEMA,
             "jobs": [{"id": job.id, "kind": job.source.kind, "identity": job.source.identity,
                       "stage": job.stage,
+                      **({"interrupted": True} if job.interrupted and job.stage == "cancelled" else {}),
                       # Content identity only: no file name or path is persisted.
                       **({"size": job.size, "sha256": job.digest,
                           **({"home": job.home} if job.home else {})}
@@ -1670,6 +1678,8 @@ class LinkJobs:
                 # journal holds it, so no reader sees "failed" before it is durable.
                 with self._lock:
                     if outcome:
+                        if job.interrupted and outcome.get("stage") == "cancelled":
+                            outcome["error"] = INTERRUPTED_MESSAGE
                         self._change(job, **outcome)
                     if job.stage != "ready":
                         self._save()
@@ -1701,7 +1711,8 @@ class LinkJobs:
                      "elapsed": (None if j.stage in TERMINAL and not j.ended_at
                                  else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
-                     "executor": "room host", "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
+                     "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
+                     "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": bool(j.owner) and j.owner == owner and j.stage in {"failed", "cancelled"}}
                     for j in self._jobs.values()]
@@ -1740,9 +1751,12 @@ class LinkJobs:
                 self._worker_scope.cancel()
             for job in self._jobs.values():
                 if job.stage not in TERMINAL and job.stage != "queueing":
+                    # A user's Cancel or a revoke already set the event: those stay plain cancels.
+                    job.interrupted = not job.cancel.is_set()
                     job.cancel.set()
                     if job.stage == "pending":
-                        self._change(job, stage="cancelled")
+                        self._change(job, stage="cancelled",
+                                     **({"error": INTERRUPTED_MESSAGE} if job.interrupted else {}))
             self._save()
             if self._worker is None or not self._worker_started:
                 self._worker = None

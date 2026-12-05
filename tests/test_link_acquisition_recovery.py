@@ -285,3 +285,52 @@ def test_disk_full_before_staging_preserves_existing_media_and_retries(tmp_path,
         assert deliveries[1].read_bytes() == b"testdata"
     finally:
         jobs.close()
+
+
+def _restored(tmp_path, records):
+    (tmp_path / JOURNAL).write_text(json.dumps({"schema": acquisition.JOURNAL_SCHEMA, "jobs": records}))
+    return acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+
+
+def test_shutdown_cancel_is_recorded_and_restored_as_interrupted(tmp_path):
+    """close() cuts a pending job short: the journal says so and the restart is honest (#3900)."""
+    first = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    first._start_worker = lambda job: None  # keep the job pending: no worker thread
+    first.submit("owner", YOUTUBE, "request-1")
+    first.close()
+    saved = json.loads((tmp_path / JOURNAL).read_text())["jobs"][0]
+    assert saved["stage"] == "cancelled" and saved["interrupted"] is True
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    try:
+        row = jobs.snapshot()[0]
+        assert row["stage"] == "cancelled" and row["interrupted"] is True
+        assert row["error"] == acquisition.INTERRUPTED_MESSAGE
+    finally:
+        jobs.close()
+
+
+def test_user_cancel_is_not_marked_interrupted(tmp_path):
+    first = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    first._start_worker = lambda job: None
+    job_id = first.submit("owner", YOUTUBE, "request-1")
+    first.cancel("owner", job_id)
+    first.close()
+    assert "interrupted" not in json.loads((tmp_path / JOURNAL).read_text())["jobs"][0]
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    try:
+        row = jobs.snapshot()[0]
+        assert row["stage"] == "cancelled" and row["interrupted"] is False
+        assert row["error"] == ""
+    finally:
+        jobs.close()
+
+
+def test_old_journal_without_interrupted_field_still_loads_as_cancelled(tmp_path):
+    jobs = _restored(tmp_path, [{"id": "a" * 24, "kind": "youtube", "identity": "abcdefghijk",
+                                 "stage": "cancelled"},
+                                {"id": "b" * 24, "kind": "youtube", "identity": "bbbbbbbbbbb",
+                                 "stage": "cancelled", "interrupted": "yes"}])
+    try:
+        assert [(r["stage"], r["interrupted"]) for r in jobs.snapshot()] == [("cancelled", False)] * 2
+    finally:
+        jobs.close()
