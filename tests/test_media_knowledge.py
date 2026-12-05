@@ -146,3 +146,58 @@ def test_live_history_blocks_finite_reuse_and_current_provider_cache_stays_separ
     assert cache.get(key) is None
     cache.put(key, 610)
     assert cache.get(key) == 610
+
+
+def test_bare_name_finds_existing_year_qualified_cache_without_network(tmp_path):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+    cache.put(identity_key(query=("film", "deadpool 2", 2018, 0)), 7140)
+    cache.put(identity_key(query=("film", "the iron giant", 1999, 0)), 5160)
+    fresh = MediaKnowledge(cache.path)
+    assert fresh.title_duration(("programme", "deadpool", 0, 0)) == 6480
+    assert fresh.title_duration(("programme", "the iron giant", 0, 0)) == 5160
+    assert fresh.title_duration(("programme", "dead", 0, 0)) is None
+
+    class Offline:
+        def title_duration(self, query, cancelled):
+            raise AssertionError("cached name must not contact provider")
+
+    observer = Observation(Offline(), lambda work: work(), knowledge=fresh)
+    result, _ = observer.observe({"title": "Deadpool", "stream_type": "LIVE",
+                                  "current_time": 100}, "tv",
+                                 enabled=False, title_enabled=False)
+    assert result.seconds == 6480
+
+
+def test_bare_title_success_is_persisted_and_remakes_rejected(tmp_path):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    calls = []
+
+    class Provider:
+        def title_duration(self, query, cancelled):
+            calls.append(query)
+            return 5160
+
+    sample = {"title": "The Iron Giant"}
+    observer = Observation(Provider(), lambda work: work(), knowledge=cache)
+    result, _ = observer.observe(sample, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 5160
+    fresh = MediaKnowledge(cache.path)
+    observer = Observation(object(), lambda work: work(), knowledge=fresh)
+    result, _ = observer.observe(sample, "tv", enabled=False, title_enabled=False)
+    assert result.seconds == 5160 and len(calls) == 1
+    fresh.put(identity_key(query=("film", "the iron giant", 1999, 0)), 5160)
+    fresh.put(identity_key(query=("film", "the iron giant", 2024, 0)), 5160)
+    assert fresh.title_duration(("programme", "the iron giant", 0, 0)) is None
+
+
+def test_cached_receiver_film_runtime_and_conflicting_editions(tmp_path):
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Deadpool (2016)", "duration": 6480, "stream_type": "BUFFERED"}
+    assert cache.record_observation(*evidence(sample))
+    assert cache.title_duration(("film", "deadpool", 2016, 0)) == 6480
+    assert cache.title_duration(("programme", "deadpool", 0, 0)) == 6480
+    assert cache.record_observation(*evidence({**sample, "duration": 6600}))
+    assert cache.title_duration(("film", "deadpool", 2016, 0)) is None
+    assert cache.title_duration(("programme", "deadpool", 0, 0)) is None
