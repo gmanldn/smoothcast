@@ -29,7 +29,6 @@ never a pass. A busy micro pool tries one free heavy slot without waiting again.
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import math
 import os
@@ -229,7 +228,9 @@ def serialize_identical(key: str, wait: float, root=None, sleep=time.sleep, say=
     announced = False
     while True:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # process_budget owns the portable lock (fcntl on POSIX, msvcrt on Windows, #4018).
+            if not process_budget._try_lock(handle):
+                raise OSError("identical run lock is held")
             handle.seek(0)
             handle.truncate()
             handle.write(str(os.getpid()))
@@ -306,7 +307,7 @@ def pytest_sessionstart(session) -> None:
 def _release_identical() -> None:
     lock = _STATE.pop("identical", None)
     if lock is not None:
-        lock.close()  # closing drops the flock
+        process_budget._unlock(lock)  # releases the lock and closes the handle
 
 
 def pytest_sessionfinish(session) -> None:
