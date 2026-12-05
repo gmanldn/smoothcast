@@ -1673,7 +1673,7 @@ class LinkJobs:
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
                      "playable": j.playable, "tail_ready": j.tail_ready,
-                     "executor": "room host",
+                     "executor": "room host", "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
                      "can_retry": bool(j.owner) and j.owner == owner and j.stage in {"failed", "cancelled"}}
                     for j in self._jobs.values()]
@@ -1687,6 +1687,8 @@ class LinkJobs:
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
             if job is None or job.owner != owner:
                 raise LinkError(404, "That download is not available.")
+            if job.stage == "cancelled":
+                return  # A repeated Cancel (double click, second tab) is a no-op, not an error.
             if job.stage in TERMINAL or job.stage == "queueing":
                 raise LinkError(409, "That download has already finished or is already in Up Next.")
             job.cancel.set()
