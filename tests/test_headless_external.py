@@ -705,3 +705,35 @@ def test_cached_bare_external_title_publishes_runtime_without_network():
         assert snap["position"] >= 120
         assert not snap["can_seek"]
         assert published[-1]["duration"] == 6480
+
+
+def test_mirroring_never_invents_a_source_timeline(tmp_path):
+    from media_knowledge import MediaKnowledge, identity_key
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+    pending, published = [], []
+    model = he.ExternalPlayback(
+        submit=lambda work, done: pending.append((work, done)) or True,
+        on_change=lambda: published.append(model.snapshot()))
+    model.duration_cache = cache
+    sample = {"player_state": "PLAYING", "title": "Chrome tab casting",
+              "display_name": "Chrome Mirroring", "stream_type": "LIVE",
+              "current_time": 50.0}
+    model.observe("tv", sample, ours=False)
+    snap = model.snapshot()
+    assert snap["duration"] is None and snap["duration_label"] == "Tab mirroring"
+    assert not pending and not snap["can_seek"]
+    model.observe("tv", {**sample, "media_metadata": {"title": "Deadpool (2016)"}}, ours=False)
+    while pending:
+        work, done = pending.pop(0)
+        work()
+        done()
+    snap = model.snapshot()
+    assert snap["title"] == "Deadpool (2016)"
+    assert snap["duration_label"] == "1:48:00 film runtime (estimated)"
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert snap["position"] >= 50
+    assert published[-1]["duration_label"] == snap["duration_label"]
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["duration_label"] == "Tab mirroring"
