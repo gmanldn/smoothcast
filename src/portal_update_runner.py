@@ -199,8 +199,8 @@ class PersistentStageRunner:
 
     def check(self):
         if self.enabled() and not self._restarting:
-            result = self.runner.check()
-            if result.get("state") == "available":
+            self.runner.check()
+            if self.runner.snapshot().get("state") == "available":
                 self._try_bounce()
         return self.snapshot()
 
