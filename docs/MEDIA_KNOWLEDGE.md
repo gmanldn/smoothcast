@@ -107,3 +107,38 @@ and prevention of mirror transport facts contaminating finite source runtime.
 Keep exact-SHA full qualification; missing/skipped browser cases are not passes.
 The installed browser companion and authenticated transport (#4241) need their
 own end-to-end cases before they can be called complete.
+
+
+## Canonical design ethos — owner direction, 5 December 2026
+
+**Learn once, reuse everywhere appropriate.** SmoothCast is a smart, shared-nothing
+swarm, not a central metadata service or surveillance system. Each participating
+pnode owns its local knowledge, cache and evidence; loss of one node or an internet
+connection must not invalidate knowledge held elsewhere. A friendly home LAN is
+the default collaboration context, not blanket permission to control devices,
+read private browsing history, or trust unauthenticated messages.
+
+* Learn from every eligible media encounter, even when it already has a runtime:
+  receiver metadata, selected sender reports, indexed media, uploaded byte evidence,
+  and previously resolved public identities. Keep evidence and provenance distinct.
+* Prefer immediate receiver/sender facts and nonblocking warm knowledge, then local
+  durable data and qualified catalogue fallback. Coalesce duplicate work and
+  preserve the playhead; never make playback wait for disk or network.
+* Passively harvest other discovered receivers while one is foregrounded, including
+  while our own media plays. One secondary read in flight at the active cadence,
+  at most eight discovered observer ports; no LOAD, STOP, receiver takeover,
+  new media download, or foreground source switch for learning purposes.
+* Retain useful technical and identity facts within the documented bounded local
+  retention policy. Do not persist who watched, room/device identifiers, raw
+  URLs, credentials, session identifiers or playhead history. Provide owner
+  control over retention, clearing and future peer exchange.
+* Future peer exchange must use existing authenticated mesh membership and
+  idempotent, bounded fact reconciliation. Nodes retain independent local stores,
+  avoid a central database, and coordinate work to avoid duplicate probing.
+  Exchange only explicitly shareable media facts, not private playback history.
+  Conflicting evidence is preserved rather than silently overwritten; no catalogue
+  match proves byte equality or grants receiver control.
+
+Secondary harvesting is a local implementation step; authenticated cross-pnode
+fact exchange, long-term retention policy and installed sender transport are
+separate outstanding work, not capabilities implied by this document.
