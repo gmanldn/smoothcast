@@ -415,3 +415,56 @@ def test_rapid_stream_switches_remain_bounded_and_retry_latest():
     result, generation = obs.observe(last, "TV", enabled=True)
     assert result == ExternalDuration("bbbbbbbbbbb", generation, 120.0)
     assert provider.calls == ["bbbbbbbbbbb"] and not jobs
+
+
+def test_tv_episode_identity_handles_receiver_metadata_and_release_formats():
+    from playback_state import external_title_query
+    from media_knowledge import identity_key
+
+    query = ("episode", "example show", 2, 3)
+    for title in ("Example.Show.S02E03.1080p.mkv", "Example_Show_S02E03_WEB.mkv",
+                  "Example Show 2x3", "Example Show Season 2 Episode 3"):
+        assert external_title_query({"title": title}) == query
+    meta = {"seriesTitle": "Example Show", "seasonNumber": "02", "episodeNumber": "03"}
+    assert external_title_query({"media_metadata": meta}) == query
+    assert external_title_query({"title": "An Episode Title", "media_metadata": meta}) == query
+    qualified = ("episode", "example show (2021)", 2, 3)
+    assert external_title_query({"title": "Example.Show.2021.S02E03.mkv",
+                                 "media_metadata": meta}) == qualified
+    assert identity_key(query=qualified) != identity_key(query=query)
+    assert external_title_query({"title": "Example Show S02E04", "media_metadata": meta}) is None
+    for title in ("Example Show S02E03E04", "Example Show S02E03-E04",
+                  "Example Show 2x3-2x4", "Example Show Season 2 Episode 3 & 4"):
+        assert external_title_query({"title": title, "media_metadata": meta}) is None
+    assert external_title_query({"media_metadata": {**meta, "seasonNumber": True}}) is None
+    assert external_title_query({"media_metadata": {**meta, "seriesTitle": "/private/show"}}) is None
+
+
+def test_tv_runtime_selects_exact_remake_and_episode_not_series_average():
+    from link_acquisition import _title_duration_result
+
+    rows = [{"show": {"id": 1, "name": "Example Show", "premiered": "2001-01-01", "runtime": 22}},
+            {"show": {"id": 2, "name": "Example Show", "premiered": "2021-01-01", "runtime": 45}}]
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if "/search/shows?" in url:
+            assert "q=example+show" in url
+            return rows
+        assert "/shows/2/episodebynumber?" in url
+        return {"season": 2, "number": 3, "runtime": 57}
+
+    query = ("episode", "example show (2021)", 2, 3)
+    assert _title_duration_result(query, fetch, lambda: False) == 3420
+    assert len(calls) == 2
+    calls.clear()
+    assert _title_duration_result(("episode", "example show", 2, 3), fetch, lambda: False) is None
+    assert len(calls) == 1
+    assert _title_duration_result(("episode", "example show (2020)", 2, 3), fetch, lambda: False) is None
+
+    def wrong_episode(url):
+        return rows if "/search/shows?" in url else {"season": 2, "number": 4, "runtime": 57}
+    assert _title_duration_result(query, wrong_episode, lambda: False) is None
+    def missing_runtime(url):
+        return rows if "/search/shows?" in url else {"season": 2, "number": 3, "runtime": None}
+    assert _title_duration_result(query, missing_runtime, lambda: False) is None

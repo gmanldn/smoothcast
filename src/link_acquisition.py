@@ -770,8 +770,17 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
         return next(iter(matches))[1] or fallback()
 
     if kind in {"episode", "programme"}:
+        # An explicit series premiere year distinguishes same-title remakes.
+        qualified = re.fullmatch(r"(.+) \(((?:19[2-9]|20[0-4])\d)\)", name) if kind == "episode" else None
+        show_name = qualified[1] if qualified else name
+        def exact_show(show):
+            if not isinstance(show, dict) or normalized(show.get("name")) != normalized(show_name):
+                return False
+            premiered = show.get("premiered")
+            return not qualified or (isinstance(premiered, str) and premiered[:4] == qualified[2])
+
         try:
-            rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
+            rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": show_name}))
         except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
             rows = None
         if not isinstance(rows, list):
@@ -780,7 +789,7 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
             return film_duration() if kind == "programme" else None
         ids = {row["show"]["id"] for row in rows[:50]
                if isinstance(row, dict) and isinstance(row.get("show"), dict)
-               and normalized(row["show"].get("name")) == normalized(name)
+               and exact_show(row["show"])
                and type(row["show"].get("id")) is int and row["show"]["id"] > 0}
         if not ids and kind == "programme":
             # Bare titles may identify feature films rather than TV series.
