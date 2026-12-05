@@ -540,7 +540,8 @@ function renderQueue(items,revision=queueRevision){
       pendingQueueAnnouncement.updated=true;
   }
   const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
-  const key=queueLimit+"|"+playingIndex+JSON.stringify(rows.map(item=>[
+  const playbackState=queue.dataset?.playbackState||"";
+  const key=queueLimit+"|"+playingIndex+"|"+playbackState+JSON.stringify(rows.map(item=>[
     item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
@@ -588,7 +589,7 @@ function renderQueue(items,revision=queueRevision){
       position.className="queue-position";position.setAttribute("aria-hidden","true");
       text.append(position);
     }
-    set(li.children[0].children[4],"textContent","⠿ "+String(index+1).padStart(2,"0"));
+    set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     li.children[0].children[4].dataset.queueDrag="1";
     li.children[0].children[4].draggable=true;
     li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";
@@ -604,7 +605,7 @@ function renderQueue(items,revision=queueRevision){
       item.contributor?"Added by "+item.contributor:"",
       {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
+    set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
     set(li.children[0].children[1],"title","Known media type, duration, preparation state, votes and contributor; missing facts are omitted.");
@@ -1311,6 +1312,7 @@ function renderNetworkActivity(entries){
 function renderSharedQueue(s){
   const revision=Number.isSafeInteger(s.queue_revision)?s.queue_revision:0;
   queuePlayingId=typeof s.queue_playing_id==="string"?s.queue_playing_id:null;
+  if(queueElement.dataset)queueElement.dataset.playbackState=typeof s.state==="string"?s.state:"";
   renderQueue(s.queue,revision);
   const rows=Array.isArray(s.queue)?s.queue:[];
   const total=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;
