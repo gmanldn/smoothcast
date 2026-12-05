@@ -2426,7 +2426,9 @@ __SC_PAGE_CSS__
   const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
   function paint(){
     const splash=node("scBoot");
-    if(splash){splash.hidden=false;splash.classList.remove("sc-boot-fade")}
+    if(splash){splash.hidden=false;splash.classList.remove("sc-boot-fade");splash.classList.remove("sc-boot-late")}
+    const state=node("scBootState");
+    if(state)state.textContent=routed?"Reconnecting to your room":"Connecting to your room";
     const hint=node("scBootHint"),retry=node("scBootRetry");
     if(hint){hint.hidden=true;hint.textContent=""}
     if(retry)retry.hidden=true;
@@ -2438,12 +2440,16 @@ __SC_PAGE_CSS__
     noticeTimer=setTimeout(()=>{
       if(!pending||tickTimer)return;
       const hint=node("scBootHint");
-      if(hint){hint.textContent="Connecting to your SmoothCast room…";hint.hidden=false}
+      if(hint){hint.textContent="This page reconnects automatically.";hint.hidden=false}
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
-      const hint=node("scBootHint"),retry=node("scBootRetry");
-      if(hint&&!tickTimer){hint.textContent="Still reconnecting. Check that the SmoothCast computer is online.";hint.hidden=false}
+      const hint=node("scBootHint"),retry=node("scBootRetry"),state=node("scBootState"),splash=node("scBoot");
+      if(splash)splash.classList.add("sc-boot-late");
+      if(!tickTimer){
+        if(state)state.textContent="Taking a little longer";
+        if(hint){hint.textContent="Still trying to reach your room. You can retry or check the connection below.";hint.hidden=false}
+      }
       if(retry)retry.hidden=false;
     },30000);
   };
@@ -2451,13 +2457,15 @@ __SC_PAGE_CSS__
   // The caller's reload-when-back loop is bounded and ends the splash through scBootReady.
   function paintUpdate(){
     const hint=node("scBootHint");
-    if(hint){hint.textContent="SmoothCast is restarting (update). "+Math.max(0,Math.floor((Date.now()-updateAt)/1000))+" s elapsed. This page reloads by itself.";hint.hidden=false}
+    if(hint){hint.textContent=Math.max(0,Math.floor((Date.now()-updateAt)/1000))+" s elapsed · Reconnecting automatically";hint.hidden=false}
     tickTimer=setTimeout(paintUpdate,1000);
   }
   window.scBootUpdate=()=>{
     if(!pending)window.scBootShow();
     if(tickTimer)return;
-    updateAt=Date.now();clearTimeout(noticeTimer);paintUpdate();
+    updateAt=Date.now();clearTimeout(noticeTimer);
+    const state=node("scBootState");if(state)state.textContent="Applying an update";
+    paintUpdate();
   };
   window.scBootReady=()=>{
     if(!pending)return;
@@ -2473,7 +2481,7 @@ __SC_PAGE_CSS__
   };
   window.scBootShow();
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><p id="scBootHint" aria-live="polite" hidden></p><button id="scBootRetry" type="button" hidden>Retry connection</button><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
