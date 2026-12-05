@@ -447,3 +447,55 @@ async function uploadRequest(method,path){calls.push([method,path]);return resul
 """
     subprocess.run(["node", "-"], input=harness+progress+script[start:end]+checks,
                    text=True, check=True, timeout=30)
+
+
+def test_restore_keeps_checkpoint_when_current_node_cannot_find_it():
+    """A node-local miss must leave the checkpoint available for a later reconnect."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    restore = script[script.index("async function restoreUpload("):
+                     script.index("function updateUploadControls(", script.index("async function restoreUpload("))]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",uploading=false,pendingUpload=null,stalePage=false;
+const first={id:"A".repeat(32),name:"offline.mkv",size:100,started:2};
+const second={id:"B".repeat(32),name:"reachable.mkv",size:100,started:1};
+const records=[first,second], requested=[], deleted=[], messages=[];
+let originalNode=false;
+function updateUploadControls(){}
+function finishUpload(){uploading=false}
+function validSavedUpload(){return true}
+function savedUploadMatchesStatus(){return true}
+function savedUploadReceipt(){return false}
+function validUploadChunkSize(){return true}
+function initialUploadChunkSize(){return 1024}
+function monitorText(){}
+function transferEvent(){}
+function transferView(){}
+function setLocalUploads(){}
+function showError(field,message){messages.push(message)}
+const checkbox={};
+function $(){return checkbox}
+async function uploadStorage(mode,operation){
+  return operation({getAll:()=>records,delete:id=>deleted.push(id)});
+}
+async function uploadRequest(method,path){
+  requested.push(path);
+  if(path.endsWith(first.id)&&!originalNode)throw Object.assign(Error("Missing"),{status:404});
+  return {received:42,chunk_size:1024,queue_only:true};
+}
+(async()=>{
+  await restoreUpload();
+  assert.equal(requested.length,2);
+  assert.deepEqual(deleted,[]);
+  assert.equal(pendingUpload.id,second.id);
+  assert(!messages.some(message=>message.includes(first.name)));
+  originalNode=true;
+  pendingUpload=null;
+  await restoreUpload();
+  assert.equal(pendingUpload.id,first.id);
+  assert.equal(pendingUpload.received,42);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=restore+harness, text=True, check=True, timeout=30)
