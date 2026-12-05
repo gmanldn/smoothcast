@@ -59,7 +59,7 @@ def test_untrusted_facts_bounded_and_revalidated_from_disk():
     data = sample()
     data["format"]["size"] = "-99"
     data["format"]["bit_rate"] = "9" * 100
-    data["format"]["tags"]["title"] = "https://private.example"
+    data["format"]["tags"]["TITLE"] = "https://private.example"
     data["streams"][0]["avg_frame_rate"] = "1/0"
     data["streams"][0]["width"] = True
     data["streams"] *= 200
@@ -74,3 +74,11 @@ def test_untrusted_facts_bounded_and_revalidated_from_disk():
                                                                    "codec_name": "aac"}]}
     summary = MediaSummary.from_json(row)
     assert summary.facts == {"streams": [{"codec_type": "audio", "codec_name": "aac"}]}
+
+
+def test_invalid_case_alias_cannot_replace_safe_title():
+    data = sample()
+    data["format"]["tags"]["title"] = "https://private.example"
+    evidence = facts.extract(data)
+    assert evidence["tags"]["title"] == "Example"
+    assert "private.example" not in json.dumps(evidence)
