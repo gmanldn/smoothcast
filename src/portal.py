@@ -347,6 +347,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             f"{self.server_address[0]}:{port}".lower(),
             f"127.0.0.1:{port}",
             f"localhost:{port}",
+            f"[::1]:{port}",  # the loopback mirror (#4075) serves this room on ::1 too
         }
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
@@ -569,7 +570,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 remote = remote.ipv4_mapped
             if isinstance(bound, ipaddress.IPv6Address) and bound.ipv4_mapped:
                 bound = bound.ipv4_mapped
-            return not bound.is_unspecified and remote == bound
+            if bound.is_unspecified:
+                return False
+            # Loopback peers are this computer: the daemon also serves its LAN room there (#4075).
+            return remote == bound or remote.is_loopback
         except ValueError:
             return False
 
