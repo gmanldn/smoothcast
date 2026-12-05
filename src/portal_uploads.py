@@ -471,6 +471,27 @@ class UploadManager:
             })
         return completed
 
+    def reusable(self, owner: str, size: int) -> list[tuple[str, Path | None]]:
+        """The caller's own finished uploads of exactly ``size`` bytes (#1244).
+
+        Index-only: no disk or digest work, so the pre-upload existence check
+        stays fast. ``(upload_id, path)``; path is None for a receipt whose
+        final file is not recorded. Never lists another owner's uploads and
+        omits revoked (cancelled) ones.
+        """
+        if not isinstance(owner, str) or not owner or type(size) is not int:
+            return []
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        with self._lock:
+            rows = list(self._uploads.values())
+        found = []
+        for upload in rows:
+            if (upload.size != size or upload.cancelled or upload.complete_path is None
+                    or not hmac.compare_digest(upload.owner, owner_key)):
+                continue
+            found.append((upload.upload_id, upload.complete_path))
+        return found
+
     def sweep_stale(self, *, force: bool = False) -> None:
         """Reclaim finished uploads unused for two weeks and abandoned partials.
 

@@ -554,6 +554,7 @@ py-modules = [
     "update_release_notes",
     "update_status",
     "upgrade_plan",
+    "upload_probe",
     "url_control",
     "utils",
     "version",
