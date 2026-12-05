@@ -682,8 +682,9 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #queuePanel #uploadCard #videoFile{padding:10px var(--sc-space-md);cursor:pointer}
 #queuePanel>.quick-links{margin:0 0 6px}
 @media(min-width:1000px){#advancedPanel .advanced-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr)}#advancedPanel .advanced-grid>section{grid-column:auto!important}}
-#advancedPanel #nameForm .actions,#advancedPanel #roomNameForm .actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm)}
-#advancedPanel #nameForm button,#advancedPanel #roomNameForm button{white-space:nowrap;min-height:44px;padding:0 14px}
+#advancedPanel #nameForm .actions,#advancedPanel #roomNameForm .actions{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}
+#advancedPanel #nameForm input,#advancedPanel #roomNameForm input{flex:999 1 12rem;min-width:0}
+#advancedPanel #nameForm button,#advancedPanel #roomNameForm button{flex:1 0 auto;white-space:nowrap;min-height:44px;padding:0 14px}
 #advancedPanel #hostStorageReadout{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sc-space-xs) var(--sc-space-md);padding:10px 14px;margin:10px 0}
 #advancedPanel #hostStorageReadout h3{margin:0;font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 #advancedPanel #hostStorageReadout p{margin:0;font-size:.86rem;overflow-wrap:anywhere}
