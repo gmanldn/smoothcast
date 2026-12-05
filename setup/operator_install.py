@@ -85,6 +85,9 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         if previous and previous != tip and not managed_fetch.is_forward(previous, tip):
             raise RuntimeError("Latest candidate is not a verified forward update.")
         persistent = install_location.boot_service_registered(root)
+        primaries = launch.gui_instances(all_installations=True)
+        print("SmoothCast: recognised primary processes: " +
+              (", ".join(map(str, primaries)) if primaries else "none detected"), flush=True)
         print(f"SmoothCast: installed revision {previous[:12] if previous else 'not verified'}; "
               f"official develop {tip[:12]}.", flush=True)
         if persistent:
@@ -133,6 +136,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         print(f"  Previous revision : {previous[:12] if previous else 'not verified'}")
         print(f"  Selected develop  : {tip[:12]}")
         print(f"  Runtime           : {'rebuilt' if clean else 'prepared'}")
+        print(f"  Primary scan      : {len(primaries)} recognised before maintenance")
         print("  Process cleanup   : primary cleanup returned success; see helper diagnostics")
         print(f"  Persistent node   : {'restored; live build verified' if persistent else 'see launch output'}")
         print("  Mesh readiness    : not independently verified")
