@@ -68,6 +68,47 @@ supersedes it. #2862 is a temporary stopgap, not the end state. Until cut-over,
 the update text on this page that mentions the GTK window ("running GUI",
 "first-paint acknowledgement") describes the current GTK host.
 
+## Owner ruling: non-disruptive activation and orange update control (5 December 2026, #3877)
+
+This supersedes the blanket prohibition on automatic service bounces below
+**only** when the exact candidate can be applied without affecting casting,
+ongoing transfers, room authority or visible WebUI continuity. No permission
+to interrupt playback, flash a join page, reload a healthy browser, or
+weaken existing update consent, transaction, identity and rollback fences.
+
+- Every integrated ticket retains its canonical source-bound PATCH. The
+  user wants new versions as frequently as every 30 seconds when real work
+  ships; never manufacture version increments on a timer.
+- Discover current-build updates on a nominal 30-second WebUI recheck.
+  Coalesce concurrent polls, retain error backoff and preserve a verified
+  ready candidate rather than making the orange control flicker. Transfer,
+  verification, scheduling and integration can take longer than 30 seconds.
+- Keep the orange-control contract in #3021: checking, available but not
+  downloaded, downloading, verified ready (orange), applying, restart needed
+  (orange), current, and actionable failure. Orange means a verified actionable
+  candidate, not merely an upstream version or staged bytes.
+- A verified non-disruptive candidate may activate automatically about
+  30 seconds after becoming ready, or immediately on an authorised click.
+  Restart only the affected services, and only under proven dependency and
+  ownership isolation. Keep the active cast, transfer, session, current pane
+  and healthy page intact. Do not open another browser or present a splash
+  for a no-restart apply. Display the actually acknowledged applied identity
+  in place while retaining the loaded-process SHA for diagnostics.
+- Unknown or disruptive scope stays staged with the orange manual Update
+  action, subject to existing playback and transaction fences. Do not infer
+  that an idle cast proves a seamless WebUI bounce. Any older automatic
+  restart timeout cannot override these requirements.
+
+**Implementation boundary:** this slice changes the current-build WebUI
+check cadence only. The pure restart classifier and `decide_flip` settle
+contract exist, but the current `run_once` does not pass a verified restart
+scope into the gate or execute a settle action. The installed WebUI runner
+does not expose a qualified non-disruptive apply path. Wire and verify these
+before promising 30-second silent activation. Independent worker/service
+bounce, exact-SHA acknowledgement and flicker-free browser acceptance remain
+open under #3877, #3021 and #1245. Do not relabel the running build merely
+because an update was discovered.
+
 ## Who restarts a running GUI (owner ruling, 3 December 2026, #1973/#2438)
 
 The automatic cycle never bounces a running GUI. It checks, stages and
