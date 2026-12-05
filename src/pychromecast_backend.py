@@ -664,6 +664,9 @@ class PyChromecastBackend:
             display_name = getattr(cast_status, "display_name", None)
             if isinstance(display_name, str) and display_name.strip():
                 status["display_name"] = display_name.strip()[:80]
+            status_text = getattr(cast_status, "status_text", None)
+            if isinstance(status_text, str) and status_text.strip():
+                status["status_text"] = status_text.strip()[:256]  # type: ignore[literal-required]
             # A TV in standby or on another input must not be woken or switched.
             stand_by = getattr(cast_status, "is_stand_by", None)
             if isinstance(stand_by, bool):

@@ -769,3 +769,38 @@ def test_receiver_metadata_title_beats_opaque_transport_title_on_first_sample():
     model.observe("tv", sample, ours=False)
     assert model.snapshot()["title"] == "The Iron Giant (1999)"
     assert he.playback_state.external_title_query(sample) == ("film", "the iron giant", 1999, 0)
+
+
+def test_mirror_sender_status_title_on_first_sample_without_catalogue():
+    from types import SimpleNamespace
+    from pychromecast_backend import PyChromecastBackend
+    media = SimpleNamespace(player_state="PLAYING", current_time=14.0,
+                            stream_type="LIVE", media_metadata={"title": "Chrome tab casting"})
+    cast = SimpleNamespace(display_name="Chrome Mirroring",
+                           status_text="Casting: The Iron Giant (1999)")
+    info = PyChromecastBackend._status_dict(None, media, cast)
+    assert info["status_text"] == cast.status_text
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    model.observe("tv", info, ours=False)
+    snap = model.snapshot()
+    assert snap["title"] == "The Iron Giant (1999)"
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert he.playback_state.external_title_query(info) == ("film", "the iron giant", 1999, 0)
+    model.observe("tv", {**info, "media_metadata": {"title": "Another Film (2020)"}}, ours=False)
+    assert model.snapshot()["title"] == "Another Film (2020)"
+    for status in ("Casting tab", "Casting: Chrome Mirroring", "Casting: https://private.example/secret"):
+        empty = {**info, "status_text": status}
+        model.observe("tv", empty, ours=False)
+        assert model.snapshot()["title"] == "Title unavailable"
+        assert he.playback_state.external_title_query(empty) is None
+
+
+def test_mirror_explicit_top_level_media_title_is_not_discarded():
+    info = {"display_name": "Chrome Mirroring", "title": "Example Film (2020)",
+            "player_state": "PLAYING", "stream_type": "LIVE", "current_time": 15}
+    assert he.playback_state.external_title_query(info) == ("film", "example film", 2020, 0)
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    model.observe("tv", info, ours=False)
+    assert model.snapshot()["title"] == "Example Film (2020)"
