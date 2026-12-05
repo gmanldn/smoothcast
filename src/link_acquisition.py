@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 from dataclasses import dataclass, field
+import error_log
 import find_query
 import guest_messages
 import hashlib
@@ -1642,9 +1643,15 @@ class LinkJobs:
                         self._change(job, stage="delivery_uncertain",
                                      error="Queue accepted media but its receipt could not be saved. Check Up Next.")
             except LinkError as exc:
+                if delivered:
+                    error_log.log("Link download queue delivery failed", exc_info=True,
+                                  code="runtime.background_job_failed")
                 outcome = dict(stage="cancelled" if cancelled() and not delivered else
                                "delivery_uncertain" if delivered else "failed", error=exc.message, rate=None)
             except Exception:  # noqa: BLE001 - unknown failure resolves to a delivery-aware outcome
+                error_log.log("Link download queue delivery failed" if delivered
+                              else "Link download failed unexpectedly", exc_info=True,
+                              code="runtime.background_job_failed")
                 outcome = dict(stage="delivery_uncertain" if delivered else
                                "cancelled" if cancelled() else "failed",
                                error="Queue delivery not confirmed; check Up Next." if delivered else

@@ -490,6 +490,12 @@ class UploadManager:
         finally:
             self._lock.release()
 
+    def transfers_active(self) -> bool:
+        """True while any browser upload is still receiving bytes (an update must wait)."""
+        with self._lock:
+            return any(not upload.cancelled and upload.complete_path is None
+                       for upload in self._uploads.values())
+
     def pin_queue_paths(self, paths: list[str]) -> bool:
         """Pin existing upload files before queue publication; reject vanished files."""
         try:

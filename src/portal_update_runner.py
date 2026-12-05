@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+import link_acquisition
 import settings
 import update_action
 
@@ -208,8 +209,21 @@ class IdleDaemonRunner:
     def apply(self, *, confirmed=False):
         result = self.runner.apply(confirmed=False)
         if result.get("needs_confirmation"):
-            return {"ok": False, "message": "Playback is active. Update after it finishes."}
+            return {"ok": False, "message": "Playback is active, or a download is in progress. Update after it finishes."}
         return result
+
+
+def room_transfers_active(server) -> bool:
+    """A link download, mesh copy or browser upload is still in flight on this room.
+
+    A restart for an update loses it: the job journal marks it interrupted and the
+    staging directory is removed, so the guest's download vanishes (#588)."""
+    jobs = getattr(server, "link_jobs", None)
+    if jobs is not None and any(row.get("stage") not in link_acquisition.TERMINAL
+                                for row in jobs.snapshot()):
+        return True
+    uploads = getattr(server, "uploads", None)
+    return bool(uploads is not None and uploads.transfers_active())
 
 
 def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
@@ -225,11 +239,14 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
     elif (root / ".git").exists() or not sys.platform.startswith("linux"):
         runner = update_action.UnavailableRunner(channel, "Update this copy through its installer.")
     else:
+        def busy():
+            return owner.update_busy() or room_transfers_active(hosted.server)
+
         def quit_when_idle():
-            if not owner.reserve_idle_update_shutdown():
+            if room_transfers_active(hosted.server) or not owner.reserve_idle_update_shutdown():
                 raise RuntimeError("Playback started or owner is busy")
             stop.set()
 
         runner = IdleDaemonRunner((build or build_runner)(
-            cfg, root=root, busy=owner.update_busy, quit_app=quit_when_idle, idle_only=True))
+            cfg, root=root, busy=busy, quit_app=quit_when_idle, idle_only=True))
     hosted.server.update_runner = runner
