@@ -161,8 +161,12 @@ scan.addEventListener("click",async()=>{
   finally{setTimeout(()=>{scan.disabled=false},3000)}
 });
 const list=document.getElementById("hostReceiverList");
+let busy=false,wait=4000;
+// Poll only while this panel is on screen in a visible tab; back off while the host is unreachable.
+function shown(){return !box.hidden&&!document.hidden&&box.offsetParent!==null}
 async function receivers(){
-  if(box.hidden||!list)return;
+  if(busy||!list||!shown())return true;
+  busy=true;
   try{
     const d=await post("/api/receivers",{op:"list"});
     list.replaceChildren(...(d.receivers||[]).map(r=>{
@@ -176,9 +180,12 @@ async function receivers(){
       });
       li.append(b);return li}));
     list.hidden=!(d.receivers||[]).length;
-  }catch(_){list.hidden=true}
+    return true;
+  }catch(_){list.hidden=true;return false}
+  finally{busy=false}
 }
-setInterval(()=>{gate();receivers()},4000);gate();receivers();
+async function tick(){gate();wait=await receivers()?4000:Math.min(wait*2,60000);setTimeout(tick,wait)}
+tick();
 setInterval(gate,2000);
 })();
 </script></section>"""
