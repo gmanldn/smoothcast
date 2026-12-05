@@ -92,6 +92,19 @@ def _installed_root(target: str, *, wait_for_install: bool = True) -> Path | Non
     return None
 
 
+def _missing_registered_root(target: str) -> Path | None:
+    """An absent saved destination is a repair, never a fresh portable run."""
+    import install_location
+
+    try:
+        saved = Path(install_location.config_path(target).read_text(encoding="utf-8").strip()).expanduser()
+        if saved.is_absolute() and not saved.exists() and not saved.is_symlink():
+            return saved
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
 def _wait_install_idle(install_location, destination: Path, *, allow_update: bool = False) -> None:
     """Let an already-running setup finish before routing another launch."""
     def announce_wait() -> None:
@@ -333,6 +346,25 @@ def _main(argv: list[str] | None = None) -> int:
         if not version_query:
             _wait_install_idle(install_location, ROOT,
                                allow_update=os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1")
+        # A deleted registered root is distinct from a first launch. In
+        # particular, --clean must not stop the only functioning cached daemon
+        # until repair has a verified replacement. Queries and boot children
+        # must not mutate an installation or masquerade as a portable success.
+        if target is not None and not portable:
+            missing = _missing_registered_root(target)
+            if missing is not None and (version_query or not _headless(args)):
+                if (version_query or "--boot" in args or os.environ.get("SMOOTHCAST_HANDOFF")
+                        or os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+                    print("SmoothCast: registered installation missing; run sc.py interactively to repair.",
+                          file=sys.stderr)
+                    return 1
+                _wait_install_idle(install_location, missing)
+                if not missing.exists():
+                    import explicit_launch
+                    outcome = explicit_launch.repair_missing(missing, target, ROOT)
+                    if outcome:
+                        return outcome
+                    return _launch_installed(missing, args, updated=True)
         if fresh and not _headless(args):
             # Explicit full reset after the installer-idle check, so a busy
             # install never costs the user their window. Stops every window and
