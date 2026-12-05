@@ -225,3 +225,53 @@ def test_automatic_port_migrates_legacy_value_and_respects_harness_override():
         assert dl.portal_environment(cfg, {"SMOOTHCAST_PORTAL_PORT": "0"},
                                      pick_ip=lambda: "192.168.0.200")[
             "SMOOTHCAST_PORTAL_PORT"] == "0"
+
+
+def test_endpoint_carries_daemon_build_identity(endpoint):
+    dl.write_endpoint("http://192.168.1.5:8080/", None, path=endpoint, build="2.7.0-abcdef123456")
+    assert dl.read_endpoint(endpoint)["build"] == "2.7.0-abcdef123456"
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_interactive_launch_prefers_only_verified_portless_url(monkeypatch, verified):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.delenv(dl.BROWSER_FREE_ENV, raising=False)
+    direct = "http://192.168.1.5:8080/"
+    calls, opened = [], []
+    out = io.StringIO()
+
+    def verify(url, build):
+        calls.append((url, build))
+        return ("http://smoothcast.local/", "") if verified else (None, "TCP port 80 refused")
+
+    monkeypatch.setattr(dl, "verified_entry_url", verify)
+    dl.announce({"url": direct, "build": "2.7.0-abcdef123456"}, out=out, opener=opened.append)
+    assert calls == [(direct, "2.7.0-abcdef123456")]
+    assert opened == ["http://smoothcast.local/" if verified else direct]
+    assert direct in out.getvalue()
+    assert verified or "TCP port 80 refused" in out.getvalue()
+
+
+def test_quiet_and_test_launch_never_probe_lan(monkeypatch):
+    monkeypatch.setattr(dl, "verified_entry_url", lambda *a: pytest.fail("unexpected LAN probe"))
+    endpoint = {"url": "http://192.168.1.5:8080/", "build": "2.7.0-abcdef123456"}
+    dl.announce(endpoint, out=io.StringIO(), open_browser=False)
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    dl.announce(endpoint, out=io.StringIO(), opener=lambda u: True)
+
+
+def test_verifier_timeout_and_non_lan_targets_fail_closed(monkeypatch):
+    import subprocess
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        assert kwargs["timeout"] == 8
+        raise subprocess.TimeoutExpired(command, 8)
+
+    monkeypatch.setattr(dl.subprocess, "run", run)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert dl.verified_entry_url("http://127.0.0.1:8080/", "build")[0] is None
+    assert calls == []
+    assert dl.verified_entry_url("http://192.168.1.5:8080/", "build")[0] is None
+    assert len(calls) == 1
