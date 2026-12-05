@@ -469,7 +469,7 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'id="musicAutogain"' in page
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
     assert 'id="peers"' in page and "renderPeers(s.peers" in page
-    assert 'id="queue" aria-label="Shared Up Next queue" tabindex="-1"' in page
+    assert 'id="queue" aria-label="Playback queue" tabindex="-1"' in page
     assert 'id="removeSelectedQueue"' in page and "Remove selected (0)" in page
     assert "function renderQueue(items,revision=queueRevision)" in page and "renderQueue(s.queue,revision)" in page
     assert 'attr(button,"aria-label",labels[i])' in page
