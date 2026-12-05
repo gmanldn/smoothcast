@@ -65,7 +65,7 @@ def test_windows_launcher_respects_recorded_msys2_even_with_foreign_environment(
                 "windows", {"PATH": "fake", "MSYS2_ROOT": "/some/other/runtime"},
             )
             assert Path(result["MSYS2_ROOT"]).resolve() == prefix.resolve()
-            assert Path(result["PYGI_DLL_PATH"]).resolve() == (prefix / "ucrt64" / "bin").resolve()
+            assert "PYGI_DLL_PATH" not in result and "GI_TYPELIB_PATH" not in result
             assert Path(result["PATH"].split(os.pathsep)[0]).resolve() == (prefix / "ucrt64" / "bin").resolve()
             python.unlink()
             try:
@@ -119,7 +119,7 @@ def test_setup_records_only_after_successful_verification():
         assert saved["target"] == "linux"
 
 
-def test_launcher_handles_corrupt_record_without_spawning_gui():
+def test_launcher_handles_corrupt_record_without_spawning_daemon(capsys):
     with tempfile.TemporaryDirectory() as directory:
         venv = Path(directory) / ".venv"
         venv.mkdir()
@@ -128,11 +128,16 @@ def test_launcher_handles_corrupt_record_without_spawning_gui():
              mock.patch.object(launch, "python_path", return_value=Path(sys.executable)), \
              mock.patch.object(launch, "ensure_single_instance", return_value=None), \
              mock.patch.object(launch.subprocess, "call") as spawn, \
-             mock.patch.object(launch, "_desktop_exit", return_value=130) as recovery, \
+             mock.patch.object(launch.subprocess, "Popen") as popen, \
+             mock.patch.object(launch, "_desktop_exit") as recovery, \
              mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": "0"}):
-            assert launch.main([]) == 130
+            # The daemon-only launch (#2007) has no desktop child to recover from:
+            # a corrupt runtime record is a clear status 1 and nothing is spawned.
+            assert launch.main([]) == 1
         spawn.assert_not_called()
-        recovery.assert_called_once_with(1)
+        popen.assert_not_called()
+        recovery.assert_not_called()
+        assert "native runtime record is invalid" in capsys.readouterr().err
 
 
 

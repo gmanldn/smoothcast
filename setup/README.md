@@ -100,15 +100,14 @@ processes and the receivers themselves are never touched.
 | Layer | Required |
 |---|---|
 | Interpreter | Python 3.10+; venv/ensurepip |
-| GUI | GTK4, libadwaita, PyGObject/GObject Introspection and Cairo |
-| Media | FFmpeg 5+ with ffmpeg, ffprobe, ffplay; GStreamer base/good/libav and GTK media support |
+| Media | FFmpeg 5+ with ffmpeg, ffprobe, ffplay; GStreamer is not required |
 | Python runtime in .venv | `catt>=0.12,<0.14`, `PyChromecast>=13.1.0,<15`, `psutil>=5.9,<8`, `zeroconf>=0.132,<1`, `segno>=1.6,<2` and editable SmoothCast |
-| Native installation | Linux apt/dnf/pacman; macOS Homebrew; Windows MSYS2 UCRT64 native Python, PyGObject, GTK4, libadwaita and FFmpeg |
+| Native installation | Linux apt/dnf/pacman; macOS Homebrew; Windows MSYS2 UCRT64 native Python, psutil, zeroconf and FFmpeg |
 | Optional developers | pytest, ruff, mypy, PyInstaller and Pillow are not needed to launch |
 
 Each script installs native dependencies, creates an isolated environment
-allowing native PyGObject via `--system-site-packages`, verifies GTK
-imports and the installed Python packages, then starts ffmpeg/ffprobe/ffplay
+(no GTK, PyGObject or `--system-site-packages` for new installs), verifies
+the installed Python packages, then starts ffmpeg/ffprobe/ffplay
 bounded `-version` probes to confirm they actually execute.
 
 Application registration points at the installed location, never the source
@@ -155,7 +154,7 @@ authorised provider qualification remain open on #588.
   and checksum duplicated in `setup/bootstrap.py` and
   `setup/macsetup.sh`; update both together.
 - On Windows, the initial Python is only the setup interpreter; the app's
-  actual GTK runtime comes from MSYS2 UCRT64 Python. A pinned fallback Python
+  runtime comes from MSYS2 UCRT64 Python. A pinned fallback Python
   3.14.10 installer from python.org is verified by SHA-256 **and**
   Authenticode; no unverifiable download is executed.
 - Windows/macOS native GUI, FFmpeg/codec and receiver paths still require

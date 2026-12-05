@@ -192,3 +192,26 @@ def test_successful_rebuild_keeps_prior_environment_as_inspectable_backup():
         backups = list(root.parent.glob(".venv-incompatible-*"))
         assert len(backups) == 1
         assert (backups[0] / "do-not-lose.txt").read_text() == "precious prior install"
+
+
+def test_stale_venv_probe_runs_with_the_setup_environment():
+    """An interpreter that only starts with the setup PATH (MSYS2) is probed with it."""
+    setup_env = {"MARK": "setup-env", "PATH": "msys2-bin"}
+    seen: list = []
+
+    def probe(_python, code, *, env=None):
+        seen.append((code, env))
+        return True
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder) / ".venv"
+        existing(root)
+        with mock.patch.object(bootstrap, "VENV", root), \
+             mock.patch.object(bootstrap, "venv_python",
+                               side_effect=lambda: fake_python(root)), \
+             mock.patch.object(bootstrap, "works", side_effect=probe), \
+             mock.patch.object(bootstrap, "checked_run"), \
+             mock.patch.object(bootstrap, "check_tools", return_value=[]):
+            bootstrap.ensure_venv(Path(sys.executable), setup_env, check=False)
+        assert not list(root.parent.glob(".venv-incompatible-*"))
+    assert seen and all(env is setup_env for _code, env in seen)

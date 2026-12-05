@@ -35,7 +35,10 @@ class FlatpakManifestTests(unittest.TestCase):
         self.assertIn("command -v ffprobe", build)
         self.assertIn("command -v ffplay", build)
         self.assertIn("libx264", build)
-        self.assertIn("gi.require_version", build)
+        # GTK-free build smoke (#3128): the daemon imports, `gi` is never required.
+        self.assertIn("sc_core_daemon", build)
+        self.assertNotIn("gi.require_version", build)
+        self.assertNotIn("gi.repository", build)
 
     def test_installed_portal_and_artwork_are_checked_outside_checkout(self):
         commands = self.app_module()["build-commands"]
