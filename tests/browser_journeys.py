@@ -25,6 +25,7 @@ import portal
 import portal_commands
 import portal_host_folders
 import portal_host_playback
+import portal_host_receivers
 import portal_uploads
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 from portal_errors import PortalRequestError
@@ -43,6 +44,29 @@ def shown(path: str) -> str:
     """The title an untagged Up Next row (and its buttons) shows for *path*: the server's own
     ``up_next_title`` (#3568), so journeys never hard-code the raw file name or a copy of the cleaner."""
     return up_next_title(path, None, None)
+
+
+class JourneyReceivers:
+    """The headless daemon's receiver directory (``headless_discovery.ReceiverDirectory``)
+    contract, over the one test receiver: the host Settings panel lists it every few seconds."""
+
+    OPS = frozenset({"list", "select"})
+
+    def __init__(self, host: "RoomHost") -> None:
+        self._host = host
+
+    def view(self) -> dict:
+        name = self._host.receiver
+        return {"receivers": [{"id": "cast:192.168.1.40:8009", "name": name, "kind": "cast",
+                               "host": "192.168.1.40", "model": "", "selectable": True,
+                               "selected": True}], "receivers_scanning": False}
+
+    def apply(self, op: str, payload: dict) -> dict:
+        if op == "select":
+            if payload.get("id") != "cast:192.168.1.40:8009":
+                raise PortalRequestError(404, "That receiver is no longer available.")
+            return {"selected": self._host.receiver}
+        return self.view()
 
 
 class RoomHost(PortalQueueMixin):
@@ -66,6 +90,11 @@ class RoomHost(PortalQueueMixin):
         self._revision = 0
         # The window's media-generation fence, as cast_portal.py builds it.
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
+        self.receivers = JourneyReceivers(self)
+        self.scans = 0
+
+    def scan_devices(self) -> None:
+        self.scans += 1
 
     # Window callbacks used by the production queue mixin.
     def _rebuild_queue(self) -> None:
@@ -122,6 +151,8 @@ class RoomHost(PortalQueueMixin):
                 return portal_host_playback.state({})
             if action == "host_folders" and payload.get("op") in (None, "state"):
                 return portal_host_folders.state({})
+            if action == "host_receivers":  # the headless daemon's list / select / scan
+                return portal_host_receivers.apply(self, payload)
             handled = self._transport(action, payload)
             if handled is not None:
                 self._changed()
