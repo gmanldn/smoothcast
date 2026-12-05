@@ -19,7 +19,12 @@ unchanged files do not need a new content hash for that migration.
 * External receiver: explicitly reported duration, media type, size/bitrate and
   dimensions (when available) are retained for recognised identities. Ordinary
   playhead ticks do not create database writes. Conflicting observations remain
-  distinct. No additional stream connection or download is opened.
+  distinct. No additional stream connection or download is opened. A status
+  sample that omits title or length does not end a proven media session: the
+  Live screen keeps the name and the receiver's end time (display-only, never
+  seek authority) until a conflicting identity, a live transport or an explicit
+  session reset replaces them. A missing field is not a contradiction; only a
+  different reported value is.
 * Uploads: the existing verified catalogue remains the authority for full
   SHA-256, byte length, lifecycle and durability.
 

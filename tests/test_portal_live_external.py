@@ -268,6 +268,44 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
 
 
+def test_live_keeps_the_name_and_end_time_across_a_sparse_status_poll(external_page):
+    """A DLNA/Cast status poll that omits title/duration must not blank the Live card."""
+    from headless_external import ExternalPlayback
+    from playwright.sync_api import expect
+
+    page, room = external_page.page, external_page.room
+    model = ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": False})
+    room.external_sample = model
+    full = {"player_state": "PLAYING", "current_time": 61.0, "duration": 600.0,
+            "content_id": "dQw4w9WgXcQ", "display_name": "YouTube", "app_id": "233637DE",
+            "media_session_id": 4, "supported_media_commands": 3,
+            "title": "Never Gonna Give You Up",
+            "media_metadata": {"title": "Never Gonna Give You Up"}}
+    model.observe("Living Room TV", full, ours=False)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Never Gonna Give You Up")
+    expect(page.locator("#duration")).to_have_text("10:00")
+    assert page.locator("#seek").is_visible()
+    assert page.locator("#nowApp").text_content() == "From YouTube"
+    # #4277/#4279: the exact public identity stays actionable.
+    identify = page.locator("#identifyExternal")
+    assert not identify.is_disabled()
+
+    model.observe("Living Room TV", {"player_state": "PLAYING", "current_time": 64.0}, ours=False)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Never Gonna Give You Up")
+    expect(page.locator("#duration")).to_have_text("10:00")
+    assert page.locator("#nowApp").text_content() == "From YouTube"
+    # The retained end time is display-only; the sparse sample cannot grant seek.
+    assert page.locator("#seek").is_hidden()
+    # The proven acquisition identity survives the sparse poll too; it must not
+    # silently disappear and disable the Live action.
+    assert not identify.is_disabled()
+    page.wait_for_timeout(1200)
+    expect(page.locator("#title")).to_have_text("Never Gonna Give You Up")
+
+
 def test_external_cast_survives_silent_version_change_in_same_document(external_page):
     from headless_external import ExternalPlayback
 

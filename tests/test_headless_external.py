@@ -707,6 +707,22 @@ def test_cached_bare_external_title_publishes_runtime_without_network():
         assert published[-1]["duration"] == 6480
 
 
+def test_a_bound_cached_receiver_idles_at_the_active_cadence():
+    """A phone's new cast must reach Live within one interval, not five.
+
+    The bound Cast receiver's status read is a push cache, so an idle read costs no
+    receiver I/O; DLNA and unbound receivers keep the cheap 5 s idle cadence.
+    """
+    model = he.ExternalPlayback(clock=Clock())
+    port = FakePort()
+    watch = he.ExternalWatch(model, lambda: port, lambda: False, lambda: None)
+    assert watch.next_interval() == he.IDLE_INTERVAL
+    port.EXTERNAL_READ_IS_CACHED = True
+    assert he.BOUND_IDLE_INTERVAL == he.ACTIVE_INTERVAL == 1.5
+    assert watch.next_interval() == he.BOUND_IDLE_INTERVAL
+    assert watch.next_interval() == he.BOUND_IDLE_INTERVAL
+
+
 def test_mirroring_never_invents_a_source_timeline(tmp_path):
     from media_knowledge import MediaKnowledge, identity_key
 
@@ -895,6 +911,97 @@ def test_mirrored_cyrano_catalogue_runtime_never_becomes_fake_source_position(tm
     assert snap["duration_label"] == "2:17:00 film runtime (estimated)"
     assert snap["duration"] is None and not snap["can_seek"]
     assert snap["position"] >= 20
+
+
+def test_sparse_receiver_polls_keep_the_proven_name_and_receiver_length():
+    """A partial status sample must not blank Live's name/length or restart lookup.
+
+    Real receivers (and every DLNA renderer, which reports no app or session id at
+    all) drop title/``duration``/identity fields from ordinary status polls. The
+    Live screen must keep the proven name and end time instead of flashing
+    "Length unknown" and re-resolving a different catalogue estimate.
+    """
+    provider = Provider()
+    model, pending, _ = _lookup_model({}, provider)
+    sample = {**YOUTUBE, "media_session_id": 4}
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["duration"] == 600.0
+    assert model.snapshot()["can_seek"] is True
+    for sparse in (
+            {k: v for k, v in sample.items()
+             if k not in {"media_session_id", "duration", "supported_media_commands"}},
+            {"player_state": "PLAYING", "current_time": 64.0},
+            {"player_state": "PLAYING", "current_time": 67.0,
+             "media_metadata": {"title": "Never Gonna Give You Up"}},
+    ):
+        model.observe("tv", sparse, ours=False)
+        snap = model.snapshot()
+        assert snap["title"] == "Never Gonna Give You Up", sparse
+        assert snap["app"] == "YouTube"
+        assert snap["duration"] == 600.0 and snap["duration_provenance"] == "receiver"
+        # The retained end time is display-only: the sample that omitted the
+        # receiver's seek evidence cannot grant seek authority by itself.
+        assert snap["can_seek"] is False
+    assert not pending and provider.calls == []  # no probe for a length already reported
+
+
+def test_dlna_sparse_polls_keep_title_and_length_without_any_session():
+    """A renderer reports no app, content or session id at all: its name must still stick."""
+    model = he.ExternalPlayback(clock=Clock())
+    full = {"player_state": "PLAYING", "current_time": 20.0, "duration": 3600.0,
+            "title": "The Iron Giant (1999)"}
+    model.observe("Bedroom TV", full, ours=False)
+    assert model.snapshot()["title"] == "The Iron Giant (1999)"
+    assert model.snapshot()["can_seek"] is True
+    model.observe("Bedroom TV", {"player_state": "PLAYING", "current_time": 26.0}, ours=False)
+    snap = model.snapshot()
+    assert snap["title"] == "The Iron Giant (1999)"
+    assert snap["duration"] == 3600.0 and snap["duration_provenance"] == "receiver"
+    assert snap["can_seek"] is False  # display-only until the renderer repeats its evidence
+    model.observe("Bedroom TV", {**full, "current_time": 32.0}, ours=False)
+    assert model.snapshot()["can_seek"] is True
+
+
+@pytest.mark.parametrize("reported", [3600, 3600.0, "3600"])
+def test_a_reported_length_is_retained_whatever_numeric_form_the_receiver_uses(reported):
+    """Display and retention must read the same receiver length, not diverge by type."""
+    model = he.ExternalPlayback(clock=Clock())
+    full = {"player_state": "PLAYING", "current_time": 20.0, "duration": reported,
+            "title": "The Iron Giant (1999)"}
+    model.observe("tv", full, ours=False)
+    assert model.snapshot()["duration"] == 3600.0
+    model.observe("tv", {"player_state": "PLAYING", "current_time": 26.0}, ours=False)
+    assert model.snapshot()["duration"] == 3600.0
+    model.observe("tv", {"player_state": "PLAYING", "current_time": 3700.0}, ours=False)
+    assert model.snapshot()["duration"] is None  # past the end: the old length is stale
+
+
+def test_a_conflicting_or_restarted_stream_never_inherits_the_previous_name():
+    model = he.ExternalPlayback(clock=Clock())
+    first = {**YOUTUBE, "title": "Old Film (2019)", "media_session_id": 4,
+             "media_metadata": {"title": "Old Film (2019)"}}
+    model.observe("tv", first, ours=False)
+    model.observe("tv", {**first, "media_session_id": 5, "content_id": "other-stream",
+                         "title": "New Film (2021)", "current_time": 2.0, "duration": None,
+                         "media_metadata": {"title": "New Film (2021)"}},
+                  ours=False)
+    snap = model.snapshot()
+    assert snap["title"] == "New Film (2021)" and snap["duration"] is None
+    # A proof-less sample that jumped back to the start is a new stream, not continuity.
+    model.observe("tv", first, ours=False)
+    model.observe("tv", {"player_state": "PLAYING", "current_time": 0.0}, ours=False)
+    snap = model.snapshot()
+    assert snap["title"] is None and snap["duration"] is None
+
+
+def test_youtube_app_id_proves_an_exact_public_video_without_a_display_name():
+    state = he.playback_state
+    assert state.external_video_identity(
+        {"content_id": "dQw4w9WgXcQ", "app_id": state.YOUTUBE_APP_ID}) == "dQw4w9WgXcQ"
+    assert state.external_video_identity(
+        {"content_id": "dQw4w9WgXcQ", "display_name": " youtube "}) == "dQw4w9WgXcQ"
+    assert state.external_video_identity(
+        {"content_id": "dQw4w9WgXcQ", "display_name": "Netflix", "app_id": "APP"}) is None
 
 
 def test_external_acquisition_identity_only_exposes_qualified_public_id_or_title():

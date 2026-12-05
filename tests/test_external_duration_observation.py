@@ -76,6 +76,22 @@ def test_completion_updates_only_duration_not_elapsed_or_ownership():
     assert window._external_duration_label == "Length unknown"
 
 
+def test_a_sparse_status_poll_does_not_restart_a_completed_lookup():
+    """A status sample that omits ``media_session_id`` is the same stream, not a new one."""
+    provider, jobs = Provider(), []
+    observation = Observation(provider, jobs.append)
+    assert observation.observe(INFO, "TV", enabled=True)[0] is None
+    jobs.pop()()
+    metadata, generation = observation.observe(INFO, "TV", enabled=True)
+    assert metadata == ExternalDuration(VIDEO, generation, 120.0)
+    sparse = {key: value for key, value in INFO.items() if key != "media_session_id"}
+    assert observation.observe(sparse, "TV", enabled=True) == (metadata, generation)
+    assert not jobs and provider.calls == [VIDEO]
+    # A different *reported* session is a new media epoch and resolves again.
+    assert observation.observe({**INFO, "media_session_id": 2}, "TV", enabled=True)[0] is None
+    assert observation.generation == generation + 1 and len(jobs) == 1
+
+
 def test_title_fallback_is_separately_opted_in_and_generation_fenced():
     class TitleProvider(Provider):
         def title_duration(self, query, cancelled):

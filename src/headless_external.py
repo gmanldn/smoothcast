@@ -41,6 +41,10 @@ EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
 OWN_GRACE = 4.0          # seconds a content-less sample after our own playback stays ours
 ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
 IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
+# The bound receiver is the one this room casts to; its Cast status read is a push
+# cache, so checking it at the active cadence while idle costs no receiver I/O and
+# a phone's new cast reaches Live within one interval instead of five.
+BOUND_IDLE_INTERVAL = ACTIVE_INTERVAL
 # #4000: after a transport command, read sooner and follow the receiver while it settles
 # (a bounded burst: these are real reads); near a track's end, read just after it ends.
 COMMAND_SETTLE = 0.25
@@ -56,6 +60,9 @@ CMD_PAUSE, CMD_SEEK = 1, 2  # Cast supportedMediaCommands bits
 CONTRACT_KEYS = ("title", "app", "art", "position", "duration", "duration_label",
                  "duration_provenance", "paused", "can_pause", "can_seek", "can_stop",
                  "volume", "receiver")
+# A sparse poll may retain the proven stream's end time for display; only the
+# current sample's own evidence may grant seek authority.
+HELD_DURATION = "_sc_retained_duration"
 
 
 def _public_https(url: object) -> str | None:
@@ -102,30 +109,59 @@ def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
     or estimated length never makes another app's stream seekable."""
     live = str(info.get("stream_type") or "").upper() == "LIVE"
     position = _reported_seconds(info.get("current_time"))
-    seekable = (provenance == "receiver" and position is not None and not live)
+    retained = info.get(HELD_DURATION) is True
+    seekable = (provenance == "receiver" and not retained and position is not None and not live)
     commands = info.get("supported_media_commands")
     if type(commands) is int:
         return bool(commands & CMD_PAUSE), bool(commands & CMD_SEEK) and seekable
     return True, seekable
 
 
-def _continuous_metadata(previous, current):
-    """Retain identity evidence across partial samples of a proven media session.
+def _identity_evidence(info: dict) -> tuple:
+    """Identity fields the receiver actually reported; an omitted field is no evidence.
 
-    Live time, duration, commands and volume are never carried forward.
-    Mirroring may change source tabs without changing its transport session.
+    ``media_session_id`` is minted by the receiver, ``content_id`` is the sender's
+    opaque stream identity and ``app_id`` names the sending app. Sparse status
+    samples routinely omit some of them, so absence must not end continuity.
+    """
+    session = info.get("media_session_id")
+    content = info.get("content_id")
+    app = info.get("app_id")
+    return (session if type(session) is int and session > 0 else None,
+            content if isinstance(content, str) and content.strip() else None,
+            app if isinstance(app, str) and app.strip() else None)
+
+
+def _conflicting_evidence(previous: dict, current: dict) -> bool:
+    """A different *known* value proves another stream; a missing one proves nothing."""
+    return any(old is not None and new is not None and old != new
+               for old, new in zip(_identity_evidence(previous), _identity_evidence(current)))
+
+
+def _restarted_transport(previous: dict, current: dict) -> bool:
+    """A proof-less sample that jumped back to the start belongs to a new stream."""
+    old = playback_state._display_seconds(previous.get("current_time"))
+    new = playback_state._display_seconds(current.get("current_time"))
+    return old is not None and old >= 30.0 and new is not None and new <= 1.0
+
+
+def _stream_type(info: dict) -> str:
+    value = info.get("stream_type")
+    return value.strip().upper() if isinstance(value, str) else ""
+
+
+def _same_media(previous, current) -> bool:
+    """The two samples describe one proven stream, judged by conflict, not by presence.
+
+    A field the current sample omits is not a contradiction: only a different
+    non-empty title, catalogue identity or transport identity ends continuity.
+    Mirroring may change source tabs without changing its transport session, so
+    it never inherits a previous tab's title.
     """
     if (not previous or playback_state.external_is_mirroring(previous)
-            or playback_state.external_is_mirroring(current)):
-        return current
-    session = current.get("media_session_id")
-    content, app = current.get("content_id"), current.get("app_id")
-    if (type(session) is not int or session <= 0
-            or not isinstance(content, str) or not content
-            or not isinstance(app, str) or not app
-            or (session, content, app) != (previous.get("media_session_id"),
-                                          previous.get("content_id"), previous.get("app_id"))):
-        return current
+            or playback_state.external_is_mirroring(current)
+            or _conflicting_evidence(previous, current)):
+        return False
     old_title = playback_state._sender_media_title(previous)
     new_title = playback_state._sender_media_title(current)
     old_query = playback_state.external_title_query(previous)
@@ -135,10 +171,51 @@ def _continuous_metadata(previous, current):
                           and new_query == ("programme", old_query[1], 0, 0)
                           and old_title == new_title)
     if (new_title and new_title != old_title) or (new_query and new_query != old_query and not same_bare_film):
+        return False
+    old_session, old_content, old_app = _identity_evidence(previous)
+    if not old_title and not old_query and old_content is None:
+        return False  # nothing was proven, so there is nothing to carry
+    new_session = _identity_evidence(current)[0]
+    if old_session is not None and new_session is None and "media_session_id" in current:
+        return False  # the receiver explicitly reports no session: not proven continuity
+    if not any(_identity_evidence(current)) and not new_title and _restarted_transport(previous, current):
+        return False  # a proof-less restart is a new stream, never the old title
+    return True
+
+
+def _continuous_metadata(previous, current):
+    """Retain identity evidence across partial samples of a proven media session.
+
+    Live time, commands and volume are never carried forward. A proven stream's
+    receiver-reported length may be retained across a sparse poll that omitted
+    it, so the Live screen keeps its end time instead of briefly re-resolving a
+    different estimate; a new stream, a live transport or a position past the
+    old end never inherits it.
+    """
+    if not _same_media(previous, current):
         return current
-    if not old_title and not old_query:
-        return current
+    _old_session, old_content, old_app = _identity_evidence(previous)
+    old_title = playback_state._sender_media_title(previous)
+    new_title = playback_state._sender_media_title(current)
     result = dict(current)
+    # Carry the proven opaque identity so duration lookup, the acquisition action
+    # and the next sample's conflict check all keep the same media identity.
+    if result.get("content_id") is None and old_content is not None:
+        result["content_id"] = old_content
+    if result.get("app_id") is None and old_app is not None:
+        result["app_id"] = old_app
+    previous_app = previous.get("display_name")
+    if result.get("display_name") is None and isinstance(previous_app, str) and previous_app.strip():
+        result["display_name"] = previous_app  # the same proven app labels its own stream
+    if (result.get("duration") is None and _stream_type(result) != "LIVE"):
+        previous_seconds = playback_state._display_seconds(previous.get("duration"))
+        position = playback_state._display_seconds(result.get("current_time"))
+        if previous_seconds is not None and previous_seconds > 0 and (
+                position is None or position <= previous_seconds):
+            # The length still describes this proven stream's end time, but the
+            # sample that omitted it cannot grant seek authority on its own.
+            result["duration"] = previous_seconds
+            result[HELD_DURATION] = True
     prior_meta = previous.get("media_metadata")
     next_meta = current.get("media_metadata")
     meta = dict(next_meta) if isinstance(next_meta, dict) else {}
@@ -577,10 +654,15 @@ class ExternalWatch:
 
     def next_interval(self) -> float:
         """Seconds to the next observation: a short burst after a command, a read just
-        after a playing track's end, the active cadence while media shows, else idle."""
+        after a playing track's end, the active cadence while media shows, else idle.
+
+        A bound Cast receiver idles at the active cadence: its status read comes from
+        the backend's push cache, so a new phone cast is picked up within 1.5 s rather
+        than waiting out the cheap discovered-receiver interval.
+        """
         if not (self.model.active() or self._ours()):
             self._follow = 0  # nothing to follow: idle polling stays cheap
-            return IDLE_INTERVAL
+            return BOUND_IDLE_INTERVAL if self._bound_read_is_cached() else IDLE_INTERVAL
         if self._follow > 0:
             self._follow -= 1
             return self._follow_interval
@@ -588,6 +670,14 @@ class ExternalWatch:
         if remaining is not None and 0 < remaining < ACTIVE_INTERVAL:
             return remaining + END_MARGIN
         return ACTIVE_INTERVAL
+
+    def _bound_read_is_cached(self) -> bool:
+        """The bound receiver answers observation from its push cache, not a probe."""
+        try:
+            port = self._port()
+        except Exception:  # noqa: BLE001 - an unavailable port just means the cheap idle cadence
+            return False
+        return bool(getattr(port, "EXTERNAL_READ_IS_CACHED", False))
 
     def start(self) -> None:
         import error_log

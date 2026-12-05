@@ -70,6 +70,28 @@ def test_youtube_failure_falls_through_to_next_stage(fail):
     assert provider.log == ["yt", "lib"]
 
 
+@pytest.mark.parametrize("fail", [RuntimeError("x"), KeyError("x"), ConnectionError("x")])
+def test_unexpected_provider_failures_still_reach_the_next_stage(fail):
+    """Only a valid duration stops the fallback chain; any provider error is a miss."""
+    provider = Stages(yt=fail, lib=300.0)
+    obs, ident, gen = primed(provider, {**YT, "title": "Alien (1979)"}, enabled=True)
+    assert obs._lookup(ident, gen) == ExternalDuration(ident, gen, 300.0)
+    assert provider.log == ["yt", "lib"]
+
+
+def test_a_broken_metadata_cache_is_a_miss_not_a_skipped_provider():
+    class BrokenCache:
+        def __getattr__(self, _name):
+            def fail(*_args):
+                raise RuntimeError("cache unavailable")
+            return fail
+
+    provider = Stages(yt=42.0)
+    obs = Observation(provider, lambda fn: None, knowledge=BrokenCache())
+    obs.observe(YT, "TV", enabled=True, request=False)
+    assert obs._lookup(obs._key[1], obs.generation) == ExternalDuration(obs._key[1], obs.generation, 42.0)
+
+
 def test_youtube_hit_skips_later_stages():
     provider = Stages(yt=42.0, lib=1.0, title=2.0)
     obs, ident, gen = primed(provider, {**YT, "title": "Alien (1979)"}, enabled=True, title_enabled=True)

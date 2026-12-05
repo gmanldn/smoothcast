@@ -195,6 +195,16 @@ _EXTERNAL_FILM_RUNTIME_SECONDS = {("film", "the man who skied down everest", 197
 
 MAX_EXTERNAL_RUNTIME = 7 * 24 * 3600.0
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+# The public YouTube Cast receiver app. Its status names the playing app "YouTube"
+# on most builds and localises it on others, so the app id is the stable proof.
+YOUTUBE_APP_ID = "233637DE"
+
+
+def _youtube_app(info: dict) -> bool:
+    """The receiver's status is the YouTube app, whatever its display name says."""
+    name = info.get("display_name")
+    return ((isinstance(name, str) and name.strip().casefold() == "youtube")
+            or info.get("app_id") == YOUTUBE_APP_ID)
 
 
 @dataclass(frozen=True)
@@ -213,7 +223,7 @@ def external_video_identity(info: dict | None) -> str | None:
     value = info.get("content_id")
     if not isinstance(value, str) or len(value) > 2048:
         return None
-    if _VIDEO_ID.fullmatch(value) and info.get("display_name") == "YouTube":
+    if _VIDEO_ID.fullmatch(value) and _youtube_app(info):
         return value
     # Imported here so this core module stays free of network-package imports at load time.
     from urllib.parse import parse_qs, urlsplit

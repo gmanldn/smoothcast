@@ -19,11 +19,20 @@ def _valid_duration(seconds):
     return type(seconds) in (int, float) and 0 < seconds <= MAX_EXTERNAL_RUNTIME
 
 
+def _quiet(read):
+    """A local cache failure degrades to a miss; it never skips a provider stage."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - the cache is an optimisation, never an authority
+        return None
+
+
 class Observation:
     def __init__(self, provider, start, *, clock=time.monotonic, knowledge=None):
         self.provider = provider
         self.knowledge = knowledge
         self._key = None
+        self._session = None  # (receiver, last proven integer media_session_id)
         self.generation = 0
         # One superseded provider call may still be unwinding. Reserve a second
         # bounded slot so the current stream need not wait for that network I/O.
@@ -40,39 +49,48 @@ class Observation:
         from media_knowledge import identity_key
         cache = self.knowledge
         video_key = identity_key(youtube_id) if youtube_id else None
-        seconds = cache.get(video_key) if cache is not None and video_key else None
+        seconds = _quiet(lambda: cache.get(video_key)) if cache is not None and video_key else None
         if not _valid_duration(seconds) and cache is not None and video_key and finite_hint and not cancelled():
-            seconds = cache.remembered_video_duration(video_key)
+            seconds = _quiet(lambda: cache.remembered_video_duration(video_key))
         if (not _valid_duration(seconds) and youtube_id and not cancelled()
                 and callable(getattr(self.provider, "youtube_duration", None))):
             try:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
                 if cache is not None and _valid_duration(seconds) and not cancelled():
-                    cache.put(video_key, seconds)
-            except (OSError, ValueError, TimeoutError):
-                pass  # provider failure must not prevent the next qualified stage
+                    _quiet(lambda: cache.put(video_key, seconds))
+            except Exception:  # noqa: BLE001 - a failing provider must not prevent the next qualified stage
+                pass
         local = getattr(self.provider, "library_duration", None)
         if not _valid_duration(seconds) and query and callable(local) and not cancelled():
             try:
                 seconds = local(query, cancelled)  # local library: no third party, no consent
-            except (OSError, ValueError, TimeoutError):
+            except Exception:  # noqa: BLE001 - a failing index must not prevent the next stage
                 pass
         if not _valid_duration(seconds) and query and cache is not None and not cancelled():
-            seconds = cache.title_duration(query)
+            seconds = _quiet(lambda: cache.title_duration(query))
         if not _valid_duration(seconds) and query and network and not cancelled():
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
                 if cache is not None and _valid_duration(seconds) and not cancelled():
-                    cache.put_title(query, seconds)
+                    _quiet(lambda: cache.put_title(query, seconds))
         if not _valid_duration(seconds) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds)
 
     def reset(self):
         if self._key is not None:
-            self._key = None
+            self._key, self._session = None, None
             self.generation += 1
+
+    def _observed_session(self, info, receiver):
+        """The sample's receiver session; a sparse poll that omits it repeats the last one."""
+        session = info.get("media_session_id")
+        if type(session) is int and session > 0:
+            self._session = (receiver, session)
+        elif "media_session_id" in info:
+            return None  # explicitly reported as absent: a distinct epoch
+        return self._session[1] if self._session is not None and self._session[0] == receiver else None
 
     def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
         from playback_state import external_is_mirroring
@@ -80,7 +98,7 @@ class Observation:
         local = callable(getattr(self.provider, "library_duration", None))
         query = external_title_query(info) if (title_enabled or local or self.knowledge is not None) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
-        media_session = info.get("media_session_id") if isinstance(info, dict) else None
+        media_session = self._observed_session(info, receiver) if isinstance(info, dict) else None
         finite_hint = bool(youtube_id and isinstance(info, dict) and info.get("stream_type") == "BUFFERED")
         key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled), finite_hint) if identity else None
         if key != self._key:
