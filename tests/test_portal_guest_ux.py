@@ -1015,7 +1015,13 @@ class Node{
 }
 const queueElement=new Node(),document={createElement(){made++;return new Node()}};
 // Model the new persistent header as well as the existing queue DOM.
-const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,new Node()]));
+// The badge counts attribute writes: an unchanged repaint must write nothing (MutationObserver loop class, #4041).
+let badgeWrites=0;
+class Badge extends Node{
+  get hidden(){return this._hidden}set hidden(v){badgeWrites++;this._hidden=v}
+  get title(){return this._title||""}set title(v){badgeWrites++;this._title=v}
+}
+const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,id==="barTransfers"?new Badge():new Node()]));
 const $=id=>header.get(id)||null;
 const monitorText=(id,text)=>{const node=$(id);if(node)node.textContent=String(text)};
 const requestAnimationFrame=f=>{f();return 0};
@@ -1033,6 +1039,9 @@ assert.equal(first.children[1].firstChild.textContent,"Uploading 0%");
 assert.equal($("barTransfers").hidden,false);
 assert.equal($("barTransferCount").textContent,"2 ↑");
 assert.equal($("barTransferProgress").textContent,"0%");
+const writes=badgeWrites;
+renderRoomTransfers({room_transfers:[a,b]});
+assert.equal(badgeWrites,writes,"an unchanged repaint must not rewrite the header badge");
 renderRoomTransfers({room_transfers:[{...a,received:60,stage:"receiving"},b]});
 assert.equal(made,count);assert.equal(moves,initialMoves);
 assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
