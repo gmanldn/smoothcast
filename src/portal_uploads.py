@@ -990,8 +990,9 @@ class UploadManager:
         """Transfer durable resumable uploads after a fresh, successful room login.
 
         Possession of the browser's previous high-entropy HttpOnly token proves
-        the persisted owner identity. Only recovered queue-only uploads are
-        eligible; active casts and expired/cancelled records are never rebound.
+        the persisted owner identity. Recovered queue-only uploads and historical
+        accepted receipts are eligible; active casts and expired/cancelled
+        records are never rebound.
         Each owner change is fsynced before it becomes visible in memory.
         """
         if (not isinstance(previous_token, str) or not _SESSION_OWNER_TOKEN.fullmatch(previous_token)
@@ -1025,8 +1026,10 @@ class UploadManager:
         return rebound
 
     def is_queue_only(self, owner: str, upload_id: str) -> bool:
-        """Whether this upload was created with early casting disabled."""
-        return self._get(owner, upload_id).queue_only
+        """Return the accepted action for a receipt, otherwise the reservation intent."""
+        upload = self._get(owner, upload_id)
+        return (upload.dispatch_queue_only is True if upload.cast_submitted
+                else upload.queue_only)
 
     def cast_target(self, owner: str, upload_id: str) -> str | None:
         """Immutable server-side destination consent, including resumed uploads."""
@@ -1059,7 +1062,8 @@ class UploadManager:
                     "chunk_size": CHUNK_SIZE,
                     "complete": (upload.complete_path is not None and upload.directory_synced
                                  and upload.media_catalogued),
-                    "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
+                    "queue_only": (upload.dispatch_queue_only is True if upload.cast_submitted
+                                   else upload.queue_only), "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
                     "receipt_saved": upload.receipt_saved,
@@ -1544,6 +1548,9 @@ class UploadManager:
             self._write_metadata(upload)
         except OSError as exc:
             raise UploadError(507, "Media saved; delivery receipt could not be saved. Retry shortly.") from exc
+        if upload.cancelled:
+            self._remove_metadata(upload.upload_id)
+            raise UploadError(404, "Upload access was removed", code="upload.not_found")
         upload.receipt_saved = True
 
     def finish_dispatch(self, owner: str, upload_id: str, *, accepted: bool) -> None:
@@ -1597,11 +1604,8 @@ class UploadManager:
         for upload in targets:
             if upload.cast_submitted:
                 # Invalidate the historical receipt without deleting the media.
-                if upload.lock.acquire(blocking=False):
-                    try:
-                        self._remove_metadata(upload.upload_id)
-                    finally:
-                        upload.lock.release()
+                # A concurrent receipt writer also checks cancellation after save.
+                self._remove_metadata(upload.upload_id)
                 continue
             if upload.dispatch_pending or upload.keep_partial:
                 continue  # May be in use by a locally owned receiver session.

@@ -525,3 +525,29 @@ def test_receipt_write_failure_retries_storage_not_room_action(tmp_path, monkeyp
     assert first.finalize("owner", uid)[2] is False
     assert first.status("owner", uid)["receipt_saved"]
     first.close()
+
+
+def test_queue_receipt_revocation_preserves_media_but_not_access(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import hashlib
+
+    monkeypatch.setattr("streamer.ffprobe", lambda _: SimpleNamespace(
+        duration=10.0, audio_streams=[], has_video=True))
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    old, new = "p" * 43, "n" * 43
+    uid = first.create(old, "film.mkv", 3)["id"]
+    first.append(old, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    path, _, _ = first.finalize(old, uid, queue_only=True)
+    first.finish_dispatch(old, uid, accepted=True)
+    assert first.status(old, uid)["queue_only"]
+    first.revoke_owner_keys({hashlib.sha256(old.encode()).hexdigest()})
+    first.close()
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.rebind_recovered_owner(old, new) == 0
+        with pytest.raises(portal_uploads.UploadError):
+            second.status(new, uid)
+        assert path.read_bytes() == b"abc"
+        assert second.completed_media()[0]["id"] == uid
+    finally:
+        second.close()
