@@ -116,12 +116,31 @@ def test_search_qualification_runs_off_thread_then_publishes_jobs(tmp_path):
     assert server.link_jobs is not None and server.link_jobs.search_available() is True
 
 
-def test_owner_with_links_off_never_qualifies(tmp_path):
+def test_owner_with_links_and_metadata_off_never_qualifies(tmp_path):
     spawned = []
-    server, attached = links(tmp_path, {}, FakeProvider((), ready=False),
+    cfg = {"external_duration_lookup": False, "external_title_duration_lookup": False}
+    server, attached = links(tmp_path, cfg, FakeProvider((), ready=False),
                              prepare=lambda p: (True, "x"), spawn=lambda name, work: spawned.append(name))
     attached.attach()
     assert spawned == [] and server.link_jobs is None
+
+
+def test_metadata_qualification_does_not_enable_guest_acquisition(tmp_path, monkeypatch):
+    import link_setup
+
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    qualified = []
+    provider = FakeProvider((), ready=False)
+
+    def prepare(candidate, *, metadata):
+        qualified.append((candidate, metadata))
+        return True, "ready"
+
+    monkeypatch.setattr(link_setup, "prepare_room", prepare)
+    server, attached = links(tmp_path, {}, provider, spawn=lambda _name, work: work())
+    attached.attach()
+    assert qualified == [(provider, True)]
+    assert server.link_jobs is None
 
 
 def test_failures_are_logged_and_never_reach_the_daemon(tmp_path):
