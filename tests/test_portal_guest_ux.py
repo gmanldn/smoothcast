@@ -66,7 +66,10 @@ def test_room_actions_have_touch_help_and_keep_existing_js_contract():
     assert 'id="uploadQueue" type="checkbox" checked' in text
     assert 'id="seek" type="range"' in text
     assert 'id="volume" type="range"' in text
-    assert 'set(button,"title",labels[i])' in text
+    assert 'attr(button,"aria-label",labels[i])' in text
+    assert 'set(button,"title",tips[i])' in text
+    assert "Move this item one position later in the shared queue." in text
+    assert "this is not the upload cancellation control." in text
     actions = {a["data-action"] for tag, a in page.elements if "data-action" in a}
     assert {"play_pause", "stop", "previous", "next"} == actions
     for required in ("people", "peers", "networkActivityRows", "activity", "findChips",

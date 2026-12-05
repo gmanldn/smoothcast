@@ -2605,8 +2605,8 @@ __SC_ROOM_GLANCE__
 <li data-stage="deliver"><span class="stage-dot">5</span><span>Queue / play</span></li>
 </ol>
 <div class="transfer-route" aria-label="Current file route"><span>Your device</span><span aria-hidden="true">→</span><strong id="transferHost">SmoothCast computer</strong><span aria-hidden="true">→</span><strong id="transferDestination">Up Next</strong></div>
-<div class="transfer-meter"><strong id="transferStage" aria-live="polite">Ready to choose</strong><span id="transferPercent" title="Percentage of selected file bytes received by the host.">0%</span></div>
-<progress id="uploadProgress" max="1" value="0" aria-label="File transfer bytes received" title="Bytes received by the host; this is not proof of completed media verification or queue acceptance."></progress>
+<div class="transfer-meter"><strong id="transferStage" aria-live="polite">Ready to choose</strong><span id="transferPercent" title="Percentage of the selected file received by the SmoothCast computer.">0%</span></div>
+<progress id="uploadProgress" max="1" value="0" aria-label="File transfer bytes received" title="Bytes received by the SmoothCast computer; this is not proof that the file has been verified or added to the queue."></progress>
 <div class="transfer-stats"><span id="transferBytes" title="Confirmed bytes received versus the selected file size.">0 B of 0 B</span><span id="transferRate" title="Estimated transfer rate from recent confirmed progress.">—</span><span id="transferEta" title="Estimated remaining transfer time; may change with network conditions.">—</span></div>
 <details class="tech-details" id="transferTech" title="Inspect transfer stages, durable offsets and delivery confirmation."><summary>Technical details</summary><div class="transfer-live" aria-labelledby="transferLiveHeading">
 <h3 id="transferLiveHeading">Live transfer monitor</h3>
