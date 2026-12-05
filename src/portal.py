@@ -2531,10 +2531,10 @@ __SC_ROOM_NAV__
 </section>
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
 <h2 id="quickCastHeading">Cast or add media</h2>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
+<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Show upload, YouTube, magnet and find shortcuts">Add</button></div>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
 </section>
-<div class="home-actions" role="group" aria-label="Quick actions">
+<div class="home-actions" id="homeActions" role="group" aria-label="Quick actions" hidden>
 <a class="home-action" id="homeUpload" href="#uploadCard" title="Send a file from this phone or computer to the room"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 20h16"/></svg></span><strong>Upload or transfer</strong><span>Send a file from this device</span></a>
 <a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></svg></span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>

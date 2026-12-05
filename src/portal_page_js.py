@@ -777,6 +777,20 @@ document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListene
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
 if(location.hash==="#linkAcquisition")openLinkAcquisition();
+(function(){
+  const toggle=$("homeAddToggle"),group=$("homeActions");
+  if(!toggle||!group)return;
+  function setOpen(open,focus){
+    group.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+    if(open&&focus){const first=group.querySelector(".home-action");if(first)first.focus({preventScroll:true})}
+    if(!open&&focus)toggle.focus({preventScroll:true});
+  }
+  toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
+  group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
+  });
+})();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
 function updateLinkControls(){
   function linkWorkerExplanation(kind){
