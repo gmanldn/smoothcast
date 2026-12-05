@@ -147,6 +147,9 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  // #3980: show the last known Live card now; the first status reconciles it in place.
+  if(!lastRoomStatusAt){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
+    if(snap&&paintLiveSnapshot(snap))showJoinedRoom()}
   refresh();
 }
 $("loginForm").addEventListener("submit",async e=>{
@@ -242,8 +245,8 @@ async function rejoinAfterRestart(saved){
   finally{rejoining=false}
 }
 function expireSession(){
-  stopPlayhead();playhead=null;
-  csrf="";
+  stopPlayhead();playhead=null;transportRollback=null;
+  csrf="";forgetLiveSnapshot();
   resetProfileEdit();
   resetRoomNameEdit();
   roomEvents.stop();
@@ -1199,8 +1202,17 @@ function renderExternalCast(s){
   else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
 }
 // Transport feels instant: the clock and Play/Pause flip locally at once; the next snapshot confirms or corrects it.
+// A rejected control restores exactly what was on screen before it (clock anchor, toggle, state line).
+let transportRollback=null;
+function rollbackTransport(){
+  const r=transportRollback;transportRollback=null;if(!r)return;
+  stopPlayhead();playhead=r.playhead;paintedAt=-1;paintPlayhead();schedulePlayhead();
+  renderPlaybackToggle(r.playhead.s.state);monitorText("state",r.label);
+}
 function optimisticTransport(action){
+  transportRollback=null;
   if(!playhead)return;const s=playhead.s;
+  if((action==="play_pause"||action==="stop")&&(s.state==="PLAYING"||s.state==="PAUSED"))transportRollback={playhead,label:$("state").textContent};
   if(action==="play_pause"&&(s.state==="PLAYING"||s.state==="PAUSED")){
     const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:projectPosition(s,playhead.age,performance.now()-playhead.at),snapshot_age_ms:0};
     trackPlayhead(next);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
@@ -1225,6 +1237,7 @@ function applyStatus(d){
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
+    clearLiveSnapshotMarker();
     applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
@@ -1281,7 +1294,7 @@ $("musicAutogain").checked=!!raw.music_autogain;
 renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery();renderRecoveryStrip(true);
+statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery({live:[s,position]});renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -1303,10 +1316,56 @@ function renderHomePeople(room){
 // Recovery hint for the standalone offline page (#3932). Holds no room name, PIN,
 // session or token; at most one write per 5 s, with one trailing write so a late change
 // (e.g. "restarting" just before the service bounces) is not lost.
-const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0};
+const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0,live:null};
 function writeRecovery(){scRecovery.timer=0;scRecovery.writtenAt=Date.now();
   try{localStorage.setItem("sc.recovery",JSON.stringify({v:1,at:scRecovery.writtenAt,version:scRecovery.version,build:scRecovery.build,
-    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}}
+    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}
+  if(scRecovery.live&&csrf)try{localStorage.setItem(LIVE_SNAPSHOT_KEY,JSON.stringify({...liveSnapshotOf(...scRecovery.live),at:scRecovery.writtenAt}))}catch(_){}}
+// Instant first paint (#3980): the Live card's last visible fields, written with the
+// recovery hint (same 5 s cadence) from the [view, position] applyStatus last noted. Never the room name, PIN, session, tokens or queue.
+const LIVE_SNAPSHOT_KEY="sc.live",LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
+function liveSnapshotOf(s,position){
+  const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
+  return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
+    media_kind:str(s.media_kind,12),media_details:str(s.media_details,160),media_size:str(s.media_size,40),
+    external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
+    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),
+    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
+}
+// localStorage is client-controlled: validate every field and fall back to nothing.
+function readLiveSnapshot(raw,now){
+  let d;try{d=JSON.parse(raw)}catch(_){return null}
+  if(!d||typeof d!=="object"||d.v!==1||typeof d.at!=="number"||!(now-d.at>=0&&now-d.at<LIVE_SNAPSHOT_MAX_AGE_MS))return null;
+  const snap=liveSnapshotOf(d,d.position);snap.at=d.at;return snap;
+}
+function forgetLiveSnapshot(){scRecovery.live=null;try{localStorage.removeItem(LIVE_SNAPSHOT_KEY)}catch(_){}}
+// Paint the Live card from the snapshot before the first status: same elements and the
+// same hidden toggles as applyStatus (no reflow on reconcile), a frozen clock, transport
+// disabled and a visible "last known" marker until the room answers.
+function paintLiveSnapshot(s){
+  const card=$("playback");if(!card)return false;
+  card.classList.add("is-stale");card.dataset.stale="1";
+  monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
+  const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+  monitorText("title",nowPlayingTitle(titleCopy));$("title").title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
+  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";app.hidden=!s.external_view}
+  const details=[s.active&&s.media_details,s.active&&s.media_size].filter(Boolean).join(" · "),nd=$("nowDetails");if(nd){nd.textContent=details;nd.hidden=!details}
+  const h=$("idleHint");if(h)h.hidden=s.active||s.preparing||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(s.state.toUpperCase());
+  const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
+  monitorText("receiver","Playing on: "+receiverCopy);monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
+  const duration=s.duration,position=duration>0?Math.min(s.position,duration):s.position,max=duration||1;
+  const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
+  pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
+  $("seekHelp").hidden=seekable||!s.active;
+  $("elapsed").textContent=clock(position);
+  $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
+  const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
+  renderPlaybackToggle(s.state);
+  document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
+  window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
+  return true;
+}
+function clearLiveSnapshotMarker(){const card=$("playback");if(card&&card.dataset.stale){card.classList.remove("is-stale");delete card.dataset.stale}}
 function noteRecovery(patch){
   try{if(patch&&"direct_url" in patch)patch={...patch,direct_url:patch.direct_url?recoveryUrl(patch.direct_url):null};
     if(patch)Object.assign(scRecovery,patch);
@@ -1888,6 +1947,7 @@ async function act(action,value,extra={}){
     }
     if(value!==undefined)body.value=value;
     const result=await post("/api/action",body);
+    if(!queueEdit)transportRollback=null;
     showError("errorDash",result.message||"Command accepted");
     if(action.startsWith("queue_"))$("queueFeedback").textContent=result.message||"Queue change accepted; updating the list…";
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
@@ -1898,6 +1958,7 @@ async function act(action,value,extra={}){
         $("queueFeedback").textContent="Move accepted; waiting for the updated Up Next order.";
     }
   }catch(err){
+    if(!queueEdit)rollbackTransport();
     showError("errorDash",err.message);
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
