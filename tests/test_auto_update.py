@@ -1896,29 +1896,47 @@ def test_existing_cache_fetch_uses_official_url(tmp_path):
     assert "+refs/heads/develop:refs/heads/develop" in cmd
 
 
-def test_manual_update_candidate_and_eligibility_follow_live_local_policy(tmp_path, monkeypatch):
-    """A manual reboot must not silently select a different CI policy."""
+def test_develop_update_policy_ignores_release_candidate_ci(tmp_path, monkeypatch):
     installed = tmp_path / "install"
     stage = tmp_path / "stage"
-    running, green, latest = "a" * 40, "b" * 40, "c" * 40
-    policy = {"required": True}
+    running, latest = "a" * 40, "c" * 40
     calls = []
-    monkeypatch.setattr(A, "setting_requires_ci", lambda root: policy["required"])
-    monkeypatch.setattr(A, "latest_qualified_tip",
-                        lambda root, sha: calls.append(("green", root, sha)) or green)
-    monkeypatch.setattr(A, "latest_tip", lambda: calls.append(("tip",)) or latest)
-    monkeypatch.setattr(A, "qualified_regression",
-                        lambda sha: calls.append(("verdict", sha)) or sha == green)
-    assert A.update_tip(installed, stage, running) == green
-    assert A.update_eligible(installed, green)
-    assert not A.update_eligible(installed, latest)
-    policy["required"] = False
-    calls.clear()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("installed updates must not read release qualification")
+
+    monkeypatch.setattr(A, "latest_qualified_tip", forbidden)
+    monkeypatch.setattr(A, "qualified_regression", forbidden)
+    monkeypatch.setattr(A, "latest_tip", lambda: calls.append("develop") or latest)
     assert A.update_tip(installed, stage, running) == latest
     assert A.update_eligible(installed, latest)
-    assert calls == [("tip",)]
-    policy["required"] = True
-    assert not A.update_eligible(installed, latest)
+    assert not A.update_eligible(installed, "test")
+    assert not A.setting_requires_ci(installed)
+    assert calls == ["develop"]
+
+
+def test_develop_update_policy_rejects_unavailable_tip(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "latest_tip", lambda: None)
+    assert A.update_tip(tmp_path, tmp_path, None) is None
+
+
+def test_develop_update_policy_legacy_config_cannot_restore_ci_wait(tmp_path, monkeypatch):
+    import paths
+    monkeypatch.setattr(paths, "config_dir", lambda: tmp_path)
+    (tmp_path / A.CI_POLICY_FILE).write_text('{"require_hosted_ci": true}', encoding="utf-8")
+    assert A.setting_requires_ci(tmp_path) is False
+
+
+def test_develop_update_policy_does_not_delegate_to_old_generation(tmp_path, monkeypatch):
+    old = "a" * 40
+    runner = tmp_path / "releases" / old / "setup" / "auto_update.py"
+    runner.parent.mkdir(parents=True)
+    runner.write_text("def setting_requires_ci(): pass\\nrequire_ci=require_ci\\n", encoding="utf-8")
+    monkeypatch.setattr(A, "managed_running_commit", lambda root: old)
+    assert not A.managed_updater_supports_local_policy(tmp_path)
+    runner.write_text('DEVELOP_UPDATE_POLICY = "official-develop-local-validation-v1"\\nrequire_ci=require_ci\\n',
+                      encoding="utf-8")
+    assert A.managed_updater_supports_local_policy(tmp_path)
 
 
 def test_installed_button_uses_shared_update_policy():
@@ -2202,11 +2220,11 @@ def test_hostile_config_files_fail_closed_without_raising(tmp_path, monkeypatch,
     folder.mkdir(parents=True)
     (folder / "config.json").write_bytes(payload)
     assert A.setting_enabled(tmp_path / "app") is False
-    assert A.setting_requires_ci(tmp_path / "app") is True
+    assert A.setting_requires_ci(tmp_path / "app") is False
     (folder / "config.json").write_text('{"auto_update_installed": true}', encoding="utf-8")
     (folder / A.CI_POLICY_FILE).write_bytes(payload)
     assert A.setting_enabled(tmp_path / "app") is True
-    assert A.setting_requires_ci(tmp_path / "app") is True     # bad policy never relaxes CI
+    assert A.setting_requires_ci(tmp_path / "app") is False     # obsolete policy cannot gate develop updates
     (folder / A.CI_POLICY_FILE).write_text('{"require_hosted_ci": false}', encoding="utf-8")
     assert A.setting_requires_ci(tmp_path / "app") is False
 

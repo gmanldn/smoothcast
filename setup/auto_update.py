@@ -964,7 +964,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         # Local policy skips hosted latency only; the exact source SHA, local
         # health probe and staged integrity/ancestry validation remain required.
         qualified = True
-        log("SmoothCast update: hosted regression wait disabled by local policy; local checks remain required.")
+        log("SmoothCast update: following official develop; local integrity and health checks remain required.")
     record_verdict(Path(stage_root), tip, qualified)
     if qualified and validate_fn is not None:
         if not validate_fn(stage, tip):
@@ -1002,7 +1002,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
 # ---- real wiring (Linux): facts, cooperative handoff, install, relaunch ----------------------
 
 SETTING = "auto_update_installed"      # config.json; requires explicit user consent
-CI_POLICY_FILE = "auto_update_policy.json"  # per-install override; default remains hosted CI
+CI_POLICY_FILE = "auto_update_policy.json"  # legacy policy filename; no longer a deployment gate
+DEVELOP_UPDATE_POLICY = "official-develop-local-validation-v1"
 CI_POLICY_SETTING = "require_hosted_ci"
 UNIT = "smoothcast-update"
 
@@ -1018,28 +1019,22 @@ def setting_enabled(installed: Path) -> bool:
 
 
 def setting_requires_ci(installed: Path) -> bool:
-    """Honor a local override only for an enabled, consented develop installation."""
-    if not setting_enabled(installed):
-        return True
-    try:
-        import paths
-        cfg = _read_json_object(paths.config_dir() / CI_POLICY_FILE)
-    except (OSError, ValueError, ImportError):
-        return True
-    value = cfg.get(CI_POLICY_SETTING, True) if cfg is not None else True
-    return value if type(value) is bool else True
+    """Compatibility API: hosted qualification is release-only (owner #3829).
+
+    Automatic consent is independently checked by setting_enabled. Old policy
+    files must not restore a dependency on test or hosted release qualification.
+    """
+    return False
 
 
 def update_tip(installed: Path, stage_root: Path, running: str | None) -> str | None:
-    """Select the same candidate for a manual check and a timer cycle."""
-    if setting_requires_ci(installed):
-        return latest_qualified_tip(stage_root, running)
+    """Always select the official remote develop tip, not a qualified ancestor."""
     return latest_tip()
 
 
 def update_eligible(installed: Path, tip: str) -> bool:
-    """Re-read the local policy on each check/apply; default requires exact CI."""
-    return setting_requires_ci(installed) is False or qualified_regression(tip)
+    """Candidate identity only; mandatory local stage validation follows separately."""
+    return bool(_SHA.fullmatch(tip or ""))
 
 
 def qualified_handoff(installed: Path) -> bool:
@@ -2258,7 +2253,7 @@ def dispatch_managed_timer(installed: Path, *, execve=os.execve) -> None:
 
 
 def managed_updater_supports_local_policy(installed: Path) -> bool:
-    """Do not delegate a local no-CI cycle to a generation with older policy code."""
+    """Do not delegate develop updates to a generation with pre-#3829 policy."""
     commit = managed_running_commit(Path(installed))
     if not commit:
         return False
@@ -2267,7 +2262,7 @@ def managed_updater_supports_local_policy(installed: Path) -> bool:
         source = runner.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
-    return ("def setting_requires_ci(" in source
+    return ('DEVELOP_UPDATE_POLICY = "official-develop-local-validation-v1"' in source
             and "require_ci=require_ci" in source)
 
 
@@ -2323,7 +2318,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.ready_fd is not None and args.ready_notify:
         parser.error("argument --ready-notify: not allowed with argument --ready-fd")
     installed = Path(args.installed).resolve()
-    require_ci = setting_requires_ci(installed)
+    # Owner branch policy: release-candidate CI never gates installed updates.
+    require_ci = False
     if not sys.platform.startswith("linux"):
         print("SmoothCast update: automatic updates are Linux-only for now (UNVERIFIED elsewhere).")
         return 0
@@ -2349,7 +2345,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.run and not args.apply:
         # A local no-CI policy must not be lost in an older managed generation.
         # Once the selected generation contains this policy, it can own later cycles.
-        if require_ci or managed_updater_supports_local_policy(installed):
+        if managed_updater_supports_local_policy(installed):
             try:
                 dispatch_managed_timer(installed)
             except OSError as exc:
@@ -2376,7 +2372,6 @@ def main(argv: list[str] | None = None) -> int:
                                              ready=(signal_ready if args.ready_fd is not None else
                                                     signal_systemd_ready if args.ready_notify else None),
                                              primaries=lambda: launch.gui_instances(all_installations=True),
-                                             verdict_fn=qualified_regression,
                                              require_ci=require_ci,
                                              outcome=lambda phase: record_apply_outcome(args.apply, phase, pre_attempt),
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
@@ -2385,13 +2380,11 @@ def main(argv: list[str] | None = None) -> int:
                 if args.run:
                     import paths
                     stage_root = paths.cache_dir() / "staged-develop"
-                    tip_fn = (lambda: latest_qualified_tip(stage_root, selected_revision(installed))) \
-                        if require_ci else latest_tip
+                    tip_fn = latest_tip
                     run_once(installed, stage_root=stage_root, facts=gather_facts,
                              tip_fn=tip_fn,
                              flip=lambda s, t: handoff_and_install(installed, s, t),
                              apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
-                             verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
                                  stage, tip, selected_revision(installed)),
