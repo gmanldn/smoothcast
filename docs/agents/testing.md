@@ -118,6 +118,15 @@ Record the PASS line as `browser-journeys` evidence in
 [release qualification](../RELEASE_QUALIFICATION.md); it is mandatory only when
 MAJOR rises above `main`. Needs `python3 -m playwright install chromium`.
 
+**2.7 release qualification (owner decision, 5 Dec 2026, #4377):** the browser
+runner above is also mandatory for the 2.7 release series. Strict exact-SHA
+Linux/macOS/Windows regression, fake receiver reliability and browser journey
+evidence are required together; no baseline-relative red or applicable skip
+counts as acceptance. Platform-inapplicable and separately exercised tests
+are not passes: record why they are inapplicable or link their required lane.
+A physical receiver is not required for 2.7; keep that evidence separate in
+#208 and never call a simulation a physical-device result.
+
 **Real-device tests:** need an intentionally available receiver and clear scope.
 Never report Chromecast/DLNA, macOS or Windows native playback as verified from
 portable CI alone; check device ownership, playlist lifecycle, subtitles and
