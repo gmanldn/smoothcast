@@ -67,6 +67,7 @@ class Verdict:
     new: dict = field(default_factory=dict)       # job -> sorted new failing ids
     failing: dict = field(default_factory=dict)   # job -> failing ids at this snapshot
     known_red: int = 0                            # failing ids excused by the baseline
+    soft: list = field(default_factory=list)      # reasons that name no ticket scope (crash/no JUnit)
 
 
 def artifact_name(job: str, sha: str) -> Optional[str]:
@@ -144,6 +145,7 @@ def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[fro
     jobs = gating_jobs(jobs)
     required = set(required)
     reasons, new, failing = [], {}, {}
+    soft = []
     known = 0
     for job in sorted(required):
         if jobs.get(job) is None:
@@ -162,8 +164,10 @@ def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[fro
             reasons.append(f"{job}: {conclusion or 'unfinished'} (not a test failure)")
         elif ids is None:
             reasons.append(f"{job}: failed with no JUnit evidence")
+            soft.append(reasons[-1])
         elif not ids:
             reasons.append(f"{job}: failed but its JUnit lists no failing test (crash or setup)")
+            soft.append(reasons[-1])
         else:
             attributed = True
             excused = (baseline or {}).get(job, frozenset())
@@ -190,4 +194,4 @@ def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[fro
     if new:
         total = sum(len(ids) for ids in new.values())
         reasons.append(f"{total} new failing test id(s) not in the baseline")
-    return Verdict(not reasons, reasons, new, failing, known)
+    return Verdict(not reasons, reasons, new, failing, known, soft)

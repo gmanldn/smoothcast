@@ -41,6 +41,7 @@ from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import qualify_baseline as qb  # noqa: E402
+import ticket_scope as scope  # noqa: E402
 
 REPOSITORY = "gmanldn/smoothcast"
 TEST = "test"
@@ -212,7 +213,7 @@ def tested_marker(issue: int, sha: str) -> str:
 
 
 def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url: str,
-                   known_red: int = 0) -> str:
+                   known_red: int = 0, scoped: str = "") -> str:
     """Notice on a ticket covered by a green singleton qualification. Pure.
 
     Never starts with "claim" or mentions a claim release: agent.py's lease
@@ -220,10 +221,16 @@ def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url
     """
     verdict = ("passed every qualification lane" if not known_red else
                f"had no new failures against the baseline ({known_red} known-red test id(s) remain)")
+    if scoped:
+        head = (f"Tested (scoped): develop `{sha[:12]}` ({version}) was NOT promoted to `test`; "
+                f"{scoped}. No failing test touches a file this ticket changed since "
+                f"`{previous[:12]}`.\n")
+    else:
+        head = (f"Tested: develop `{sha[:12]}` ({version}) {verdict} "
+                f"and was promoted to `test`. It includes this ticket's commits since the "
+                f"previous test `{previous[:12]}`.\n")
     return (
-        f"Tested: develop `{sha[:12]}` ({version}) {verdict} "
-        f"and was promoted to `test`. It includes this ticket's commits since the "
-        f"previous test `{previous[:12]}`.\n"
+        head +
         f"Evidence: {run_url}\n"
         "CI evidence only: acceptance, hardware and device checks are not asserted, "
         "and the ticket stays open until its acceptance is demonstrated.\n"
@@ -483,6 +490,38 @@ def cmd_plan(args) -> int:
     return 0
 
 
+def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
+    """Tickets of a red snapshot that no new failing test touches, plus the comment note.
+
+    Lane evidence must still exist (missing, skipped or cancelled lanes block); crash or
+    no-JUnit failures name no test, so they are reported but cannot hold a ticket back.
+    """
+    lanes = parse_lanes(args.lane)
+    if qualified(lanes):
+        return tickets, ""
+    test = remote_tip(TEST)
+    if test is None:
+        raise PromoteError("the test branch does not exist; the owner must seed it")
+    verdict = judge(args, sha, test, lanes)
+    if verdict.ok:
+        return tickets, ""
+    hard = [r for r in verdict.reasons if r not in verdict.soft and "not in the baseline" not in r]
+    if hard:
+        raise PromoteError("scoped marking refused: " + "; ".join(hard))
+    ids = sorted({i for found in verdict.new.values() for i in found})
+    names = git("ls-tree", "-r", "--name-only", sha, "--", "src", "scripts")
+    known = frozenset(Path(n).stem for n in names.splitlines() if n.endswith(".py"))
+    hit = scope.implicated(ids, lambda path: read_at(sha, path), known=known)
+    raw = git("log", "--no-merges", "--name-only", "--format=%x1e%B%x1f", f"{previous}..{sha}")
+    clear, held = scope.split_tickets(scope.parse_log(raw), covered_tickets, hit)
+    clear = [n for n in clear if n in set(tickets)]
+    print(f"scoped: {len(ids)} new failing test id(s); held {len(held)} ticket(s): "
+          + (" ".join(f"#{n}" for n in held) or "none") + f"; clear {len(clear)}")
+    for reason in verdict.soft:
+        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
+    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+
+
 def cmd_mark(args) -> int:
     """Comment once on each open ticket the green range covered. Never fatal per ticket."""
     sha, previous, repo = _check_sha(args.sha), _check_sha(args.previous), args.repo
@@ -493,6 +532,11 @@ def cmd_mark(args) -> int:
         return NOTHING
     version = version_label(git("show", f"{sha}:src/version.py"))
     tickets = covered_tickets(git("log", "--no-merges", "--format=%B", f"{previous}..{sha}"))
+    note = ""
+    if args.scoped:
+        tickets, note = scoped_tickets(args, sha, previous, tickets)
+        if not tickets:
+            return NOTHING
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
                           time.gmtime(time.time() - MARK_LOOKBACK_DAYS * 86400))
     marked, skipped, failed, overflow = [], 0, [], []
@@ -513,7 +557,7 @@ def cmd_mark(args) -> int:
             if not args.dry_run:
                 api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
                     issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
-                    known_red=args.known_red)})
+                    known_red=args.known_red, scoped=note)})
             marked.append(number)
         except PromoteError as exc:
             failed.append(number)
@@ -664,7 +708,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                                  help="enforce the automatic half-hour admission budget")
         elif name != "seed":
             command.add_argument("--run-url", required=True)
-        if name in ("promote", "red"):
+        if name in ("promote", "red", "mark"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
             command.add_argument("--run-id", type=int, help="Actions run whose jobs are judged")
             command.add_argument("--evidence-dir", help="downloaded per-lane JUnit artefacts")
@@ -682,6 +726,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--evidence-dir", required=True, help="gh run download target")
             command.add_argument("--baseline-out", required=True, help="e.g. docs/test-baseline.json")
         if name == "mark":
+            command.add_argument("--scoped", action="store_true",
+                                 help="red snapshot: mark only tickets no new failing test touches")
             command.add_argument("--from", dest="previous", required=True,
                                  help="the test tip before this run promoted")
             command.add_argument("--limit", type=int, default=MARK_LIMIT)
