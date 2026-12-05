@@ -54,11 +54,14 @@ not beside the owner checkout. Stage named files. Never use `main`.
 
 Every integrated ticket PR advances exactly one PATCH. `ship` appends the
 source-bound version-only commit after checks; private WIP does not allocate
-versions. Hosted agents follow [workflow](agents/workflow.md). Never edit
+versions. Hosted agents follow [workflow](agents/workflow.md) and use
+`shipment_source(base, source_SHA)`. Builds record the Git commit SHA, date and a
+two-word mnemonic; `smoothcast --version` prints them. Never edit
 `CHANGELOG.md` in ticket PRs or revive the retired batch release writer for
 normal shipments. MINOR/MAJOR remain owner-directed; exact-SHA qualification
 is separate from integration. After a version race, resume the same source
-branch and reallocate only its generated version tail.
+branch and reallocate only its generated version tail. A source-SHA fence stops
+concurrent identical bumps from merging.
 
 ## Claims and evidence
 
@@ -121,6 +124,8 @@ manually rather than treating the issue as completed. Do not auto-close from
 commit messages or use a private runner result as a public deployment verdict.
 
 ## Fleet operating contract
+
+`agent.py fleet` is advisory; its 40 slots are capacity, not a process target.
 
 - Each CLI session keeps a unique numbered slot across cycles. Use `start`
   before reading broad context; a successful claim is the permission to edit.
@@ -214,3 +219,11 @@ Every ship entry point gives `ensure_live_task_claim` the real diff (`branch_dif
 ## Baseline red at the exact base (#3449)
 
 When a selected pytest check fails at ship, every failing node id is judged against the exact base commit (`git merge-base HEAD origin/develop`, never the moving ref) by `regression_attribution.attribute`. Exact-SHA results cached in `<git common dir>/sc-baseline-results.json` answer first; the rest run once in a temporary detached worktree at that SHA, waiting up to 600 s for a host test permit. A test that fails there with the same short-summary failure is **baseline red**: printed, recorded in the receipt and PR body (`baseline red (nonblocking, same failure at the exact base)`), and it does not block. A test that passes, is absent, or fails differently at base (for example a ratchet made worse) blocks as `YOUR failures` with the reason. If the base result cannot be established (no permit, timeout, worktree failure, test not reported) ship blocks under `BASELINE UNPROVEN`, naming each test and why; rerun ship later. Only definitive outcomes are cached.
+
+## Branch authority (owner ruling 5 December 2026, #3829)
+
+Installed live updates always select the official remote `develop` tip and
+apply local integrity, ancestry, health and rollback gates. They never wait
+for hosted qualification or read `test`. `test` is CI-owned release-candidate
+staging for owner-reviewed integration into `main`, never a deployment source
+or updater dependency. Keep full exact-SHA release qualification separate.
