@@ -63,9 +63,17 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
-        except Exception:  # noqa: BLE001 - failed installed bootstrap must not fall back to checkout mutation
-            return update_action.UnavailableRunner(
-                channel, "The installed update service is unavailable. Reopen SmoothCast or repair the installation.")
+        except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
+            import error_log
+            # A module name/type is useful; raw exceptions can contain private paths.
+            reason = type(exc).__name__
+            if isinstance(exc, ModuleNotFoundError) and isinstance(exc.name, str):
+                if exc.name.replace(".", "").replace("_", "").isalnum() and len(exc.name) <= 80:
+                    reason += f": {exc.name}"
+            error_log.log_throttled("installed_update_init", f"Installed updater initialization failed ({reason})",
+                                    code="update.init_failed")
+            return RetryableInitRunner(channel, reason, lambda: build_runner(
+                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only))
     repo, bounce = root, None
 
     def preserve() -> bool:
@@ -82,6 +90,43 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
         verify=settings.UpdateSettings.from_config(cfg).verify_updates, busy=busy, quit_app=quit_app,
         preserve=preserve, intent=intent, bounce=bounce)
 
+
+
+class RetryableInitRunner:
+    """Retry initialization explicitly; a staged marker never authorizes activation."""
+
+    def __init__(self, channel, reason, factory):
+        import threading
+        self.channel, self.reason, self.factory = channel, reason, factory
+        self._runner = None
+        self._lock = threading.Lock()
+
+    def snapshot(self):
+        runner = self._runner
+        if runner is not None:
+            return runner.snapshot()
+        return {"state": "failed", "message": f"Update service could not start ({self.reason}). Check again.",
+                "channel": self.channel, "behind": 0, "can_update": False,
+                "target_version": None, "candidate_label": None}
+
+    def check(self):
+        if not self._lock.acquire(blocking=False):
+            return self.snapshot()
+        try:
+            if self._runner is None:
+                result = self.factory()
+                if isinstance(result, RetryableInitRunner):
+                    self.reason = result.reason
+                    return self.snapshot()
+                self._runner = result
+            return self._runner.check()
+        finally:
+            self._lock.release()
+
+    def apply(self, *, confirmed=False):
+        if self._runner is None:
+            return {"ok": False, "message": "Check for updates first; nothing was changed."}
+        return self._runner.apply(confirmed=confirmed)
 
 
 class IdleDaemonRunner:
