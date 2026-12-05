@@ -315,7 +315,7 @@ class CastReceiverPort:
             session = self._session
             state = getattr(session, "state", None)
             if (not self._loaded.is_set() or info is None or state is None
-                    or not isinstance(info.path, pathlib.Path) or not info.path.is_absolute()
+                    or not isinstance(getattr(info, "path", None), pathlib.Path) or not info.path.is_absolute()
                     or str(info.path) != str(pathlib.Path(media))
                     or getattr(state, "file", None) != str(info.path)
                     or getattr(info, "browser_source", None) is not None

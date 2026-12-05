@@ -340,7 +340,7 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
           const p = rect('playback'), art = rect('livePoster'), first = rect('getStarted');
           return {player:p.top, art:art.top, artBottom:art.bottom, setup:first.top,
                   width:art.width, pageWidth:document.documentElement.scrollWidth, inner:innerWidth,
-                  timeline:rect('progress').top};
+                  timeline:document.querySelector('#playback .np-timeline').getBoundingClientRect().top};
         }""")
         assert 100 < layout["width"] <= 240
         assert layout["pageWidth"] <= layout["inner"]

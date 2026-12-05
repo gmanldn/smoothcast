@@ -130,7 +130,8 @@ async function lpFetchFrame(){
       if(wanted===want)wanted=null;return}
     const bitmap=await createImageBitmap(blob);
     try{
-      if(!current()||!wanted||Math.abs(stamp-wanted.position)>6)return;
+      if(!current()||!wanted)return;
+      if(Math.abs(stamp-wanted.position)>6){if(wanted===want&&++want.tries>=MAX_TRIES)wanted=null;return}
       lpPaint(bitmap,320);lpKind("frame",lpClock(stamp));
       if(Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
       if(wanted===want){if(Math.abs(stamp-want.position)<=0.05||!want.exact)wanted=null;else if(++want.tries>=MAX_TRIES)wanted=null}
@@ -156,7 +157,7 @@ window.scLivePoster={
     const nextCover=active&&typeof s.cover_id==="string"?s.cover_id:null;
     frameToken=active&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
     const external=!!(s&&s.external&&s.title);
-    const next=active?(nextCover||frameToken||"t:"+String(s.session_id||"")+":"+String(s.title||"")):
+    const next=active?JSON.stringify([s.session_id||"",s.title||"",nextCover,frameToken]):
       external?"external:"+String(s.title):"idle";
     if(next===key)return; // the same media: never repaint, whatever the status says
     key=next;coverToken=nextCover;

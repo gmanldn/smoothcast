@@ -831,12 +831,12 @@ CSS += r"""
 #playback .room-heading{margin-bottom:8px}
 #playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
 #playback .np-description{min-width:0}
-#playback .np-overview #livePoster{width:100%;max-width:240px;margin:0;justify-self:end}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
 #dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
 #playback .np-timeline{margin:9px 0 8px}
 #dashboard #homePanel #playback .np-transport button{min-height:44px}
 #playback .np-audio{margin-top:8px;padding-top:8px}
 #homePanel #getStarted{margin:0;padding:10px 14px}
 #homePanel .get-started-steps{margin:4px 0;gap:8px}
-@media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster{justify-self:start;max-width:240px}}
+@media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
 """
