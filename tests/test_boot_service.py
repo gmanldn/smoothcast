@@ -162,3 +162,36 @@ def test_supervisor_only_activates_verified_cached_candidate(world, monkeypatch,
     monkeypatch.setattr(updater, "defer_managed_switch", lambda *a, **kw: False)
     assert not updater.activate_service_stage(root)
     assert events == ["switch", "rollback"]
+
+
+def test_service_bounce_attempt_is_durable_and_rate_limited(world, monkeypatch, tmp_path):
+    import auto_update as updater
+    import managed_activation
+
+    root, _, _, _ = world
+    stage = tmp_path / "stages"
+    tip, next_tip = "b" * 40, "c" * 40
+    now = [1000]
+    candidate = [tip]
+    blocked = [False]
+    enabled = [True]
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: enabled[0])
+    monkeypatch.setattr(updater, "selected_revision", lambda _: "a" * 40)
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": candidate[0]})
+    monkeypatch.setattr(updater, "automatic_retry_blocked", lambda *_: blocked[0])
+    monkeypatch.setattr(managed_activation, "pending_transaction", lambda _: None)
+    monkeypatch.setattr(updater.time, "time", lambda: now[0])
+
+    assert updater.claim_service_bounce(root, stage, tip)
+    assert not updater.claim_service_bounce(root, stage, tip)
+    now[0] += 120
+    assert not updater.claim_service_bounce(root, stage, tip)
+    candidate[0] = next_tip
+    blocked[0] = True
+    assert not updater.claim_service_bounce(root, stage, next_tip)
+    blocked[0] = False
+    enabled[0] = False
+    assert not updater.claim_service_bounce(root, stage, next_tip)
+    enabled[0] = True
+    assert updater.claim_service_bounce(root, stage, next_tip)
+    assert not updater.claim_service_bounce(root, stage, next_tip)
