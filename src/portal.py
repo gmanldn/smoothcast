@@ -1854,7 +1854,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         try:
             body = self._body(allow_queue_batch=handler_name == "action",
-                              max_bytes=IMPORT_MAX_BODY if handler_name == "state_import" else None)
+                              max_bytes=(IMPORT_MAX_BODY if handler_name == "state_import" else
+                                         magnet_sources.SETTINGS_MAX_BODY
+                                         if handler_name == "magnet_settings_update" else None))
         except PortalRequestError as exc:
             return self._exception_error(exc)
         if handler_name == "pool_action":
