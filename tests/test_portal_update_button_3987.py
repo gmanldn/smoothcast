@@ -230,3 +230,29 @@ def test_restarting_page_shows_splash_without_click():
     result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
+
+
+def test_preparation_happens_once_per_candidate_even_if_the_bounce_is_refused(gate):
+    calls = []
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, bounce=lambda tip: calls.append("bounce") and False,
+        quit_app=lambda: calls.append("quit"), min_uptime=0, prepare=lambda tip: calls.append("prepare") or True)
+    runner.check()
+    runner.check()
+    assert calls.count("bounce") == 2 and "quit" not in calls  # refused bounces never quit
+    assert calls.count("prepare") == 1  # not re-run (and re-probed) on every check
+
+
+def test_preparation_runs_during_the_minimum_uptime_wait_but_the_bounce_waits(gate):
+    calls, now = [], [0.0]
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, bounce=lambda tip: calls.append("bounce") or True,
+        quit_app=lambda: calls.append("quit"), clock=lambda: now[0], prepare=lambda tip: calls.append("prepare") or True)
+    runner.check()
+    assert "bounce" not in calls and "quit" not in calls  # uptime floor still holds
+    assert calls == ["prepare"]  # the slow work is already done before the window opens
+    now[0] = 500.0
+    runner.check()
+    assert calls == ["prepare", "bounce", "quit"]
