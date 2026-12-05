@@ -1246,6 +1246,10 @@ def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> Med
         shared.data = data
     shared.event.set()
     _leave_probe(identity, shared)
+    # Reuse the successful probe; never delay the shared waiters or re-run FFprobe.
+    with contextlib.suppress(Exception):
+        import local_probe_harvest
+        local_probe_harvest.observe(path, identity, data)
     return media
 
 
