@@ -203,6 +203,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Free disk space on the computer running SmoothCast.
   2. Retry the upload.
 
+<a id="errors-upload-retention-sweep-failed"></a>
+## `upload.retention_sweep_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not clean up old uploads this time. Uploads and playback are not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-app-shutting-down"></a>
 ## `app.shutting_down`
 

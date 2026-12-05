@@ -145,6 +145,23 @@ over 1,200 lines). If growth is justified, refresh with `--write-baseline` and
 say why in the commit message. Prefer extending or deleting code over adding a
 module; see the strategy in #511.
 
+### Baseline raises (owner decision 2026-12-05, #3756)
+
+Raised by hand, only these entries; each is feature growth, not drift. All five
+are trim candidates for a follow-up ticket (extract helpers, then lower).
+
+| Module | From | To | Why |
+| --- | --- | --- | --- |
+| `cast_receiver_port.py` | 233 | 300 | Headless web volume and mute with acknowledged state (#3764, #2007). |
+| `entry_name.py` | 109 | 213 | Portless entry-name redirect, mDNS retry and bounded port recovery (#3733, #3816, #3846, #3858). |
+| `portal_update_runner.py` | 80 | 235 | Headless daemon updater wiring and live-update authority (#3429, #3802, #3848). |
+| `portal_update_status.py` | 77 | 128 | Update status, discovery cadence and deferred state for the web UI (#2285, #3802, #3832, #3848). |
+| `headless_discovery.py` | 280 | 364 | Continuous Cast/DLNA discovery with a real mesh catalogue (#3849) and DLNA receiver selection (#3335). |
+
+Open PRs (#3852, #3853, lane R's link-acquisition guard) may push
+`portal_update_runner.py` and `link_acquisition.py` higher; each needs its own
+justified bump, not a pre-raise here.
+
 ## Advisory issue-body budget (#516)
 
 `python3 scripts/ci/issue_body_budget.py --fetch` reports open, non-epic issues
