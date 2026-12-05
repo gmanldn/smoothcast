@@ -1,0 +1,87 @@
+"""Operator installer tests use a fake archive, process cleanup and launcher."""
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import auto_update
+import explicit_launch
+import install_location
+import managed_fetch
+import operator_install
+import portable_cache
+
+TIP = "a" * 40
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    root, source, stage = (tmp_path / name for name in ("install", "source", "stage"))
+    for path in (root, source, stage):
+        path.mkdir()
+    (root / "pyproject.toml").write_text('name = "smoothcast"', encoding="utf-8")
+    (root / "setup").mkdir()
+    (root / "setup/bootstrap.py").touch()
+    events = []
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setattr(install_location, "previous_directory", lambda _: root)
+    monkeypatch.setattr(install_location, "select_directory", lambda *a, **k: root)
+    monkeypatch.setattr(portable_cache, "resolve", lambda *a: portable_cache.Choice(stage, "fresh", TIP))
+    monkeypatch.setattr(managed_fetch, "verify_stage", lambda *_: events.append("verify"))
+    monkeypatch.setattr(auto_update, "selected_revision", lambda *_: TIP)
+    monkeypatch.setattr(explicit_launch, "_stop", lambda *_: events.append("stop") or True)
+    monkeypatch.setattr(explicit_launch, "_install", lambda *a, **k: events.append(("install", k["clean_runtime"])))
+    monkeypatch.setattr(operator_install.subprocess, "run",
+                        lambda *a, **k: events.append(("launch", a[0], k["env"])) or SimpleNamespace(returncode=0))
+    import install_summary
+    monkeypatch.setattr(install_summary, "report", lambda *_: events.append("summary"))
+    return SimpleNamespace(root=root, source=source, stage=stage, events=events)
+
+
+@pytest.mark.parametrize("target", ["linux", "macos", "windows"])
+def test_existing_install_verified_before_cleanup_and_launch(world, target):
+    assert operator_install.run(target, world.source, yes=True, clean=True) == 0
+    assert world.events[:3] == ["verify", "stop", ("install", True)]
+    launch = world.events[3]
+    assert launch[0] == "launch" and launch[1][1] == str(world.root / "sc.py")
+    assert launch[2]["SMOOTHCAST_INSTALL_NONINTERACTIVE"] == "1"
+    assert launch[2]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
+    assert world.events[-1] == "summary"
+
+
+def test_offline_refuses_before_stop(world, monkeypatch):
+    monkeypatch.setattr(portable_cache, "resolve", lambda *a: portable_cache.Choice(world.stage, "cached", TIP))
+    assert operator_install.run("linux", world.source, yes=True) == 1
+    assert not world.events
+
+
+def test_stop_failure_never_installs(world, monkeypatch):
+    monkeypatch.setattr(explicit_launch, "_stop", lambda *_: False)
+    assert operator_install.run("linux", world.source, yes=True) == 1
+    assert world.events == ["verify"]
+
+
+def test_launch_failure_does_not_report_success(world, monkeypatch):
+    monkeypatch.setattr(operator_install.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1))
+    assert operator_install.run("linux", world.source, yes=True) == 1
+    assert world.events == ["verify", "stop", ("install", False)]
+
+
+def test_clean_runtime_restores_on_failure(tmp_path):
+    root = tmp_path / "install"
+    root.mkdir()
+    venv = root / ".venv"
+    venv.mkdir()
+    (venv / "old").write_text("old", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        with explicit_launch._clean_runtime(root, True):
+            assert not venv.exists()
+            venv.mkdir()
+            (venv / "new").touch()
+            raise RuntimeError("simulated failure")
+    assert (venv / "old").read_text(encoding="utf-8") == "old"
+    assert not (venv / "new").exists()

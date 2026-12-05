@@ -112,7 +112,7 @@ def provision(source: Path) -> None:
         raise RuntimeError("Installed helper is not verified")
 
 
-def offer(root: Path, *, interactive=None, ask=None) -> None:
+def offer(root: Path, *, interactive=None, ask=None, retry_declined=False) -> None:
     """Ask separately from persistent-node consent; never elevate unattended."""
     if (not sys.platform.startswith("linux") or (root / ".git").exists()
             or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1"):
@@ -122,8 +122,14 @@ def offer(root: Path, *, interactive=None, ask=None) -> None:
     if not interactive or ready():
         return
     choice = root / CHOICE
-    if choice.exists() or choice.is_symlink():
+    if choice.is_symlink() or (choice.exists() and not retry_declined):
         return
+    if choice.exists():
+        try:
+            if not choice.is_file() or choice.stat().st_size > 32 or choice.read_text(encoding="utf-8").strip() != "declined":
+                return
+        except (OSError, ValueError):
+            return
     ask = input if ask is None else ask
     print("SmoothCast: enable http://smoothcast.local/ without typing a port? "
           "Linux requires administrator permission for a small fixed-function listener. "
