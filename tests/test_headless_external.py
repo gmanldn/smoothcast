@@ -895,3 +895,17 @@ def test_mirrored_cyrano_catalogue_runtime_never_becomes_fake_source_position(tm
     assert snap["duration_label"] == "2:17:00 film runtime (estimated)"
     assert snap["duration"] is None and not snap["can_seek"]
     assert snap["position"] >= 20
+
+
+def test_external_acquisition_identity_only_exposes_qualified_public_id_or_title():
+    sample = {"display_name": "YouTube", "content_id": "https://www.youtube.com/watch?v=abcdefghijk",
+              "title": "Example Film (2020)"}
+    assert he._acquisition_identity(sample) == {
+        "youtube_id": "abcdefghijk", "query": "example film (2020)"}
+    assert he._acquisition_identity({"content_id": "http://private.local/token",
+                                    "title": "Curb Your Enthusiasm S02E03"}) == {
+        "youtube_id": None, "query": "curb your enthusiasm S02E03"}
+    assert he._acquisition_identity({"display_name": "Chrome Mirroring",
+                                    "title": "Chrome tab casting",
+                                    "content_id": "http://private.local/token"}) == {
+        "youtube_id": None, "query": None}
