@@ -90,7 +90,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^1)" = "$BASE"
+          # The payload base.sha lags when develop moves (#3953); the merge
+          # commit's first parent is the base this head is actually judged on.
+          BASE="$(git rev-parse HEAD^1)"
           test "$(git rev-parse HEAD^2)" = "$HEAD"
           # Source-only submissions are not merge candidates. A failure here
           # deliberately cannot satisfy the required security check.
