@@ -340,6 +340,15 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         import install_location
 
+        # Explicit clean is an installer transaction, not a blind process
+        # reset. Verify official sources before stopping any live owner.
+        if (fresh and target is not None and not portable and not _headless(args)
+                and not os.environ.get("SMOOTHCAST_HANDOFF")
+                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")
+                and _missing_registered_root(target) is None):
+            import operator_install
+            return operator_install.run(target, ROOT, clean=True, launch_args=args)
+
         # Persistent service owns the lifetime locks. A normal launch may only
         # attach to its existing room, never refresh, stop or start another owner.
         if target == "linux" and not portable and not _headless(args):

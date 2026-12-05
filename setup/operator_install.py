@@ -25,6 +25,27 @@ def choose_clean(*, yes: bool, clean: bool, ask=None) -> bool:
         return False
 
 
+def _service(root: Path, action: str) -> None:
+    """Use the installed service entry, never a stale imported checkout module."""
+    env = explicit_launch._env()
+    env["PYTHONPATH"] = os.pathsep.join((str(root / "setup"), str(root / "src")))
+    result = subprocess.run([sys.executable, str(root / "setup/boot_service.py"), action],
+                            cwd=root, env=env, timeout=240, check=False)
+    if result.returncode:
+        raise RuntimeError(f"Persistent service operation {action} failed.")
+
+
+def _consent_bounce(clean: bool) -> bool:
+    if clean:
+        return True  # explicit clean maintenance may interrupt playback
+    if not (sys.stdin and sys.stdin.isatty()):
+        return False
+    try:
+        return input("Restart the registered persistent node for this update? Playback may stop. [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
 def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         clean=False, launch_args=None) -> int:
     """Install the latest verified official develop and launch its registered copy."""
@@ -35,6 +56,9 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return 2
     launch_args = ["--web-daemon"] if launch_args is None else list(launch_args)
+    suspended = False
+    root = None
+    previous = None
     try:
         import launch
         launch_args = launch.media_arguments_from_caller(launch_args, Path.cwd())
@@ -60,10 +84,20 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         previous = auto_update.selected_revision(root) if root.exists() else None
         if previous and previous != tip and not managed_fetch.is_forward(previous, tip):
             raise RuntimeError("Latest candidate is not a verified forward update.")
-        if install_location.boot_service_registered(root):
-            # Do not clear service ownership or race its supervisor. The native
-            # service update transaction is tracked separately in #3788.
-            raise RuntimeError("Persistent boot service owns this install; disable it for explicit maintenance first.")
+        persistent = install_location.boot_service_registered(root)
+        primaries = launch.gui_instances(all_installations=True)
+        print("SmoothCast: recognised primary processes: " +
+              (", ".join(map(str, primaries)) if primaries else "none detected"), flush=True)
+        print(f"SmoothCast: installed revision {previous[:12] if previous else 'not verified'}; "
+              f"official develop {tip[:12]}.", flush=True)
+        if persistent:
+            if target != "linux" or not _consent_bounce(clean):
+                raise RuntimeError("Persistent node left unchanged; explicit restart consent is required.")
+            print("SmoothCast: stopping registered persistent service for maintenance.", flush=True)
+            _service(root, "--disable")
+            suspended = True
+            if install_location.boot_service_registered(root):
+                raise RuntimeError("Service maintenance fence remains; installation not changed.")
         # For an existing installation, stop before replacing any app files.
         # A virgin destination has no runtime yet. Install into that separate
         # directory first, then use its interpreter to clean older cache nodes.
@@ -76,6 +110,11 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
                 raise RuntimeError("Installed launcher does not select the requested develop revision.")
             if not existing and not explicit_launch._stop(root, stage):
                 raise RuntimeError("Application installed, but prior processes could not be safely cleaned; no launch attempted.")
+        if suspended:
+            _service(root, "--enable")
+            suspended = False
+            if not auto_update.await_live_build(root, tip):
+                raise RuntimeError("Service restarted, but the selected running build was not verified.")
         # The installed sc.py offers Linux privileged listener and persistent
         # service consent, then uses the bounded native LAN verifier on launch.
         # --yes is noninteractive consent to the directory only, not elevation.
@@ -93,10 +132,29 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         if result.returncode:
             raise RuntimeError("Application installed, but the WebUI did not start successfully.")
         import install_summary
-        print("SmoothCast installer completed; LAN verification and node access are reported above.", flush=True)
+        print("\n=== SmoothCast startup report ===", flush=True)
+        print(f"  Previous revision : {previous[:12] if previous else 'not verified'}")
+        print(f"  Selected develop  : {tip[:12]}")
+        print(f"  Runtime           : {'rebuilt' if clean else 'prepared'}")
+        print(f"  Primary scan      : {len(primaries)} recognised before maintenance")
+        print("  Process cleanup   : primary cleanup returned success; see helper diagnostics")
+        print(f"  Persistent node   : {'restored; live build verified' if persistent else 'see launch output'}")
+        print("  Mesh readiness    : not independently verified")
+        print("  LAN entry         : see native verification and fallback above")
         install_summary.report(root)
         return 0
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
+        if suspended and root is not None:
+            try:
+                if previous and auto_update.selected_revision(root) == previous:
+                    _service(root, "--enable")
+                    print("SmoothCast: previous service registration restored; verify its WebUI.",
+                          file=sys.stderr, flush=True)
+                else:
+                    print("SmoothCast: service left stopped; previous revision cannot be verified.",
+                          file=sys.stderr, flush=True)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as recovery:
+                print(f"SmoothCast: service recovery failed ({recovery}).", file=sys.stderr, flush=True)
         print(f"SmoothCast installer failed: {exc}", file=sys.stderr, flush=True)
         return 1
 
