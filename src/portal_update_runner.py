@@ -233,6 +233,8 @@ class PersistentStageRunner:
             casting = self._casting()
             result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
                           restart_armed=self._armed,
+                          auto_restart=(self._bounce is not None and self._busy is not None
+                                        and self._quit is not None),
                           message=("Restarts when casting and transfers finish; casting is never interrupted."
                                    if casting else "Restarts automatically in a moment."))
         else:
