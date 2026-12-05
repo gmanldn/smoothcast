@@ -10,7 +10,9 @@ import stat
 import subprocess
 import sys
 
-HELPER = Path("/usr/libexec/smoothcast/lan80-bind")
+HELPER = Path("/usr/libexec/smoothcast/lan-bind-v2")
+LEGACY_HELPER = Path("/usr/libexec/smoothcast/lan80-bind")
+NODE_PORTS = range(666, 676)
 LAN_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
@@ -63,24 +65,36 @@ def receive_listener(channel: socket.socket, expected: tuple[str, int]) -> socke
             os.close(fd)
 
 
-def bind_private_port80(bind_ip: str) -> socket.socket | None:
-    """No shell, sudo or global policy change; fail closed on missing helper."""
-    if not sys.platform.startswith("linux"):
+def bind_private_port(bind_ip: str, port: int) -> socket.socket | None:
+    """Only the fixed LAN entry and node-port ABI; never elevate or bind arbitrary ports."""
+    if not sys.platform.startswith("linux") or type(port) is not int or (port != 80 and port not in NODE_PORTS):
         return None
     try:
         address = ipaddress.IPv4Address(bind_ip)
-        if not any(address in network for network in LAN_NETS) or not trusted_helper(HELPER):
+        if not any(address in network for network in LAN_NETS):
             return None
+        helper = HELPER
+        if not trusted_helper(helper):
+            if port != 80 or not trusted_helper(LEGACY_HELPER):
+                return None
+            helper = LEGACY_HELPER
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         with parent, child:
             parent.settimeout(0.25)
+            args = [str(helper), str(address), str(child.fileno())]
+            if helper == HELPER:
+                args.append(str(port))
             result = subprocess.run(
-                [str(HELPER), str(address), str(child.fileno())], pass_fds=(child.fileno(),),
+                args, pass_fds=(child.fileno(),),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 env={"PATH": "/usr/bin:/bin"}, timeout=2, check=False,
             )
             if result.returncode != 0:
                 return None
-            return receive_listener(parent, (str(address), 80))
+            return receive_listener(parent, (str(address), port))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def bind_private_port80(bind_ip: str) -> socket.socket | None:
+    return bind_private_port(bind_ip, 80)
