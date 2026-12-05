@@ -3,7 +3,6 @@ import errno
 import socket
 from types import SimpleNamespace
 
-import pytest
 
 import lan80_provider
 import portal
