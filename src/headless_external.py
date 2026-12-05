@@ -245,11 +245,17 @@ class ExternalPlayback:
             return None if position is None else max(0.0, (self._total - position) / rate)
 
     def media_key(self) -> tuple | None:
-        """Which external media is showing (receiver, content, receiver session), or None."""
+        """Observation cadence key, not a receiver ownership or sender-pairing fence."""
         with self._lock:
             if self._info is None:
                 return None
-            return (self._receiver, self._info.get("content_id"), self._info.get("media_session_id"))
+            info = self._info
+            content = info.get("content_id")
+            # Mirroring can switch source tabs within one transport session.
+            # Content-less renderers can similarly change tracks without a new ID.
+            source = (playback_state.external_title_identity(info)
+                      if playback_state.external_is_mirroring(info) or not content else None)
+            return (self._receiver, content, info.get("media_session_id"), source)
 
     def bind_sender(self) -> str | None:
         """Internal pairing hook: caller must authenticate and obtain sender consent."""
