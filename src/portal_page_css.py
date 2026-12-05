@@ -839,6 +839,9 @@ CSS += r"""
 #homePanel #getStarted{margin:0;padding:10px 14px}
 #homePanel .get-started-steps{margin:4px 0;gap:8px}
 @media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
+/* Live is the home screen: bounded preview height, and one column while there is no artwork (#3983). */
+#playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{max-height:150px;object-fit:contain}
 """
 
 CSS += r"""
