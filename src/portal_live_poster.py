@@ -83,6 +83,11 @@ function lpPost(url,body,controller){
   return fetch(url,{method:"POST",credentials:"same-origin",signal:controller.signal,
     headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":csrf},headers),body:JSON.stringify(body)});
 }
+function lpMissingCover(){
+  if(fig.dataset.kind==="placeholder"&&cardNote.textContent==="External source · finding artwork"){
+    cardNote.textContent="External source · artwork unavailable";fig.setAttribute("aria-label","External source artwork unavailable");
+  }
+}
 async function lpFetchCover(){
   const tk=coverToken,session=csrf;if(!tk||!session||coverFlight)return;
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
@@ -92,17 +97,18 @@ async function lpFetchCover(){
   try{
     const r=await lpPost("/api/cover",{cover_id:tk},controller);
     if(!current())return;
-    if(r.status===202){again=++coverTries<MAX_TRIES;return}
+    if(r.status===202){again=++coverTries<MAX_TRIES;if(!again)lpMissingCover();return}
     const type=r.headers.get("Content-Type");
-    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png"))return; // 404 none, 409 stale: keep the placeholder
+    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png")){lpMissingCover();return} // keep the placeholder
     const blob=await r.blob();
-    if(!current()||blob.size>MAX_ART||typeof createImageBitmap!=="function")return;
+    if(!current())return;
+    if(blob.size>MAX_ART||typeof createImageBitmap!=="function"){lpMissingCover();return}
     const bitmap=await createImageBitmap(blob);
     try{
       if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
       lpPaint(bitmap,480);lpKind("art");
     }finally{bitmap.close()}
-  }catch(_){}
+  }catch(_){if(tk===coverToken&&session===csrf)lpMissingCover()}
   finally{
     clearTimeout(deadline);if(coverFlight===controller)coverFlight=null;
     if(again&&current())retryTimer=setTimeout(()=>{retryTimer=null;void lpFetchCover()},RETRY*coverTries);
