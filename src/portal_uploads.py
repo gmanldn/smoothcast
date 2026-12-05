@@ -58,6 +58,12 @@ SWEEP_INTERVAL_SECONDS = 60 * 60
 _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
 _UPLOAD_META_SUFFIX = ".upload.json"
 _UPLOAD_META_VERSION = 1
+
+
+def _sidecar_identity(info: os.stat_result) -> tuple[int, int, int]:
+    return (info.st_ino, info.st_mtime_ns, info.st_size)
+
+
 ANNOUNCE_TTL_SECONDS = 15 * 60
 ANNOUNCE_MAX = 100
 VIDEO_SUFFIXES = frozenset({
@@ -691,6 +697,32 @@ class UploadManager:
         store.replace_bytes(self._metadata_path(upload.upload_id), raw)
         self._sync_directory()
 
+    @staticmethod
+    def _discard_examined_sidecar(meta_path: Path, examined: tuple | None) -> None:
+        """Drop a sidecar only if it is still the file recovery judged (#4112).
+
+        A peer manager may atomically replace the sidecar after it was read.
+        Claim it by rename (atomic), compare identity, and put a newer one back.
+        """
+        claim = meta_path.with_name(f".{meta_path.name}.claim-{secrets.token_hex(8)}")
+        try:
+            os.rename(meta_path, claim)
+        except OSError:
+            return  # already gone, or not claimable; the TTL sweep owns it
+        try:
+            if examined is None or _sidecar_identity(claim.lstat()) != examined:
+                try:
+                    os.link(claim, meta_path)  # fails if an even newer one exists
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        finally:
+            try:
+                claim.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def _recover_uploads(self) -> None:
         """Recover uploads at their durable checkpoint without replaying playback intent."""
         try:
@@ -706,8 +738,10 @@ class UploadManager:
             upload_id = meta_path.name[:-len(_UPLOAD_META_SUFFIX)]
             if not _UPLOAD_ID.fullmatch(upload_id):
                 continue
+            examined = None
             try:
                 meta_info = meta_path.lstat()
+                examined = _sidecar_identity(meta_info)
                 if (not stat.S_ISREG(meta_info.st_mode) or meta_path.is_symlink()
                         or meta_info.st_size > 4096):
                     raise ValueError("unsafe upload metadata")
@@ -822,17 +856,11 @@ class UploadManager:
             except FileNotFoundError:
                 # A finalized or cancelled upload may have lost its partial
                 # before its sidecar cleanup; it is not a resumable transfer.
-                try:
-                    meta_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                self._discard_examined_sidecar(meta_path, examined)
             except (OSError, UnicodeError, ValueError, TypeError, UploadError):
                 # Torn or malformed metadata never authorizes an arbitrary path
                 # or byte range. Leave its file for the TTL sweep.
-                try:
-                    meta_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                self._discard_examined_sidecar(meta_path, examined)
 
     def _verify_worker(self) -> None:
         while True:
