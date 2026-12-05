@@ -107,8 +107,15 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page = context.new_page()
                 page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
+                cover_misses = []
+
                 def response(reply):
                     line = f"{reply.request.method} {reply.url[len(origin):].split('?')[0]} -> {reply.status}"
+                    if line == "POST /api/cover -> 404":
+                        # Read the completed response after the journey, not in
+                        # the response event (headers may precede the body).
+                        cover_misses.append(reply)
+                        return
                     if reply.status >= 400 and line not in EXPECTED_HTTP:
                         try:
                             line += f" body={reply.text()[:500]!r} sent={(reply.request.post_data or '')[:200]!r} at +{time.monotonic() - t0:.1f}s"
@@ -234,6 +241,17 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page.locator('nav a[href="#queuePanel"]').first.click()
                 _wait(page, "(t) => document.getElementById('queuePanel').innerText.includes(t)", TRACKS[1])
                 steps.measure("reload -> Up Next intact", started)
+                # Generated WAV fixtures have no embedded artwork. Only the
+                # documented no-art reply is normal; a missing route or any
+                # other 404 body must still fail the journey.
+                for reply in cover_misses:
+                    try:
+                        body = reply.json()
+                    except Exception as exc:  # noqa: BLE001 - report unreadable HTTP body as failure
+                        problems.append(f"POST /api/cover -> 404 unreadable: {exc}")
+                        continue
+                    if body != {"ok": False, "error": "No cover art"}:
+                        problems.append(f"POST /api/cover -> 404 unexpected body: {body!r}")
             finally:
                 browser.close()
     finally:
