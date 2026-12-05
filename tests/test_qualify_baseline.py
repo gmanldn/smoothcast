@@ -386,3 +386,36 @@ def test_required_skipped_and_missing_success_receipt_are_blocking():
 def test_skipped_optional_lane_needs_no_artifact(tmp_path):
     assert pt.load_junit({"Regressions / Regression suite (isolated GTK)": "skipped"},
                          "a" * 40, str(tmp_path)) == {}
+
+
+@pytest.mark.parametrize("candidate,failed,expected", [
+    ({"a::1", "a::2"}, {"a::1"}, True),
+    ({"a::1"}, {"a::1"}, True),
+    ({"a::1", "a::2", "a::3"}, {"a::1"}, False),
+    ({"a::1", "a::2"}, {"a::3"}, False),
+    (None, {"a::1"}, False),
+])
+def test_owner_pinned_bootstrap_never_admits_new_debt(monkeypatch, candidate, failed, expected):
+    approved = qb.render_baseline("a" * 40, {LINUX: {"a::1", "a::2"}})
+    snapshot = qb.render_baseline("b" * 40, {LINUX: candidate}) if candidate is not None else None
+    files = {pt._BOOTSTRAP_TEST: None, pt._BOOTSTRAP_BASELINE: approved, "snap": snapshot}
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: files[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(GREEN, **{LINUX: "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset(failed), MAC: frozenset(), WIN: frozenset()})
+    assert pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok is expected
+
+
+def test_pinned_bootstrap_cannot_excuse_mypy_or_missing_receipt(monkeypatch):
+    approved = qb.render_baseline("a" * 40, {LINUX: {"a::1"}})
+    files = {pt._BOOTSTRAP_TEST: None, pt._BOOTSTRAP_BASELINE: approved, "snap": approved}
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: files[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(
+        GREEN, **{LINUX: "failure", "Verify / Type check (mypy)": "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(GREEN, **{LINUX: "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset({"a::1"}), MAC: None, WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
