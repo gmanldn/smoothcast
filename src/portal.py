@@ -468,7 +468,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         """
         with self._lock:
             if self.pin_required and not self.pin_allowed(client, pin):
-                raise PortalRequestError(401, "Incorrect PIN or too many attempts")
+                wait = self.lockout_remaining(client)
+                if wait > 0:
+                    raise PortalRequestError(
+                        401, f"Too many incorrect PINs. Wait {wait} second{'' if wait == 1 else 's'}, "
+                             "then enter the House PIN again.", code="login.locked_out")
+                raise PortalRequestError(401, "Incorrect PIN. Check the House PIN on the SmoothCast computer.")
             is_host = self.is_host_client(client)
             token, csrf, participant = (self.create_session(name, is_host=True) if is_host
                                          else self.create_session(name))
@@ -738,6 +743,11 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             while len(self._queue_command_cache) > QUEUE_COMMAND_CAPACITY:
                 self._queue_command_cache.popitem(last=False)
             return status, result
+
+    def lockout_remaining(self, client: str) -> int:
+        """Whole seconds left on this address's PIN lockout; 0 when not locked out."""
+        with self._lock:
+            return max(0, math.ceil(self._lockouts.get(client, 0.0) - self.clock()))
 
     def pin_allowed(self, client: str, pin: str) -> bool:
         now = self.clock()
