@@ -738,7 +738,7 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
         if cancelled():
             return None
         def fallback():
-            if year is not None and film_fallback is not None and not cancelled():
+            if film_fallback is not None and not cancelled():
                 return film_fallback(name, year, fetch, cancelled)
             return None
 
