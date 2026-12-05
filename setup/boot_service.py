@@ -182,7 +182,7 @@ def main(argv=None) -> int:
         if args.enable:
             enable(ROOT)
             print("SmoothCast boot unit enabled and process active; verify the web endpoint. "
-                  "Automatic updates are deferred until explicit maintenance.")
+                  "Updates are staged automatically when enabled and applied at the next service start.")
         else:
             disable(ROOT)
             print("SmoothCast boot service disabled; maintenance may proceed.")
@@ -193,4 +193,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # This installed executable owns the import wiring, like sc.py.
+    sys.path.insert(0, str(ROOT / "src"))
     raise SystemExit(main())
