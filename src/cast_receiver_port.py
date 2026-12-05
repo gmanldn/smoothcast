@@ -53,6 +53,7 @@ class CastReceiverPort:
         self._passive = False  # attached for observation only: never installed process-wide routing
         self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
+        self._loaded_media: streamer.MediaInfo | None = None
         self.clock = headless_position.StreamClock()  # source position of the current stream
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
@@ -157,6 +158,7 @@ class CastReceiverPort:
         # record), so stopping it after the new start reset the new stream (#3369).
         with self._lock:
             previous, self._session = self._session, None
+            self._loaded_media = None
             self.clock.clear()
         if previous is not None:
             self._stop_session(previous, send_stop=False)
@@ -183,6 +185,7 @@ class CastReceiverPort:
         duration = getattr(info, "duration", None)
         with self._lock:
             self._session = session
+            self._loaded_media = info
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
                              speed if isinstance(speed, (int, float)) else 1.0)
@@ -273,6 +276,7 @@ class CastReceiverPort:
         may already be playing, so the desktop never stops then either."""
         with self._lock:
             session, self._session = self._session, None
+            self._loaded_media = None
             self.clock.clear()
         if session is not None:
             self._stop_session(session, send_stop=False)
@@ -282,6 +286,7 @@ class CastReceiverPort:
             return False  # never clear a session while its LOAD is still preparing
         with self._lock:
             session, self._session = self._session, None
+            self._loaded_media = None
             self.clock.clear()
         if session is not None:
             # Session.stop already sends STOP and returns its actual verdict.
@@ -303,6 +308,21 @@ class CastReceiverPort:
             return False
 
     # -- status view ----------------------------------------------------------
+    def preview_media(self, media: str) -> streamer.MediaInfo | None:
+        """Read the verified loaded file, not a browser path or receiver URL."""
+        with self._lock:
+            info = self._loaded_media
+            session = self._session
+            state = getattr(session, "state", None)
+            if (not self._loaded.is_set() or info is None or state is None
+                    or not isinstance(info.path, pathlib.Path) or not info.path.is_absolute()
+                    or str(info.path) != str(pathlib.Path(media))
+                    or getattr(state, "file", None) != str(info.path)
+                    or getattr(info, "browser_source", None) is not None
+                    or getattr(session, "_growing_input_path", None) is not None):
+                return None
+            return info
+
     def duration_for(self, media: str) -> float:
         """Duration of the matching loaded source, without querying the receiver."""
         state = getattr(self._session, "state", None)

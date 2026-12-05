@@ -101,7 +101,7 @@ def test_live_poster_end_to_end_in_the_real_portal():
             assert page.evaluate("""(() => {
               const poster = document.getElementById('livePoster');
               const line = document.querySelector('#playback .np-timeline');
-              return poster.parentNode.id === 'playback' && !poster.hidden &&
+              return document.getElementById('playback').contains(poster) && !poster.hidden &&
                 (poster.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
                 poster.getBoundingClientRect().height > 100;
             })()""")

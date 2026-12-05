@@ -56,7 +56,7 @@ let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={}
 function lpMount(){
   const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
-  if(fig.parentNode!==host)host.insertBefore(fig,line);
+  if(!host.contains(fig))host.insertBefore(fig,line);
   observed=true;return true;
 }
 function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
@@ -130,10 +130,10 @@ async function lpFetchFrame(){
       if(wanted===want)wanted=null;return}
     const bitmap=await createImageBitmap(blob);
     try{
-      if(!current())return;
+      if(!current()||!wanted||Math.abs(stamp-wanted.position)>6)return;
       lpPaint(bitmap,320);lpKind("frame",lpClock(stamp));
-      if(want.exact||wanted===want&&Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
-      if(wanted===want&&(want.exact||Math.abs(stamp-want.position)<=0.05))wanted=null;
+      if(Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
+      if(wanted===want){if(Math.abs(stamp-want.position)<=0.05||!want.exact)wanted=null;else if(++want.tries>=MAX_TRIES)wanted=null}
     }finally{bitmap.close()}
   }catch(_){if(current()&&wanted===want)wanted=null}
   finally{
@@ -155,11 +155,14 @@ window.scLivePoster={
     const active=!!(s&&s.active);
     const nextCover=active&&typeof s.cover_id==="string"?s.cover_id:null;
     frameToken=active&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
-    const next=active?(nextCover||frameToken||"t:"+String(s.title||"")):null;
+    const external=!!(s&&s.external&&s.title);
+    const next=active?(nextCover||frameToken||"t:"+String(s.session_id||"")+":"+String(s.title||"")):
+      external?"external:"+String(s.title):"idle";
     if(next===key)return; // the same media: never repaint, whatever the status says
     key=next;coverToken=nextCover;
-    if(next===null){lpAbort();fig.hidden=true;fig.dataset.kind="";return}
     fig.hidden=false;lpReset(s);
+    if(!active&&!external){cardTitle.textContent="No media loaded";cardNote.textContent="Choose something to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","Preview: no media loaded")}
+    else if(external){cardNote.textContent="External source · still unavailable";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","External source preview unavailable")}
     if(coverToken)void lpFetchCover();
   },
   // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).

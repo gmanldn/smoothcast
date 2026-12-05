@@ -820,3 +820,23 @@ CSS += r"""
 .recovery-strip button,.recovery-strip a{min-height:44px;display:inline-flex;align-items:center}
 .recovery-strip details{margin:0}
 """
+
+# Compact Live layout: playback is the primary action, not a giant title or onboarding.
+CSS += r"""
+#dashboard>#homePanel{gap:8px}
+#homePanel>.room-heading{margin:2px 0 0;gap:6px}
+#dashboard #homePanel #homeHeading{font-size:clamp(1.15rem,2.4vw,1.55rem);line-height:1.2}
+#dashboard #homePanel #glance .glance-tile{padding:7px 12px}
+#dashboard #homePanel #playback{padding:14px;min-width:0}
+#playback .room-heading{margin-bottom:8px}
+#playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
+#playback .np-description{min-width:0}
+#playback .np-overview #livePoster{width:100%;max-width:240px;margin:0;justify-self:end}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
+#playback .np-timeline{margin:9px 0 8px}
+#dashboard #homePanel #playback .np-transport button{min-height:44px}
+#playback .np-audio{margin-top:8px;padding-top:8px}
+#homePanel #getStarted{margin:0;padding:10px 14px}
+#homePanel .get-started-steps{margin:4px 0;gap:8px}
+@media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster{justify-self:start;max-width:240px}}
+"""

@@ -10,6 +10,7 @@ private-LAN address from the harness env contract (``SMOOTHCAST_PORTAL_*``).
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 import secrets
 import sys
@@ -25,6 +26,8 @@ import media_names
 import portal
 import portal_cast_upload
 import portal_commands
+import portal_cover
+import portal_preview
 import portal_dispatch
 import portal_host_ops
 import lan_sweep
@@ -39,6 +42,8 @@ from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
 import headless_external
 import state_labels
+import task_runtime
+from web_scrub_preview import Source
 from headless_owner import HeadlessOwner
 from portal_errors import PortalRequestError
 
@@ -74,6 +79,7 @@ class HeadlessPortalHost(PortalQueueMixin):
         self._room_service = owner.room
         self._closing = False
         self._portal: object | None = None
+        self._preview_scope = None
         self.queue_durations: dict = {}
         self.on_queue_change: Callable[[], None] = lambda: None  # the daemon saves its checkpoint
         self._portal_status = portal_status.PublishedStatus()
@@ -225,7 +231,50 @@ class HeadlessPortalHost(PortalQueueMixin):
                        can_play_pause=external["can_pause"], external=external)
             if self.owner.bound_port() is None:  # a discovered receiver: its own volume
                 doc.update(volume=external["volume"], muted=self.owner.external.muted())
+        self._publish_preview(doc, room["item"] if active else None)
         return doc
+
+    def _preview_submit(self, work, lane="media") -> None:
+        runtime = task_runtime.shared()
+        if self._preview_scope is None:
+            self._preview_scope = runtime.scope()
+        if runtime.submit(lane, self._preview_scope, lambda _scope: work()) is None:
+            raise RuntimeError("preview worker unavailable")
+
+    def _cover_submit(self, work) -> None:
+        try:
+            self._preview_submit(work, "disk")
+        except RuntimeError:
+            pass  # placeholder remains; optional artwork must not break status
+
+    def _publish_preview(self, doc: dict, item: str | None) -> None:
+        """Wire the existing opaque-token bridges to the actual headless LOAD."""
+        server = getattr(self._portal, "server", None)
+        if server is None:
+            return
+        published = self.owner.preview_media(item) if item and not self._closing else None
+        source = cover = None
+        if published is not None:
+            generation, info = published
+            from video_settings import VideoSettings
+            title, year = portal_cover.parse_title(info.path.name)
+            cover = portal_cover.Cover(info.path, title, year, info.is_audio_only,
+                                      VideoSettings.from_config(self.cfg).show_cover_art)
+            duration = doc["duration"]
+            if (info.has_video and type(duration) in (int, float) and math.isfinite(duration)
+                    and duration > 0 and type(info.video_stream_index) is int
+                    and info.video_stream_index >= 0):
+                source = Source(generation, info.path, duration, info.video_stream_index)
+        preview = getattr(server, "preview_bridge", None)
+        art = getattr(server, "cover_bridge", None)
+        if preview is not None:
+            doc["preview_id"] = preview.publish(source, allow_decode=bool(
+                doc["can_seek"] and not doc["busy"] and doc["state"] in {"PLAYING", "PAUSED"}))
+            doc["can_preview"] = doc["preview_id"] is not None
+        if art is not None:
+            doc["cover_id"] = art.publish(cover)
+            doc["cover_title"] = cover.title if cover else None
+            doc["cover_year"] = cover.year if cover else None
 
     def _external_status(self, active: bool) -> dict | None:
         """The bound receiver's external media, or with none bound, a discovered one's."""
@@ -399,7 +448,10 @@ class HostedPortal:
         # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
         self.on_pin_rotated: Callable[[str], object] | None = None
         self.server.pin_rotated = self._pin_rotated
+        self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit)
+        self.server.cover_bridge = portal_cover.CoverBridge(host._cover_submit)
         host._portal = SimpleNamespace(server=self.server)
+        self.publish()
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
         if self.port_fallback:
@@ -441,6 +493,10 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
+        self.server.preview_bridge.publish(None, allow_decode=False)
+        self.server.cover_bridge.publish(None)
+        if self.host._preview_scope is not None:
+            self.host._preview_scope.cancel()
         self.host.external_watch.close()
         self.host.receivers.close()
         self.sweeper.close()

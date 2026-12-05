@@ -275,3 +275,37 @@ def test_status_says_starting_until_the_receiver_load_settles():
     work.pop()()  # the receiver accepted the LOAD
     settled = h.status()
     assert settled["state"] == "PLAYING" and settled["state_label"] == "Playing"
+
+
+def test_headless_status_publishes_and_revokes_real_preview_capabilities(tmp_path):
+    from types import SimpleNamespace
+    import portal_cover
+    import portal_preview
+    import streamer
+
+    h = host()
+    path = tmp_path / "Film.2001.mkv"
+    info = streamer.MediaInfo(path=path, duration=90.0, vcodec="h264", video_stream_index=2)
+    work = []
+    preview = portal_preview.PreviewBridge(work.append)
+    cover = portal_cover.CoverBridge(work.append)
+    h._portal = SimpleNamespace(server=SimpleNamespace(preview_bridge=preview, cover_bridge=cover))
+    selected = [("1", info)]
+    h.owner.preview_media = lambda item: selected[0] if item == str(path) else None
+    def publish(item):
+        doc = dict(duration=90.0, state="PLAYING", busy=False, can_seek=True)
+        h._publish_preview(doc, item)
+        return doc
+    first = publish(str(path))
+    assert first["can_preview"] and preview.current(first["preview_id"])
+    assert first["cover_title"] == "Film" and first["cover_year"] == 2001
+    assert cover.current(first["cover_id"])
+    assert len(work) == 1  # only artwork; no decoder on status
+    assert publish(str(path)) == first and len(work) == 1
+    selected[0] = ("2", info)
+    second = publish(str(path))
+    assert second["preview_id"] != first["preview_id"]
+    assert not preview.current(first["preview_id"])
+    idle = publish(None)
+    assert not idle["can_preview"] and idle["cover_id"] is None
+    assert not preview.current(second["preview_id"])
