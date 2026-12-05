@@ -35,6 +35,49 @@ def test_idle_host_rolls_over_without_any_click(gate):
     assert runner.snapshot()["needs_restart"] is True
 
 
+def _prepared_runner(busy, calls, prepare):
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    return portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=busy, bounce=lambda tip: calls.append("bounce") or True,
+        quit_app=lambda: calls.append("quit"), min_uptime=0, prepare=prepare)
+
+
+def test_preparation_runs_before_the_bounce_while_the_old_daemon_serves(gate):
+    calls = []
+    runner = _prepared_runner(lambda: False, calls, lambda tip: calls.append("prepare") or True)
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["prepare", "bounce", "quit"]
+
+
+def test_failed_preparation_never_bounces_and_retries_later(gate):
+    calls, ok = [], [False]
+    runner = _prepared_runner(lambda: False, calls, lambda tip: calls.append("prepare") or ok[0])
+    assert runner.check()["state"] == "deferred"
+    assert calls == ["prepare"]  # no bounce, no quit
+    ok[0] = True
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["prepare", "prepare", "bounce", "quit"]
+
+
+def test_preparation_is_idle_only_and_done_once_per_candidate(gate):
+    calls, busy = [], [True]
+    runner = _prepared_runner(lambda: busy[0], calls, lambda tip: calls.append("prepare") or True)
+    runner.check()
+    assert calls == []  # casting: no preparation work competes with playback, no bounce
+    busy[0] = False
+    runner.check()
+    assert calls == ["prepare", "bounce", "quit"]
+
+
+def test_preparation_error_is_contained(gate):
+    calls = []
+
+    def boom(tip):
+        raise RuntimeError("disk")
+    runner = _prepared_runner(lambda: False, calls, boom)
+    assert runner.check()["state"] == "deferred" and calls == []
+
+
 def test_casting_waits_and_reports_casting(gate):
     calls, busy = [], [True]
     runner = _runner(lambda: busy[0], calls)

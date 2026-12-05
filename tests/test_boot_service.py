@@ -166,6 +166,88 @@ def test_supervisor_only_activates_verified_cached_candidate(world, monkeypatch,
     assert events == ["switch", "rollback"]
 
 
+def _prepare_world(monkeypatch, tmp_path, root, events, *, probe_ok=True):
+    import auto_update as updater
+    import managed_activation
+    old, tip = "a" * 40, "b" * 40
+    stage_root = tmp_path / "stages"
+    stage_root.mkdir()
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: True)
+    monkeypatch.setattr(updater, "service_stage_root", lambda: stage_root)
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": tip})
+    monkeypatch.setattr(updater, "selected_revision", lambda _: old)
+    monkeypatch.setattr(updater, "automatic_retry_blocked", lambda *_: False)
+    monkeypatch.setattr(managed_activation, "pending_transaction", lambda _: None)
+    monkeypatch.setattr(managed_activation, "verify_release", lambda *_: events.append("verify"))
+    monkeypatch.setattr(updater, "latest_tip", lambda: tip)
+    monkeypatch.setattr(updater, "validate_staged", lambda *a, **kw: events.append("validate") or True)
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: events.append("probe") or probe_ok)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: events.append("export") or True)
+    monkeypatch.setattr(updater, "install_generation", lambda *a, **kw: events.append("switch") or True)
+    monkeypatch.setattr(updater, "defer_managed_switch", lambda *a, **kw: events.append("defer") or True)
+    monkeypatch.setattr(updater, "rollback_managed_switch", lambda *a, **kw: events.append("rollback"))
+    return updater, stage_root, old, tip
+
+
+def test_restart_window_performs_no_staging_work_when_prepared(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    assert events == ["validate", "probe", "export", "verify"]  # all before the bounce
+    events.clear()
+    assert updater.activate_service_stage(root)
+    # Only the cheap release verification and the generation switch remain.
+    assert events == ["verify", "switch", "defer"]
+    assert "export" not in events and "validate" not in events and "probe" not in events
+
+
+def test_unprepared_candidate_still_stages_in_window(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.activate_service_stage(root)
+    assert events == ["validate", "probe", "switch", "defer"]  # unchanged fallback, nothing skipped
+
+
+def test_prepared_receipt_for_another_baseline_or_tip_is_ignored(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    events.clear()
+    monkeypatch.setattr(updater, "selected_revision", lambda _: "c" * 40)  # baseline moved
+    assert updater.activate_service_stage(root)
+    assert events[:2] == ["validate", "probe"]
+    import managed_activation
+    events.clear()
+    monkeypatch.setattr(updater, "selected_revision", lambda _: old)
+
+    def tampered(*_):
+        raise managed_activation.ActivationError("release changed")
+    monkeypatch.setattr(managed_activation, "verify_release", tampered)
+    assert updater.activate_service_stage(root)
+    assert events[:2] == ["validate", "probe"]  # unverifiable release: full work again
+
+
+def test_prepare_service_candidate_refuses_unsafe_or_failed_work(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events, probe_ok=False)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert "export" not in events and not (stage_root / updater.PREPARED_RECEIPT).exists()
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: False)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: False)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: True)
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": "d" * 40})
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+
+
 def test_service_bounce_attempt_is_durable_and_rate_limited(world, monkeypatch, tmp_path):
     import auto_update as updater
     import managed_activation
