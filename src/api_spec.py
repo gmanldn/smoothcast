@@ -368,7 +368,11 @@ SCHEMAS = {
     "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
-        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"}}},
+        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"},
+        # Browser v3 sampled fingerprint: when the requester's own verified copy
+        # is already stored, the host casts/queues it and answers 200
+        # {existing: id} instead of 201 with a new upload (#4014).
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}},
 }
 
 
