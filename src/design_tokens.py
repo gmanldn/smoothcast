@@ -34,6 +34,9 @@ DARK = {
     "on_vote": "#E0F3F5",
     "vote_on": "#245A6C",
     "nav": "#202830",
+    "nav_outline": "#87BCE8",
+    "nav_active": "#B4DAFA",
+    "nav_selected": "#24394A",
     "nav_hover": "#303B45",
     "on_nav": "#F4F7FB",
     "qr_paper": "#FFFFFF",
@@ -73,6 +76,9 @@ LIGHT = {
     "on_vote": "#153D62",
     "vote_on": "#126397",
     "nav": "#E1E7EB",
+    "nav_outline": "#376B99",
+    "nav_active": "#174B7A",
+    "nav_selected": "#DCEBF8",
     "nav_hover": "#D4E0E4",
     "on_nav": "#18263A",
     "qr_paper": "#FFFFFF",
@@ -113,7 +119,8 @@ DARK.update(_CINEMATIC)
 LIGHT.update(_CINEMATIC)
 SCHEMES = {"dark": DARK, "light": LIGHT}
 # Overrides applied on top of the active scheme for prefers-contrast: more.
-HIGH_CONTRAST = {"muted": "text", "dim": "text", "border": "text", "header_line": "text"}
+HIGH_CONTRAST = {"muted": "text", "dim": "text", "border": "text", "header_line": "text",
+                 "nav_outline": "text", "nav_active": "text"}
 # forced-colors: active (Windows contrast themes) hands colour choice to the user's
 # palette, so every surface/text pair maps to a CSS system colour pair that the OS
 # guarantees readable. QR paper, scrim, shadow and avatar text stay literal.
@@ -127,6 +134,7 @@ FORCED = {
     "focus": "Highlight", "vote": "Canvas", "vote_line": "ButtonBorder",
     "on_vote": "CanvasText", "vote_on": "Highlight", "nav": "ButtonFace",
     "nav_hover": "ButtonFace", "on_nav": "ButtonText",
+    "nav_outline": "ButtonText", "nav_active": "Highlight", "nav_selected": "ButtonFace",
     "media_surface": "Canvas", "media_text": "CanvasText",
     "scene_bg": "Canvas",
     "scene_card": "Canvas",

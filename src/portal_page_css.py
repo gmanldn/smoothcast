@@ -903,10 +903,10 @@ header.app-bar::after{display:none}
 #appBar .brand h1{font-weight:800;letter-spacing:-.035em}
 #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
 #dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs);gap:var(--sc-space-xs);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
-#dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid transparent;border-radius:var(--sc-radius-sm);background:transparent;color:var(--text)}
+#dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid var(--nav-outline);border-radius:var(--sc-radius-sm);background:var(--nav);color:var(--on-nav)}
 #dashboard nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
-#dashboard nav a:hover{background:var(--nav-hover);color:var(--text)}
-#dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 14%,var(--card));border-color:color-mix(in srgb,var(--accent) 48%,var(--border));color:var(--text);box-shadow:inset 0 -2px var(--accent)}
+#dashboard nav a:hover{background:var(--nav-hover);color:var(--on-nav);border-color:var(--nav-active)}
+#dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
 #dashboard>section:not(#homePanel){background:var(--card);border-color:var(--line)}
 #dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2,#queuePanel #queueHeading{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--text)}
@@ -938,7 +938,8 @@ header.app-bar::after{display:none}
 }
 @media(prefers-contrast:more),(forced-colors:active){
  #appBar>.sc-cityscape,#scBoot::before,#livePoster[data-idle="true"] .lp-card::before{display:none}
- #dashboard nav a[aria-current="page"]{border:2px solid var(--text);color:var(--text);box-shadow:none}
+ #dashboard nav a{border-color:var(--text)}
+ #dashboard nav a[aria-current="page"]{border:2px solid var(--nav-active);color:var(--text);box-shadow:none}
  #scBoot .sc-boot-track i{background:var(--scene-accent)}
 }
 """
