@@ -2579,8 +2579,7 @@ __SC_ROOM_GLANCE__
 
 <section id="queuePanel" aria-labelledby="queueHeading"><div class="room-heading"><h2 id="queueHeading" tabindex="-1" title="Shared playback order. Drag a numbered row or use its move buttons to change the order.">Up Next</h2><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div>
 <ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Up Next is empty. Add a file, link or media below.</li></ul>
-<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
-<p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Changes are confirmed by the room.</p>
+<div id="queueManagement" class="queue-management" role="group" aria-label="Queue management"><div class="queue-management-row">
 <div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
 <span id="queueSelectionCount" role="status" aria-live="polite" title="Number of accepted queue items selected for bulk actions.">No items selected</span>
 <button id="selectVisibleQueue" class="secondary tiny" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
@@ -2590,10 +2589,14 @@ __SC_ROOM_GLANCE__
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled title="Remove selected accepted items from the shared queue after confirmation.">Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove every waiting item from Up Next for everyone, without stopping current playback." disabled>Clear Up Next</button>
 </div>
+<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
+</div>
+<p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Changes are confirmed by the room.</p>
+</div>
 
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
 <section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
-<div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry" title="Choose audio or video stored on this device to upload to the room."><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition" title="Open the supported link form to resolve and download authorised media into Up Next."><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry" title="Open Find to search the room libraries and supported external sources."><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
+<div id="queueContribution" class="queue-contribution" role="group" aria-labelledby="contributeHeading"><div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry" title="Choose audio or video stored on this device to upload to the room."><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition" title="Open the supported link form to resolve and download authorised media into Up Next."><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry" title="Open Find to search the room libraries and supported external sources."><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
 <section id="uploadCard" aria-labelledby="uploadHeading" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
 <label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple title="Choose media stored on this device">
@@ -2644,6 +2647,7 @@ __SC_ROOM_GLANCE__
 </details>
 <div class="queue-transfer-summary" aria-label="Room file transfers">
 <div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard" title="Inspect your own transfer, progress and pause or cancel controls.">Upload controls</a></div>
+</div>
 <details class="help"><summary title="Read the shared-queue rules and keyboard or drag reordering guidance.">Queue help</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>Move up / Move down</strong> move a waiting item earlier or later. <strong>Remove</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>Drag a queued title to reorder it, and drop media files anywhere in this pane to choose them for upload. Everyone here can reorder or remove waiting items.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
 </section>
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" tabindex="-1">Find something to play</h2><a href="#queuePanel">View Up Next</a></div>
