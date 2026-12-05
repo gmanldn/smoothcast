@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 import media_tools
 import paths
+import process_identity
 
 LOG_NAME = "ffplay.log"
 _LOG_TAIL_BYTES = 8192
@@ -73,6 +74,7 @@ class LocalPlayback:
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=log if log is not None else subprocess.DEVNULL,
+                env=process_identity.tagged_environment("local"),
                 start_new_session=True,
             )
         finally:

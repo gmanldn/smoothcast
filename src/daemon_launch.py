@@ -22,6 +22,7 @@ import daemon_spawn
 import ipc_platform
 import owner_arbitration
 import paths
+import process_identity
 import settings
 import store
 import version
@@ -261,6 +262,7 @@ def spawn(command: list[str], *, cwd: Path, env: dict[str, str]) -> tuple[subpro
     """
     log = log_path()
     paths.ensure_private(log.parent)
+    env = process_identity.tagged_environment("core", env)
     detach, attached = daemon_spawn.spawn_options(daemon_spawn.is_windows(), subprocess)
     if attached is not None:
         process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, **detach)

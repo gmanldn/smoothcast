@@ -1120,6 +1120,7 @@ def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: floa
     try:
         proc = subprocess.Popen(
             args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=process_identity.tagged_environment("probe"),
         )
     except OSError as exc:
         raise StreamError(f"ffprobe could not be started: {exc}") from exc
@@ -2048,6 +2049,7 @@ class Session:
             frozen_runtime.server_command(pathlib.Path(_hls_server_script()))
             + ["--port", str(self.port)]
             + (["--bind", bind_ip] if bind_ip else []),
+            env=process_identity.tagged_environment("server"),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -2526,6 +2528,7 @@ class Session:
             low_priority = False
             self.ffmpeg = subprocess.Popen(
                 args, cwd=str(ROOT),
+                env=process_identity.tagged_environment("encoder"),
                 stdout=subprocess.DEVNULL, stderr=log,
                 start_new_session=True,
                 **process_priority.launch_kwargs(low_priority),
@@ -2607,6 +2610,7 @@ class Session:
                 raise StreamError("Cast cancelled before receiver load")
             self.caster = subprocess.Popen(
                 castctl.catt_command(cast_args),
+                env=process_identity.tagged_environment("caster"),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 start_new_session=True, text=True,
             )
@@ -2902,6 +2906,7 @@ class Session:
             raise StreamError("Cast cancelled before receiver load")
         self.caster = subprocess.Popen(
             castctl.catt_command(args),
+            env=process_identity.tagged_environment("caster"),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True, text=True,
         )
