@@ -96,3 +96,24 @@ def test_self_hosted_ci_is_not_a_receiver_safety_exemption(monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_RUN_CATT_CONTRACT", "1")
     with pytest.raises(PermissionError, match="native catt refused"):
         sys.audit("subprocess.Popen", "catt", ["catt", "scan"], None, None)
+
+
+def test_file_backed_fake_is_executable_without_exempting_native_catt(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    if os.name != "posix":
+        # The legacy fake uses a POSIX shebang; still exercise native denial.
+        with pytest.raises(PermissionError, match="native catt refused"):
+            sys.audit("subprocess.Popen", "catt.exe", ["catt.exe", "scan"], None, None)
+        return
+    from fake_receivers import FakeCast
+    monkeypatch.delenv("SMOOTHCAST_RUN_CATT_CONTRACT", raising=False)
+    fake = FakeCast(tmp_path)
+    fake.add_device("Test only")
+    result = subprocess.run([str(fake.script), "scan"], capture_output=True,
+                            text=True, check=True, timeout=5)
+    assert "Test only" in result.stdout
+    assert fake.calls("scan") == [["scan"]]
+    with pytest.raises(PermissionError, match="native catt refused"):
+        sys.audit("subprocess.Popen", "catt", ["catt", "scan"], None, None)
