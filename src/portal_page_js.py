@@ -3544,6 +3544,10 @@ function syncMediaSession(s){
       if(line){line.hidden=false;line.dataset.tone="warn";line.textContent="Update status unavailable. Open Settings or retry after reconnecting."}
       return;
     }
+    const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
+    if(badge&&typeof label==="string"&&label.length<=160&&badge.textContent!==label){
+      badge.textContent=label;badge.setAttribute("aria-label","Host version "+label);
+    }
     const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     const inst=d.install;
@@ -3614,6 +3618,7 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       void scReloadWhenBack(()=>{busy=false;load()});

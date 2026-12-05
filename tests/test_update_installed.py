@@ -896,3 +896,22 @@ def test_unexpected_transaction_failure_releases_checking_state():
     runner._transaction = original
     assert runner.check()["state"] == "available"
     assert events == [("stage", TIP)]
+
+
+def test_already_applied_candidate_clears_orange_action_without_spawning():
+    runner, events = make()
+    assert runner.check()["state"] == "available"
+    runner._applied_revision = lambda: TIP
+    result = runner.apply()
+    assert result["ok"] and result["restarted"] is False
+    assert runner.snapshot()["state"] == "current"
+    assert not runner.snapshot()["can_update"]
+    assert events == [("stage", TIP)]
+
+
+def test_wrong_applied_receipt_does_not_clear_newer_candidate():
+    runner, events = make()
+    runner.check()
+    runner._applied_revision = lambda: "c" * 40
+    assert runner.snapshot()["state"] == "available"
+    assert events == [("stage", TIP)]
