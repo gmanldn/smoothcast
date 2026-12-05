@@ -57,7 +57,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     selected_index = None
     _upload_contributor: str | None = None  # the guest behind the cast-now upload (#3507)
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
-    _cast_accepted: tuple[str, float] | None = None  # (item, monotonic) of the last accepted play (#4000)
+    _cast_accepted: tuple[tuple, float] | None = None  # ((item, LOAD generation), monotonic) (#4000)
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config,
@@ -169,8 +169,6 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
 
     def _cast_path(self, path, start: float) -> str | None:
         reply = self.owner.handle("play", {"media": str(path), "start": start})
-        if reply.get("accepted"):  # #4000 ruling 1: the page's clock runs from this moment
-            self._cast_accepted = (str(path), time.monotonic())
         self._publish_portal_status()
         if reply.get("accepted"):
             return None
@@ -215,9 +213,14 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         # know (host probe first, the browser's provisional length last); never seekable.
         duration, provisional = (confirmed, False) if confirmed > 0 or not active else (
             cast_first_paint.known_duration(self, item))
-        accepted = self._cast_accepted
-        starting_age_ms = (int(max(0.0, time.monotonic() - accepted[1]) * 1000)
-                           if starting and accepted is not None and accepted[0] == item else 0)
+        # The clock runs from the first starting frame of this LOAD, however the play
+        # arrived (page, local socket, recovery); it is forgotten once the LOAD settles.
+        load = (item, getattr(self.owner, "_load_generation", None))
+        accepted = self._cast_accepted if starting else None
+        if starting and (accepted is None or accepted[0] != load):
+            accepted = (load, time.monotonic())
+        self._cast_accepted = accepted
+        starting_age_ms = int(max(0.0, time.monotonic() - accepted[1]) * 1000) if accepted else 0
         playing_state = "BUFFERING" if starting else room["status"].upper()
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed

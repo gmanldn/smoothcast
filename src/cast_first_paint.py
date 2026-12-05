@@ -20,10 +20,9 @@ MAX_PROVISIONAL_SECONDS = 7 * 24 * 3600.0
 _MAX_REMEMBERED = 64
 
 # Names receivers and Cast apps report when they have no media title of their own.
+# Only receiver/app names; a real title such as "Untitled" or "Unknown" is kept.
 GENERIC_TITLES = frozenset({
-    "default media receiver", "styled media receiver", "media receiver", "backdrop",
-    "chromecast", "google cast", "ready to cast", "casting", "smoothcast",
-    "external stream", "now playing", "unknown", "untitled",
+    "default media receiver", "styled media receiver", "media receiver", "smoothcast",
 })
 
 

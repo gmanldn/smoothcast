@@ -1726,7 +1726,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self.server.uploads.revoke_owner_keys({key})
                     return self._error(403, guest_messages.ACCESS_REMOVED)
                 portal_pool.note_started(self.server, created.get("id"), token)
-                # #4000 ruling 3: the browser's media-header length, until ffprobe confirms it.
+                # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
                 cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
             except PortalRequestError as exc:
                 return self._exception_error(exc)

@@ -2571,6 +2571,9 @@ function probeMediaDuration(file,timeoutMs=4000){
     }catch(_){finish(null)}
   });
 }
+// One probe per picked file, started at pick time (first few files) and reused by the upload.
+const mediaLengths=new WeakMap();
+function lengthFor(file){let probe=mediaLengths.get(file);if(!probe){probe=probeMediaDuration(file);mediaLengths.set(file,probe)}return probe}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
@@ -3005,8 +3008,9 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
-        const lengthProbe=probeMediaDuration(file);  // read alongside the fingerprint, bounded by its timeout
-        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES),duration=await lengthProbe;
+        const lengthProbe=lengthFor(file);  // usually already read at pick time; bounded by its timeout
+        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        const duration=await lengthProbe;
         if(cancelUpload){await discardUpload();break}
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
         if(typeof state.existing==="string"){
@@ -3254,6 +3258,8 @@ window.addEventListener("drop",event=>{
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
   const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
+  // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
+  for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
   if(quick&&file){
     if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
       $("uploadQueue").checked=true;updateUploadControls();

@@ -110,7 +110,7 @@ def test_cast_and_queue_note_the_provisional_length_for_now_playing_and_up_next(
                            _portal_upload_target=lambda: {"target_id": None})
     host._portal_upload_path = lambda payload: Path(payload["path"])
     portal_cast_upload.cast_upload(host, {"path": "/m/film.mkv", "upload_id": "u1", "duration": 90.0})
-    assert host._portal_provisional_durations == {"/m/film.mkv": 90.0}
+    assert host._portal_provisional_durations == {str(Path("/m/film.mkv")): 90.0}
 
 
 def test_reusing_a_stored_copy_forwards_the_browser_length():
@@ -150,12 +150,29 @@ def test_starting_frame_shows_known_title_and_length_and_runs_from_acceptance(tm
     assert starting["duration"] == 6000.0 and starting["duration_provisional"] is True
     assert starting["can_seek"] is False, "a provisional length never opens seeking"
     assert starting["position"] == 0.0 and starting["starting_age_ms"] >= 0
-    h._cast_accepted = (film, h._cast_accepted[1] - 2.0)
+    h._cast_accepted = (h._cast_accepted[0], h._cast_accepted[1] - 2.0)
     assert h.status()["starting_age_ms"] >= 2000, "every starting frame agrees on the anchor"
+    assert h.status()["starting_age_ms"] >= 2000
     work.pop()()  # the receiver accepted the LOAD: it confirms
     settled = h.status()
     assert settled["starting"] is False and settled["starting_age_ms"] == 0
     assert settled["title"] == "Heat"
+    assert h._cast_accepted is None, "a settled LOAD forgets its anchor"
+
+
+def test_a_play_from_the_local_socket_gets_a_fresh_anchor_never_a_stale_one():
+    from test_headless_owner import FakeReceiver
+
+    work = []
+    owner = headless_owner.HeadlessOwner(port=FakeReceiver(), spawn=work.append)
+    h = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    h._cast_accepted = (("/m/a.wav", owner._load_generation), 0.0)  # an old cast of the same item
+    assert owner.handle("play", {"media": "/m/a.wav"})["accepted"]  # not through the page
+    h.status()
+    h._cast_accepted = (h._cast_accepted[0], h._cast_accepted[1] - 1.0)
+    first = h.status()["starting_age_ms"]
+    assert 1000 <= first < 60000, "anchored at this LOAD, not the stale one"
+    assert h.status()["starting_age_ms"] >= first, "and later frames never snap back to 0:00"
 
 
 def test_starting_cover_is_the_loaded_cover_and_never_a_partial_upload(tmp_path):
@@ -206,6 +223,7 @@ def test_starting_and_provisional_length_changes_are_pushed():
     (None, "Living Room TV", False, ""),                      # the receiver's own name
     (None, "YouTube", False, ""),                             # the app's name
     ("Default Media Receiver", None, True, ""),
+    ("Heat", "Untitled", False, "Untitled"),                  # a real external title survives
 ])
 def test_title_precedence(ours, reported, own, expected):
     assert fp.choose_title(ours, reported, own=own, names=("Living Room TV", "YouTube")) == expected
@@ -281,5 +299,6 @@ def test_browser_length_probe_resolves_once_and_always_revokes():
 
 def test_upload_start_sends_the_probed_length_only_when_known():
     script = portal._HTML
-    assert "const lengthProbe=probeMediaDuration(file);" in script
+    assert "const lengthProbe=lengthFor(file);" in script
+    assert "slice(0,3))void lengthFor(picked);" in script, "probed at pick time, a few at a time"
     assert "...(duration?{duration}:{})" in script
