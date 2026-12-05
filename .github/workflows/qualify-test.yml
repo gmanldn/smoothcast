@@ -153,6 +153,11 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/ci/major_browser_smoke.py --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Profile existing browser journey evidence
+        if: always()
+        run: |
+          python scripts/ci/junit_profile.py "$RUNNER_TEMP/browser-journeys.xml" >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Browser journey cost profile unavailable"
       - name: Preserve browser-journey evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
