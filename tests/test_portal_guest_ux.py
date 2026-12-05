@@ -949,8 +949,14 @@ def test_guest_visible_text_uses_plain_words():
     offenders = [text for text in page.text if jargon.search(text)]
     assert offenders == []
     html = portal._page().decode("utf-8")
-    assert '<details class="tech-details" id="transferTech"><summary>Technical details</summary>' in html
-    assert 'id="transferTech" open' not in html  # collapsed by default
+    # Assert the disclosure semantics, not the order or exact set of attributes.
+    details = [attrs for tag, attrs in room_html().elements
+               if tag == "details" and attrs.get("id") == "transferTech"]
+    assert len(details) == 1
+    assert "tech-details" in details[0].get("class", "").split()
+    assert "open" not in details[0]  # collapsed by default, regardless of attribute order
+    assert re.search(r'<details\b[^>]*\bid="transferTech"[^>]*>\s*'
+                     r'<summary(?:\s[^>]*)?>\s*Technical details\s*</summary>', html)
 
 
 def test_mesh_stream_rows_show_total_runtime_even_without_a_position():
