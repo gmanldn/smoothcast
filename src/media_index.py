@@ -62,8 +62,8 @@ class MediaSummary:
             chapters = tuple((float(a), float(b), str(t)[:120])
                              for a, b, t in data.get("chapters") or ())
             raw = data.get("facts")
-            facts = media_probe_facts.extract({"format": raw, "streams": raw.get("streams")}
-                                              ) if isinstance(raw, dict) else {}
+            facts = (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                     if isinstance(raw, dict) else {})
             return cls(duration, start, end, stream, chapters, facts)
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
