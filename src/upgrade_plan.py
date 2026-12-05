@@ -23,6 +23,7 @@ Code = Literal[
     "writer_needs_transfer", "schema_regression", "invalid_mesh_view", "drain_in_progress",
     "service_unchanged", "service_not_isolated", "service_incompatible",
     "casting_not_idle", "continuity_unproven", "buffer_unproven", "invalid_service_view",
+    "handoff_not_ready", "handoff_identity_changed", "handoff_expired",
 ]
 _MESSAGES = {
     "allowed": "The node may be drained and activated.",
@@ -33,6 +34,9 @@ _MESSAGES = {
     "continuity_unproven": "Playback, browser, room authority or transfer continuity is not proven.",
     "buffer_unproven": "Fresh contiguous playable buffer does not cover the handoff budget.",
     "invalid_service_view": "Service upgrade evidence is missing or malformed.",
+    "handoff_not_ready": "The casting owner has not acknowledged preparation.",
+    "handoff_identity_changed": "The prepared update or media session changed; prepare again.",
+    "handoff_expired": "The casting reservation cannot cover the complete handoff budget.",
     "invalid_mesh_view": "The mesh membership view is invalid; refresh before updating.",
     "unknown_node": "That node is not part of this mesh view.",
     "drain_in_progress": "Wait for the current node to rejoin before updating another.",
@@ -256,3 +260,69 @@ def admit_service_step(step: ServiceStep, *, expected_sha: str) -> Admission:
                 or step.buffered_s - step.buffer_age_s <= step.handoff_budget_s):
             return _result("buffer_unproven")
     return Admission(True, "allowed", "The affected service may be replaced independently.")
+
+
+@dataclass(frozen=True)
+class MediaHandoff:
+    """One local monotonic-clock readiness acknowledgement from the media owner.
+
+    operation is a unique reservation nonce; media_epoch changes on LOAD,
+    seek, ownership change or worker replacement. The caller obtains live
+    identity under the same owner fence and consumes the reservation once.
+    No process operation or buffering is performed by this pure model.
+    """
+    candidate_sha: str
+    operation: str
+    service: str
+    media_epoch: str
+    worker_instance: str
+
+
+@dataclass(frozen=True)
+class MediaReady:
+    handoff: MediaHandoff
+    ready: bool
+    sampled_at: float
+    expires_at: float
+    buffered_s: float
+
+
+def admit_prepared_service(step: ServiceStep, *, expected: MediaHandoff,
+                           ack: MediaReady | None, now: float,
+                           handoff_budget_s: float) -> Admission:
+    """Require the current casting owner's explicit PREPARE acknowledgement.
+
+    Budget covers replacement, reconnect, rollback and margin. All timestamps
+    are in the same host monotonic clock domain. Revalidate immediately before
+    activation, under the reservation fence; do not interpret as restart
+    authority for the casting process or a whole node.
+    """
+    from dataclasses import replace
+
+    if (not isinstance(expected, MediaHandoff) or not _valid_sha(expected.candidate_sha)
+            or any(not isinstance(value, str) or not value or len(value) > 256
+                   for value in (expected.operation, expected.service,
+                                 expected.media_epoch, expected.worker_instance))):
+        return _result("handoff_identity_changed")
+    if not isinstance(step, ServiceStep):
+        return _result("invalid_service_view")
+    # Preserve every existing structural fence; buffering is now sourced
+    # solely from the acknowledged reservation, not the caller's estimate.
+    base = admit_service_step(replace(step, requires_buffer=False),
+                              expected_sha=expected.candidate_sha)
+    if not base.allowed:
+        return base
+    if not isinstance(ack, MediaReady) or ack.ready is not True:
+        return _result("handoff_not_ready")
+    if ack.handoff != expected:
+        return _result("handoff_identity_changed")
+    if (not all(_finite_seconds(value) for value in
+                (now, ack.sampled_at, ack.expires_at, handoff_budget_s))
+            or handoff_budget_s <= 0 or ack.sampled_at > now
+            or ack.expires_at - now <= handoff_budget_s):
+        return _result("handoff_expired")
+    return admit_service_step(replace(step, requires_buffer=True,
+                                     buffered_s=ack.buffered_s,
+                                     buffer_age_s=now - ack.sampled_at,
+                                     handoff_budget_s=handoff_budget_s),
+                              expected_sha=expected.candidate_sha)
