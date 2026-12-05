@@ -17,7 +17,7 @@ from collections.abc import Callable
 import hashlib
 import hmac
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import os
 from pathlib import Path
 import re
@@ -26,6 +26,7 @@ import threading
 import time
 import unicodedata
 
+from http_listener import ThreadingHTTPServer
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
 import mesh_model
