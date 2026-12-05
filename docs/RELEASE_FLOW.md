@@ -109,8 +109,14 @@ gates, delays or reverts a `develop` push:
   that grows the baseline. The baseline only shrinks; `--strict` (dispatch input
   `strict`) restores all-green once it is empty. With no baseline at the tip the
   strict rule applies; the owner seeds it once with dispatch input
-  `seed_baseline` after committing a baseline from a real run's JUnit
-  (`promote_test.py promote --baseline-out` writes the next file).
+  `seed_baseline` after committing a baseline from a real run's JUnit. One-time
+  seeding, from a finished qualify run `RUN` on commit `SHA`:
+  `gh run download RUN -p "regressions-SHA-*" -p "verify-SHA-*" -D junit`, then
+  `python3 scripts/ci/promote_test.py seed --sha SHA --run-id RUN --evidence-dir junit
+  --baseline-out docs/test-baseline.json`; merge that file to `develop`, and
+  dispatch Qualify with `seed_baseline` once a later snapshot contains it. After
+  each promotion the promoter opens a PR to `develop` that shrinks the file to the
+  promoted snapshot's failing set (never onto `test`, which stays a `develop` prefix).
 - **Fast-forward promotion.** When all lanes pass, `promote_test.py` opens a
   `promote/test-<sha>` PR recording the range, journal and run evidence, then
   moves `test` to the tested commit with a non-forced ref update. GitHub records

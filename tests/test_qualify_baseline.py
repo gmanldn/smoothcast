@@ -322,3 +322,15 @@ def test_a_failed_baseline_write_only_warns_after_test_moved(monkeypatch, capsys
                     "--merge-wait", "1"])
     assert code == 0 and "baseline PR was not opened: boom" in capsys.readouterr().out
     assert ("PATCH", "repos/gmanldn/smoothcast/git/refs/heads/test") in seen
+
+
+def test_seed_writes_the_failing_set_and_refuses_unreadable_evidence(monkeypatch, tmp_path):
+    jobs = {LINUX: "failure", MAC: "success"}
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: jobs)
+    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: frozenset({"a::1"}), MAC: frozenset()})
+    out = tmp_path / "baseline.json"
+    args = ["seed", "--sha", "a" * 40, "--run-id", "9", "--evidence-dir", "d", "--baseline-out", str(out)]
+    assert pt.main(args) == 0
+    assert qb.parse_baseline(out.read_text()) == {LINUX: frozenset({"a::1"})}
+    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: None})
+    assert pt.main(args) == 1
