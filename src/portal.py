@@ -2340,8 +2340,7 @@ __SC_ROOM_NAV__
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
-</div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
-<div class="np-overview"><div class="np-description"><p id="title" class="big">Nothing playing</p><p id="nowApp" class="np-app" hidden></p><p id="receiver">Playing on: —</p><p id="nowDetails" class="muted" hidden></p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p>
+<div class="np-overview"><div class="np-description"><p id="title" class="big">Nothing playing</p><p id="nowApp" class="np-app" hidden></p><p id="receiver">Playing on: —</p><p id="nowDetails" class="muted" hidden></p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
 <div class="np-timeline">
 <div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
