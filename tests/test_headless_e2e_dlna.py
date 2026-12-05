@@ -123,3 +123,31 @@ def test_a_renderer_that_refuses_the_media_is_reported_not_silent(service):
     assert until(lambda: owner.last_error != "")
     assert owner.room.snapshot()["playback"]["owner"] is None
     assert tv.calls_of("Stop") == []
+
+
+def test_web_volume_and_mute_reach_the_renderer_and_are_published(service):
+    """#3764: web volume and mute work on DLNA through RenderingControl, with read-back state."""
+    owner, tv, client, clip, publish = service
+    client.login()
+    renderer = tv.renderer()
+    owner.attach(receiver_ports.make_receiver_port(renderer.key, dlna_by_key={renderer.key: renderer}))
+    client.action("volume", value=55)
+    assert tv.volume == 55 and client.state()["volume"] == 55
+    client.action("mute")  # toggle from GetMute
+    assert tv.muted is True and client.state()["muted"] is True
+    client.action("mute")
+    assert tv.muted is False and client.state()["muted"] is False
+    assert [name for name, _ in tv.calls if name == "GetMute"]
+
+
+def test_web_volume_and_mute_are_409_when_the_renderer_has_no_rendering_control(service):
+    owner, _tv, client, _clip, _publish = service
+    client.login()
+    with FakeDlnaRenderer(name="Bare TV", rendering_control=False) as bare:
+        renderer = bare.renderer()
+        owner.attach(receiver_ports.make_receiver_port(renderer.key, dlna_by_key={renderer.key: renderer}))
+        for action, fields in (("volume", {"value": 30}), ("mute", {})):
+            status, data, _ = client.request("POST", "/api/action", {"action": action, **fields})
+            assert status == 409, (action, status, data)
+        assert bare.calls_of("SetVolume") == [] and bare.calls_of("SetMute") == []
+        assert client.state()["volume"] is None and client.state()["muted"] is None

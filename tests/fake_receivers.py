@@ -507,6 +507,8 @@ class FakeDlnaRenderer:
         if action == "SetVolume":
             self.volume = int(params.get("DesiredVolume", self.volume))
             return {}
+        if action == "GetMute":
+            return {"CurrentMute": 1 if self.muted else 0}
         if action == "SetMute":
             self.muted = params.get("DesiredMute") == "1"
             return {}

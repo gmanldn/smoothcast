@@ -53,6 +53,7 @@ class DlnaReceiverPort:
         self._local_ip = local_ip or (lambda host: streamer.host_ip(host))
         self._session: Any = None
         self._lock = threading.RLock()
+        self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
         self._poller: DlnaStatusPoller | None = None
@@ -119,7 +120,40 @@ class DlnaReceiverPort:
         """``level`` is 0..1 (the portal scale); RenderingControl wants a percentage."""
         if not self.renderer.supports_rendering_control:
             return False  # the desktop hides the volume control for such a renderer
-        return self._command(dlna.volume, max(0.0, min(1.0, float(level))) * 100)
+        percent = max(0.0, min(1.0, float(level))) * 100
+        ok = self._command(dlna.volume, percent)
+        if ok:
+            self._audio = {**self._audio, "volume": int(round(percent))}
+        return ok
+
+    def set_muted(self, muted: bool) -> bool:
+        if not self.renderer.supports_rendering_control:
+            return False
+        ok = self._command(dlna.set_muted, bool(muted))
+        if ok:
+            self._audio = {**self._audio, "muted": bool(muted)}
+        return ok
+
+    def has_volume_control(self) -> bool:
+        return bool(self.renderer.supports_rendering_control)
+
+    def audio(self) -> dict:
+        """Cached volume (whole percent) and mute; no receiver I/O."""
+        return dict(self._audio) if self.has_volume_control() else {"volume": None, "muted": None}
+
+    def refresh_audio(self) -> dict:
+        """One bounded RenderingControl read, then the cache."""
+        if self.has_volume_control():
+            self.poll()
+        return self.audio()
+
+    def _read_mute(self) -> bool | None:
+        try:
+            reply = dlna._soap(self.renderer, "GetMute", {"InstanceID": "0", "Channel": "Master"},
+                               rendering=True)
+            return dlna._value(reply, "CurrentMute").strip().lower() in {"1", "true"}
+        except Exception:  # noqa: BLE001 - mute is optional; unknown stays unknown
+            return None
 
     def stop(self) -> bool:
         self._loaded.wait(60)
@@ -147,9 +181,16 @@ class DlnaReceiverPort:
     def poll(self) -> dict | None:
         """One transport read (state, current_time, duration, volume_level) or None if unreachable."""
         try:
-            return dlna.info(self.renderer)
+            info = dlna.info(self.renderer)
         except Exception:  # noqa: BLE001 - a status probe must not raise into the portal
             return None
+        if info is not None and self.has_volume_control():
+            level = info.get("volume_level")
+            muted = self._read_mute()
+            self._audio = {
+                "volume": int(round(level * 100)) if isinstance(level, (int, float)) else self._audio["volume"],
+                "muted": muted if muted is not None else self._audio["muted"]}
+        return info
 
     def view(self) -> dict:
         """Host, state, has_info and active, as ``portal_host_ops.upload_target`` reads them."""
