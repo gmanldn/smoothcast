@@ -160,10 +160,24 @@ def _supports_boot(root: Path, args: list[str] | None = None) -> bool:
         return False
 
 
+def _supports_web(root: Path) -> bool:
+    """Do not let an old launcher silently turn web intent into a GTK window."""
+    try:
+        route = (root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        return ((root / "src" / "sc_core_daemon.py").is_file()
+                and ('FLAG = "--web-daemon"' in route or 'DEFAULT_MODE = "daemon"' in route))
+    except (OSError, UnicodeError):
+        return False
+
+
 def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> int:
     """Hand off once, preserving caller cwd, args and the installed runtime."""
     if "--boot" in args and not _supports_boot(root, args):
         print("SmoothCast: installed build lacks unattended boot support; update first.", file=sys.stderr)
+        return 1
+    if "--web-daemon" in args and not _supports_web(root):
+        print("SmoothCast: installed build lacks WebUI-only startup support; update first.",
+              file=sys.stderr)
         return 1
     script = root / "sc.py"
     if not script.is_file():
@@ -210,6 +224,10 @@ def _run_portable_cache(target: str, args: list[str]) -> int | None:
         return None
     if "--boot" in args and not _supports_boot(choice.tree, args):
         print("SmoothCast: cached build lacks unattended boot support; update first.", file=sys.stderr)
+        return 1
+    if "--web-daemon" in args and not _supports_web(choice.tree):
+        print("SmoothCast: cached build lacks WebUI-only startup support; update first.",
+              file=sys.stderr)
         return 1
     if choice.reason:
         print(f"SmoothCast: running the last downloaded build ({choice.reason}).",
@@ -285,6 +303,13 @@ def _main(argv: list[str] | None = None) -> int:
     # Tests must remain isolated even when a real installation exists.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return launch.main(args)
+
+    # Ordinary operator startup is web-first. Carry the explicit flag through
+    # the cache, installer and update handoffs, even into pre-cutover builds.
+    # Retain the explicitly selected legacy route only during migration; do
+    # not reinterpret media operands or diagnostic commands as empty launches.
+    if args in ([], ["--minimised"]) and os.environ.get("SMOOTHCAST_LAUNCH") != "native":
+        args = ["--web-daemon", *args]
 
     target = _target()
     installed = None

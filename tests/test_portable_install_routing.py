@@ -36,6 +36,7 @@ def entry(monkeypatch):
     sys.modules["installed_update"].refresh.return_value = 0
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", "native")  # explicitly exercise legacy routing
     # The not-installed path asks GitHub for the latest develop (#3020); never from a test.
     monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
     monkeypatch.setattr(module, "_target", lambda: "linux")
