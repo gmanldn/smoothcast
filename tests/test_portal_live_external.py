@@ -328,6 +328,38 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     assert reads == ["deferred", "current"] and not (navigation or writes or room.actions)
 
 
+def test_live_source_switch_never_reuses_the_previous_end_time(external_page):
+    from headless_external import ExternalPlayback
+
+    page, room = external_page.page, external_page.room
+    room.external_sample = ExternalPlayback()
+
+    def play(sample, heading, length):
+        room.external_sample.observe("Living Room TV", {"player_state": "PLAYING",
+                                     "current_time": 27, **sample}, ours=False)
+        page.evaluate("refresh()")
+        from playwright.sync_api import expect
+        expect(page.locator("#title")).to_have_text(heading)
+        expect(page.locator("#duration")).to_have_text(length)
+
+    play({"title": "Finite film", "content_id": "movie1", "duration": 600,
+          "supported_media_commands": 3}, "Finite film", "10:00")
+    assert page.locator("#seek").is_visible()
+
+    play({"title": "Live radio", "content_id": "station", "stream_type": "LIVE",
+          "supported_media_commands": 3}, "Live radio", "Live")
+    assert page.locator("#seek").is_hidden()
+    assert page.locator("#progress").get_attribute("value") is None
+
+    play({"title": "Uncatalogued clip", "content_id": "movie2",
+          "supported_media_commands": 3}, "Uncatalogued clip", "Length unknown")
+    assert page.locator("#seek").is_hidden()
+    play({"title": "Uncatalogued clip", "content_id": "movie2", "duration": 360,
+          "supported_media_commands": 3}, "Uncatalogued clip", "6:00")
+    assert page.locator("#seek").is_visible()
+    assert room.actions == []
+
+
 def test_external_state_without_block_is_named_and_read_only(external_page):
     page, room = external_page.page, external_page.room
     room.external = False

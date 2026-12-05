@@ -1366,7 +1366,8 @@ def test_exact_youtube_duration_uses_only_canonical_video_metadata(monkeypatch):
     provider = acquisition.CommandProvider(("youtube",))
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
-    monkeypatch.setattr(provider, "_search_verified", lambda *_a, **_k: True)
+    monkeypatch.setattr(provider, "_read_only_verified",
+                        lambda name, tool: (name, tool) == ("yt-dlp", provider.tools["youtube"]))
     rows = iter([
         b'{"id":"abcdefghijk","title":"Example","duration":90}\n',
         b'{"id":"aaaaaaaaaaa","title":"Other","duration":90}\n',
