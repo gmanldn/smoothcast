@@ -3631,7 +3631,11 @@ def qualification_run(sha: str) -> str | None:
         rows = jobs.get("jobs") if isinstance(jobs, dict) else None
         if not isinstance(rows, list) or len(rows) >= 100:
             continue
-        if run["conclusion"] == "success" and results_pass(rows, "Regressions / ", promote=True):
+        advisory_red = any(isinstance(job, dict)
+                           and job.get("name") in closure_evidence.STAGING_ADVISORIES
+                           and job.get("conclusion") == "failure" for job in rows)
+        if (run["conclusion"] == "success" or advisory_red) and results_pass(
+                rows, "Regressions / ", promote=True):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
         if run["conclusion"] == "failure" and baseline_promoted(rows, "Regressions / "):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
@@ -3705,7 +3709,7 @@ def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
             and results.get(f"{prefix}Regression suite (isolated GTK)") in (None, "success", "skipped")
             and not any(result in ("failure", "cancelled", "timed_out")
                         for name, result in results.items()
-                        if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
+                        if name not in closure_evidence.STAGING_ADVISORIES))
 
 
 def baseline_promoted(rows: list, prefix: str) -> bool:
@@ -3723,10 +3727,10 @@ def baseline_promoted(rows: list, prefix: str) -> bool:
             and results.get(QUALIFY_PROMOTED_JOB) == "success"
             and all(results.get(name) in ("success", "failure") for name in portable)
             and not any(result in ("cancelled", "timed_out") for name, result in results.items()
-                        if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB))
+                        if name not in closure_evidence.STAGING_ADVISORIES)
             # A red run with no red job is not a baseline promotion: unexplained, so no evidence.
             and any(result == "failure" for name, result in results.items()
-                    if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
+                    if name not in closure_evidence.STAGING_ADVISORIES))
 
 
 def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
