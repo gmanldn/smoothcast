@@ -531,3 +531,27 @@ assert.deepEqual(externalAcquireIdentity({state:"EXTERNAL",external:{acquisition
 assert.deepEqual(externalAcquireIdentity({state:"EXTERNAL",external:{duration_provenance:"mirroring",acquisition:{youtube_id:"http://private",query:null}}}),{id:null,query:null,mirror:true});
 """
     subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
+
+
+def test_exact_external_mesh_match_requires_complete_unique_online_edition():
+    source = _function("exactExternalMeshMatch")
+    checks = r"""
+const assert=require("node:assert/strict");
+const film={id:"f1990",title:"Cyrano de Bergerac",year:1990,copies:[{online:true}]};
+const old={...film,id:"f1950",year:1950};
+const episode={id:"ep",show:"Curb Your Enthusiasm",season:2,episode:3,copies:[{online:true}]};
+const response=(items,type="films")=>({partial:false,next:null,pending_origins:[],groups:[{type,items}]});
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,old])),"f1990");
+assert.equal(exactExternalMeshMatch("cyrano de bergerac",response([film])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([old])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,{...film,id:"other"}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,{...film,id:"offline-edition",copies:[{online:false}]}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([{...film,copies:[{online:false}]}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([film]),partial:true}),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([film]),next:"cursor"}),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([film]),pending_origins:["node"]}),null);
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([episode],"episodes")),"ep");
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E04",response([episode],"episodes")),null);
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([{...episode,episode:undefined}],"episodes")),null);
+"""
+    subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
