@@ -35,6 +35,8 @@ def test_registration_requires_linger_and_has_bounded_restart_policy(world):
     unit = boot_service.unit_path(config).read_text()
     assert "Type=exec" in unit and "Restart=on-failure" in unit
     assert "RestartPreventExitStatus=3" in unit and "KillMode=mixed" in unit
+    assert "RestartSec=2s" in unit and "StartLimitIntervalSec=60" in unit
+    assert "StartLimitBurst=8" in unit
     assert "SMOOTHCAST_BOOT_FOREGROUND=1" in unit
     assert "boot_service.py" in unit and "--run" in unit
     assert (root / install_location.BOOT_SERVICE_MARKER).read_bytes() == boot_service.MARKER
