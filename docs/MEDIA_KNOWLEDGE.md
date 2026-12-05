@@ -87,3 +87,23 @@ The remaining work is least-privilege selected-tab collection, authenticated
 pairing and transport, safe sender-evidence harvesting with separate provenance,
 and mocked browser-to-host qualification. No arbitrary tab/history access,
 raw media URLs, remote debugging or unconsented collection is required.
+
+
+## Permanent regression contracts (2.7.0)
+
+Run the focused tests in addition to the full platform and browser gates:
+
+    python3 -m pytest -q tests/test_sender_metadata.py tests/test_headless_external.py tests/test_external_duration_observation.py tests/test_media_knowledge.py tests/test_external_media_harvest.py tests/test_library_index_v2.py tests/test_headless_web_updater.py tests/test_portal_update_status.py tests/test_web_update_header.py
+    python3 scripts/ci/major_browser_smoke.py
+
+The real-browser gate includes the entire test_portal_live_external.py suite.
+Its acceptance cases cover first usable title, estimated vs reported runtime,
+continuous playhead, paused clock, source switch, opaque mirroring, authorised
+sender reports, expired grant, and visible deferred update with no browser
+navigation, cast command or false version advancement. Sender bridge tests
+exercise validation, replay, rebinding, expiry and rate/end clamping.
+The harvest tests cover denied worker admission, retry, dedup, database reopen
+and prevention of mirror transport facts contaminating finite source runtime.
+Keep exact-SHA full qualification; missing/skipped browser cases are not passes.
+The installed browser companion and authenticated transport (#4241) need their
+own end-to-end cases before they can be called complete.

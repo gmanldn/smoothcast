@@ -93,3 +93,37 @@ def test_nested_technical_evidence_rejects_ambiguous_and_unsafe_fields():
     assert facts["duration"] == 600 and facts["audio_codec"] == "aac"
     assert not ({"frame_rate", "audio_channels", "sample_rate_hz", "video_codec", "bitrate"} & facts.keys())
     assert "secret" not in payload
+
+
+def test_refused_worker_retries_and_mirror_transport_never_poison_durable_runtime(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    store = MediaKnowledge(path)
+    admitted, attempts = [], []
+
+    def submit(work, **kwargs):
+        attempts.append(work)
+        if len(attempts) == 1:
+            return False
+        admitted.append(work)
+        return True
+
+    harvester = ExternalHarvester(store, submit)
+    source = sample(stream_type="BUFFERED")
+    harvester.observe(source)
+    assert not admitted and not path.exists()
+    harvester.observe(source)
+    assert len(admitted) == 1
+    harvester.observe({**source, "current_time": 20})
+    assert len(admitted) == 1
+    admitted.pop()()
+    query = ("film", "example", 2020, 0)
+    key = identity_key(query=query)
+    reopened = MediaKnowledge(path)
+    assert reopened.title_duration(query) == 600
+    assert len(reopened.observations(key)) == 1
+    mirror = {**source, "display_name": "Chrome Mirroring",
+              "stream_type": "LIVE", "duration": 42, "status_text": "Casting: Example (2020)"}
+    assert evidence(mirror) is None
+    harvester.observe(mirror)
+    assert not admitted
+    assert MediaKnowledge(path).title_duration(query) == 600

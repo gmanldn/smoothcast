@@ -310,7 +310,10 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     next_poll()
     page.wait_for_function("() => document.getElementById('updateBtn').dataset.updateState === 'deferred'")
     assert page.locator("#scVersion").text_content() == original
-    assert page.locator("#updateBtn").is_hidden()
+    assert page.locator("#updateBtn").is_visible()
+    assert page.locator("#updateBtn").is_disabled()
+    assert page.locator("#updateBtn").text_content() == "Update after playback"
+    assert "v2.6.901" in page.locator("#updateBtn").get_attribute("title")
     assert page.locator("#updateStatus").is_hidden()
 
     live.update(state="current", home={"headline": "SmoothCast is up to date"},
@@ -456,4 +459,60 @@ def test_sender_title_cached_runtime_and_clock_survive_external_source_switch(ex
     expect(page.locator("#duration")).to_have_text("1:30:00 film runtime (estimated)")
     assert page.locator("#seek").is_hidden()
     assert page.evaluate("window.externalRegressionDocument === document.querySelector('#playback')")
+    assert not room.actions
+
+
+def test_paired_sender_browser_timeline_pause_expiry_and_new_source(external_page):
+    """Actual Live rendering of a previously unknown source; no real receiver or network."""
+    from headless_external import ExternalPlayback
+    from playwright.sync_api import expect
+    from sender_metadata import REPORT_TTL
+
+    page, room = external_page.page, external_page.room
+    now = [100.0]
+    model = ExternalPlayback(clock=lambda: now[0],
+                             cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": False})
+    room.external_sample = model
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("Living Room TV", mirror, ours=False)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Title unavailable")
+    expect(page.locator("#duration")).to_have_text("Tab mirroring")
+    page.evaluate("window.senderJourney = document.querySelector('#playback')")
+    token = model.bind_sender()
+    assert token
+    report = {"title": "Uncatalogued independent video", "duration": 777, "position": 123,
+              "paused": False, "rate": 1}
+    assert model.report_sender(token, 0, report)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text(report["title"])
+    expect(page.locator("#duration")).to_have_text("12:57")
+    expect(page.locator("#duration")).to_have_attribute("title", "Duration reported by the paired source tab")
+    assert page.locator("#progress").get_attribute("max") == "777"
+    assert page.locator("#seek").is_hidden()
+    first = _seconds(page.locator("#elapsed").text_content())
+    page.wait_for_function("(first) => document.getElementById('elapsed').textContent.split(':').map(Number).reduce((a,b)=>a*60+b,0)>first", arg=first)
+
+    assert model.report_sender(token, 1, {**report, "position": 130, "paused": True})
+    page.evaluate("refresh()")
+    expect(page.locator("#state")).to_have_text("External · Paused")
+    expect(page.locator("#elapsed")).to_have_text("2:10")
+    page.wait_for_timeout(1100)
+    expect(page.locator("#elapsed")).to_have_text("2:10")
+
+    now[0] += REPORT_TTL
+    page.evaluate("refresh()")
+    expect(page.locator("#duration")).to_have_text("Tab mirroring")
+    expect(page.locator("#title")).to_have_text("Title unavailable")
+    assert not model.report_sender(token, 2, report)
+    model.observe("Living Room TV", {"player_state": "PLAYING", "title": "Next film (2021)",
+                  "display_name": "Default Media Receiver", "current_time": 4,
+                  "duration": 7200, "media_session_id": 22}, ours=False)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Next film (2021)")
+    expect(page.locator("#duration")).to_have_text("2:00:00")
+    assert page.evaluate("window.senderJourney === document.querySelector('#playback')")
     assert not room.actions
