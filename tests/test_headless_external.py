@@ -1006,6 +1006,19 @@ def test_dlna_sparse_polls_keep_title_and_length_without_any_session():
     assert model.snapshot()["can_seek"] is True
 
 
+def test_a_real_title_with_a_slash_or_at_sign_reaches_the_live_card():
+    """A music or film title is shown as reported; a location is never shown as a name."""
+    model = he.ExternalPlayback(clock=Clock())
+    for title in ("AC/DC Thunderstruck (1990)", "Meet @ Noon"):
+        model.observe("tv", {"player_state": "PLAYING", "current_time": 3.0, "title": title},
+                      ours=False)
+        assert model.snapshot()["title"] == title
+    hidden = he.ExternalPlayback(clock=Clock())
+    hidden.observe("tv", {"player_state": "PLAYING", "current_time": 3.0,
+                          "title": "https://example.com/private.mkv"}, ours=False)
+    assert hidden.snapshot()["title"] is None
+
+
 @pytest.mark.parametrize("reported", [3600, 3600.0, "3600"])
 def test_a_reported_length_is_retained_whatever_numeric_form_the_receiver_uses(reported):
     """Display and retention must read the same receiver length, not diverge by type."""

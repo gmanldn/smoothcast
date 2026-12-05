@@ -127,6 +127,21 @@ def test_external_metadata_is_receiver_only_and_never_invents_bytes():
     )
 
 
+def test_external_titles_may_contain_a_slash_or_at_sign_but_never_a_location():
+    """Real titles ("AC/DC", "Meet @ Noon") stay; URLs, paths, hosts and e-mails never do."""
+    for title in ("AC/DC Thunderstruck (1990)", "Meet @ Noon", "20/20", "Mr. Robot/Season 2"):
+        assert playback_state.external_media_labels({"title": title})[0] == title
+    assert playback_state.external_title_query({"title": "AC/DC Thunderstruck (1990)"}) == (
+        "film", "ac/dc thunderstruck", 1990, 0)
+    assert playback_state.external_title_query({"title": "Meet @ Noon"}) == (
+        "programme", "meet @ noon", 0, 0)
+    for locator in ("https://example.com/a.mkv", "file:///private/Film.mkv",
+                    "/private/Film 2020.mkv", "C:\\media\\Film.mkv",
+                    "192.168.1.5:8000/live.m3u8", "nas.local/film.mkv", "user@example.com"):
+        assert playback_state.external_media_labels({"title": locator})[0] == "External stream", locator
+        assert playback_state.external_title_query({"title": locator}) is None, locator
+
+
 def test_catt_nested_metadata_title_rejects_another_apps_media():
     # `catt info -j` has no top-level title; it is inside media_metadata (#686).
     other = {"player_state": "PLAYING", "content_id": "http://192.168.0.16:8010/x",

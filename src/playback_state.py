@@ -294,6 +294,31 @@ _GENERIC_EXTERNAL_TITLES = frozenset({
     "casting tab", "casting desktop", "screen mirroring", "title unavailable",
 })
 
+_SCHEME = re.compile(r"(?i)^(?:https?|file|ftp|data|blob|magnet|chrome|javascript):")
+_DRIVE_PATH = re.compile(r"(?i)^[a-z]:[\\/]")
+_IPV4_PREFIX = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/\\]|$)")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def _looks_like_locator(text: str) -> bool:
+    """A URL, local path, address or e-mail is a location, never a media title.
+
+    Real titles may contain a slash or an at sign ("AC/DC", "Meet @ Noon"), so
+    only locator-shaped text is rejected: a scheme, a drive or absolute path, a
+    host with a path, an IPv4 address or a bare e-mail. No title is ever
+    fetched, sent or resolved from a location.
+    """
+    if _SCHEME.match(text) or "\\" in text or "://" in text:
+        return True
+    if text.startswith(("/", "./", "../")) or _DRIVE_PATH.match(text):
+        return True
+    if _IPV4_PREFIX.match(text) or _EMAIL.fullmatch(text):
+        return True
+    if "/" in text:
+        head = text.split("/", 1)[0]
+        return "." in head and " " not in head  # a host or filename with a path
+    return False
+
 
 def _generic_external_title(value, info):
     if not isinstance(value, str) or not value.strip():
@@ -313,9 +338,9 @@ def _sender_media_title(info):
               if isinstance(status, str) else None)
     for value in (meta.get("title"), info.get("title"), sender[1] if sender else None):
         if (_generic_external_title(value, info) or len(value) > 256
-                or any(not ch.isprintable() or ch in "/\\@" for ch in value)
-                or re.fullmatch(r"[0-9a-fA-F]{24,}", value.strip())
-                or re.match(r"(?i)^(?:https?|file|ftp|data|blob|magnet|chrome|javascript):", value.strip())):
+                or _looks_like_locator(value.strip())
+                or any(not ch.isprintable() for ch in value)
+                or re.fullmatch(r"[0-9a-fA-F]{24,}", value.strip())):
             continue
         return value.strip()
     return None
@@ -355,7 +380,7 @@ def external_title_query(info: dict | None) -> tuple | None:
     if not title:
         return structured
     if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
-            or any(c in title for c in "/\\@")
+            or _looks_like_locator(title.strip())
             or any(not c.isprintable() for c in title)):
         return None
     # A colon followed by whitespace is ordinary subtitle punctuation. Normalise
