@@ -2,8 +2,10 @@
 
 **Normal development uses `develop` only.** No agent, automated test, updater
 or GitHub Action merges, promotes or synchronises `main`. The project owner
-alone decides when to integrate `develop` into `main`; there is no
-automatic release PR or dependency on main's version or CI verdict.
+alone decides when to integrate a qualified `test` candidate into `main`;
+there is no automatic release PR. Owner ruling #3829 (5 December 2026):
+installed updates follow official `develop` without waiting for `test` or
+hosted qualification. `test` is solely the release-candidate staging branch.
 
 ## Day-to-day versioning
 
@@ -149,18 +151,16 @@ gates, delays or reverts a `develop` push:
   ledger and at most three `gh` calls cached 60 s; without `gh` the GitHub rows
   read `?` and are named as unavailable.
 
-`test` proves automated lanes only: hardware and device acceptance stay
-separate, and integrating `test` or `develop` into `main` is the owner's call.
+`test` is exclusively the candidate staging branch for owner-reviewed main
+integration. Automated evidence does not replace hardware acceptance.
 
 Rolling deployment stages immutable trusted candidates while the current generation
 stays live. New trusted stages require the exact committer date/time; missing
 provenance is an error, not a reduced identity badge. Preserve current, previous,
-user data and active media on staging failure. Automatic activation requires the
-exact-SHA green regression verdict, enforced in
-`setup/auto_update.py:qualified_regression`; pending, failed, missing or
-unreadable verdicts defer activation. The staged tree must also parse and pass
-the GUI-free runtime health probe before the switch. The installed update button
-uses the same verdict and local integrity/runtime preflight before calling a
+user data and active media on staging failure. Installed activation follows the latest official develop SHA without consulting
+hosted regression verdicts or test promotion (#3829). The staged tree must
+pass local provenance, integrity, forward-ancestry and GUI-free runtime health
+checks. The installed update button uses those same local checks before calling a
 staged build ready. The detached helper repeats the checks and acknowledges
 readiness before shutdown. Managed generations switch an atomic reference
 and require exact-build first-paint acknowledgement; unconfirmed activation
@@ -171,7 +171,7 @@ qualification remains separate.
 
 ## Owner-controlled integration and publishing
 
-1. Explicitly inspect and review the desired develop revision and reconcile
+1. Explicitly inspect and review the qualified test candidate and reconcile
    any differences with main using the repository's protected-branch rules.
 2. **Manually** merge/update `main` through an authorised owner action.
    Never bypass branch protection, force-push or enable automatic promotion.
@@ -346,7 +346,7 @@ preserves the branch. This client-side fence is defence in depth, not a substitu
 for server-side enforcement against other writers. Full SHA is immutable identity, and ties within one UTC second
 are ordered by the strictly increasing PATCH.
 
-MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
+MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify release candidates, not installed develop updates;
 they do not retroactively gate integration. Agents never push to `develop` or
 `main`, tag, publish, force-update another branch, or rewrite a colleague's
 ticket branch. `ship` may use `--force-with-lease` only on its own ticket branch
