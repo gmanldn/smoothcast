@@ -278,6 +278,30 @@ def external_is_mirroring(info: dict | None) -> bool:
     return isinstance(info, dict) and str(info.get("display_name") or "").strip().casefold() == "chrome mirroring"
 
 
+_GENERIC_EXTERNAL_TITLES = frozenset({
+    "default media receiver", "styled media receiver", "media receiver", "smoothcast",
+    "chrome", "chrome mirroring", "chrome tab casting", "tab casting",
+    "casting tab", "casting desktop", "screen mirroring",
+})
+
+
+def _generic_external_title(value, info):
+    if not isinstance(value, str) or not value.strip():
+        return True
+    name = value.strip().casefold()
+    app = info.get("display_name")
+    return name in _GENERIC_EXTERNAL_TITLES or (
+        isinstance(app, str) and name == app.strip().casefold())
+
+
+# Only explicit technical release markers, not words such as "web" or "proper"
+# which may be part of a real title. No source URLs or paths are parsed.
+_RELEASE_NOISE = re.compile(
+    r"(?i)[ ._-]+(?:480p|576p|720p|1080p|2160p|4320p|"
+    r"web[- ._]?dl|web[- ._]?rip|blu[- ._]?ray|brrip|bdrip|"
+    r"hdtv|dvdrip|remux|x26[45]|h[. ]?26[45]|hevc)(?![a-z0-9]).*$")
+
+
 def external_title_query(info: dict | None) -> tuple | None:
     """Recognise an episode, year-qualified film, or candidate programme title.
 
@@ -293,14 +317,13 @@ def external_title_query(info: dict | None) -> tuple | None:
         # The generic receiver title is not the mirrored tab's content.
         # Only explicit media metadata can identify a catalogue candidate.
         title = meta.get("title")
-        if isinstance(title, str) and title.strip().casefold() in {
-                "chrome", "chrome mirroring", "chrome tab casting", "tab casting",
-                "casting tab", "casting desktop", "screen mirroring", "default media receiver"}:
+        if _generic_external_title(title, info):
             title = None
         if external_video_identity(info):
             return None  # inconsistent app/media status: do not borrow a previous video ID
     else:
-        title = info.get("title") or meta.get("title")
+        title = next((v for v in (info.get("title"), meta.get("title"))
+                      if not _generic_external_title(v, info)), None)
     if not title:
         return structured
     if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
@@ -337,16 +360,18 @@ def external_title_query(info: dict | None) -> tuple | None:
         return ("episode", name, int(season), int(number)) if name else None
     if structured:
         return structured
-    year = re.search(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
-    if year:
+    years = [m for m in re.finditer(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
+             if title[:m.start()].strip(" ._-([")]
+    for year in reversed(years):
         name = " ".join(re.sub(r"[._]+", " ", title[:year.start()]).strip(" -([").split())
         tail = title[year.end():]
         if name and (not tail.strip(" )]") or re.match(
                 r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
             return "film", name.casefold(), int(year.group()), 0
     # A bare programme is a search candidate, not an exact episode match.
+    title = _RELEASE_NOISE.sub("", title).strip(" ._-")
     if (re.search(r"(?i)\bS\d{1,2}E\d+|\b\d{1,2}x\d+|\b(?:live|news|stream|unknown)\b", title)
-            or year or len(title) < 3 or not any(ch.isalpha() for ch in title)):
+            or years or len(title) < 3 or not any(ch.isalpha() for ch in title)):
         return None
     name = " ".join(re.sub(r"[._]+", " ", title).casefold().split())
     return ("programme", name, 0, 0) if name else None
@@ -491,11 +516,12 @@ def external_display_clock(info: dict | None, state: str,
 def _external_title(fields: dict) -> str:
     meta = fields.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    for value in (fields.get("title"), meta.get("title"), meta.get("subtitle"),
-                  meta.get("artist")):
-        if isinstance(value, str) and value.strip():
+    values = (fields.get("title"), meta.get("title"), meta.get("subtitle"), meta.get("artist"))
+    for value in values:
+        if not _generic_external_title(value, fields):
             return value.strip()[:256]
-    return ""
+    # A generic label can describe mirroring, but must never mask a real title.
+    return next((v.strip()[:256] for v in values if isinstance(v, str) and v.strip()), "")
 
 
 _FORMAT_NAMES = {
