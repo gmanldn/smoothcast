@@ -1049,10 +1049,10 @@ def activate_service_stage(installed: Path, *, log=print) -> bool:
     No live primary is stopped. Never fall back to replacing flat sources;
     the existing managed launch receipt remains the final activation gate.
     """
-    import launch
-    import managed_activation
-
     try:
+        import launch
+        import managed_activation
+
         if not setting_enabled(installed):
             return False
         stage_root = service_stage_root()
