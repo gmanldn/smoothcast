@@ -150,8 +150,9 @@ def queue_pr(monkeypatch, remote, task):
             payload = ([{"number": 9, "headRefOid": state["source"]}]
                        if state["creates"] else [])
         elif cmd == ("pr", "create"):
-            source = task["pending_pr"]["sha"]
-            assert task["pending_pr"]["queued"] is True
+            receipt = agent.private_task()["pending_pr"]
+            source = receipt["sha"]
+            assert receipt["queued"] is True
             assert run(remote, "rev-parse", f"refs/heads/{branch}") == source
             state.update(creates=state["creates"] + 1, source=source)
             return subprocess.CompletedProcess(args, 0, "https://example.invalid/pull/9", "")
@@ -163,7 +164,7 @@ def queue_pr(monkeypatch, remote, task):
             if state.get("merge"):
                 payload.update(headRefOid=state["head"], mergeCommit={"oid": state["merge"]})
         elif cmd == ("pr", "edit"):
-            assert task["pending_pr"]["pr"] == 9
+            assert agent.private_task()["pending_pr"]["pr"] == 9
             state["labels"] += 1
             return subprocess.CompletedProcess(args, 0, "", "")
         else:
