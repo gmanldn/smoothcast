@@ -612,6 +612,20 @@ def cmd_promote(args) -> int:
     return 0
 
 
+def cmd_seed(args) -> int:
+    """Write a baseline file from a real run's JUnit. Reads only; never writes to GitHub."""
+    sha = _check_sha(args.sha)
+    jobs = run_jobs(args.repo, args.run_id)
+    junit = load_junit(jobs, sha, args.evidence_dir)
+    unreadable = sorted(job for job, ids in junit.items() if ids is None)
+    if unreadable:
+        raise PromoteError("no readable JUnit for: " + ", ".join(unreadable))
+    failing = {job: ids for job, ids in junit.items() if ids}
+    Path(args.baseline_out).write_text(qb.render_baseline(sha, failing), encoding="utf-8")
+    print(f"seeded {sum(map(len, failing.values()))} failing id(s) in {len(failing)} lane(s) -> {args.baseline_out}")
+    return 0
+
+
 def cmd_red(args) -> int:
     sha, repo = _check_sha(args.sha), args.repo
     lanes = parse_lanes(args.lane)
@@ -639,7 +653,7 @@ def cmd_red(args) -> int:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name, handler in (("plan", cmd_plan), ("promote", cmd_promote), ("red", cmd_red),
+    for name, handler in (("plan", cmd_plan), ("seed", cmd_seed), ("promote", cmd_promote), ("red", cmd_red),
                           ("mark", cmd_mark)):
         command = sub.add_parser(name)
         command.add_argument("--sha", required=True)
@@ -647,7 +661,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if name == "plan":
             command.add_argument("--cadence", action="store_true",
                                  help="enforce the automatic half-hour admission budget")
-        else:
+        elif name != "seed":
             command.add_argument("--run-url", required=True)
         if name in ("promote", "red"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
@@ -662,6 +676,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--baseline-pr", action="store_true",
                                  help="after promoting, open a develop PR shrinking docs/test-baseline.json")
             command.add_argument("--baseline-out", help="write the next baseline JSON here after promoting")
+        if name == "seed":
+            command.add_argument("--run-id", type=int, required=True, help="the Actions run whose JUnit is read")
+            command.add_argument("--evidence-dir", required=True, help="gh run download target")
+            command.add_argument("--baseline-out", required=True, help="e.g. docs/test-baseline.json")
         if name == "mark":
             command.add_argument("--from", dest="previous", required=True,
                                  help="the test tip before this run promoted")
