@@ -102,9 +102,10 @@ def start(bind_ip: str, name: str, port: int) -> EntryRedirect | None:
         if exc.errno not in (errno.EACCES, errno.EPERM) or ENTRY_PORT != 80:
             return None
         from lan80_provider import bind_private_port80
-        listener = bind_private_port80(bind_ip)
-        if listener is None:
+        provided = bind_private_port80(bind_ip)
+        if provided is None:
             return None
+        listener = provided
         try:
             listener.settimeout(0.25)
         except OSError:
