@@ -118,7 +118,7 @@ def test_youtube_precedes_title_and_local_hints():
     metadata, generation = observation.observe(info, "TV", enabled=True, title_enabled=True)
     assert external_display_duration(info, metadata, generation=generation) == (120.0, "provider")
     assert external_display_duration(info) == (800.0, "estimate")
-    assert external_display_duration({**info, "display_name": "Chrome Mirroring"}) == (0.0, "unknown")
+    assert external_display_duration({**info, "display_name": "Chrome Mirroring"}) == (0.0, "mirroring")
     assert external_title_query({"title": "/private/Film.2020.mkv"}) is None
     assert external_title_query({"title": "Film.2020.1080p.mkv"}) == ("film", "film", 2020, 0)
     assert external_title_query({"title": "Show.S01E01E02.mkv"}) is None
