@@ -2415,3 +2415,9 @@ def test_batch_candidate_discovery_survives_legacy_endpoint_failure(tmp_path, mo
                                  verdict_fn=lambda sha: sha == green, fetch=fetch) == green
     assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: pending,
                                  verdict_fn=lambda _: False, fetch=fetch) == pending
+
+
+def test_installer_text_matches_update_interval():
+    bootstrap = (Path(A.__file__).parent / "bootstrap.py").read_text(encoding="utf-8")
+    minutes = int(A.INTERVAL_S // 60)
+    assert f"checking develop every {minutes} minutes" in bootstrap
