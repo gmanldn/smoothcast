@@ -32,6 +32,13 @@ class ReceiverPort(Protocol):
     def stop(self) -> bool: ...
     def seek(self, position: float) -> bool: ...
     def set_volume(self, level: float) -> bool: ...
+    # Optional audio surface (#3764). A port that lacks ``has_volume_control`` is
+    # treated as controllable; ``audio`` is a cached read, ``refresh_audio`` one
+    # bounded receiver read.
+    def set_muted(self, muted: bool) -> bool: ...
+    def has_volume_control(self) -> bool: ...
+    def audio(self) -> dict: ...
+    def refresh_audio(self) -> dict: ...
 
 
 def _refuse(reason: str, command: str) -> dict:
@@ -190,6 +197,15 @@ class HeadlessOwner(ReceiverStatusMixin):
             return {"host": "", "state": "OFFLINE", "has_info": False, "active": False}
         return view()
 
+    def receiver_audio(self) -> dict:
+        """Last acknowledged volume (whole percent) and mute of the bound receiver, from
+        the port's cache; ``None`` values mean unknown or no control. Never does I/O."""
+        audio = getattr(self._port, "audio", None)
+        raw = audio() if audio is not None else {}
+        volume, muted = raw.get("volume"), raw.get("muted")
+        return {"volume": volume if type(volume) is int else None,
+                "muted": muted if type(muted) is bool else None}
+
     # -- commands -----------------------------------------------------------
     def handle(self, command: str, args: dict) -> dict:
         if self._closing:
@@ -254,14 +270,15 @@ class HeadlessOwner(ReceiverStatusMixin):
         mine = state["owner"] == OWNER_ID
         if command == "play":
             return self._play(port, args["media"], start=args.get("start", 0.0))
-        if command in ("seek", "volume"):
+        if command in ("volume", "mute"):
+            return self._audio_command(port, command, args)
+        if command == "seek":
             if command == "seek" and (not mine or args["position"] < 0):
                 return _refuse("not_playing" if not mine else "bad_arguments", command)
             reload_at_seek = getattr(port, "reload_at_seek", None)
             if command == "seek" and reload_at_seek is not None and reload_at_seek(args["position"]):
                 return {**self._play(port, state["item"], start=args["position"]), "command": command}
-            ok = (port.seek(args["position"]) if command == "seek"
-                  else port.set_volume(args["level"]))
+            ok = port.seek(args["position"])
             return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
         if not mine or state["status"] == "idle":
             return _refuse("not_playing", command)
@@ -288,6 +305,29 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._send("play", item=state["item"] or "")
         else:
             return _refuse("unknown_command", command)
+        return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
+
+    def _audio_command(self, port: ReceiverPort, command: str, args: dict) -> dict:
+        """volume / mute: refused with ``no_volume_control`` when the receiver offers none,
+        accepted only when the receiver acknowledged it. ``mute`` without ``muted`` toggles
+        from a fresh receiver read, never from a guess."""
+        has_control = getattr(port, "has_volume_control", None)
+        if has_control is not None and not has_control():
+            return _refuse("no_volume_control", command)
+        if command == "volume":
+            ok = port.set_volume(args["level"])
+        else:
+            set_muted = getattr(port, "set_muted", None)
+            if set_muted is None:
+                return _refuse("no_volume_control", command)
+            muted = args.get("muted")
+            if muted is None:
+                refresh = getattr(port, "refresh_audio", None)
+                current = (refresh() if refresh is not None else {}).get("muted")
+                if type(current) is not bool:
+                    return _refuse("mute_state_unknown", command)
+                muted = not current
+            ok = set_muted(bool(muted))
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _play(self, port: ReceiverPort, media: str, start: float = 0.0) -> dict:

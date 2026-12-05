@@ -1021,7 +1021,7 @@ class _Handler(BaseHTTPRequestHandler):
         state = peeked[1] if peeked is not None else {}
         items = state.get("queue")
         fields = tuple(state.get(k) for k in (
-            "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
+            "title", "state", "receiver", "duration", "volume", "muted", "can_seek", "active", "busy",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",

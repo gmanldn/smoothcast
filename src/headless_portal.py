@@ -39,7 +39,7 @@ import headless_discovery
 from headless_owner import HeadlessOwner
 from portal_errors import PortalRequestError
 
-TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek"})
+TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute"})
 NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
 
 
@@ -184,6 +184,7 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "state": room["status"].upper(),
                 "state_label": room["status"].title(), "active": active,
                 "receiver": self.owner.snapshot()["receiver"] or "",
+                **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
                 "position": room["position"], "duration": duration, "can_seek": duration > 0,
@@ -199,6 +200,16 @@ class HeadlessPortalHost(PortalQueueMixin):
             command = "pause" if status == "playing" else "resume"
         elif operation == "stop":
             command = "stop"
+        elif operation == "volume":
+            value = payload.get("value")
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
+                raise PortalRequestError(400, "Volume must be from 0 to 100")
+            command, args = "volume", {"level": value / 100}
+        elif operation == "mute":
+            muted = payload.get("value")  # absent: toggle from a fresh receiver read
+            if muted is not None and not isinstance(muted, bool):
+                raise PortalRequestError(400, "Mute must be on or off")
+            command, args = "mute", {"muted": muted}
         else:
             value = payload.get("value")
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -207,6 +218,10 @@ class HeadlessPortalHost(PortalQueueMixin):
         reply = self.owner.handle(command, args)
         self._publish_portal_status()
         if not reply.get("accepted"):
+            if reply.get("reason") == "no_volume_control":
+                raise PortalRequestError(409, f"Receiver {command} is unavailable")
+            if reply.get("reason") == "mute_state_unknown":
+                raise PortalRequestError(409, "The receiver did not report its mute state")
             raise PortalRequestError(409, NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner"
                                      else "There is nothing playing" if reply.get("reason") == "not_playing"
                                      else "The receiver did not accept that command.")

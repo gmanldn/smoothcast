@@ -255,6 +255,26 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
     assert main.receiver._volume == pytest.approx(0.25)
 
 
+def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_advance_service):
+    """#3764: the room page's volume slider and mute button work with no GTK window.
+    A private daemon: the shared one may still be settling another scenario's LOAD."""
+    main = auto_advance_service
+    assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT)
+    client = main.client
+    client.login()
+    assert until(lambda: client.state().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
+    client.action("volume", value=40)
+    assert until(lambda: main.receiver._volume == pytest.approx(0.4), TRANSPORT_WAIT)
+    assert until(lambda: client.state().get("volume") == 40, TRANSPORT_WAIT)
+    client.action("mute")  # toggle from a fresh receiver read
+    assert until(lambda: main.receiver._muted is True, TRANSPORT_WAIT)
+    assert until(lambda: client.state().get("muted") is True, TRANSPORT_WAIT)
+    client.action("mute")
+    assert until(lambda: main.receiver._muted is False, TRANSPORT_WAIT)
+    assert until(lambda: client.state().get("muted") is False, TRANSPORT_WAIT)
+
+
 def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(auto_advance_service):
     service = auto_advance_service
     service.client.login()
