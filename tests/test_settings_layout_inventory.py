@@ -83,7 +83,7 @@ def test_jump_links_point_at_real_sections_and_cover_every_panel():
 def test_filter_and_jump_behaviour_ships_scoped_to_settings():
     js, css = portal_page_js.JS, portal_page_css.CSS
     assert 'data-settings-jump' in settings_catalog.settings_jump_html()
-    assert "dataset.settingsJump" in js and "applyFilter" in js and "sc-filtered" in js
+    assert "dataset.settingsJump" in js and "typeof MutationObserver" in js and "applyFilter" in js and "sc-filtered" in js
     assert "#advancedPanel .sc-filtered" in css and ".settings-jump-links" in css
     # Filtering hides by class only, so no control is removed from the document or its tab order of record.
     assert "remove()" not in js[js.index("function applyFilter"):js.index("function applyFilter") + 900]

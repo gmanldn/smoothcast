@@ -1464,7 +1464,7 @@ async function saveHostSetting(key,input){
     status.textContent=needle?(shown?shown+(shown===1?" setting matches.":" settings match."):"No settings match."):"";
   }
   box.addEventListener("input",applyFilter);
-  new MutationObserver(syncLinks).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
+  if(typeof MutationObserver==="function")new MutationObserver(syncLinks).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
   syncLinks();
 })();
 function renderRoomIdentity(room){
