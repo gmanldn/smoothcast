@@ -29,6 +29,7 @@ from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_s
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
 import store
+import task_runtime
 import update_admission
 from portal_upload_activity import format_portal_activity, stale_early_casts  # noqa: F401 - re-exported
 
@@ -328,6 +329,7 @@ class UploadManager:
         self._verify_lock = threading.Condition()
         self._verify_pending: list[str] = []
         self._verify_thread: threading.Thread | None = None
+        self._verify_scope: task_runtime.Scope | None = None
         self._closed = False
         self._media_catalogue_lock = threading.Lock()
         self._media_catalogue_instance: media_catalogue.MediaCatalogue | None = None
@@ -759,26 +761,30 @@ class UploadManager:
                 # or byte range. Leave its file for the TTL sweep.
                 discard_examined_sidecar(meta_path, examined)
 
-    def _verify_worker(self) -> None:
+    def _verify_worker(self, scope: task_runtime.Scope) -> None:
         while True:
             with self._verify_lock:
-                while not self._verify_pending and not self._closed:
-                    self._verify_lock.wait()
-                if self._closed:
+                if self._closed or scope.cancelled or not self._verify_pending:
                     self._verify_pending.clear()
-                    self._verify_thread = None
+                    self._verify_thread = self._verify_scope = None
                     self._verify_lock.notify_all()
                     return
                 upload_id = self._verify_pending[0]
+            completed = False
             try:
-                self._verify_stored(upload_id)
+                self._verify_stored(upload_id, scope)
+                completed = True
             finally:
                 with self._verify_lock:
-                    if self._verify_pending and self._verify_pending[0] == upload_id:
+                    if not completed:
+                        # Runtime records the exception; future probes may retry.
+                        self._verify_pending.clear()
+                        self._verify_thread = self._verify_scope = None
+                    elif self._verify_pending and self._verify_pending[0] == upload_id:
                         self._verify_pending.pop(0)
                     self._verify_lock.notify_all()
 
-    def _verify_stored(self, upload_id: str) -> None:
+    def _verify_stored(self, upload_id: str, scope: task_runtime.Scope) -> None:
         """Hash one stored file off the request thread; record its stat identity."""
         with self._lock:
             upload = self._uploads.get(upload_id)
@@ -798,7 +804,8 @@ class UploadManager:
         else:
             ok = before == after and (digest, length) == (expected, upload.size)
         with upload.lock:
-            if upload.cancelled or upload.complete_path != path or upload.media_digest != expected:
+            if (scope.cancelled or self._closed or upload.cancelled
+                    or upload.complete_path != path or upload.media_digest != expected):
                 return
             if not ok:
                 upload.verify_failed = True
@@ -817,9 +824,17 @@ class UploadManager:
                 return
             self._verify_pending.append(upload_id)
             if self._verify_thread is None:
-                self._verify_thread = threading.Thread(
-                    target=self._verify_worker, name="upload-verify", daemon=True)
-                self._verify_thread.start()
+                runtime = task_runtime.shared()
+                scope = runtime.scope()
+                self._verify_scope = scope
+                self._verify_thread = runtime.spawn_daemon(
+                    "upload-verify", scope, self._verify_worker,
+                    thread_name="upload-verify", run_after_cancel=True)
+                if self._verify_thread is None:
+                    # Admission refused during shutdown: never strand a probe.
+                    scope.cancel()
+                    self._verify_scope = None
+                    self._verify_pending.clear()
             self._verify_lock.notify_all()
 
     def wait_for_verification(self, timeout: float = 5.0) -> bool:
@@ -1777,6 +1792,9 @@ class UploadManager:
         """
         with self._verify_lock:
             self._closed = True
+            if self._verify_scope is not None:
+                self._verify_scope.cancel()
+            self._verify_pending.clear()
             self._verify_lock.notify_all()
         with self._lock:
             uploads = list(self._uploads.values())

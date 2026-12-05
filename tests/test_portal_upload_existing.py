@@ -199,3 +199,100 @@ def test_recovered_receipt_is_rehashed_off_thread_before_reuse(tmp_path):
         assert restarted.find_existing("intruder", "film.mkv", len(DATA), fingerprint) is None
     finally:
         restarted.close()
+
+
+def test_checksum_worker_coalesces_and_can_restart_after_drain(tmp_path, monkeypatch):
+    import threading
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def verify(upload_id, scope):
+        assert not scope.cancelled
+        calls.append(upload_id)
+        if upload_id == "first":
+            entered.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(uploads, "_verify_stored", verify)
+    try:
+        uploads._schedule_verify("first")
+        assert entered.wait(5)
+        uploads._schedule_verify("first")
+        uploads._schedule_verify("second")
+        assert runtime.daemon_count == 1
+        release.set()
+        assert uploads.wait_for_verification(5)
+        uploads._schedule_verify("third")
+        assert uploads.wait_for_verification(5)
+        assert calls == ["first", "second", "third"]
+        assert not runtime.errors
+    finally:
+        release.set()
+        uploads.close()
+        assert runtime.shutdown(5)
+
+
+def test_checksum_worker_rejected_admission_is_retryable(tmp_path, monkeypatch):
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    assert runtime.shutdown()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    calls = []
+    monkeypatch.setattr(uploads, "_verify_stored", lambda upload_id, scope: calls.append(upload_id))
+    try:
+        uploads._schedule_verify("file")
+        assert uploads.wait_for_verification(0)
+        assert calls == []
+        runtime = task_runtime.Runtime(limits={"disk": 1})
+        uploads._schedule_verify("file")
+        assert uploads.wait_for_verification(5)
+        assert calls == ["file"]
+        uploads.close()
+        uploads._schedule_verify("ignored")
+        assert uploads.wait_for_verification(0)
+        assert calls == ["file"]
+    finally:
+        uploads.close()
+        assert runtime.shutdown(5)
+
+
+def test_checksum_worker_close_cancels_scope_without_waiting_for_hash(tmp_path, monkeypatch):
+    import threading
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    entered, release, cancelled = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def verify(upload_id, scope):
+        calls.append(upload_id)
+        entered.set()
+        assert release.wait(5)
+        if scope.cancelled:
+            cancelled.set()
+
+    monkeypatch.setattr(uploads, "_verify_stored", verify)
+    try:
+        uploads._schedule_verify("first")
+        assert entered.wait(5)
+        uploads._schedule_verify("pending")
+        uploads.close()
+        assert uploads.wait_for_verification(0)
+        release.set()
+        assert cancelled.wait(5)
+        assert runtime.shutdown(5)
+        assert calls == ["first"]
+        assert not runtime.errors
+    finally:
+        release.set()
+        uploads.close()
+        runtime.shutdown(5)
