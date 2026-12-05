@@ -150,7 +150,7 @@ class Sandbox:
         self.home = self.root / "home"
         self.block = self.root / "block"
         self.media = self.root / "media"
-        for name in ("home", "block", "media", "run", "config", "data", "cache", "state"):
+        for name in ("home", "block", "media", "run", "config", "data", "cache", "state", "tmp"):
             (self.root / name).mkdir()
         (self.block / "gi.py").write_text(BLOCKED_GI, encoding="utf-8")
         # Every sandbox, including callers that omit daemon_isolation.guarded,
@@ -174,9 +174,20 @@ class Sandbox:
             start_new_session=True) if Path("/proc/self").exists() else None
 
     def env(self) -> dict[str, str]:
-        keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
+        keep = {k: v for k, v in os.environ.items()
+                if k.upper() in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")}
+        windows = {}
+        if sys.platform == "win32":
+            # Path.home() on Windows deliberately ignores HOME. Keep the native
+            # profile and both application-data roots inside this test sandbox.
+            windows = {"USERPROFILE": str(self.home),
+                       "APPDATA": str(self.root / "config"),
+                       "LOCALAPPDATA": str(self.root / "data"),
+                       "TEMP": str(self.root / "tmp"),
+                       "TMP": str(self.root / "tmp")}
         return {
             **keep,
+            **windows,
             "HOME": str(self.home),
             "XDG_RUNTIME_DIR": str(self.root / "run"),
             "XDG_CONFIG_HOME": str(self.root / "config"),
@@ -199,6 +210,8 @@ class Sandbox:
 
     @property
     def socket_path(self) -> Path:
+        if sys.platform == "win32":
+            return self.root / "data" / "cast-control" / "runtime" / "core.sock"
         return self.root / "run" / "smoothcast" / "core.sock"
 
     def start_service(self, receiver_port: int) -> subprocess.Popen:

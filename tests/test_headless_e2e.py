@@ -199,3 +199,26 @@ def test_stop_process_already_exited_windows_never_targets_pid(monkeypatch):
     runner.assert_not_called()
     proc.kill.assert_not_called()
     proc.wait.assert_called_once_with(5)
+
+
+def test_windows_sandbox_uses_native_profile_and_private_endpoint(monkeypatch, tmp_path):
+    # No real daemon, receiver or subprocess is required to validate the env.
+    box = object.__new__(e2e.Sandbox)
+    box.root = tmp_path
+    box.home = tmp_path / "home"
+    box.block = tmp_path / "block"
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "outside"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "outside"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "outside"))
+    monkeypatch.setenv("SystemRoot", "test-system-root")
+    monkeypatch.setattr(e2e.sys, "platform", "win32")
+    env = box.env()
+    assert env["HOME"] == env["USERPROFILE"] == str(box.home)
+    assert env["APPDATA"] == str(tmp_path / "config")
+    assert env["LOCALAPPDATA"] == str(tmp_path / "data")
+    assert env["TEMP"] == env["TMP"] == str(tmp_path / "tmp")
+    assert any(k.upper() == "SYSTEMROOT" and v == "test-system-root"
+               for k, v in env.items())
+    import ipc_platform
+    assert box.socket_path == ipc_platform.default_endpoint_path(env)
+    assert box.socket_path.is_relative_to(tmp_path)
