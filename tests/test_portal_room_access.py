@@ -249,7 +249,7 @@ class _H(FakeHandler):
 
 
 def test_people_copy_is_the_same_host_only_control_under_people():
-    """#3554: People offers Remove guest and Sign everyone out with Settings' gate,
+    """#3554: Room offers Remove guest and Sign everyone out with Settings' gate,
     route and confirm; only the element ids differ, so both copies coexist."""
     import portal
     import portal_room_access as access

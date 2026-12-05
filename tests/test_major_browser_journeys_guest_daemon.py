@@ -192,12 +192,12 @@ def test_browser_guest_from_another_address_sees_no_host_controls_and_gets_403()
                 assert _session(host)["room"]["can_rename"] is True
                 assert _session(guest)["room"]["can_rename"] is False
 
-                # Host sees the People access panel listing the guest (the control the guest must lack).
+                # Host sees the Room access panel listing the guest (the control the guest must lack).
                 host.locator('nav a[href="#peoplePanel"]').first.click()
                 host.locator("#peopleAccessPanel").wait_for(state="visible", timeout=20000)
                 host.get_by_role("button", name="Remove guest Ann").wait_for(timeout=20000)
 
-                # Guest: People shows the room but no access controls; Settings has no host controls.
+                # Guest: Room shows the room but no access controls; Settings has no host controls.
                 guest.locator('nav a[href="#peoplePanel"]').first.click()
                 guest.locator("#people").wait_for(state="visible", timeout=20000)
                 guest.wait_for_function(
