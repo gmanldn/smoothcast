@@ -378,7 +378,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "portal_port": {
         "group": "Shared room",
         "title": "Room remote port",
-        "description": "High-range port used by phone links and QR codes. Change takes effect on the next launch.",
+        "description": "Automatic uses TCP 8080 on the selected LAN interface. Set a fixed high port only when needed.",
         "kind": "number", "default": 0,
         "min": 0.0, "max": 65535.0, "step": 1.0, "integer": True,
         "apply_timing": "Applies on the next launch.",
@@ -565,7 +565,7 @@ def validate_host_setting(key: object, value: object) -> tuple[str, object]:
         if descriptor.get("integer"):
             number = int(round(number))
             if key == "portal_port" and number != 0 and not 49152 <= number <= 65535:
-                raise HostSettingError("Choose 0 for a random port or a value from 49152 to 65535")
+                raise HostSettingError("Choose 0 for automatic port 8080 or a value from 49152 to 65535")
         return key, number
     for _label, choice in _choices_for(key, descriptor):
         if type(choice) is type(value) and choice == value:
@@ -583,6 +583,8 @@ def host_setting_values(config: object) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, descriptor in HOST_CONTROLS.items():
         value = values.get(key, descriptor["default"])
+        if key == "portal_port" and values.get("portal_port_custom") is not True:
+            value = 0
         if descriptor["kind"] == "overrides":
             result[key] = _format_overrides(value)
             continue
@@ -619,7 +621,7 @@ ADVANCED_SETTING_REASONS = {
     "language_overrides": "Use when one series needs different languages from your general preferences.",
     "burn_subs": "Enable if a television cannot display the separate text track.",
     "external_title_duration_lookup": "Disable if you prefer not to share recognised viewing titles with metadata services; local estimates still work.",
-    "portal_port": "Keep 0 for automatic selection; set a fixed high port only for a planned network configuration.",
+    "portal_port": "Keep 0 to prefer 8080 and retry it at startup; set a fixed high port only for a planned network configuration.",
     "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
     "cache_cap_mb": "Raise for large conversions when disk space permits; lower to reserve space for other applications.",
     "lower_ffmpeg_priority": "Disable only on a dedicated encoder if conversion is too slow; other applications may become less responsive.",
