@@ -135,7 +135,9 @@ def test_persistent_runner_checks_only_with_consent_and_never_restarts():
     assert snapshot["state"] == "deferred" and not snapshot["can_update"]
     assert snapshot["target_version"] == "v2.6.310"
     assert portal_update_status.home_status(snapshot, can_start=True)["action"] == "check"
-    assert not wrapped.apply(confirmed=True)["ok"]
+    # A click arms the idle restart (#3987); it never applies or restarts by itself.
+    result = wrapped.apply(confirmed=True)
+    assert result["restarted"] is False and result["armed"] is True
     assert calls == ["check"]
 
 

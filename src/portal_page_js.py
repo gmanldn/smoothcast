@@ -3798,6 +3798,15 @@ function syncMediaSession(s){
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
+  // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
+  let rolling=false;
+  function rollOver(){
+    if(rolling)return;rolling=true;
+    window.scSaveDrafts?.();window.scBootShow?.();
+    const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
+    if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
+  }
+  function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
       btn.hidden=true;
@@ -3820,10 +3829,14 @@ function syncMediaSession(s){
     const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
-    delete btn.dataset.updateAction;
+    delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
-    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
-    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
+    // Downloaded and waiting for a service bounce: idle hosts roll over by themselves
+    // (2-minute spacing, #3922); only a live cast or transfer waits for a click.
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Click For UI Restart",d.restart_armed===true?"Restart armed; it happens automatically when casting stops":"Update ready; casting is not interrupted, the restart waits until it finishes");if(d.restart_armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent="Restart armed: it happens automatically when casting stops."}}
+    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else if(d.can_start&&d.state==="checking"){
@@ -3882,10 +3895,11 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      if(d.armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent=d.message||"Restart armed: it happens automatically when casting stops."}
       if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
-      void scReloadWhenBack(()=>{busy=false;load()});
+      rollOver();
     }catch(e){
       showError("errorDash",e.message);
       if(line){line.hidden=false;line.dataset.tone="warn";line.textContent=e.message||"Update request failed."}

@@ -199,19 +199,40 @@ class PersistentStageRunner:
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         self._restarting = False
+        # A click during a cast arms the restart for when casting stops (#3987).
+        self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
         self._started = clock()
 
+    def _casting(self) -> bool:
+        """Playback, a transfer or a watched session is live; an unreadable probe counts as busy."""
+        if self._busy is None:
+            return False
+        try:
+            return bool(self._busy())
+        except Exception:  # noqa: BLE001 - never report idle when unsure
+            return True
+
     def snapshot(self):
         result = dict(self.runner.snapshot())
+        # The supervisor activates a stage only across a service bounce, so
+        # only an explicit "none" scope means it can apply without one (#3987).
+        needs_restart = result.get("restart_scope") != "none"
         if self._restarting:
-            result.update(state="restarting", message="Restarting for the verified update.", can_update=False)
+            result.update(state="restarting", message="Restarting for the verified update.", can_update=False,
+                          needs_restart=True, casting=False)
         elif not self.enabled():
             result.update(state="paused", message="Enable automatic installed updates in Settings.",
-                          can_update=False, target_version=None, candidate_label=None, behind=0)
+                          can_update=False, target_version=None, candidate_label=None, behind=0,
+                          needs_restart=False, casting=False)
         elif result.get("state") == "available":
-            result.update(state="deferred", message="Installs automatically when playback and transfers are idle.",
-                          can_update=False)
+            casting = self._casting()
+            result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
+                          restart_armed=self._armed,
+                          message=("Restarts when casting and transfers finish; casting is never interrupted."
+                                   if casting else "Restarts automatically in a moment."))
+        else:
+            result.update(needs_restart=False, casting=False)
         return result
 
     def check(self):
@@ -239,7 +260,20 @@ class PersistentStageRunner:
         update_admission.shared.release()
 
     def apply(self, *, confirmed=False):
-        return {"ok": False, "message": "The persistent service updates automatically when idle."}
+        """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
+        ready = self.enabled() and self.runner.snapshot().get("state") == "available"
+        if ready and not self._restarting:
+            self._try_bounce()
+        if self._restarting:
+            return {"ok": True, "restarted": True, "message": "Restarting SmoothCast for the update…"}
+        # While casting is still in-process (#3989 open) a click never bounces the
+        # daemon: it arms the restart, which the next idle check performs.
+        if not ready:
+            return {"ok": False, "restarted": False, "message": "No prepared update is waiting for a restart."}
+        self._armed = True
+        return {"ok": True, "restarted": False, "armed": True,
+                "message": ("Restart armed: it happens automatically when casting stops."
+                            if self._casting() else "Restart armed: it happens automatically in a moment.")}
 
 
 class IdleDaemonRunner:
