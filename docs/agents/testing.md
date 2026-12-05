@@ -135,7 +135,9 @@ sessions cannot overload one machine. You will see `waiting for test permit ...`
 while the pool is busy. If no permit is free within `SMOOTHCAST_PYTEST_PERMIT_WAIT` seconds
 (default 900) the run exits 3 with `UNVERIFIED`; report it as UNVERIFIED, never as a pass.
 
-Nested runs, the opt-out (`SMOOTHCAST_PYTEST_PERMIT=0`) and the micro lane for small ship
-checks (#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
+Opt-out `SMOOTHCAST_PYTEST_PERMIT=0` is for nested runs only and is ignored when load1 > 12 or
+MemAvailable < 1 GiB. Real-daemon files weigh more; identical runs are serialized. Ship checks run
+impact-selected `-x` pytest, capped at 90 s, rest UNVERIFIED and deferred. Micro lane and tuning
+(#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
 
 A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).

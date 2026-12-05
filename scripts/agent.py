@@ -1959,7 +1959,7 @@ def doc_guard_steps(changed: list[str], tests: dict[str, str]) -> list[tuple[str
         return []
     xdist = ["-n", "auto"] if len(chosen) > 3 else []
     return [(f"doc-guard pytest ({len(chosen)} files)",
-             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *xdist, *chosen])]
+             [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen])]
 
 
 def conflict_help(conflicted: list[str], claims: list[dict]) -> str:
@@ -2009,7 +2009,7 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     chosen += [t for t in extra if t not in chosen]
     if chosen:
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
-        steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *xdist, *chosen]))
+        steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
     return steps
 
 
@@ -2029,6 +2029,7 @@ _TEST_FILE = re.compile(r"^tests/.+\.py$")
 PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
 PYTEST_BATCH_CAP = 2  # per-agent fan-out; the shared limiter caps the host
 PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
+SHIP_CHECK_SECONDS = 90  # per-phase cap for ship's local checks; overflow is UNVERIFIED + deferred
 PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
 
 
@@ -2105,7 +2106,15 @@ def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
     return base, files
 
 
-def run_headless_check(cmd: list[str], timeout: int = 180
+def _ship_check_seconds() -> int:
+    """Local ship-check wall budget (#3271): the rest is deferred to hosted CI/batch_certify."""
+    try:
+        return max(5, int(os.environ.get("SMOOTHCAST_SHIP_CHECK_SECONDS", SHIP_CHECK_SECONDS)))
+    except ValueError:
+        return SHIP_CHECK_SECONDS
+
+
+def run_headless_check(cmd: list[str], timeout: int = 0
                        ) -> tuple[subprocess.CompletedProcess | None, str]:
     """Never let a missing or stalled optional checker monopolise an agent.
 
@@ -2117,6 +2126,7 @@ def run_headless_check(cmd: list[str], timeout: int = 180
     *timeout* deadline, a real failure is decisive, and anything not reached in
     time is reported as UNVERIFIED instead of silently passing.
     """
+    timeout = timeout or _ship_check_seconds()
     split = _split_pytest(cmd)
     if split is None:
         return _run_once(cmd, timeout)

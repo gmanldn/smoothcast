@@ -1401,3 +1401,20 @@ def test_work_heartbeat_preserves_advisory_phase(monkeypatch):
     monkeypatch.setattr(agent, "cmd_claim", lambda args: calls.append(args) or 0)
     assert agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "42"])) == 0
     assert calls[0].phase == "work" and calls[0].files == "src/hot.py"
+
+
+def test_ship_pytest_checks_fail_fast_and_use_a_90s_cap(monkeypatch):
+    """#3271: focused local checks stop at the first failure and are capped near 90 s."""
+    monkeypatch.delenv("SMOOTHCAST_SHIP_CHECK_SECONDS", raising=False)
+    tests = {"tests/test_widget.py": "import widget\n"}
+    steps = dict(agent.plan_checks(["src/widget.py"], tests))
+    assert "-x" in steps["pytest (1 files)"]
+    assert agent._ship_check_seconds() == 90
+    monkeypatch.setenv("SMOOTHCAST_SHIP_CHECK_SECONDS", "45")
+    assert agent._ship_check_seconds() == 45
+    monkeypatch.setenv("SMOOTHCAST_SHIP_CHECK_SECONDS", "junk")
+    assert agent._ship_check_seconds() == 90
+    seen = []
+    monkeypatch.setattr(agent, "_run_once", lambda cmd, timeout: seen.append(timeout) or (None, "x"))
+    agent.run_headless_check(["pytest", "-q"])
+    assert seen == [90]
