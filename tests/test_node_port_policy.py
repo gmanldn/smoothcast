@@ -8,6 +8,15 @@ import lan80_provider
 import portal
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_preferred_wait(monkeypatch):
+    # Mocked scans must not sleep; the retry has its own real-socket tests below.
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 0)
+
+
 def test_default_allocation_skips_occupied_ports(monkeypatch):
     attempts = []
 
@@ -112,3 +121,58 @@ def test_slow_helper_consumes_one_aggregate_budget(monkeypatch):
     assert helper_calls == [(666, portal.NODE_HELPER_BUDGET_S)]
     assert attempts == [*range(666, 676), 8080]
     assert room.server_address[1] == 8080 and fallback
+
+
+def _free_base():
+    for base in range(41000, 60000, 20):
+        probes = []
+        try:
+            for port in range(base, base + 10):
+                probe = socket.socket()
+                probe.bind(("127.0.0.1", port))
+                probes.append(probe)
+            return base
+        except OSError:
+            continue
+        finally:
+            for probe in probes:
+                probe.close()
+    raise AssertionError("no free port block")
+
+
+def _previous_generation(base):
+    holder = socket.socket()
+    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    holder.bind(("127.0.0.1", base))
+    holder.listen(1)
+    return holder
+
+
+def test_preferred_port_adopted_when_previous_generation_releases_it(monkeypatch):
+    import threading
+    base = _free_base()
+    monkeypatch.setattr(portal, "DEFAULT_ROOM_PORT", base)
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 5.0)
+    holder = _previous_generation(base)
+    threading.Timer(0.4, holder.close).start()
+    room, fallback = portal.bind_room_server(("127.0.0.1", base), "123456", None)
+    try:
+        assert room.server_address[1] == base and not fallback
+    finally:
+        room.server_close()
+        holder.close()
+
+
+def test_preferred_port_retry_is_bounded(monkeypatch):
+    base = _free_base()
+    monkeypatch.setattr(portal, "DEFAULT_ROOM_PORT", base)
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 0.6)
+    holder = _previous_generation(base)
+    try:
+        room, fallback = portal.bind_room_server(("127.0.0.1", base), "123456", None)
+        try:
+            assert room.server_address[1] == base + 1 and fallback
+        finally:
+            room.server_close()
+    finally:
+        holder.close()
