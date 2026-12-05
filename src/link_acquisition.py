@@ -49,6 +49,8 @@ MEDIA_SUFFIXES = frozenset({
     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
     ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav",
 })
+RATE_WINDOW_SECONDS = 1.0  # throughput sample window
+RATE_SMOOTHING = 0.5      # weight of the newest window in the smoothed MB/s
 TERMINAL = frozenset({"ready", "failed", "cancelled", "delivery_uncertain"})
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
@@ -1141,6 +1143,9 @@ class _Job:
     total: int | None = None
     rate: int | None = None
     measured_at: float = 0.0
+    measured_bytes: int = 0   # byte count at measured_at: the rate window's baseline
+    started_at: float = field(default_factory=time.monotonic)  # for the live elapsed timer
+    ended_at: float = 0.0
     playable: int = 0      # contiguous bytes from the start that are verified (torrents)
     tail_ready: bool = False
     error: str = ""
@@ -1534,6 +1539,8 @@ class LinkJobs:
         with self._lock:
             for key, value in values.items():
                 setattr(job, key, value)
+            if job.stage in TERMINAL and not job.ended_at:
+                job.ended_at = time.monotonic()   # freezes the elapsed timer
             self._revision += 1
 
     def _frontier(self, job, playable, tail_ready):
@@ -1549,10 +1556,15 @@ class LinkJobs:
         total = total if type(total) is int and received <= total <= MAX_BYTES and total else None
         with self._lock:
             now = time.monotonic()
-            elapsed = now - job.measured_at
-            rate = (int((received - job.received) / elapsed)
-                    if job.received is not None and received >= job.received and elapsed >= 0.25 else None)
-            self._change(job, received=received, total=total, rate=rate, measured_at=now)
+            rate, at, base = job.rate, job.measured_at, job.measured_bytes
+            if not at or received < base:       # first sample of a stage, or the source restarted
+                rate, at, base = None, now, received
+            elif now - at >= RATE_WINDOW_SECONDS:
+                # Windowed, then smoothed: frequent progress lines must not starve the measurement.
+                instant = (received - base) / (now - at)
+                rate = int(instant if rate is None else RATE_SMOOTHING * instant + (1 - RATE_SMOOTHING) * rate)
+                at, base = now, received
+            self._change(job, received=received, total=total, rate=rate, measured_at=at, measured_bytes=base)
 
     def _work(self, scope: task_runtime.Scope):
         while not scope.cancelled:
@@ -1672,6 +1684,8 @@ class LinkJobs:
         with self._lock:
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
+                     "elapsed": (None if j.stage in TERMINAL and not j.ended_at
+                                 else round((j.ended_at or time.monotonic()) - j.started_at, 1)),
                      "playable": j.playable, "tail_ready": j.tail_ready,
                      "executor": "room host",
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
