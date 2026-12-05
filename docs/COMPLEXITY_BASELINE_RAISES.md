@@ -15,6 +15,8 @@ are trim candidates for a follow-up ticket (extract helpers, then lower).
 | `portal_update_status.py` | 77 | 128 | Update status, discovery cadence and deferred state for the web UI (#2285, #3802, #3832, #3848). |
 | `headless_discovery.py` | 280 | 364 | Continuous Cast/DLNA discovery with a real mesh catalogue (#3849) and DLNA receiver selection (#3335). |
 | `process_identity.py` | 173 | 237 | Scoped bounce tagging of core/media subprocesses (#3865); trim candidate: extract the tagging helpers, then lower. |
+| `applied_identity.py` | 66 | 130 | Applied-version display and reconcile without a restart (#2970 added it at 66; #3894 added 64 lines); trim candidate: extract the reconcile helpers, then lower. |
+| `portal_update_runner.py` | 235 | 299 | Updater growth since the 235 raise: persistent update checks (#3881), daemon update waits for in-flight link transfers (#588), idle service bounce with transfer admission fences (#3893, #3888), applied-version reconcile (#3894); trim candidate: extract the admission/bounce wiring, then lower. |
 
 Open PRs (#3852, #3853, lane R's link-acquisition guard) may push
 `portal_update_runner.py` and `link_acquisition.py` higher; each needs its own
