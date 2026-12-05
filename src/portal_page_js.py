@@ -800,6 +800,46 @@ if(location.hash==="#linkAcquisition")openLinkAcquisition();
   });
 })();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
+let externalAcquire=null,externalAcquireAttempt=null,externalAcquireBusy=false;
+function externalAcquireIdentity(state){
+  const x=state?.state==="EXTERNAL"?state.external:null;
+  if(!x)return null;
+  const a=x.acquisition||{};
+  return {id:typeof a.youtube_id==="string"&&/^[A-Za-z0-9_-]{11}$/.test(a.youtube_id)?a.youtube_id:null,
+          query:typeof a.query==="string"&&a.query.trim()&&a.query.length<=240?a.query.trim():null,
+          mirror:x.duration_provenance==="mirroring"};
+}
+function syncExternalAcquire(state){
+  const next=externalAcquireIdentity(state);
+  if(JSON.stringify(next)!==JSON.stringify(externalAcquire)){
+    externalAcquire=next;externalAcquireAttempt=null;
+    const status=$("externalAcquireStatus");if(status){status.hidden=true;status.textContent=""}
+  }
+  const button=$("identifyExternal");if(button)button.disabled=!next||externalAcquireBusy;
+}
+$("identifyExternal")?.addEventListener("click",async()=>{
+  const current=externalAcquire,button=$("identifyExternal"),status=$("externalAcquireStatus");
+  if(!current||externalAcquireBusy||!csrf)return;
+  const say=message=>{if(current===externalAcquire&&status){status.hidden=false;status.textContent=message}};
+  if(!current.id){
+    if(!current.query){say(current.mirror?"Source identity unavailable. Connect the source tab to identify this mirrored video.":"Waiting for identifiable source metadata.");return}
+    const input=$("findInput");if(!input)return;
+    say("Identified "+current.query+". Choose a verified source in Find.");
+    location.hash="#findPanel";input.value=current.query;input.dispatchEvent(new Event("input"));input.focus();return;
+  }
+  if(!linkCapabilities.youtube||linkStorageAvailable===false){say("Identified the exact YouTube video; no eligible download worker or storage is available.");return}
+  if(!window.confirm("Download this identified video and add it to Up Next? Confirm that you are authorised to download it."))return;
+  if(current!==externalAcquire)return;
+  if(!externalAcquireAttempt)externalAcquireAttempt="ext-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+  externalAcquireBusy=true;button.disabled=true;say("Identified exact source. Requesting download…");
+  const session=csrf;
+  try{
+    const reply=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+current.id,request_id:externalAcquireAttempt,authorised:true});
+    if(csrf===session)say(reply.message||"Download accepted; follow progress in Queue.");
+    void refresh();
+  }catch(error){if(csrf===session)say(error.message||"Download request failed; retry safely.")}
+  finally{externalAcquireBusy=false;button.disabled=!externalAcquire}
+});
 function updateLinkControls(){
   function linkWorkerExplanation(kind){
     const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
@@ -1281,6 +1321,7 @@ function applyStatus(d){
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
+    syncExternalAcquire(raw);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderSharedQueue(raw);renderRoomTransfers(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
