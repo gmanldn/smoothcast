@@ -103,7 +103,8 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
             error_log.log_throttled("installed_update_init", f"Installed updater initialization failed ({reason})",
                                     code="app.update_init_failed")
             return RetryableInitRunner(channel, reason, lambda: build_runner(
-                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only))
+                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only),
+                service_owned=idle_only and os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") == "1")
     repo, bounce = root, None
 
     def preserve() -> bool:
@@ -125,11 +126,19 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
 class RetryableInitRunner:
     """Retry initialization explicitly; a staged marker never authorizes activation."""
 
-    def __init__(self, channel, reason, factory):
+    def __init__(self, channel, reason, factory, *, service_owned=False):
         import threading
         self.channel, self.reason, self.factory = channel, reason, factory
         self._runner = None
+        self._service_owned = service_owned
         self._lock = threading.Lock()
+
+    @property
+    def service_owned(self):
+        # This flag only schedules checks; build_runner still enforces actual
+        # installation registration and supervisor ownership before staging.
+        runner = self._runner
+        return self._service_owned if runner is None else getattr(runner, "service_owned", False)
 
     def snapshot(self):
         runner = self._runner

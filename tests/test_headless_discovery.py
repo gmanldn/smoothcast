@@ -384,3 +384,66 @@ def test_default_source_uses_active_cast_backend_not_private_passive_probe(monke
     monkeypatch.setattr(device_discovery_core, "scan_receivers",
                         lambda cast_scan, dlna_scan, runtime: (cast_scan(), dlna_scan()))
     assert hd.default_scan_source()() == ([TV], [])
+
+
+def test_malformed_scan_releases_reservation_and_preserves_targets():
+    d, *_ = make()
+    d.refresh()
+    assert d.rows()[0]["name"] == "Living Room"
+    for bad in (([TV], [object()]), (None,), [object()], None):
+        d._source = lambda bad=bad: bad
+        d.refresh()
+        assert not d.scan_busy
+        assert d.rows()[0]["name"] == "Living Room"
+    replacement = cast_contract.Device("New TV", "192.168.1.21", 8009)
+    d._source = lambda: ([replacement], [])
+    d.refresh()
+    assert not d.scan_busy
+    assert d.rows()[0]["name"] == "New TV"
+
+
+def test_invalid_scan_still_services_one_queued_refresh():
+    d, *_ = make()
+    jobs = []
+    d._run = lambda work, done, failed, domain: jobs.append(done)
+    d.refresh()
+    d.refresh()
+    assert len(jobs) == 1
+    jobs[0](([object()], []))
+    assert len(jobs) == 2 and d.scan_busy
+    jobs[1](([TV], []))
+    assert not d.scan_busy and d.rows()[0]["name"] == "Living Room"
+
+
+def test_saved_manual_targets_survive_empty_discovery_without_advertising():
+    cfg = {"device": "192.168.1.40", "device_uuid": "",
+           "cast_targets": ["192.168.1.40", "192.168.1.41", "127.0.0.1", "169.254.1.2",
+                            "8.8.8.8", "224.0.0.1", "192.168.1.41"]}
+    d, owner, *_ = make(devices=((), ()), cfg=cfg)
+    d.restore()
+    assert [row["id"] for row in d.rows()] == ["cast:192.168.1.40:8009", "cast:192.168.1.41:8009"]
+    assert d.rows()[0]["selected"] and "not confirmed" in d.rows()[0]["note"]
+    assert d.discovered() == ([], [])
+    assert d.select("cast:192.168.1.41:8009") == {"selected": "192.168.1.41"}
+    assert owner.snapshot()["receiver"] == "192.168.1.41:8009"
+    with pytest.raises(PortalRequestError) as err:
+        d.select("cast:192.168.1.42:8009")
+    assert err.value.status == 404
+
+
+def test_discovered_receiver_supersedes_manual_row_without_duplicate():
+    d, *_ = make(cfg={"device": "", "device_uuid": "",
+                      "cast_targets": ["192.168.1.20"]})
+    d.refresh()
+    assert len(d.rows()) == 1
+    assert d.rows()[0]["name"] == "Living Room" and "note" not in d.rows()[0]
+
+
+def test_saved_uuid_never_falls_back_to_different_same_named_receiver():
+    d, owner, *_ = make(cfg={"device": "Living Room", "device_uuid": "missing"})
+    d.restore()
+    assert not owner.has_receiver
+    renamed = cast_contract.Device("Renamed", "192.168.1.21", 8009, uuid="missing")
+    d._source = lambda: ([TV, renamed], [])
+    d.refresh()
+    assert owner.snapshot()["receiver"] == "192.168.1.21:8009"

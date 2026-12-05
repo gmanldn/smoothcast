@@ -878,3 +878,21 @@ def test_stale_or_wrong_target_receipt_does_not_explain_failure(tmp_path, monkey
         path.chmod(0o600)
         assert U._report_start_failure(path, TIP, None, 1796341000) is None
     assert codes == ["app.update_helper_failed"] * 2
+
+
+def test_unexpected_transaction_failure_releases_checking_state():
+    from contextlib import contextmanager
+
+    @contextmanager
+    def broken():
+        raise RuntimeError("transaction failed")
+        yield
+
+    runner, events = make()
+    original = runner._transaction
+    runner._transaction = broken
+    assert runner.check()["state"] == "failed"
+    assert not events
+    runner._transaction = original
+    assert runner.check()["state"] == "available"
+    assert events == [("stage", TIP)]

@@ -16,7 +16,6 @@ scanned). A failed or empty scan degrades quietly: the last known rows are kept.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import threading
 import time
@@ -26,6 +25,7 @@ from typing import Any
 import cast_contract
 import device_discovery_core
 import error_log
+import settings
 from portal_errors import PortalRequestError
 
 DEFAULT_CAST_PORT = 8009
@@ -103,10 +103,9 @@ def cast_address(host: str, port: int) -> str:
 
 def _private_ipv4(value: str) -> str | None:
     try:
-        address = ipaddress.IPv4Address(value.strip())
+        return cast_contract.validate_manual_target(value)
     except ValueError:
         return None
-    return str(address) if address.is_private and not address.is_loopback else None
 
 
 class ReceiverDirectory:
@@ -173,16 +172,27 @@ class ReceiverDirectory:
             now = self._clock()
             self._scanned_at = now  # back off even after a failed probe
             if failure is None:
-                merged = device_discovery_core.merge_scan_result(devices, self._cast, self._dlna)
-                for key, fresh, rows in (("cast", merged.cast_fresh, merged.cast_devices),
-                                         ("dlna", merged.dlna_fresh, merged.dlna_devices)):
-                    if not fresh:
-                        continue
-                    seen = getattr(self, f"_{key}_seen_at")
-                    if rows:
-                        setattr(self, f"_{key}_seen_at", now)
-                    if rows or seen is None or now - seen >= EMPTY_GRACE:
-                        setattr(self, f"_{key}", list(rows))
+                try:
+                    merged = device_discovery_core.merge_scan_result(devices, self._cast, self._dlna)
+                    # Validate both protocol results before changing either catalogue.
+                    cast_rows, dlna_rows = list(merged.cast_devices), list(merged.dlna_devices)
+                    if not all(isinstance(row, cast_contract.Device) for row in cast_rows):
+                        raise ValueError("invalid Cast discovery result")
+                    if not all(hasattr(row, "key") and hasattr(row, "host")
+                               and hasattr(row, "name") and hasattr(row, "model") for row in dlna_rows):
+                        raise ValueError("invalid DLNA discovery result")
+                except Exception:  # noqa: BLE001 - malformed protocol data is a failed scan, not a lost reservation
+                    failure = "invalid receiver discovery result"
+                else:
+                    for key, fresh, rows in (("cast", merged.cast_fresh, cast_rows),
+                                             ("dlna", merged.dlna_fresh, dlna_rows)):
+                        if not fresh:
+                            continue
+                        seen = getattr(self, f"_{key}_seen_at")
+                        if rows:
+                            setattr(self, f"_{key}_seen_at", now)
+                        if rows or seen is None or now - seen >= EMPTY_GRACE:
+                            setattr(self, f"_{key}", rows)
             again, self._scan_again = self._scan_again, False
             self.scan_busy = again  # reserve queued work before releasing the lock
         try:
@@ -244,6 +254,11 @@ class ReceiverDirectory:
     def _bound(self) -> str:
         return str(self.owner.snapshot()["receiver"] or "")
 
+    def _manual_hosts(self) -> list[str]:
+        targets = settings.TargetSettings.from_config(self.cfg)
+        saved = (*targets.cast_targets, targets.device) if not targets.device_uuid else targets.cast_targets
+        return list(dict.fromkeys(host for value in saved if (host := _private_ipv4(value))))
+
     def rows(self) -> list[dict]:
         bound = self._bound()
         with self._lock:
@@ -256,6 +271,14 @@ class ReceiverDirectory:
             rows.append({"id": f"cast:{address}", "name": device.name, "kind": "cast",
                          "host": device.host, "model": device.model, "selectable": True,
                          "selected": address == bound})
+        seen = {row["id"] for row in rows}
+        for host in self._manual_hosts():
+            address = cast_address(host, DEFAULT_CAST_PORT)
+            row_id = f"cast:{address}"
+            if row_id not in seen:
+                rows.append({"id": row_id, "name": host, "kind": "cast", "host": host,
+                             "model": "", "selectable": True, "selected": address == bound,
+                             "note": "Saved manual address; not confirmed by discovery."})
         for renderer in dlna_rows:
             rows.append({"id": f"dlna:{renderer.host}:{renderer.name}", "name": renderer.name,
                          "kind": "dlna", "host": renderer.host, "model": renderer.model,
@@ -318,14 +341,21 @@ class ReceiverDirectory:
             self._changed()
             return {"selected": renderer.name}
         if device is None:
-            raise PortalRequestError(404, "That receiver is not available. Scan again.")
+            host = next((h for h in self._manual_hosts()
+                         if f"cast:{cast_address(h, DEFAULT_CAST_PORT)}" == row_id), None)
+            if host is None:
+                raise PortalRequestError(404, "That receiver is not available. Scan again.")
+            self._switch(cast_address(host, DEFAULT_CAST_PORT), host, "")
+            self._changed()
+            return {"selected": host}
         self._switch(cast_address(device.host, device.port), device.name, device.uuid)
         self._changed()
         return {"selected": device.name}
 
     def sync_manual_target(self) -> None:
         """Follow ``cfg["device"]`` when the host added a private IPv4 target (Add receiver)."""
-        host = _private_ipv4(str(self.cfg.get("device") or ""))
+        targets = settings.TargetSettings.from_config(self.cfg)
+        host = _private_ipv4(targets.device) if not targets.device_uuid else None
         if host is not None:
             self._switch(cast_address(host, DEFAULT_CAST_PORT), host, "")
             self._changed()
@@ -340,7 +370,8 @@ class ReceiverDirectory:
     def restore(self) -> None:
         """At start: reconnect the saved receiver (an IPv4 target now, a named one after a scan)."""
         if not self.owner.has_receiver:
-            host = _private_ipv4(str(self.cfg.get("device") or ""))
+            targets = settings.TargetSettings.from_config(self.cfg)
+            host = _private_ipv4(targets.device) if not targets.device_uuid else None
             if host is not None:
                 self.owner.attach(self._make_port(cast_address(host, DEFAULT_CAST_PORT)))
         # An attached receiver does not imply a populated catalogue.
@@ -353,7 +384,7 @@ class ReceiverDirectory:
             return
         with self._lock:
             matches = [d for d in self._cast if d.host and saved_uuid and d.uuid == saved_uuid]
-            if not matches:
+            if not saved_uuid:
                 matches = [d for d in self._cast if d.host and d.name == saved]
             dlna_matches = [] if saved_uuid else [r for r in self._dlna if r.name == saved]
         if len(matches) + len(dlna_matches) != 1:
