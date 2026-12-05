@@ -982,6 +982,11 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
         handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
         qualified=qualified)
+    blocker = f.get("blocker") or {}
+    if blocker and "more than one SmoothCast" in message:  # name who blocks, locally and in telemetry (#3765)
+        import boot_telemetry
+        message = message.rstrip(".") + boot_telemetry.blocker_suffix(blocker) + "."
+        boot_telemetry.record("update_deferred", blocker)
     log(f"SmoothCast update: {message}")
     if action == "flip":
         return "flip" if flip(stage, tip) else "wait"
@@ -1070,6 +1075,7 @@ def gather_facts(installed: Path) -> dict:
     except Exception:  # noqa: BLE001 - unreadable journal must not authorize suppression or activation
         pass
     try:
+        import boot_telemetry
         import checkout_refresh
         import launch
         import paths
@@ -1077,6 +1083,7 @@ def gather_facts(installed: Path) -> dict:
         pids = launch.gui_instances(all_installations=True)
         selected = installation_primaries(installed)
         out["primaries"] = len(pids)
+        out["blocker"] = boot_telemetry.blocker(pids) if len(pids) > 1 else {}
         # On-disk provenance is not the identity of imported Python code.
         if not pids:
             out["running_commit"] = managed_running_commit(installed) or checkout_refresh.installed_revision(installed)

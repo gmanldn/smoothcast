@@ -86,6 +86,7 @@ py-modules = [
     "bitrate_controller",
     "bookmark_ui",
     "bookmarks",
+    "boot_telemetry",
     "bootstrap_plan",
     "browser_open",
     "browser_range_source",
