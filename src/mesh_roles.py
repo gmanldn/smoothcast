@@ -256,35 +256,33 @@ class VoterTransition:
     new_voters: frozenset[str]
 
     def __post_init__(self) -> None:
-        if (not isinstance(self.room_id, str) or not self.room_id
+        if (not _valid_room_id(self.room_id)
                 or type(self.old_epoch) is not int
                 or not 1 <= self.old_epoch < 2**53 - 1
                 or type(self.new_epoch) is not int
                 or self.new_epoch != self.old_epoch + 1
                 or not isinstance(self.old_voters, frozenset)
                 or not self.old_voters or len(self.old_voters) > 64
-                or any(not isinstance(v, str) or len(v) != 32
-                       or any(c not in "0123456789abcdef" for c in v)
-                       for v in self.old_voters)
+                or any(not _valid_room_id(voter) for voter in self.old_voters)
                 or not isinstance(self.new_voters, frozenset)
                 or not self.new_voters or len(self.new_voters) > 64
-                or any(not isinstance(v, str) or len(v) != 32
-                       or any(c not in "0123456789abcdef" for c in v)
-                       for v in self.new_voters)
+                or any(not _valid_room_id(voter) for voter in self.new_voters)
                 or self.old_voters == self.new_voters):
             raise ValueError("invalid voter transition")
 
 
 def begin_transition(committed: VoterConfig, *, new_voters: frozenset[str],
                      next_epoch: int, authorized_by: Iterable[str]) -> VoterTransition:
-    """Validate proposal against the exact committed old configuration.
+    """Validate proposal authorization by a majority of the committed voters.
 
-    Authorization must already be derived from authenticated, durably committed
-    old-config acknowledgements by the caller. This function cannot prove those
-    acknowledgements or make the proposal committed.
+    The caller must bind authenticated, durable old-config acknowledgements
+    to this exact proposal. Committing a transition separately requires the
+    joint quorum checked by transition_quorum.
     """
+    authorizers = frozenset(authorized_by)
     if (type(next_epoch) is not int or next_epoch != committed.epoch + 1
-            or frozenset(authorized_by) != committed.voters):
+            or not authorizers <= committed.voters
+            or len(authorizers) <= len(committed.voters) // 2):
         raise ValueError("transition is not authorized by the committed configuration")
     return VoterTransition(committed.room_id, committed.epoch, next_epoch,
                            committed.voters, new_voters)
