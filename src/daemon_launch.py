@@ -379,4 +379,4 @@ def main(args: list[str] | None = None, *, root: Path | None = None,
 
 if __name__ == "__main__":  # a managed generation's entry (managed_probe.APP_ENTRY)
     import browser_open
-    raise SystemExit(main(opener=browser_open.make_opener()))
+    raise SystemExit(main(opener=browser_open.launch_opener()))

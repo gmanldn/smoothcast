@@ -54,7 +54,7 @@ def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
         return False
     try:
         subprocess.Popen(
-            ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$1"', sys.executable, str(script)],
+            ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$1" "$2"', sys.executable, str(script), "--minimised"],
             cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
