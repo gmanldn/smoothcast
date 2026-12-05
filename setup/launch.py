@@ -664,6 +664,14 @@ def launch_daemon(args: list[str]) -> int:
         pending = managed_startup.pending(ROOT)
         target = managed_startup.active_launch(ROOT, entry=managed_startup.managed_probe.DAEMON_ENTRY)
         if pending is not None and (target is None or target[1].parents[1].name != pending[1]):
+            # Verification failed before any child exists: undo the candidate only
+            # under our own exact lease and only when no core owns the profile, or
+            # an awaiting_launch journal would refuse every future launch.
+            try:
+                adopted = managed_startup.adopt_pending(ROOT, *pending)
+            except (OSError, RuntimeError):
+                adopted = False
+            _rollback_failed_daemon(*pending, [], adopted)
             raise RuntimeError("pending activation has no verified matching daemon; recovery required")
     env = runtime_environment()
     if target is None:
