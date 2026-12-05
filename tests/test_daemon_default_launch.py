@@ -107,7 +107,7 @@ def test_modules_never_import_gi():
     (["--portable", "--web-daemon"], "native"),
     (["--portable"], "daemon"),
     (["--portable", "--boot"], "native"),
-    (["--portable"], "native"),
+    (["--portable", "--boot", "--foreground"], "native"),
 ])
 def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     import importlib.util
@@ -117,7 +117,8 @@ def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     spec.loader.exec_module(sc)
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     monkeypatch.delenv("SMOOTHCAST_UPDATE_APPLIED", raising=False)
-    monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)  # legacy switch: ignored since the cutover
+    monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)
+    monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
     monkeypatch.setattr(sc, "_target", lambda: "linux")
     monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
     # The daemon owns its singleton: sc.py never probes for, or activates, a native window.
@@ -130,7 +131,8 @@ def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     monkeypatch.setattr(launch, "main", lambda args, **kw: seen.append((args, kw)) or 7)
     assert sc.main(args) == 7
     assert probed == []
-    assert seen == [(args[1:], {"prechecked": True})]
+    expected = args[1:] or ["--web-daemon"]
+    assert seen == [(expected, {"prechecked": True})]
 
 
 @pytest.mark.parametrize("already_running", [False, True])
@@ -161,6 +163,23 @@ def test_boot_refuses_older_installed_launcher(monkeypatch, tmp_path):
     (tmp_path / "setup").mkdir()
     (tmp_path / "setup" / "daemon_default.py").write_text('BOOT_FLAG = "--boot"\n')
     assert sc._supports_boot(tmp_path)
+    assert not sc._supports_boot(tmp_path, ["--boot", "--foreground"])
+    (tmp_path / "setup" / "daemon_default.py").write_text(
+        'BOOT_FLAG = "--boot"\nFOREGROUND_FLAG = "--foreground"\n')
+    assert sc._supports_boot(tmp_path, ["--boot", "--foreground"])
+
+
+@pytest.mark.parametrize("args", [["--boot", "--foreground", "--foreground"],
+                                  ["--foreground", "--portable"], ["--boot", "--demo"]])
+def test_sc_rejects_boot_flag_combinations_beyond_portable_and_foreground(args, capsys):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    if "--boot" in args:
+        assert sc.main(args) == 2
+        assert "--boot must be used alone" in capsys.readouterr().err
 
 
 
@@ -250,3 +269,65 @@ def test_managed_daemon_requires_own_exact_receipt(tmp_path, monkeypatch, alive,
     assert adopted == [(tmp_path, "txn", commit)]
     assert observed == ([(tmp_path, "txn", commit)] if alive else [])
     assert child.stopped is (alive and not ack)
+
+
+@pytest.mark.parametrize("args,expected", [
+    (["--portable"], ["--web-daemon"]),
+    (["--portable", "--minimised"], ["--web-daemon", "--minimised"]),
+])
+def test_ordinary_sc_launch_is_web_first(monkeypatch, args, expected):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    for key in ("SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_LAUNCH", "SMOOTHCAST_UPDATE_APPLIED"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **kw: None)
+    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **kw: pytest.fail("GTK activation"))
+    monkeypatch.setattr(launch, "runtime_ready", lambda: pytest.fail("GTK probe"))
+    monkeypatch.setattr(launch, "main", lambda args, **kw: 7 if args == expected else 99)
+    assert sc.main(args) == 7
+
+
+def test_web_intent_never_hands_off_to_a_pre_daemon_install(monkeypatch, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    (tmp_path / "sc.py").touch()
+    monkeypatch.setattr(sc.subprocess, "call", lambda *a, **kw: pytest.fail("old GTK launcher"))
+    assert sc._launch_installed(tmp_path, ["--web-daemon"]) == 1
+    (tmp_path / "setup").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "setup/daemon_default.py").write_text('FLAG = "--web-daemon"\n')
+    assert not sc._supports_web(tmp_path)
+    (tmp_path / "src/sc_core_daemon.py").touch()
+    assert sc._supports_web(tmp_path)
+
+
+def test_plain_sc_refreshes_registered_install_then_carries_web_intent(monkeypatch, tmp_path):
+    import importlib.util
+    import explicit_launch
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    for key in ("SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_LAUNCH",
+                "SMOOTHCAST_HANDOFF", "SMOOTHCAST_UPDATE_APPLIED"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **kw: None)
+    monkeypatch.setattr(sc, "_installed_root", lambda *a, **kw: tmp_path)
+    calls = []
+    monkeypatch.setattr(explicit_launch, "refresh",
+                        lambda root, target, source: calls.append(("refresh", root, target)) or 0)
+    monkeypatch.setattr(sc, "_launch_installed",
+                        lambda root, args, **kw: calls.append(("handoff", root, args, kw)) or 7)
+    monkeypatch.setattr(launch, "main", lambda *a, **kw: pytest.fail("checkout launched"))
+    assert sc.main([]) == 7
+    assert calls == [("refresh", tmp_path, "linux"),
+                     ("handoff", tmp_path, ["--web-daemon"], {"updated": True})]

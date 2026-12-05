@@ -33,6 +33,9 @@ class ReceiverStatusMixin:
         """``status(on_event)`` builds the watcher (``receiver_watch.ReceiverStatus`` in
         the daemon); ``settings()`` is the user's live config (autonext, loop)."""
         self._status = status(self._on_status_event) if status is not None else None
+        observe = getattr(self._status, "observe_samples", None)
+        if observe is not None:  # our stream's samples reach the *current* port (#3631)
+            observe(lambda info, active: getattr(self._port, "observe", _ignore)(info, active))
         self.settings = settings or dict
         # Called after an outcome changed the room, as the local API's on_change is
         # after a command: the portal republishes and the queue is saved.
@@ -114,17 +117,14 @@ class ReceiverStatusMixin:
             self.on_change()
 
     # -- one-click recovery (#3579, #3062) --------------------------------------
-    def _offer_recovery(self, port, media: str) -> None:
-        """After a failure was reported in ``last_error``: plan the room page's one offer."""
+    def _offer_recovery(self, port, media: str, position: float | None = None) -> None:
+        """After a failure was reported in ``last_error``: plan the room page's one offer,
+        at ``position`` or else the stream's last confirmed second (the desktop's tracker)."""
+        if position is None:
+            position = getattr(port, "position", lambda: None)()
         self.recovery.failed(media, getattr(port, "name", "") or "", _identity(port),
-                             self.last_error)
-
-    def _load_failed(self, port, media: str) -> None:
-        """An accepted play's LOAD failed on the worker: offer recovery and republish
-        (no command reply carries this one to the portal)."""
-        self._offer_recovery(port, media)
-        if self.on_change is not None:
-            self.on_change()
+                             self.last_error, position=position,
+                             duration=getattr(port, "duration", lambda: None)())
 
     def _recovery_facts(self, closing: bool) -> dict:
         """What ``web_recovery.refusal`` reads, from the daemon's room and port."""
@@ -146,10 +146,14 @@ class ReceiverStatusMixin:
             pending, refused = self.recovery.take(token, self._recovery_facts(closing))
             if refused is not None:
                 return refused
-            reply = self._play(self._port, pending.path)
+            reply = self._play(self._port, pending.path, start=pending.position)
         if reply.get("accepted"):
             return None
         return "The receiver did not accept this media. Check the TV and try again."
+
+
+def _ignore(*_args) -> None:
+    pass
 
 
 def _identity(port) -> tuple[str, str, str] | None:

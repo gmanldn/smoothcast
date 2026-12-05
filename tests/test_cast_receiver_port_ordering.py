@@ -12,7 +12,7 @@ def test_command_waits_for_the_pending_load(monkeypatch):
     port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
     gate, seen = threading.Event(), []
 
-    def slow_load(media):
+    def slow_load(media, start):
         gate.wait(5)
         port._device = "dev"
         seen.append("load")

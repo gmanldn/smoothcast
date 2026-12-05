@@ -476,14 +476,15 @@ def cmd_mark(args) -> int:
             if any(marker in str(c.get("body") or "") for c in comments or []):
                 skipped += 1
                 continue
-            api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
-                issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
-                known_red=args.known_red)})
+            if not args.dry_run:
+                api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
+                    issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
+                    known_red=args.known_red)})
             marked.append(number)
         except PromoteError as exc:
             failed.append(number)
             print(f"::warning::could not mark #{number}: {exc}")
-    print(f"marked {len(marked)} ticket(s) tested at {sha[:12]} ({version}): "
+    print(f"{'would mark' if args.dry_run else 'marked'} {len(marked)} ticket(s) tested at {sha[:12]} ({version}): "
           + (" ".join(f"#{n}" for n in marked) or "none"))
     print(f"skipped {skipped} closed, pull-request or already-marked reference(s)")
     if overflow:
@@ -623,6 +624,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--from", dest="previous", required=True,
                                  help="the test tip before this run promoted")
             command.add_argument("--limit", type=int, default=MARK_LIMIT)
+            command.add_argument("--dry-run", action="store_true",
+                                 help="read tickets and list who would be commented; write nothing")
             command.add_argument("--known-red", type=int, default=0,
                                  help="known-red test ids remaining in the promoted baseline")
         command.set_defaults(handler=handler)

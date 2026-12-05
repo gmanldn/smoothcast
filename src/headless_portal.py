@@ -147,7 +147,7 @@ class HeadlessPortalHost(PortalQueueMixin):
         return state["item"] if state["owner"] == "core" and state["status"] != "idle" else None
 
     def _cast_path(self, path, start: float) -> str | None:
-        reply = self.owner.handle("play", {"media": str(path)})
+        reply = self.owner.handle("play", {"media": str(path), "start": start})
         self._publish_portal_status()
         if reply.get("accepted"):
             return None

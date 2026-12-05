@@ -26,7 +26,7 @@ class ReceiverPort(Protocol):
 
     name: str
 
-    def load(self, media: str) -> bool: ...
+    def load(self, media: str, start: float = 0.0) -> bool: ...
     def pause(self) -> bool: ...
     def resume(self) -> bool: ...
     def stop(self) -> bool: ...
@@ -42,6 +42,10 @@ def _record(event_type: str) -> None:
     """Count a cast event in the activity store as the GTK app does (#3330); never raises."""
     import install_store  # deferred: keeps the owner importable without the store
     install_store.record_event(event_type)
+
+
+def _load(port: ReceiverPort, media: str, start: float) -> bool:
+    return port.load(media, start=start) if start > 0 else port.load(media)
 
 
 def run_in_thread(work: Callable[[], None]) -> bool:
@@ -67,7 +71,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._load_generation = 0
         self._load_idle = threading.Event()
         self._load_idle.set()
-        self._queued_load: tuple[ReceiverPort, str, int] | None = None
+        self._queued_load: tuple[ReceiverPort, str, int, float] | None = None
         self._pending_status = None
         self._detaching = False
         self._closing = False
@@ -249,10 +253,13 @@ class HeadlessOwner(ReceiverStatusMixin):
         state = self.room.snapshot()["playback"]
         mine = state["owner"] == OWNER_ID
         if command == "play":
-            return self._play(port, args["media"])
+            return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("seek", "volume"):
             if command == "seek" and (not mine or args["position"] < 0):
                 return _refuse("not_playing" if not mine else "bad_arguments", command)
+            reload_at_seek = getattr(port, "reload_at_seek", None)
+            if command == "seek" and reload_at_seek is not None and reload_at_seek(args["position"]):
+                return {**self._play(port, state["item"], start=args["position"]), "command": command}
             ok = (port.seek(args["position"]) if command == "seek"
                   else port.set_volume(args["level"]))
             return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
@@ -283,7 +290,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             return _refuse("unknown_command", command)
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
-    def _play(self, port: ReceiverPort, media: str) -> dict:
+    def _play(self, port: ReceiverPort, media: str, start: float = 0.0) -> dict:
         if self._closing:
             return _refuse("closing", "play")
         _record("cast_start")
@@ -300,7 +307,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self.recovery.clear()
             self._pending_status = None
             self._send("play", item=media)
-            self._queued_load = (port, media, self._load_generation)
+            self._queued_load = (port, media, self._load_generation, start)
             if self._load_idle.is_set():
                 self._load_idle.clear()
                 if self._spawn(self._drain_loads) is False:
@@ -313,13 +320,13 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._arm(media)
         self._start_status(port)
         self._load_dispatched = True
-        if port.load(media):
+        if _load(port, media, start):
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
         self.last_error = "The receiver did not accept the media."
-        self._offer_recovery(port, media)
+        self._offer_recovery(port, media, start)
         return _refuse("receiver_rejected", "play")
 
     def _drain_loads(self) -> None:
@@ -337,7 +344,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         elif self.on_change is not None and not self._closing:
             self.on_change()  # publish media capabilities only after LOAD settles
 
-    def _finish_load(self, port: ReceiverPort, media: str, generation: int) -> None:
+    def _finish_load(self, port: ReceiverPort, media: str, generation: int, start: float) -> None:
         # Connect outside the scheduler; newer requests can supersede this
         # preparation before the actual LOAD is dispatched.
         try:
@@ -348,7 +355,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._arm(media)
                 getattr(port, "begin_load", lambda: None)()
                 self._load_dispatched = True
-            ok = port.load(media)
+            ok = _load(port, media, start)
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         if not ok:
@@ -363,4 +370,4 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._pending_status = None
             self.last_error = "The receiver did not accept the media."
             self._send("release")
-            self._offer_recovery(port, media)
+            self._offer_recovery(port, media, start)

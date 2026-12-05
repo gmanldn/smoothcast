@@ -284,3 +284,31 @@ def test_programme_lookup_recovers_false_live_without_claiming_ownership():
     jobs.pop()()
     result, generation = obs.observe(info, "TV", enabled=True, title_enabled=True)
     assert external_display_duration(info, result, generation=generation) == (1800.0, "provider")
+
+
+def test_bare_external_film_title_reaches_feature_movie_catalogue():
+    from link_acquisition import _title_duration_result
+    from playback_state import external_title_query
+    title = {"title": "The Iron Giant"}
+    query = external_title_query(title)
+    assert query == ("programme", "the iron giant", 0, 0)
+    calls = []
+    movie = {"kind": "feature-movie", "trackName": "The Iron Giant",
+             "releaseDate": "1999-08-06", "trackTimeMillis": 5160000}
+
+    def resolve(*movies):
+        def fetch(url):
+            calls.append(url)
+            if "tvmaze.com" in url:
+                return [{"show": {"id": 1, "name": "Unrelated Giant"}}]
+            assert "itunes.apple.com" in url
+            return {"results": list(movies)}
+        return _title_duration_result(query, fetch, lambda: False)
+
+    assert resolve(movie) == 5160.0
+    assert len(calls) == 2
+    assert resolve(movie, movie) == 5160.0
+    assert resolve(movie, dict(movie, releaseDate="2020-01-01")) is None
+    assert resolve(movie, dict(movie, trackTimeMillis=5300000)) is None
+    assert resolve(dict(movie, trackName="The Iron Giant 2")) is None
+    assert resolve(dict(movie, trackTimeMillis=None)) is None

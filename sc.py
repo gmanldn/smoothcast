@@ -151,19 +151,34 @@ def _installed_version(root: Path) -> str | None:
         return None
 
 
-def _supports_boot(root: Path) -> bool:
+def _supports_boot(root: Path, args: list[str] | None = None) -> bool:
     """Fail closed when handing boot intent to an older installed/cache tree."""
     try:
-        return 'BOOT_FLAG = "--boot"' in (
-            root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        text = (root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        return 'BOOT_FLAG = "--boot"' in text and (
+            "--foreground" not in (args or []) or 'FOREGROUND_FLAG = "--foreground"' in text)
+    except (OSError, UnicodeError):
+        return False
+
+
+def _supports_web(root: Path) -> bool:
+    """Do not let an old launcher silently turn web intent into a GTK window."""
+    try:
+        route = (root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        return ((root / "src" / "sc_core_daemon.py").is_file()
+                and ('FLAG = "--web-daemon"' in route or 'DEFAULT_MODE = "daemon"' in route))
     except (OSError, UnicodeError):
         return False
 
 
 def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> int:
     """Hand off once, preserving caller cwd, args and the installed runtime."""
-    if "--boot" in args and not _supports_boot(root):
+    if "--boot" in args and not _supports_boot(root, args):
         print("SmoothCast: installed build lacks unattended boot support; update first.", file=sys.stderr)
+        return 1
+    if "--web-daemon" in args and not _supports_web(root):
+        print("SmoothCast: installed build lacks WebUI-only startup support; update first.",
+              file=sys.stderr)
         return 1
     script = root / "sc.py"
     if not script.is_file():
@@ -208,8 +223,12 @@ def _run_portable_cache(target: str, args: list[str]) -> int | None:
         print(f"SmoothCast: running this copy as it is ({choice.reason or 'no newer build'}).",
               file=sys.stderr, flush=True)
         return None
-    if "--boot" in args and not _supports_boot(choice.tree):
+    if "--boot" in args and not _supports_boot(choice.tree, args):
         print("SmoothCast: cached build lacks unattended boot support; update first.", file=sys.stderr)
+        return 1
+    if "--web-daemon" in args and not _supports_web(choice.tree):
+        print("SmoothCast: cached build lacks WebUI-only startup support; update first.",
+              file=sys.stderr)
         return 1
     if choice.reason:
         print(f"SmoothCast: running the last downloaded build ({choice.reason}).",
@@ -251,8 +270,10 @@ def _main(argv: list[str] | None = None) -> int:
     import fresh_start
 
     fresh, args = fresh_start.take_flag(args)  # consumed before every other mode
-    if "--boot" in args and (fresh or args not in (["--boot"], ["--portable", "--boot"])):
-        print("SmoothCast: --boot must be used alone (optional --portable).", file=sys.stderr)
+    if "--boot" in args and (fresh or sorted(set(args) - {"--portable", "--foreground"}) != ["--boot"]
+                              or len(set(args)) != len(args)):
+        print("SmoothCast: --boot must be used alone (optional --portable, --foreground).",
+              file=sys.stderr)
         return 2
 
     # Demo runs the app against loopback-only fake receivers in a throwaway
@@ -283,6 +304,13 @@ def _main(argv: list[str] | None = None) -> int:
     # Tests must remain isolated even when a real installation exists.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return launch.main(args)
+
+    # Ordinary operator startup is web-first. Carry the explicit flag through
+    # the cache, installer and update handoffs, even into pre-cutover builds.
+    # Retain the explicitly selected legacy route only during migration; do
+    # not reinterpret media operands or diagnostic commands as empty launches.
+    if args in ([], ["--minimised"]) and os.environ.get("SMOOTHCAST_LAUNCH") != "native":
+        args = ["--web-daemon", *args]
 
     target = _target()
     installed = None

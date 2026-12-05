@@ -1,5 +1,6 @@
 """Hermetic explicit sc.py recovery; never touch a real install or receiver."""
 from pathlib import Path
+import os
 from types import SimpleNamespace
 import sys
 
@@ -25,6 +26,7 @@ def world(tmp_path, monkeypatch):
     (stage / "setup").mkdir()
     (stage / "setup/bootstrap.py").touch()
     calls = []
+    monkeypatch.delenv("SMOOTHCAST_LATEST_DEVELOP_TIP", raising=False)
     monkeypatch.delenv(portable_cache.IN_CACHE_ENV, raising=False)
     monkeypatch.delenv(portable_cache.DISABLE_ENV, raising=False)
     monkeypatch.setattr(portable_cache, "resolve", lambda *_: portable_cache.Choice(stage, "fresh", TIP))
@@ -47,6 +49,7 @@ def world(tmp_path, monkeypatch):
 def test_cache_then_qualify_then_stop_then_install(world, target):
     assert explicit_launch.refresh(world.installed, target, world.checkout) == 0
     assert world.calls == ["verify", "qualified", "stop", "install"]
+    assert os.environ.get("SMOOTHCAST_LATEST_DEVELOP_TIP") == TIP
 
 
 def test_unqualified_never_stops_existing_instance(world, monkeypatch):
@@ -107,3 +110,11 @@ def test_stop_child_imports_the_stage_through_pythonpath_not_sys_path_edits(tmp_
     (stage / "setup" / "launch.py").write_text(
         "def gui_instances(all_installations=False):\n    return ['still running']\n", encoding="utf-8")
     assert explicit_launch._stop(installed, stage) is False
+
+
+def test_cached_fallback_does_not_claim_remote_freshness(world, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_LATEST_DEVELOP_TIP", OLD)
+    monkeypatch.setattr(portable_cache, "resolve", lambda *_: portable_cache.Choice(
+        world.stage, "cached", TIP, "offline"))
+    assert explicit_launch.refresh(world.installed, "linux", world.checkout) == 0
+    assert "SMOOTHCAST_LATEST_DEVELOP_TIP" not in os.environ

@@ -9,8 +9,8 @@ owner re-enters its normal play path (claim, LOAD, status watch).
 
 What the daemon can honestly offer today: the attached port always transcodes
 over HLS and is the only receiver it knows, so the planner never proposes a
-conversion or another receiver here, and a retry restarts at 0 because
-``ReceiverPort.load`` takes no start position (all three stay open on #3062).
+conversion or another receiver here. A retry resumes at the stream's last
+confirmed second (``headless_position``, the desktop tracker's rule, #3631).
 A (receiver, mode) pair that failed twice for the same media is not offered again.
 """
 from __future__ import annotations
@@ -30,13 +30,15 @@ class Recovery:
         self._media: str | None = None
         self._tried: list[tuple[str, str]] = []  # failures of ``_media`` before the latest
 
-    def failed(self, media: str, receiver: str, identity, message: str | None) -> None:
+    def failed(self, media: str, receiver: str, identity, message: str | None, *,
+               position: float | None = None, duration: float | None = None) -> None:
         """Plan the one offer for a failed LOAD or a failed/lost playback; never raises."""
         if media != self._media:
             self._media, self._tried = media, []
         plan = cast_recovery.plan_recovery(cast_recovery.FailureContext(
             device=receiver, mode=MODE, stage="transfer",
-            error_code=cast_recovery.classify_message(message), position=0.0,
+            error_code=cast_recovery.classify_message(message), position=position,
+            duration=duration,
             tried=tuple(self._tried)))
         self._tried = (self._tried + [(receiver, MODE)])[-TRIED_LIMIT:]
         self.token += 1

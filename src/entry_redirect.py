@@ -14,6 +14,7 @@ import task_runtime
 
 MAX_HEADER = 4096
 REQUEST_BUDGET = 1.0
+ENTRY_PORT = 80
 LAN_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
@@ -29,7 +30,7 @@ def response(header: bytes, peer: str, name: str, port: int) -> bytes:
             hosts = [line.split(":", 1)[1].strip().lower() for line in lines[1:]
                      if line.lower().startswith("host:")]
             if (method in ("GET", "HEAD") and target == "/" and protocol in ("HTTP/1.0", "HTTP/1.1")
-                    and hosts in ([name], [name + ":80"])):
+                    and hosts in ([name], [f"{name}:{ENTRY_PORT}"])):
                 status = "302 Found"
                 location = f"Location: http://{name}:{port}/\r\n"
         except (UnicodeError, ValueError, IndexError):
@@ -80,11 +81,17 @@ def start(bind_ip: str, name: str, port: int) -> EntryRedirect | None:
         return None
     if (not any(address in network for network in LAN_NETS)
             or not lan_guard.is_entry_host(name) or ":" in name
-            or not 1 <= port <= 65535 or port == 80):
+            or not 1 <= port <= 65535 or port == ENTRY_PORT):
         return None
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.bind((bind_ip, 80))
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            listener.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        else:
+            # Reacquire the lease while completed redirects are in TIME_WAIT.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((bind_ip, ENTRY_PORT))
         listener.listen(8)
         listener.settimeout(0.25)
     except OSError:
