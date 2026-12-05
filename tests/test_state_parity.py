@@ -151,9 +151,10 @@ def test_table_matches_the_desktop_status_document():
 def test_web_change_detector_observes_only_declared_fields():
     observed = web_observed_keys()
     assert observed, "could not read the room change detector"
-    # Derived by portal_preview and portal_cover for the web room only; the desktop status
+    # Derived by portal_preview and portal_cover for the web room only, plus ``muted`` which only
+    # the headless owner publishes (headless_portal via receiver_audio, #3764); the desktop status
     # document never publishes them, so the parity table must not declare them.
-    web_only = {"preview_id", "can_preview", "cover_id", "cover_title", "cover_year"}
+    web_only = {"preview_id", "can_preview", "cover_id", "cover_title", "cover_year", "muted"}
     assert observed - web_only <= state_parity.keys(), sorted(observed - web_only - state_parity.keys())
 
 
