@@ -109,6 +109,47 @@ bounce, exact-SHA acknowledgement and flicker-free browser acceptance remain
 open under #3877, #3021 and #1245. Do not relabel the running build merely
 because an update was discovered.
 
+## Owner clarification: automatically rolling independent services (5 December 2026, #3985)
+
+This is the target contract and supersedes manual-confirmation wording for
+ordinary qualified service updates. It does not grant permission to interrupt
+a cast, or imply the present monolithic daemon has been split.
+
+- The casting microservice owns the receiver session, stream endpoint,
+  encoder lifecycle and source clock. Keep this boundary small and stable;
+  no WebUI, discovery, indexing, update fetching or telemetry aggregation in
+  its restart dependency closure. A changed casting generation waits for
+  positively fenced idle (no active, paused, buffering or loading cast).
+  No buffer size or manual confirmation converts active casting into idle.
+- Stage and validate updates automatically. Select only changed services from
+  a verified dependency manifest; unchanged processes must not bounce.
+  Each service must have a proven independent lifecycle and mixed-generation
+  protocol/storage compatibility. Unknown scope is not restart authority.
+- Independently replaceable control and background services may advance while
+  casting continues; preserve room authority, browser authentication, pane,
+  controls, transfer state and the media session. Keep the existing browser
+  loaded, reconnect transport without visual reset, acknowledge actual
+  per-service loaded identities. Show an aggregate applied version only when
+  the relevant generation is actually committed; expose pending cast updates.
+- Where a control-plane handoff depends on buffering, use freshly measured
+  contiguous playable wall-clock seconds, minus measurement age, strictly
+  exceeding measured restart/reconnect/rollback budget plus margin. The pure
+  planner uses a conservative initial maximum age of two seconds. Unknown
+  evidence defers that handoff; it does not stop the media plane.
+- Give media work scheduling and I/O precedence over staging and maintenance,
+  without unbounded real-time priority. Pin the active media generation and
+  protect its endpoint, process birth identity and receiver ownership until
+  playback ends. Roll back only the failed service; never issue STOP/LOAD
+  merely to update.
+
+Implementation status: `src/upgrade_plan.py:admit_service_step` is the pure
+admission contract for one exact candidate and affected service. Its inputs
+must be produced by the real supervisor and revalidated under an owner-fenced
+reservation before any process operation. It does not perform restarts.
+`#3994` addresses equivalent-build settlement; `#626`, `#1245` and `#1235`
+remain execution and resource-priority work. Do not advertise partial rolling
+activation until process-isolation and synthetic playback continuity tests pass.
+
 ## Who restarts a running GUI (owner ruling, 3 December 2026, #1973/#2438)
 
 The automatic cycle never bounces a running GUI. It checks, stages and
