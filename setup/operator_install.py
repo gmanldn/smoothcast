@@ -133,11 +133,11 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         print(f"  Previous revision : {previous[:12] if previous else 'not verified'}")
         print(f"  Selected develop  : {tip[:12]}")
         print(f"  Runtime           : {'rebuilt' if clean else 'prepared'}")
-        print(f"  Process cleanup   : completed")
+        print("  Process cleanup   : primary cleanup returned success; see helper diagnostics")
         print(f"  Persistent node   : {'restored; live build verified' if persistent else 'see launch output'}")
         print("  Mesh readiness    : not independently verified")
         print("  LAN entry         : see native verification and fallback above")
-        install_summary.report(root, checked=persistent)
+        install_summary.report(root)
         return 0
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         if suspended and root is not None:
