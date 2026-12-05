@@ -833,3 +833,65 @@ def test_paired_sender_source_timeline_is_read_only_and_fenced_to_mirror_session
     assert not model.report_sender(token, 2, report)
     assert model.snapshot()["duration_provenance"] == "mirroring"
     assert model.snapshot()["duration"] is None
+
+
+def test_cyrano_release_metadata_disambiguates_catalogue_and_survives_sparse_status(tmp_path):
+    from types import SimpleNamespace
+    from media_knowledge import MediaKnowledge
+    from pychromecast_backend import PyChromecastBackend
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    for year, seconds in ((1950, 113 * 60), (1990, 137 * 60)):
+        query = ("film", "cyrano de bergerac", year, 0)
+        cache.put_title(query, seconds)
+    for year, seconds in ((1950, 113 * 60), (1990, 137 * 60)):
+        media = SimpleNamespace(player_state="PLAYING", current_time=30.0,
+                                media_session_id=7, content_id="opaque", stream_type="BUFFERED",
+                                media_metadata={"title": "Cyrano de Bergerac",
+                                                "metadataType": 1, "releaseDate": f"{year}-01-01"})
+        cast = SimpleNamespace(display_name="Default Media Receiver", app_id="A123")
+        info = PyChromecastBackend._status_dict(None, media, cast)
+        assert he.playback_state.external_title_query(info) == ("film", "cyrano de bergerac", year, 0)
+        pending = []
+        model = he.ExternalPlayback(submit=lambda work, done: pending.append((work, done)) or True)
+        model.duration_cache = cache
+        model.observe("tv", info, ours=False)
+        sparse = {**info, "media_metadata": {"title": "Cyrano de Bergerac"}}
+        model.observe("tv", sparse, ours=False)
+        while pending:
+            work, done = pending.pop(0)
+            work()
+            done()
+        assert model.snapshot()["duration"] == seconds
+        assert model.snapshot()["position"] >= 30
+        assert not model.snapshot()["can_seek"]
+
+
+def test_film_year_conflict_and_episode_airdate_do_not_authorize_wrong_runtime():
+    sample = {"title": "Cyrano de Bergerac (1950)", "media_metadata": {
+        "metadataType": 1, "releaseDate": "1990-01-01"}}
+    assert he.playback_state.external_title_query(sample) is None
+    sample = {"title": "Cyrano de Bergerac", "media_metadata": {
+        "metadataType": 2, "releaseDate": "1990-01-01"}}
+    assert he.playback_state.external_title_query(sample) == ("programme", "cyrano de bergerac", 0, 0)
+
+
+def test_mirrored_cyrano_catalogue_runtime_never_becomes_fake_source_position(tmp_path):
+    from media_knowledge import MediaKnowledge
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put_title(("film", "cyrano de bergerac", 1990, 0), 137 * 60)
+    pending = []
+    model = he.ExternalPlayback(submit=lambda work, done: pending.append((work, done)) or True)
+    model.duration_cache = cache
+    info = {"player_state": "PLAYING", "display_name": "Chrome Mirroring",
+            "stream_type": "LIVE", "current_time": 20.0, "media_metadata": {
+                "title": "Cyrano de Bergerac", "metadataType": 1, "releaseDate": "1990"}}
+    model.observe("tv", info, ours=False)
+    while pending:
+        work, done = pending.pop(0)
+        work()
+        done()
+    snap = model.snapshot()
+    assert snap["duration_label"] == "2:17:00 film runtime (estimated)"
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert snap["position"] >= 20
