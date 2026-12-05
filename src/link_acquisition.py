@@ -60,6 +60,9 @@ SEARCH_LIMIT = 10
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
+# Live length resolution has its own bounded capacity; guest discovery cannot
+# starve the current playback metadata. All existing isolation gates still apply.
+_DURATION_SLOT = threading.BoundedSemaphore(1)
 
 
 class LinkError(ValueError):
@@ -384,7 +387,8 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
         return []
     if exact_video and cancelled():
         return []
-    if not _SEARCH_SLOT.acquire(blocking=False):
+    slot = _DURATION_SLOT if exact_video else _SEARCH_SLOT
+    if not slot.acquire(blocking=False):
         raise LinkError(429, "YouTube search is busy. Try again shortly.")
     try:
         with tempfile.TemporaryDirectory(prefix="smoothcast-search-") as directory:
@@ -426,7 +430,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     except (OSError, subprocess.TimeoutExpired):
         raise LinkError(503, guest_messages.YOUTUBE_OFF) from None
     finally:
-        _SEARCH_SLOT.release()
+        slot.release()
 
 
 ARCHIVE_CANDIDATE_LIMIT = 12
@@ -907,7 +911,7 @@ class CommandProvider:
         import link_sandbox_probe
         if not link_sandbox_probe.is_verified(self.launcher, {"curl": self.archive_curl}):
             return None
-        if not _SEARCH_SLOT.acquire(blocking=False):
+        if not _DURATION_SLOT.acquire(blocking=False):
             return None
         try:
             deadline = time.monotonic() + 12
@@ -921,7 +925,7 @@ class CommandProvider:
         except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return None
         finally:
-            _SEARCH_SLOT.release()
+            _DURATION_SLOT.release()
 
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)

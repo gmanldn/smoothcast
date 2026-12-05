@@ -341,3 +341,32 @@ def test_bare_film_duration_survives_unavailable_tv_catalogue():
         calls.clear()
         assert _title_duration_result(bare, fetch, lambda: bool(calls)) is None
         assert len(calls) == 1
+
+
+def test_deadpool_duration_retries_when_provider_qualification_arrives_late():
+    # Deliberately fake catalogue response, not a claimed real movie runtime.
+    info = {"title": "Deadpool (2016)", "current_time": 20, "media_session_id": 1,
+            "stream_type": "LIVE", "player_state": "PLAYING"}
+    now, jobs, calls = [100.0], [], []
+    class Catalogue:
+        ready = False
+        def title_duration(self, query, cancelled):
+            assert query == ("film", "deadpool", 2016, 0) and not cancelled()
+            calls.append(query)
+            return 6480.0 if self.ready else None
+    provider = Catalogue()
+    obs = Observation(provider, jobs.append, clock=lambda: now[0])
+    obs.observe(info, "TV", enabled=True, title_enabled=True)
+    jobs.pop()()
+    provider.ready = True
+    now[0] += 1.9
+    assert obs.observe(info, "TV", enabled=True, title_enabled=True)[0] is None
+    assert not jobs
+    now[0] += 0.2
+    obs.observe(info, "TV", enabled=True, title_enabled=True)
+    assert len(jobs) == 1
+    jobs.pop()()
+    result, generation = obs.observe(info, "TV", enabled=True, title_enabled=True)
+    assert external_display_duration(info, result, generation=generation) == (6480.0, "provider")
+    assert external_display_duration({**info, "duration": 6500}, result, generation=generation) == (6500.0, "receiver")
+    assert len(calls) == 2 and not jobs
