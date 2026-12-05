@@ -142,6 +142,18 @@ a cast, or imply the present monolithic daemon has been split.
   playback ends. Roll back only the failed service; never issue STOP/LOAD
   merely to update.
 
+The casting owner participates in a cooperative handshake: PREPARE names
+the exact candidate, affected service and unique operation reservation;
+the worker continues serving and grows a bounded playable buffer. READY
+acknowledges the same operation, worker instance and media epoch, with fresh
+monotonic sample and expiry covering the complete handoff/rollback budget.
+Seek, LOAD, ownership change or worker replacement invalidates the epoch.
+The owner must consume the reservation once and revalidate immediately before
+the bounce; on timeout or insufficient buffer abort preparation and keep
+playback running. Reattach and acknowledge the new service without STOP/LOAD.
+`admit_prepared_service` validates the receipt, not the IPC authentication,
+reservation or actual worker buffering. Those remain execution requirements.
+
 Implementation status: `src/upgrade_plan.py:admit_service_step` is the pure
 admission contract for one exact candidate and affected service. Its inputs
 must be produced by the real supervisor and revalidated under an owner-fenced
