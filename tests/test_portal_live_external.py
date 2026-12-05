@@ -231,9 +231,13 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
 
 def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
     page = external_page.page
-    for width in (320, 1280):
+    for width, max_preview_height in ((320, 64), (1280, 104)):
         page.set_viewport_size({"width": width, "height": 850})
         assert page.locator("#title").is_visible()
+        preview = page.locator('#livePoster[data-external="true"]').bounding_box()
+        title = page.locator("#title").bounding_box()
+        assert preview and preview["height"] <= max_preview_height
+        assert abs(preview["y"] - title["y"]) < 65
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()

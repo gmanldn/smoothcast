@@ -168,7 +168,7 @@ window.scLivePoster={
     const next=active?JSON.stringify([s.session_id||"",s.title||"",nextCover,frameToken]):
       external?"external:"+String(s.title):"idle";
     if(next===key)return; // the same media: never repaint, whatever the status says
-    key=next;coverToken=nextCover;
+    key=next;coverToken=nextCover;fig.dataset.external=String(external);
     fig.hidden=false;lpReset(s);
     if(!active&&!external){cardTitle.textContent="No media loaded";cardNote.textContent="Choose something to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","Preview: no media loaded")}
     else if(external){

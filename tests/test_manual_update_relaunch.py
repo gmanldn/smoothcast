@@ -15,13 +15,13 @@ def test_relaunch_never_raises_a_tab(tmp_path, monkeypatch):
     monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
     monkeypatch.delenv("SMOOTHCAST_NO_BROWSER", raising=False)  # would force --minimised
     calls = []
-    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **kw: calls.append((args, kw["env"])))
     A.relaunch(tmp_path)
     A.relaunch(tmp_path, quiet=False)
     # The successor is always the installed launcher as the daemon (#2007) and quiet.
     launcher = [str(tmp_path / "sc.py"), "--web-daemon", "--minimised"]
-    assert calls[0][1:] == launcher
-    assert calls[1][1:] == launcher
+    assert [args[1:] for args, _env in calls] == [launcher, launcher]
+    assert all(env["SMOOTHCAST_NO_BROWSER"] == "1" for _args, env in calls)
 
 
 def test_launch_after_install_defaults_quiet_and_honours_visible(tmp_path, monkeypatch):
