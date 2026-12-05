@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import store
+import media_probe_facts
 import threading
 from typing import Callable
 
@@ -33,11 +34,16 @@ class MediaSummary:
     end: float = 0.0                     # start + duration (end of media on the source clock)
     video_stream: int | None = None      # absolute ffprobe index of the motion video, if any
     chapters: tuple[tuple[float, float, str], ...] = field(default_factory=tuple)
+    facts: dict = field(default_factory=dict)  # bounded allowlisted probe evidence
 
     def to_json(self) -> dict:
-        return {"schema": SCHEMA, "duration": self.duration, "start": self.start,
-                "end": self.end, "video_stream": self.video_stream,
-                "chapters": [list(c) for c in self.chapters]}
+        result = {"schema": SCHEMA, "duration": self.duration, "start": self.start,
+                  "end": self.end, "video_stream": self.video_stream,
+                  "chapters": [list(c) for c in self.chapters]}
+        facts = media_probe_facts.extract({"format": self.facts, "streams": self.facts.get("streams")})
+        if facts:
+            result["facts"] = facts
+        return result
 
     @classmethod
     def from_json(cls, data: object) -> "MediaSummary | None":
@@ -55,7 +61,10 @@ class MediaSummary:
                 return None
             chapters = tuple((float(a), float(b), str(t)[:120])
                              for a, b, t in data.get("chapters") or ())
-            return cls(duration, start, end, stream, chapters)
+            raw = data.get("facts")
+            facts = (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                     if isinstance(raw, dict) else {})
+            return cls(duration, start, end, stream, chapters, facts)
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
 
@@ -131,7 +140,7 @@ def parse_probe(data: object) -> MediaSummary | None:
     end = start + duration
     kept = tuple((a, min(b, end), t or f"Chapter {i + 1}")
                  for i, (a, b, t) in enumerate(c for c in chapters if c[0] < end))
-    return MediaSummary(duration, start, end, video_index, kept)
+    return MediaSummary(duration, start, end, video_index, kept, media_probe_facts.extract(data))
 
 
 def content_key(path: str | os.PathLike[str], *,
