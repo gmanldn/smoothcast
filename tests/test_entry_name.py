@@ -158,3 +158,60 @@ def test_failed_port_80_binding_keeps_explicit_port():
     entry.apply(True)
     assert entry.url == "http://smoothcast.local:8080/"
     entry.close()
+
+
+def test_redirect_recovers_without_reclaiming_name_or_restarting_room():
+    attempts, closed = [], []
+    redirect = SimpleNamespace(active=True, close=lambda: closed.append(True))
+
+    def bind(*args):
+        attempts.append(args)
+        return redirect if len(attempts) > 1 else None
+
+    entry = entry_name.EntryName("192.168.1.5", 8080,
+                                 zeroconf_factory=FakeZeroconf, info_factory=Info,
+                                 redirect_factory=bind)
+    entry.apply(True)
+    assert entry.url == "http://smoothcast.local:8080/"
+    with entry._lock:
+        entry._try_redirect()
+        entry._try_redirect()  # active listener is not replaced
+    assert entry.url == "http://smoothcast.local/"
+    assert len(attempts) == 2
+    assert FakeZeroconf.registered == ["smoothcast.local"]
+    entry.apply(False)
+    with entry._lock:
+        entry._try_redirect()  # no lease, no bind
+    assert len(attempts) == 2 and closed == [True]
+    assert entry.url is None
+
+
+def test_release_cancels_retry_and_stale_worker_cannot_bind(monkeypatch):
+    import task_runtime
+    callbacks, attempts = [], []
+
+    class Scope:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+        def wait(self, seconds):
+            assert seconds == entry_name.REDIRECT_RETRY_S
+            return self.cancelled
+
+    runtime = SimpleNamespace(scope=Scope,
+                              spawn_daemon=lambda name, scope, fn: callbacks.append((scope, fn)) or object())
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    entry = entry_name.EntryName("192.168.1.5", 8080, redirect_factory=lambda *a: attempts.append(a))
+    monkeypatch.setattr(entry, "_factories", lambda: (FakeZeroconf, Info))
+    entry.apply(True)
+    old_scope, old_fn = callbacks[0]
+    entry.apply(False)
+    assert old_scope.cancelled
+    entry.apply(True)
+    assert len(callbacks) == 2
+    old_fn(old_scope)
+    assert len(attempts) == 2  # only the two legitimate initial binds
+    entry.close()
+    assert callbacks[1][0].cancelled
