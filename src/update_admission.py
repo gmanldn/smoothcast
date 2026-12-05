@@ -85,3 +85,9 @@ class RefusalLog:
             except OSError:
                 pass  # the log file is unavailable; the decision and status are unaffected
         return False
+
+
+def log_failure(key: str, exc: BaseException) -> None:
+    """Record a swallowed update failure (throttled, coded); callers carry on."""
+    import error_log
+    error_log.log_throttled(key, f"Update step failed ({type(exc).__name__})", code="app.update_prepare_failed")
