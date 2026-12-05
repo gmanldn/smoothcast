@@ -201,3 +201,51 @@ def test_cached_receiver_film_runtime_and_conflicting_editions(tmp_path):
     assert cache.record_observation(*evidence({**sample, "duration": 6600}))
     assert cache.title_duration(("film", "deadpool", 2016, 0)) is None
     assert cache.title_duration(("programme", "deadpool", 0, 0)) is None
+
+
+def test_harvested_file_evidence_reused_offline_after_restart(tmp_path):
+    from external_media_harvest import evidence
+    from playback_state import external_display_duration
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example Show S02E03", "stream_type": "BUFFERED",
+              "content_type": "video/mp4", "size_bytes": 900000000, "bitrate_bps": 4000000}
+    assert cache.record_observation(*evidence(sample))
+    query = ("episode", "example show", 2, 3)
+    fresh = MediaKnowledge(cache.path)
+    assert fresh.title_duration(query) == 1800
+    assert fresh.get(identity_key(query=query)) is None  # not catalogue authority
+    assert fresh.title_duration(("episode", "example show", 2, 4)) is None
+    assert fresh.title_duration(("programme", "example show", 0, 0)) is None
+
+    class Offline:
+        def title_duration(self, query, cancelled):
+            raise AssertionError("saved evidence should avoid network")
+
+    observer = Observation(Offline(), lambda work: work(), knowledge=fresh)
+    missing = {"title": "Example Show S02E03", "current_time": 15}
+    result, generation = observer.observe(missing, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 1800
+    assert external_display_duration(missing, result, generation=generation) == (1800, "provider")
+
+
+def test_file_estimate_does_not_join_variants_or_override_measured_runtime(tmp_path):
+    from external_media_harvest import evidence
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    base = {"title": "Example (2020)", "stream_type": "BUFFERED", "content_type": "video/mp4"}
+    query = ("film", "example", 2020, 0)
+    for fields in ({"size_bytes": 900000000}, {"bitrate_bps": 4000000},
+                   {"size_bytes": 900000000, "bitrate_bps": 4000000, "stream_type": "LIVE"},
+                   {"size_bytes": 900000000, "bitrate_bps": 4000000,
+                    "content_type": "application/x-mpegurl"}):
+        assert cache.record_observation(*evidence({**base, **fields}))
+    assert cache.title_duration(query) is None
+    assert cache.record_observation(*evidence({**base, "size_bytes": 900000000,
+                                               "bitrate_bps": 4000000}))
+    assert cache.title_duration(query) == 1800
+    assert cache.record_observation(*evidence({**base, "size_bytes": 910000000,
+                                               "bitrate_bps": 4000000}))
+    assert cache.title_duration(query) is None
+    assert cache.record_observation(*evidence({**base, "duration": 1850}))
+    assert cache.title_duration(query) == 1850

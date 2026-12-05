@@ -47,6 +47,24 @@ def valid(seconds):
     return type(seconds) in (float, int) and 0 < seconds <= 7 * 86400 and math.isfinite(seconds)
 
 
+# Only file-like finite streams with an explicit byte length and bit rate.
+# Adaptive representations do not establish a file's aggregate duration.
+_STATIC_MEDIA_TYPES = frozenset({"video/mp4", "video/x-matroska", "video/webm",
+                                "video/x-msvideo", "video/quicktime"})
+
+
+def _finite_file_estimate(facts):
+    if (facts.get("stream_type") != "BUFFERED"
+            or facts.get("content_type") not in _STATIC_MEDIA_TYPES):
+        return None
+    size, rate = facts.get("size_bytes"), facts.get("bitrate_bps")
+    if (type(size) not in (int, float) or type(rate) not in (int, float)
+            or not 0 < size <= 2**53 - 1 or not 0 < rate <= 10**10):
+        return None
+    seconds = size * 8 / rate
+    return float(seconds) if valid(seconds) else None
+
+
 class MediaKnowledge:
     def __init__(self, path: Path, *, clock=time.time):
         self.path = Path(path)
@@ -193,6 +211,7 @@ class MediaKnowledge:
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}
                 candidates = set()
+                file_estimates = set()
                 releases = set()
                 if bare:
                     name = json.loads(bare)[1]
@@ -226,14 +245,24 @@ class MediaKnowledge:
                         if not isinstance(facts, dict):
                             continue
                         seconds = facts.get("duration")
-                        if facts.get("stream_type") == "LIVE" or not valid(seconds):
+                        if facts.get("stream_type") == "LIVE":
                             continue
-                        candidates.add(float(seconds))
-                        if bare and key != bare:
-                            releases.add(key)
-                if len(releases) > 1 or len(candidates) != 1:
+                        if valid(seconds):
+                            candidates.add(float(seconds))
+                            if bare and key != bare:
+                                releases.add(key)
+                        elif exact is not None:
+                            estimate = _finite_file_estimate(facts)
+                            if estimate is not None:
+                                file_estimates.add(estimate)
+                if len(releases) > 1 or len(candidates) > 1:
                     return None
-                return candidates.pop()
+                if candidates:
+                    return candidates.pop()
+                # Never combine size and rate from separate observed variants.
+                # A bare title cannot establish a file identity; only an exact
+                # film/episode can reuse a consistent finite-file estimate.
+                return file_estimates.pop() if len(file_estimates) == 1 else None
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return None
 
