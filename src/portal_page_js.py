@@ -827,6 +827,7 @@ function renderLinkJobs(state){
   const panel=$("linkJobPanel");if(panel)panel.hidden=!jobs.length;
   const signature=JSON.stringify(jobs);
   if(signature===linkSignature)return;linkSignature=signature;
+  queueLinkJobs=jobs.filter(job=>job.can_cancel);paintIncomingSoon();
   const stages={pending:"Waiting to start",resolving:"Resolving source / torrent metadata",downloading:"Downloading",verifying:"Checking completed media",queueing:"Submitting to Up Next",ready:"Added to Up Next",failed:"Failed",cancelled:"Cancelled",delivery_uncertain:"Queue acceptance uncertain — check Up Next"};
   // Progress-only snapshots must not destroy a focused or pending action.
   const previous=new Map(Array.from(list.children,row=>[row.dataset.linkJobId,row]));
@@ -920,8 +921,17 @@ function renderLibraryCopies(state){
     li.append(title,detail);return li;
   }));
 }
+let queueLinkJobs=[];const linkCancelling=new Set();
+// Cancel from the queue row itself: the same owner-checked endpoint as the Downloads panel.
+async function cancelLinkJob(id){
+  const say=text=>{showError("linkFeedback",text);const f=$("queueFeedback");if(f)f.textContent=text};
+  linkCancelling.add(id);say("Cancelling download…");paintIncomingSoon();
+  try{const reply=await post("/api/link-jobs/cancel",{id});say(reply.message||"Cancellation requested")}
+  catch(error){linkCancelling.delete(id);say(error.message)}
+  paintIncomingSoon();void refresh();
+}
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
+const INCOMING_CHIPS={pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
@@ -972,10 +982,13 @@ function paintIncoming(){
     const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
     rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
       received:Number(r.received)||0,size:Number(r.size)||0,
-      note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · ")});
+      note:[own?"From this device":"",r.batch_total>1?"File "+r.batch_index+" of "+r.batch_total:"",r.intent==="queue"?"Up Next":"Play now"].filter(Boolean).join(" · "),
+      cancel:own?{kind:"upload"}:null});
   }
   localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
-    received:l.received,size:l.size,note:"From this device"})});
+    received:l.received,size:l.size,note:"From this device",cancel:{kind:"upload"}})});
+  for(const job of queueLinkJobs)rows.push({id:"j"+job.id,cls:"incoming",title:job.title||"Download",stage:job.stage,
+    received:Number(job.received)||0,size:Number(job.total)||0,note:"Link download",cancel:{kind:"link",id:String(job.id)},cancelling:!!job.cancelling});
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
   if(summary){
     const count=rows.filter(row=>row.cls==="incoming").length;
@@ -992,13 +1005,20 @@ function paintIncoming(){
       li=document.createElement("li");li.className="queue-item pinned "+row.cls;li.dataset.incomingId=row.id;
       const text=document.createElement("div"),detail=document.createElement("div"),chip=document.createElement("span");
       text.append(document.createElement("strong"),detail);detail.className="muted";chip.className="chip";
-      const side=document.createElement("div");side.className="queue-actions";side.append(chip);
+      const side=document.createElement("div"),stop=document.createElement("button");side.className="queue-actions";
+      stop.type="button";stop.className="secondary tiny";stop.hidden=true;
+      stop.addEventListener("click",()=>{
+        const target=li._cancel;if(!target||stop.disabled)return;
+        if(target.kind==="link")return cancelLinkJob(target.id);
+        else{$("cancelUpload").click();paintIncomingSoon()}
+      });
+      side.append(chip,stop);
       li.append(text,side,document.createElement("progress"));
     }
     old.delete(row.id);
     const [text,side,meter]=li.children,chip=side.firstChild;
     const upload=row.cls==="incoming",pct=row.size>0?Math.floor(row.received*100/row.size):0;
-    const byteProgress=upload&&["receiving","buffering","paused","retry"].includes(row.stage);
+    const byteProgress=upload&&["receiving","buffering","paused","retry","downloading"].includes(row.stage);
     const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&row.size>0?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
     if(text.children[0].textContent!==row.title)text.children[0].textContent=row.title;
     const detail=[row.note,byteProgress&&row.size>0?fileUnits(row.received)+" / "+fileUnits(row.size):""].filter(Boolean).join(" · ");
@@ -1006,6 +1026,16 @@ function paintIncoming(){
     if(chip.textContent!==label)chip.textContent=label;
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
+    // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
+    const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing"].includes(row.stage);
+    li._cancel=cancellable?row.cancel:null;stop.hidden=!cancellable;
+    if(cancellable){
+      const busyCancel=row.cancel.kind==="link"?(row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
+      const caption=busyCancel?"Cancelling…":"Cancel",name=row.cancel.kind==="link"?"download":batchTotal>1||localUploads.length>1?"upload (this and remaining files in the batch)":"upload";
+      if(stop.textContent!==caption)stop.textContent=caption;
+      stop.disabled=busyCancel;
+      const aria="Cancel "+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
+    }
     const total=upload?(byteProgress?row.size:1):row.dur,value=upload?(byteProgress?row.received:(row.stage==="waiting"?0:1)):row.pos;
     meter.hidden=!(total>0);
     if(total>0){if(meter.max!==total)meter.max=total;if(meter.value!==value)meter.value=value}
@@ -2766,7 +2796,7 @@ $("videoFile").addEventListener("change",()=>{
 });
 $("cancelUpload").addEventListener("click",async()=>{
   cancelUpload=true;if(activeUploadController)activeUploadController.abort();$("cancelUpload").disabled=true;showError("uploadStatus","Cancelling upload…");if(uploading)return;
-  uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message)}
+  uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message);const f=$("queueFeedback");if(f)f.textContent=error.message}
   finally{finishUpload()}
 });
 async function checkUnjoinedBuild(){
