@@ -8,7 +8,7 @@ import hashlib
 from http.client import HTTPConnection
 import json
 import math
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import os
 import platform
 import random
@@ -30,6 +30,7 @@ except ImportError:  # resource is not available on Windows.
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import transfer_metrics
+from http_listener import ThreadingHTTPServer
 
 SIZES = {"64k": 64 * 1024, "2m": 2 * 1024**2, "64m": 64 * 1024**2,
          "1g": 1024**3}
