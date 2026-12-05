@@ -84,8 +84,10 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser checks")
     html = portal._HTML
+    # Only the destination copy under test; the transport/playhead helpers after it (#3980)
+    # are not exercised here.
     target = html[html.index("function playbackFeedback("):
-                  html.index("function applyStatus(")]
+                  html.index("let networkActivityKey=null;")]
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
@@ -133,7 +135,7 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
         assert (f'#dashboard[data-room-blade="{blade}"]>:not(nav):not(#errorDash):not(#{blade})'
                 in html), blade
     assert ('#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel)'
-            '{display:none}') in html
+            '{display:none!important}') in html
     assert ('#dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel'
             '{grid-column:1/-1}') in html
     assert ('#dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,'
@@ -142,16 +144,16 @@ def test_find_and_now_playing_have_exclusive_full_width_blades():
     assert 'id="findHeading" tabindex="-1"' in html
     assert 'id="roomSettingsHeading" tabindex="-1"' in html
     assert 'id="localLiveHeading" tabindex="-1"' in html
-    assert 'syncRoomBlade();\n    window.scrollTo' in html
+    assert 'syncRoomBlade();\n    lastNavigatedHash=location.hash;\n    window.scrollTo' in html
     if not shutil.which("node"):
         pytest.skip("Node.js needed for blade navigation checks")
-    router = html[html.index("  function syncRoomBlade("):
+    router = html[html.index("  let lastNavigatedHash=null;"):
                   html.index('  window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
     harness = r"""
 const location={hash:""},document={activeElement:null};
-globalThis.window=globalThis.window||{scrollTo(){}};
+globalThis.window={tops:0,scrollTo(o){if(o.top===0)this.tops++}};
 const make=id=>({id,attrs:{},scrolls:0,focuses:0,parent:null,closest(){return null},
-  contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},
+  contains(x){return x===this||x?.parent===this},getClientRects(){return [{}]},scrollIntoView(){this.scrolls++},
   focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},
   removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const panels=["homePanel","queuePanel","findPanel","peoplePanel","screensPanel","meshPanel","advancedPanel"];
@@ -159,12 +161,13 @@ const elements={};
 for(const id of [...panels,"queuePanel","playback","localLivePanel","uploadCard","findInput"])elements[id]=make(id);
 for(const id of panels)elements[id].closest=()=>elements[id];
 elements.findInput.parent=elements.findPanel;elements.findInput.closest=()=>elements.findPanel;
+elements.playback.parent=elements.homePanel;elements.playback.closest=()=>elements.homePanel;  // as in the page
 for(const [head,parent] of Object.entries({queueHeading:"queuePanel",uploadHeading:"uploadCard",
   playbackHeading:"playback",homeHeading:"homePanel",findHeading:"findPanel",peopleHeading:"peoplePanel",
   screensPanelHeading:"screensPanel",meshTitle:"meshPanel",roomSettingsHeading:"advancedPanel",
   localLiveHeading:"localLivePanel"})){elements[head]=make(head);elements[head].parent=elements[parent];}
 const links=panels.map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
-const dash=make("dashboard");dash.hidden=false;
+const dash=make("dashboard");dash.hidden=false;for(const id of panels)elements[id].parentElement=dash;
 dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
 const $=id=>elements[id]||null;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
@@ -181,16 +184,17 @@ location.hash="#advancedPanel";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="advancedPanel"&&current()==="advancedPanel"
   &&elements.roomSettingsHeading.focuses===1,"settings blade");
 location.hash="#queuePanel";syncRoomBlade(true);
-check(dash.getAttribute("data-room-blade")==="queuePanel"&&current()==="queuePanel"&&elements.queuePanel.scrolls===1
-  &&elements.queueHeading.focuses===1,"queue scrolls and focuses its heading");
+// #3999: a route to a whole pane scrolls the page to the top instead of the pane into view.
+check(dash.getAttribute("data-room-blade")==="queuePanel"&&current()==="queuePanel"&&window.tops===3
+  &&elements.queuePanel.scrolls===0&&elements.queueHeading.focuses===1,"queue scrolls to the top and focuses its heading");
 location.hash="#playback";syncRoomBlade(true);
-check(!dash.getAttribute("data-room-blade")&&elements.playback.scrolls===1
+check(dash.getAttribute("data-room-blade")==="homePanel"&&elements.playback.scrolls===1
   &&elements.playbackHeading.focuses===1,
-  "leaving a blade for the playback anchor scrolls to it and focuses its heading");
+  "leaving a blade for the playback anchor opens Home, scrolls to it and focuses its heading");
 location.hash="";syncRoomBlade(true);
 location.hash="#playback";syncRoomBlade(true);
-check(elements.playback.scrolls===1&&elements.playbackHeading.focuses===1,
-  "playback from the overview does not move focus (no blade selected yet)");
+check(elements.playback.scrolls===2&&elements.playbackHeading.focuses===1,
+  "returning to playback scrolls to it again but keeps focus already inside it");
 document.activeElement=elements.findInput;location.hash="#findInput";syncRoomBlade(true);
 check(dash.getAttribute("data-room-blade")==="findPanel"&&elements.findInput.scrolls===1
   &&elements.findHeading.focuses===1,"a deep link keeps the focused input");

@@ -274,6 +274,7 @@ let applied=0,scheduled=0;
 const document={hidden:false};
 const roomEvents={start(){}};
 function scheduleRefresh(){scheduled++}
+function renderRecoveryStrip(){throw Error("a successful poll must not show the recovery strip")}
 function applyStatus(d){assert.equal(d.state.queue_revision,17);applied++;return true}
 const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:17}})});
 """

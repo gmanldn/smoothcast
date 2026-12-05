@@ -27,7 +27,7 @@ def test_incoming_uploads_render_and_reconcile_in_the_shared_queue():
         pytest.skip("Node.js is required for the executable portal DOM contract")
 
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    start = script.index("let roomTransferSignature=")
+    start = script.index("let queueLinkJobs=[]")
     end = script.index("function playbackFeedback(state){", start)
     renderer = script[start:end]
     harness = r"""
@@ -45,6 +45,8 @@ class Element {
     return selector===":scope > li.empty"?this.children.find(x=>x.tag==="li"&&x.className.split(" ").includes("empty"))||null:null
   }
   setAttribute(name,value){this.attrs[name]=value}
+  getAttribute(name){return this.attrs[name]??null}
+  addEventListener(kind,fn){(this.listeners||(this.listeners={}))[kind]=fn}
   remove(){if(this.parent){const i=this.parent.children.indexOf(this);if(i>=0)this.parent.children.splice(i,1);this.parent=null}}
   get firstChild(){return this.children[0]||null}
 }
@@ -53,6 +55,9 @@ const queueElement=queue,frames=[];
 const document={createElement:tag=>new Element(tag)};
 const requestAnimationFrame=fn=>(frames.push(fn),frames.length);
 const fileUnits=n=>`${n} B`;
+const $=()=>null;  // no app-bar transfer badge or summary in this minimal DOM
+let cancelUpload=false,batchTotal=0;
+const clock=n=>String(n),meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"";
 function flush(){while(frames.length)frames.shift()()}
 """
     checks = r"""
