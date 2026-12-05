@@ -90,12 +90,8 @@ LIVE_CSS += r"""
 
 
 LIVE_CSS += r"""
-/* Desktop Live uses the available workspace; other blades keep their own layout. */
+/* Live player arrangement; workspace width is shared by every room pane. */
 @media(min-width:1100px){
-  main:has(#dashboard:not([hidden])[data-room-blade="homePanel"]),
-  main:has(#dashboard:not([hidden]):not([data-room-blade])){
-    max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px);
-  }
   #homePanel .home-player-column{grid-template-columns:minmax(0,1fr)}
 }
 """
