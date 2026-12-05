@@ -3898,7 +3898,7 @@ function syncMediaSession(s){
   let rolling=false;
   function rollOver(){
     if(rolling)return;rolling=true;
-    window.scSaveDrafts?.();window.scBootShow?.();
+    window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
     const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
     if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
   }
