@@ -1113,7 +1113,7 @@ def test_home_is_media_first_without_duplicate_receiver_card():
     page = room_html()
     assert "homeTarget" not in page.ids
     assert "homeNowPlaying" not in page.ids
-    for name in ("homePanel", "playback", "uploadCastNow", "quickQueueUpload",
+    for name in ("homePanel", "playback", "uploadCastNow", "homeAddToggle",
                  "queue", "queueCount", "homePeople", "roomInvite",
                  "advancedPanel", "localLivePanel", "homeYoutube", "homeMagnet"):
         assert name in page.ids
@@ -1245,9 +1245,12 @@ def test_home_workspace_preserves_all_media_actions_and_queue():
     page = room_html()
     classes = {attrs.get("class") for _, attrs in page.elements}
     assert {"home-workspace", "home-player-column"} <= classes
-    assert {"uploadCastNow", "homeChooseScreen", "quickQueueUpload", "subtitlesOpen",
+    assert {"uploadCastNow", "homeChooseScreen", "homeAddToggle", "subtitlesOpen",
             "homeUpload", "homeYoutube", "homeMagnet", "homeFind", "queuePanel",
             "linkAcquisition", "uploadCard", "queueIncomingPanel", "playback"} <= set(page.ids)
+    # One Live entry point opens the group that still holds every add path (#4254).
+    toggle = next(attrs for tag, attrs in page.elements if attrs.get("id") == "homeAddToggle")
+    assert toggle.get("aria-controls") == "homeActions" and toggle.get("aria-expanded") == "false"
     assert len(page.ids) == len(set(page.ids))
     assert set(page.anchors) <= set(page.ids)
 

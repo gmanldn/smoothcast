@@ -252,7 +252,10 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.deepEqual(events,[]);
   // The persistent runner schedules itself; showing this state never writes or hides Live.
   await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
-  assert.equal(btn.textContent,"Update after playback");
+  // #4262: a queued update names its real state, never a playback claim.
+  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.dataset.updateReady,"queued");
+  assert.match(attrs["aria-label"],/^Update ready\\. .*automatically/);
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
   assert.equal(line.hidden,true);
@@ -261,9 +264,9 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.deepEqual(events,[]);
   // A legacy runner can still be asked to schedule the update.
   await tick({state:"deferred",needs_restart:true,casting:true,home:{state:"deferred",headline:"Update prepared",action:"check"}});
-  assert.equal(btn.textContent,"Schedule update");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.dataset.updateReady,"cast");
-  assert.match(attrs["aria-label"],/^Schedule update\\. .*playback/);
+  assert.match(attrs["aria-label"],/^Update ready\\. .*automatically/);
   assert.deepEqual(sent,[]);
   // a click during the cast arms the restart instead: no bounce, no splash, short message
   applied={ok:true,restarted:false,armed:true,message:"Restart armed: it happens automatically when casting stops."};
@@ -271,7 +274,8 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Update after playback");
+  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.dataset.updateReady,"queued");
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
   assert.ok(attrs["aria-label"].includes("Applies automatically"));

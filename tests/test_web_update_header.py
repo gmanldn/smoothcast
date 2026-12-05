@@ -74,7 +74,7 @@ BLOCK
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
   assert.equal(btn.dataset.updateReady,"queued");
-  assert.equal(btn.textContent,"Update after playback");
+  assert.equal(btn.textContent,"Update ready");
   assert.match(btn.title,/v2.6.527/);
   assert.equal(sent.length,1); // passive indicator never requests a restart
   payload={...payload,casting:false};

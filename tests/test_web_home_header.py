@@ -110,7 +110,10 @@ def test_room_home_sits_in_the_sticky_app_bar_and_returns_focus_to_the_top():
     assert '<p class="site-intro" id="roomTop" tabindex="-1">' in page  # focus target
     script = page[page.index("// #591"):]
     assert 'top.focus({preventScroll:true})' in script
-    assert 'prefers-reduced-motion: reduce' in script
+    # #3999: Home never animates its scroll at all, so reduced motion needs no
+    # runtime media-query branch (the CSS also forces scroll-behavior:auto).
+    assert 'behavior:"instant"' in script
+    assert 'behavior:"smooth"' not in script
     # Section nav docks under the bar instead of under the viewport top.
     assert "#dashboard nav{top:calc(var(--bar-h) + 6px)" in page
 

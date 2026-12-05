@@ -226,7 +226,7 @@ if(recoverUnstartedCast({status:409}))throw Error("queue-only intent reset");
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_home_queue_shortcut_clears_cast_intent_without_touching_active_transfer():
     start = "function chooseQueueUpload(){"
-    helper = start + SOURCE.split(start, 1)[1].split('$("quickQueueUpload").addEventListener', 1)[0]
+    helper = start + SOURCE.split(start, 1)[1].split('$("homeUpload").addEventListener', 1)[0]
     start = "function quickCastDestinationCopy(receiver){"
     helper += start + SOURCE.split(start, 1)[1].split("function renderQueueDestination", 1)[0]
     scenario = r"""
@@ -246,8 +246,10 @@ if(!quickCastDestinationCopy("Living Room TV").includes("Living Room TV")||
     result = subprocess.run(["node", "-e", helper + scenario], capture_output=True,
                             text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
-    assert 'id="quickQueueUpload"' in SOURCE
-    assert '$("quickQueueUpload").addEventListener("click",chooseQueueUpload)' in SOURCE
+    # #4254: Live's one Add-to-Up-Next group still reaches the queue-only chooser.
+    assert 'id="homeUpload" href="#uploadCard"' in SOURCE
+    assert ('$("homeUpload").addEventListener("click",'
+            'event=>{if(!chooseQueueUpload())event.preventDefault()})') in SOURCE
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
