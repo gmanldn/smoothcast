@@ -78,8 +78,10 @@ class QueueCrawler:
                  busy: Callable[[], bool] = lambda: False,
                  load_ok: Callable[[], bool] = host_load_ok,
                  later: Callable[[float, Callable], object] | None = None,
-                 max_concurrent: int = 1) -> None:
+                 max_concurrent: int = 1,
+                 on_change: Callable[[], object] | None = None) -> None:
         self._submit = submit
+        self._on_change = on_change
         self.store = store or media_index.MediaIndexStore()
         self.stills = stills or still_index.StillStore()
         self._key_of, self._probe, self._decoder = key_of, probe, decoder
@@ -175,7 +177,18 @@ class QueueCrawler:
             job.state = "failed"
         finally:
             job.running = False
+            self._changed()
             self._pump()
+
+    def _changed(self) -> None:
+        """Tell the host a status field moved (job finished, paused or failed)."""
+        if self._on_change is not None and not self._closed:
+            try:
+                self._on_change()
+            except Exception:  # noqa: BLE001 - observers must never break the crawl
+                import error_log
+                error_log.log_throttled("queue-crawl-observer", "Up Next crawl observer failed",
+                                        code="runtime.background_job_failed")
 
     def _work(self, job: Job) -> None:
         cancelled = job.cancel.is_set
@@ -203,6 +216,7 @@ class QueueCrawler:
             job.state = "ready"
             return
         job.state = "indexing"
+        self._changed()                      # duration/start/end are known now
         step_times = still_index.plan(summary.duration)[1]
         job.total = len(step_times)
         result = still_index.build(
@@ -249,3 +263,9 @@ class QueueCrawler:
         if job is None or not job.key:
             return None
         return self.stills.lookup(job.key, position)
+
+    def known_key(self, path: str) -> str | None:
+        """Opaque content key once the crawl has computed it (never sent to browsers)."""
+        with self._lock:
+            job = self._jobs.get(str(path))
+        return job.key if job else None
