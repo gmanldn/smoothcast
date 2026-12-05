@@ -2951,7 +2951,28 @@ $("uploadButton").addEventListener("click",async()=>{
       }else{
         transferView("prepare",0,file.size,"File "+(batchIndex+1)+" of "+batchFiles.length,queueOnly);
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length}),json);
+        // Ask first whether the host already holds this exact file (#4014).
+        monitorText("transferOperation","Reading local file fingerprint");
+        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        if(cancelUpload){await discardUpload();break}
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
+        if(typeof state.existing==="string"){
+          // No bytes sent: the host cast or queued its stored copy.
+          queueOnly=state.queue_only===true;
+          const note=queueOnly?"Already on this computer, added to Up Next":"Already on this computer, casting now";
+          monitorText("transferOperation","Already on this computer — nothing to send");
+          monitorText("transferDelivery",queueOnly?"Added to Up Next":"Play requested — waiting for the TV or speaker");
+          monitorText("transferAck",fileUnits(file.size));
+          transferEvent(note);
+          transferView("deliver",file.size,file.size,note,queueOnly);
+          $("transferStage").textContent=note;
+          retireLocalUpload(batchIndex);
+          batchIndex++;
+          batchAdded++;
+          showError("uploadStatus",note+".");
+          void refresh();
+          continue;
+        }
         const {id,chunk_size:serverLimit}=state;
         if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(serverLimit))
           throw Error("Upload setup returned invalid transfer parameters. Reload and retry.");
@@ -2963,8 +2984,7 @@ $("uploadButton").addEventListener("click",async()=>{
         const chunkSize=initialUploadChunkSize(serverLimit);
         pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0,roomTransferId:state.room_transfer_id};
         updateUploadControls();
-        monitorText("transferOperation","Reading local file fingerprint");
-        const record={...pendingUpload,hashVersion:3,hash:await firstChunkHash(file,chunkSize)};
+        const record={...pendingUpload,hashVersion:3,hash:fingerprint};
         await uploadStorage("readwrite",store=>store.put(record));
         transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
       }

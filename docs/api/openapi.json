@@ -428,6 +428,10 @@
       },
       "UploadStart": {
         "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{16}$",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },

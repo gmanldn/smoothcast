@@ -28,6 +28,7 @@ import actions
 import api_spec
 import lan_guard
 import latency_stats
+import portal_cast_upload
 import portal_commands
 import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
@@ -1634,6 +1635,12 @@ class _Handler(BaseHTTPRequestHandler):
                     })
                     if target.get("target_id") != cast_target:
                         raise PortalRequestError(409, "Casting target changed. Confirm the current receiver again.")
+                existing = portal_cast_upload.reuse_existing(
+                    self.server, token, body, queue_only=queue_only,
+                    cast_target=cast_target if not queue_only else None,
+                    client=self.client_address[0])
+                if existing is not None:
+                    return self._send(200, {"ok": True, **existing})
                 bi, bt = body.get("batch_index"), body.get("batch_total")
                 batch = (bi, bt) if type(bi) is int and type(bt) is int else None
                 created = self.server.uploads.create(
