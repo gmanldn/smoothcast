@@ -73,3 +73,34 @@ def test_primary_catalogue_wins_and_empty_catalogue_falls_back():
     assert _title_duration_result(query, lambda _: {"results": [row, {
         **row, "trackTimeMillis": 6500000}]}, lambda: False, film_fallback=fallback) is None
     assert len(calls) == 1
+
+
+def test_festival_and_commercial_release_years_resolve_same_film():
+    from link_acquisition import _title_duration_result
+    from playback_state import external_title_query
+
+    title = "Marcel The Shell With Shoes On"
+    film = entity(2021, minutes=(90,))
+    film["labels"]["en"]["value"] = title
+    film["claims"]["P577"].append(
+        claim({"time": "+2022-06-24T00:00:00Z", "precision": 11}))
+    # Offline provider fixtures model the observed catalogue year discrepancy.
+    apple = {"kind": "feature-movie", "trackName": title,
+             "releaseDate": "2022-06-24", "trackTimeMillis": 5400000}
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if "itunes.apple.com" in url:
+            return {"results": [apple]}
+        if "wbsearchentities" in url:
+            return {"search": [{"id": "Q1", "label": title}]}
+        assert "wbgetentities" in url
+        return {"entities": {"Q1": film}}
+
+    query = external_title_query({"title": title + " (2021)"})
+    assert query == ("film", title.casefold(), 2021, 0)
+    assert _title_duration_result(query, fetch, lambda: False,
+                                  film_fallback=film_duration) == 5400
+    assert len(calls) == 3
+    assert film_duration(title, 2022, fetch, lambda: False) == 5400
+    assert film_duration(title, 2023, fetch, lambda: False) is None
