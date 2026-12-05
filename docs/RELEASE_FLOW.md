@@ -88,8 +88,10 @@ only by CI, `main` is moved only by the owner.
 [Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
 gates, delays or reverts a `develop` push:
 
-- **Half-hour batch cycles.** The default branch is develop; the scheduled
-  workflow ticks at minutes 07 and 37 UTC, not on each push. One qualification
+- **Half-hour batch cycles.** The default branch is develop. Every develop push
+  starts a cheap planning tick (#3766); the cron at minutes 07 and 37 UTC is only
+  the fallback (GitHub fired it 6-8 hours apart). Ticks queue in one concurrency
+  group, so later ticks coalesce to the newest push. One qualification
   runs at a time and always finishes. A prior actual start within 30 minutes
   defers admission; already-promoted or already-attempted unchanged snapshots
   skip the expensive lanes. Manual dispatch permits retry of an unchanged red
@@ -127,14 +129,23 @@ gates, delays or reverts a `develop` push:
 - **Bulk ticket transition (#3697).** After a promotion the `mark` job comments
   once on every open ticket whose commits are in the promoted range (idempotent
   marker, 100 tickets per run, `promote_test.py mark --dry-run` lists who would
-  be commented without writing). The next cycle's closure sweep
-  (`agent.py reconcile --close-tested`, 30 per run) closes finished tickets whose
-  named tests passed in the promoting run's exact-SHA JUnit; a baseline-promoted
-  run counts as that evidence, so a baseline-red test can never close a ticket.
-  Ship deferrals live in the owner host's ledger, not on CI: the periodic
-  consumer is not installed by default. Owner, once:
+  be commented without writing). Each qualification's own closure
+  sweep (#3766; `agent.py reconcile --close-tested --run-id`, 30 per run) runs once
+  its suites finish, against that snapshot rather than the last promoted `test`
+  tip, and closes a finished ticket when its receipt's named tests passed on every
+  platform in that run's exact-SHA JUnit, promoted or not. Unrelated reds do not
+  hold it; tickets a new failing test touches are held (`promote_test.py held`, the
+  `mark --scoped` scoping) and evidence that cannot be scoped holds all. A failing
+  or skipped named test never closes a ticket.
+  Ship deferrals live in the owner host's ledger, not on CI. They drain from
+  hosted evidence, never local pytest: `batch_certify.py reconcile-hosted`
+  discharges each deferred test file that passed (no failed case) in a completed
+  hosted qualify-test or Verify run at a develop descendant; red, skipped-only and
+  unreported files stay deferred and visible as UNVERIFIED. Owner, once, from a
+  checkout that tracks develop:
   `python3 scripts/ci/install_batch_certify_timer.py --install` then
-  `systemctl --user enable --now smoothcast-batch-certify.timer`.
+  `systemctl --user enable --now smoothcast-batch-certify.timer` (evidence only;
+  `batch_certify.py consume` stays a manual local run).
 - **Red is visible, not blocking.** A failed cycle rewrites one open
   `develop-not-promotable` issue in place; the next promotion closes it.
 - **Guard rails.** A ruleset blocks deletion and non-fast-forward updates of

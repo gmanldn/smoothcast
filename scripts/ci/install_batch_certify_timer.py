@@ -4,10 +4,13 @@
     python3 scripts/ci/install_batch_certify_timer.py            # print the units
     python3 scripts/ci/install_batch_certify_timer.py --install  # write to ~/.config/systemd/user
 
-The timer runs ``batch_certify.py consume`` at low priority every N minutes, so a
-deferred test is certified later instead of skipped. ``consume --max-age`` exits
-non-zero when a deferral is older than the allowed age, making a stalled timer
-visible. Enable with ``systemctl --user enable --now smoothcast-batch-certify.timer``.
+The timer runs ``batch_certify.py reconcile-hosted`` every N minutes (#3766): it
+reads completed hosted qualify-test/Verify JUnit and drains deferrals from that
+evidence. It never runs pytest on this host, so a loaded machine is never asked to
+re-run what CI already ran; files no hosted run covered stay visibly UNVERIFIED.
+``consume`` (local pytest) remains a manual command. Install from a checkout that
+tracks develop (not a ticket worktree), then enable with
+``systemctl --user enable --now smoothcast-batch-certify.timer``.
 """
 from __future__ import annotations
 
@@ -20,9 +23,10 @@ NAME = "smoothcast-batch-certify"
 
 def units(repo: Path, interval_min: int = 30) -> tuple[str, str]:
     service = (
-        "[Unit]\nDescription=SmoothCast batch certification of deferred ship checks\n\n"
-        f"[Service]\nType=oneshot\nNice=19\nIOSchedulingClass=idle\nWorkingDirectory={repo}\n"
-        f"ExecStart={sys.executable} {repo}/scripts/ci/batch_certify.py consume --max-age 7200\n")
+        "[Unit]\nDescription=SmoothCast deferred ship checks drained from hosted CI evidence\n\n"
+        f"[Service]\nType=oneshot\nNice=19\nIOSchedulingClass=idle\nTimeoutStartSec=900\n"
+        f"WorkingDirectory={repo}\n"
+        f"ExecStart={sys.executable} {repo}/scripts/ci/batch_certify.py reconcile-hosted\n")
     timer = (
         "[Unit]\nDescription=Run SmoothCast batch certification periodically\n\n"
         f"[Timer]\nOnBootSec=5min\nOnUnitActiveSec={interval_min}min\nPersistent=true\n\n"
