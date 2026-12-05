@@ -2024,8 +2024,9 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
 
 
 def relaunch(installed: Path, *, quiet: bool = True) -> None:
-    """Start the installed app. ``quiet`` (timer/idle updates) leaves the window minimised;
-    a user-requested update passes ``quiet=False`` so the new build appears in front."""
+    """Start the installed app. Never raises a browser tab (#3841): an update or restart
+    bounce reloads the page already open (its roll-over splash reconnects); only an explicit
+    interactive launch opens one. ``quiet`` is kept for callers and no longer changes that."""
     import sys
     import launch
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
@@ -2035,9 +2036,8 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
     # An automated relaunch must not raise or focus a window over the user's work (#2100).
     # The successor is always the daemon (explicit for a pre-cutover launcher too); the
     # browser-free env also suppresses the browser in the successor launcher.
-    no_browser = bool(os.environ.get("SMOOTHCAST_NO_BROWSER"))
     direct = [sys.executable, str(Path(installed) / "sc.py"), "--web-daemon",
-              *(["--minimised"] if quiet or no_browser else [])]
+              "--minimised"]
     command = launch.desktop_command(direct)
     if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
         raise OSError("cannot isolate successor from the notifying update service")
