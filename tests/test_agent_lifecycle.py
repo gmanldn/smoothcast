@@ -673,7 +673,8 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     outcome = {"code": 1}
 
     def check(cmd, timeout=180):
@@ -690,16 +691,22 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
 
     commit(worker, "feature.txt", "needs a fix\n")
     assert agent.cmd_ship(args) == 1
+    assert state["creates"] == 0 and "pending_pr" not in task
+    assert run(remote, "rev-parse", "develop") == develop
     stranded = run(worker, "log", "--format=%s", "origin/develop..HEAD")
     assert "[sc-auto-patch]" not in stranded and "[sc-auto-changelog]" not in stranded
     assert run(worker, "status", "--porcelain") == ""
 
     commit(worker, "fix.txt", "now green\n")
     outcome["code"] = 0
-    assert agent.cmd_ship(args) == 0
-    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop")
-    assert run(worker, "show", "origin/develop:feature.txt") == "needs a fix"
-    assert run(worker, "show", "origin/develop:fix.txt") == "now green"
+    assert agent.cmd_ship(args) == 7
+    assert state["creates"] == state["labels"] == 1
+    source = run(worker, "rev-parse", "HEAD")
+    assert task["pending_pr"]["sha"] == source
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == source
+    assert run(worker, "show", "HEAD:feature.txt") == "needs a fix"
+    assert run(worker, "show", "HEAD:fix.txt") == "now green"
 
 
 def test_private_auto_commit_only_tracks_known_files(monkeypatch, tmp_path):
@@ -955,7 +962,9 @@ def test_lost_push_ack_is_not_a_failed_or_duplicated_commit(monkeypatch, tmp_pat
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, b, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
+    source = run(b, "rev-parse", "HEAD")
     real_run = subprocess.run
     pushes = []
     def lost_ack(command, **kwargs):
@@ -967,9 +976,15 @@ def test_lost_push_ack_is_not_a_failed_or_duplicated_commit(monkeypatch, tmp_pat
         return real_run(command, **kwargs)
     monkeypatch.setattr(agent.subprocess, "run", lost_ack)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 0
+    assert agent.cmd_ship(args) == 7
+    assert task["pending_pr"]["sha"] == source
+    assert state["creates"] == 0
+    assert agent.cmd_ship(args) == 7
     assert len(pushes) == 1
-    assert run(b, "rev-parse", "HEAD") == run(b, "rev-parse", "origin/develop")
+    assert state["creates"] == state["labels"] == 1
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == source
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(b, "rev-parse", "HEAD") == source
 
 
 def test_lost_push_ack_and_failed_fetch_replays_exact_remote_sha(monkeypatch, tmp_path, capsys):
@@ -984,7 +999,8 @@ def test_lost_push_ack_and_failed_fetch_replays_exact_remote_sha(monkeypatch, tm
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args:
                         handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     real_run = subprocess.run
     pushes = []
     failed_fetch = []
@@ -1004,30 +1020,27 @@ def test_lost_push_ack_and_failed_fetch_replays_exact_remote_sha(monkeypatch, tm
 
     monkeypatch.setattr(agent.subprocess, "run", lost_ack_and_fetch)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 5
+    assert agent.cmd_ship(args) == 7
     sha = run(worker, "rev-parse", "HEAD")
     admin = Path(run(worker, "rev-parse", "--absolute-git-dir"))
-    assert task["pending_push"]["sha"] == sha
-    assert "pending_push" in (admin / "sc-agent-task.json").read_text()
+    assert task["pending_pr"]["sha"] == sha
+    journal = admin / "sc-agent-task.json"
+    assert json.loads(journal.read_text())["pending_pr"]["sha"] == sha
     assert handovers == []
-
-    # The first retry also fails before reconciliation: preserve the same
-    # journal and exit 5 rather than reporting success or losing attribution.
-    assert agent.cmd_ship(args) == 5
-    assert task["pending_push"]["sha"] == sha
-    assert len(pushes) == 1
+    for _ in range(2):
+        assert agent.cmd_ship(args) == 7
+        assert task["pending_pr"]["sha"] == sha
+        assert len(pushes) == 1 and state["creates"] == 0
     output = capsys.readouterr()
     assert "Native Git fetch failed (dns)" in output.out
     assert "secret" not in output.out + output.err
-    # Connectivity returns. Remote ancestry confirms the exact SHA and
-    # delivery evidence is replayed. The branch push is idempotent: it republishes
-    # the same commit (no new code), then the PR integrates it.
-    assert agent.cmd_ship(args) == 0
-    assert [item[1] for item in handovers] == [sha]
-    assert len(pushes) == 2
-    assert run(worker, "rev-parse", "origin/develop") == sha
-    assert "pending_push" not in task and "pending_handover" not in task
-    assert "pending_push" not in (admin / "sc-agent-task.json").read_text()
+    assert agent.cmd_ship(args) == 7
+    assert len(pushes) == 1
+    assert state["creates"] == state["labels"] == 1
+    assert handovers == []
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == sha
+    assert json.loads(journal.read_text())["pending_pr"]["sha"] == sha
 
 
 def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp_path):
@@ -1044,7 +1057,8 @@ def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args:
                         handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     real_run = subprocess.run
     feature = run(worker, "rev-parse", "HEAD")
     admin = Path(run(worker, "rev-parse", "--absolute-git-dir"))
@@ -1058,7 +1072,8 @@ def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp
             if not pushes:
                 # The write-ahead receipt names the exact tip before crossing
                 # the push boundary, so a process death cannot lose attribution.
-                assert json.loads(journal.read_text())["pending_push"]["sha"] == tip
+                assert json.loads(journal.read_text())["pending_pr"]["sha"] == tip
+                assert json.loads(journal.read_text())["pending_pr"]["queued"] is True
             pushes.append(1)
             pushed_tips.append(tip)
             result = real_run(command, **kwargs)
@@ -1076,15 +1091,15 @@ def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp
 
     # Reconstruct memory from disk as a fresh agent process would.
     task = json.loads(journal.read_text())
-    assert agent.cmd_ship(args) == 0
-    # The receipt replay republishes the same branch commit (idempotent, no new code).
-    assert len(pushes) == 2
-    assert [item[1] for item in handovers] == [pushed_tips[0]]
-    assert subprocess.run(["git", "-C", str(worker), "merge-base", "--is-ancestor", feature,
-                           pushed_tips[0]]).returncode == 0
-    assert run(worker, "rev-parse", "origin/develop") == pushed_tips[0]
-    assert "pending_push" not in json.loads(journal.read_text())
-    assert "pending_handover" not in json.loads(journal.read_text())
+    assert task["pending_pr"]["sha"] == feature and state["creates"] == 0
+    state = queue_pr(monkeypatch, remote, task)
+    assert agent.cmd_ship(args) == 7
+    assert len(pushes) == 1 and pushed_tips == [feature]
+    assert state["creates"] == state["labels"] == 1
+    assert handovers == []
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == feature
+    assert run(remote, "rev-parse", "develop") == develop
+    assert json.loads(journal.read_text())["pending_pr"]["sha"] == feature
 
 
 def test_corrupted_managed_task_marker_never_becomes_unowned_ship(monkeypatch, tmp_path):
@@ -1152,7 +1167,8 @@ def test_failed_push_and_failed_fetch_retries_unpublished_code(monkeypatch, tmp_
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args:
                         handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     real_run = subprocess.run
     pushes = []
     failed_fetch = []
@@ -1169,19 +1185,21 @@ def test_failed_push_and_failed_fetch_retries_unpublished_code(monkeypatch, tmp_
 
     monkeypatch.setattr(agent.subprocess, "run", failed_transport)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 5
+    assert agent.cmd_ship(args) == 7
     sha = run(worker, "rev-parse", "HEAD")
-    assert task["pending_push"]["sha"] == sha
-    assert handovers == []
-    assert agent.cmd_ship(args) == 0
+    assert task["pending_pr"]["sha"] == sha
+    assert state["creates"] == 0 and handovers == []
+    assert not run(remote, "for-each-ref", "--format=%(objectname)", f"refs/heads/{task['branch']}")
+    assert agent.cmd_ship(args) == 7
+    assert len(pushes) == 1 and state["creates"] == 0
+    assert agent.cmd_ship(args) == 7
     assert len(pushes) == 2
-    # The retried branch push republishes the same commit; the invariant is
-    # that the handover names exactly the SHA the remote contains.
-    published = run(worker, "rev-parse", "origin/develop")
-    assert [args[1] for args in handovers] == [published]
-    assert run(worker, "rev-parse", "HEAD") == published
-    assert run(worker, "show", "origin/develop:retry.txt") == "needs a real push"
-    assert "pending_push" not in task
+    assert state["creates"] == state["labels"] == 1
+    assert handovers == []
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == sha
+    assert run(worker, "rev-parse", "HEAD") == sha
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(worker, "show", "HEAD:retry.txt") == "needs a real push"
 
 
 def test_uncertain_push_refuses_ambiguous_remote_ancestry(monkeypatch):
