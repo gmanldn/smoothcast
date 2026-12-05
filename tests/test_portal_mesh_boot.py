@@ -102,7 +102,7 @@ class EventSource{
   const deadline=[...timers.values()].find(t=>t.ms===10000);
   assert.ok(deadline,"snapshot has a bounded deadline");deadline.fn();
   assert.equal(pending[4].signal.aborted,true,"stalled snapshot is aborted");
-  assert.ok([...timers.values()].some(t=>t.ms===3000),"retry is scheduled");
+  assert.ok([...timers.values()].some(t=>t.ms>=3000&&t.ms<=4200),"retry is scheduled with bounded jitter");
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(
@@ -240,7 +240,7 @@ def test_mesh_reconnect_is_single_inflight_with_bounded_backoff_reset_only_after
     methods = script[script.index("  function open(){"):script.index("  function cancelMeshBoot(){")]
     harness = r"""
 const assert=require("node:assert/strict");
-let csrf="s",meshSession="s",es=null,backoff=3000,retry=null,now=1000,boots=0,timeId=0;
+let csrf="s",meshSession="s",es=null,backoff=3000,retry=null,now=1000,boots=0,timeId=0,meshRandom=()=>0;
 const dash={hidden:false},document={hidden:false};
 const timers=new Map(),streams=[],messages=[];
 const Date={now:()=>now};
@@ -268,6 +268,16 @@ const delays=()=>[...timers.values()].map(t=>t.ms);
     open();
   }
   assert.deepEqual(seen,[3000,6000,12000,24000,30000,30000,30000,30000]);
+  // Jitter is bounded to [backoff, backoff*1.4] using the injectable random source.
+  meshRandom=()=>1;backoff=3000;timers.clear();retry=null;
+  const hi=[];for(let i=0;i<8;i++){schedule();hi.push(delays()[0])}
+  assert.deepEqual(hi,[4200,8400,16800,33600,42000,42000,42000,42000],"random=1 gives 1.4x, ceiling 42s");
+  assert.equal(backoff,30000,"stored backoff carries no jitter");
+  meshRandom=()=>0;backoff=3000;timers.clear();retry=null;
+  const lo=[];for(let i=0;i<8;i++){schedule();lo.push(delays()[0])}
+  assert.deepEqual(lo,seen,"random=0 never goes below the base delay");
+  meshRandom=()=>9;backoff=3000;schedule();assert.equal(delays()[0],4200,"out-of-range random is clamped");
+  meshRandom=()=>0;timers.clear();retry=null;backoff=30000;
   // A short-lived connection does not reset the backoff.
   open();let s=streams[streams.length-1];
   s.onopen();now+=5000;s.onerror();
