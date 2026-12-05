@@ -164,8 +164,8 @@ Status: SHIPPED = on develop; TARGET = not started.
    with the owner scheduler, actions `play_pause`, `stop`, `next`, `previous`, `seek` with
    `{"value": seconds}`); it may block (it runs off the bus loop) and may raise (logged).
    `StatusState` maps the portal `status` document; use a custom `StatePort` for richer ids.
-6. TARGET: delete `gi_lazy` and `GI_FREE_CONTROLLERS`/lazy tests once `GTK_RUNTIME` is
-   empty.
+6. SHIPPED: deleted `gi_lazy` and its lazy tests (`GTK_RUNTIME` is
+   empty).
 7. TARGET, after the code deletion: remove GTK from CI (regressions GTK venv,
    SELFHOSTED_GTK lane, CI_GTK_BOOTSTRAP, audit_accessible, gui_* scripts,
    test_gui_isolated) and from packaging (spec, Flatpak, MSI GTK runtime, native_runtime

@@ -29,7 +29,7 @@ An anchor `json:a.b=value` is a key path in a JSON file.
 
 | File | Anchors | Change when GTK goes | Instead |
 |---|---|---|---|
-| `packaging/SmoothCast.spec` | `excludes=["gi", "gi_lazy"]`, `collect_submodules("dbus_fast")`, `frozen_entry.py` | DONE in source: no explicit GI or legacy desktop imports, exclude GI and the old lazy adapter | Linux-only D-Bus collection, native SQLite and the daemon entry remain; native frozen artifact verification UNVERIFIED |
+| `packaging/SmoothCast.spec` | `excludes=["gi"]`, `collect_submodules("dbus_fast")`, `frozen_entry.py` | DONE in source: no explicit GI or legacy desktop imports, exclude GI; the old lazy adapter is deleted | Linux-only D-Bus collection, native SQLite and the daemon entry remain; native frozen artifact verification UNVERIFIED |
 | `scripts/build_release.py` | `def check_environment()`, `from ci.verify_frozen_artifact import verify` | DONE in source: removed desktop dependency preflight and macOS HarfBuzz replacement | Native CPython with packaging dependencies; keep artifact verification on all platforms |
 | `scripts/ci/fix_macos_pillow_harfbuzz.py` | `GTK-compatible HarfBuzz` | delete the module and `tests/test_macos_pillow_harfbuzz.py` | nothing |
 | `scripts/ci/verify_installed_artifact.py` | `assert "gi" not in sys.modules`, `import GTK` | the assertion already enforces the GTK-free target and stays; reword the comments | keep as the installed-artifact gate |

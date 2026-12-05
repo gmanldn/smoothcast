@@ -116,7 +116,7 @@ def test_service_core_never_needs_gtk_statically():
 # Desktop controllers whose logic now imports without GTK, so their tests can run on
 # GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
-GI_FREE_CONTROLLERS = ("cast_av", "cast_portal", "cast_lifecycle", "cast_session", "cast_ui_timers", "gi_lazy")
+GI_FREE_CONTROLLERS = ("cast_av", "cast_portal", "cast_lifecycle", "cast_session", "cast_ui_timers")
 
 
 def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
@@ -150,19 +150,6 @@ def test_gi_free_controllers_import_with_gi_blocked():
 
 
 
-def test_every_gi_lazy_module_outside_gtk_dependent_really_imports_without_gtk():
-    """The static model cannot see a gi_lazy name used at import time (a widget base class,
-    a decorator, a default argument); only a real import with gi blocked proves it (#961)."""
-    lazy = sorted(path.stem for path in SRC.glob("*.py")
-                  if path.stem != "gi_lazy" and path.stem not in GTK_DEPENDENT
-                  and "from gi_lazy import" in path.read_text(encoding="utf-8"))
-    if not lazy:  # the #2007 cutover removed every gi_lazy user; the check is vacuous until gi_lazy is deleted
-        return
-    result = _import_with_gi_blocked(lazy)
-    assert result.returncode == 0, (
-        "a module left GTK_DEPENDENT through gi_lazy but still needs GTK to import; "
-        "keep it in GTK_DEPENDENT:\n" + result.stderr[-2000:])
-
 def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
     sys.path.insert(0, str(SRC))
     import ui_async
@@ -177,45 +164,8 @@ def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
         raise AssertionError("unconfigured ui_async must refuse work")
 
 
-def test_gi_lazy_defers_gtk_until_first_use():
-    code = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(SRC)!r})\n"
-        "import gi_lazy\n"
-        "assert 'gi' not in sys.modules, 'importing gi_lazy must not load gi'\n"
-        "print(repr(gi_lazy.GLib))\n"
-    )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                            timeout=60, cwd=SRC.parent)
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert result.stdout.strip() == "<gi_lazy GLib>"
-
-
-def test_gi_lazy_resolves_the_real_namespace():
-    import pytest
-
-    pytest.importorskip("gi")
-    sys.path.insert(0, str(SRC))
-    import gi_lazy
-    from gi.repository import GLib
-
-    assert gi_lazy.GLib.idle_add is GLib.idle_add
-    assert gi_lazy.Gtk.INVALID_LIST_POSITION == 0xFFFFFFFF
-
-
-def test_gi_lazy_patches_reach_the_real_namespace(monkeypatch):
-    import pytest
-
-    pytest.importorskip("gi")
-    sys.path.insert(0, str(SRC))
-    import gi_lazy
-    from gi.repository import GLib
-
-    marker = object()
-    monkeypatch.setattr(gi_lazy.GLib, "timeout_add", marker)
-    assert GLib.timeout_add is marker and gi_lazy.GLib.timeout_add is marker
-    monkeypatch.undo()
-    assert GLib.timeout_add is not marker
+def test_gi_lazy_adapter_is_gone():
+    assert not (SRC / "gi_lazy.py").exists(), "gi_lazy was deleted with the GTK retirement (#2007 step 6)"
 
 
 def _touches_gtk(path: Path) -> bool:
@@ -230,9 +180,9 @@ def _touches_gtk(path: Path) -> bool:
 
 
 def gtk_runtime() -> set[str]:
-    """Every src module that uses GTK at any time, not only at import (gi_lazy excluded)."""
+    """Every src module that uses GTK at any time, not only at import ."""
     return {path.stem for path in SRC.glob("*.py")
-            if path.stem != "gi_lazy" and _touches_gtk(path)} | gtk_dependent()
+            if _touches_gtk(path)} | gtk_dependent()
 
 
 def test_no_new_module_calls_gtk_at_runtime():
