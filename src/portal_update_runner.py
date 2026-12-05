@@ -105,14 +105,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     install_root, tip, pid, code_root=root))
             if persistent:
                 def restart_required(tip):
-                    baseline = auto_update.selected_revision(install_root)
-                    scope = auto_update.scope_for_stage(install_root, stage_root / tip[:12])
-                    return (bool(baseline) and baseline != tip
-                            and scope.get("scope_for") == tip
-                            and scope.get("scope_against") == baseline
-                            and auto_update.selected_revision(install_root) == baseline
-                            and scope.get("scope") == "core"
-                            and scope.get("reason") == "loaded_path_changed")
+                    return auto_update.service_restart_proof(install_root, stage_root / tip[:12], tip)
 
                 return PersistentStageRunner(
                     runner, lambda: auto_update.setting_enabled(install_root),

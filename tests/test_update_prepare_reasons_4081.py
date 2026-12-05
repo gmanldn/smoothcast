@@ -146,3 +146,53 @@ def test_unreadable_baseline_does_not_stick_the_latch():
     runner.check()
     runner.check()
     assert calls == [TIP, TIP]
+
+
+def test_restart_proof_uses_loaded_generation_when_selection_is_ahead(monkeypatch, tmp_path):
+    import version
+    import os
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "selected_revision", lambda _: NEW)
+    monkeypatch.setattr(updater, "_silent_primary", lambda *a, **kw: (os.getpid(), "birth", OLD))
+    calls = []
+
+    def scope(installed, stage, *, loaded_commit=None):
+        calls.append(loaded_commit)
+        return {"scope_for": TIP, "scope_against": loaded_commit, "scope": "core",
+                "reason": "loaded_path_changed"}
+
+    monkeypatch.setattr(updater, "scope_for_stage", scope)
+    assert updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+    assert calls == [OLD]
+    # An already selected target still requires its actual changed code to run.
+    monkeypatch.setattr(updater, "selected_revision", lambda _: TIP)
+    assert updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+    monkeypatch.setattr(updater, "_silent_primary", lambda *a, **kw: None)
+    assert not updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+
+
+@pytest.mark.parametrize("reason", ["non_loaded_only", "unreadable_running_tree", "invalid_manifest"])
+def test_restart_proof_rejects_nonpositive_change_evidence(monkeypatch, tmp_path, reason):
+    import version
+    import os
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "selected_revision", lambda _: TIP)
+    monkeypatch.setattr(updater, "_silent_primary", lambda *a, **kw: (os.getpid(), "birth", OLD))
+    monkeypatch.setattr(updater, "scope_for_stage", lambda *a, **kw: {
+        "scope_for": TIP, "scope_against": OLD, "scope": "core", "reason": reason})
+    assert not updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+
+
+def test_already_selected_recovery_still_needs_proof_and_preflight(happy, logged, monkeypatch):
+    monkeypatch.setattr(updater, "selected_revision", lambda _: TIP)
+    monkeypatch.setattr(updater, "_selected_restart_recovery", lambda *a: False)
+    assert happy() is False
+    assert update_admission.prepare_refusal.reason == "already_installed"
+    monkeypatch.setattr(updater, "_selected_restart_recovery", lambda *a: True)
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: False)
+    assert happy() is False
+    assert update_admission.prepare_refusal.reason == "health_probe"
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: pytest.fail("already exported"))
+    assert happy() is True
+    assert update_admission.prepare_refusal.reason is None
