@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import os
 import secrets
 import sys
 import threading
@@ -360,7 +361,34 @@ class HeadlessPortalHost(PortalQueueMixin):
         return "Command received; checking receiver state."
 
     def _publish_portal_status(self) -> None:
+        self._crawl_sync()
         self._portal_status.publish(self.status())
+
+    # -- Up Next crawl (#423, #2071): probe + scrub stills for queued items ------
+    _queue_crawler = None
+    _crawl_last: tuple | None = None
+
+    def enable_queue_crawl(self, crawler=None) -> None:
+        """Start crawling queued media in the background (production wiring only)."""
+        import queue_crawl
+        self._queue_crawler = crawler or queue_crawl.QueueCrawler(
+            queue_crawl.thread_submit,
+            busy=lambda: self._closing or bool(self.owner.loading()))
+        self._crawl_last = None
+        self._crawl_sync()
+
+    def _crawl_sync(self) -> None:
+        """Reconcile the crawl with the queue; only when the queue or playing item changed."""
+        crawler = self._queue_crawler
+        if crawler is None or self._closing:
+            return
+        try:
+            seen = (tuple(self.queue), self.now_playing)
+            if seen != self._crawl_last:
+                self._crawl_last = seen
+                crawler.sync(*seen)
+        except Exception:  # noqa: BLE001 - a crawl problem must never break status publishing
+            pass
 
     # -- portal operations ------------------------------------------------------
     def dispatch(self, scheduler) -> Callable[[str, dict], object]:
@@ -484,6 +512,10 @@ class HostedPortal:
         self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit)
         self.server.cover_bridge = portal_cover.CoverBridge(host._cover_submit)
         host._portal = SimpleNamespace(server=self.server)
+        # Tests never crawl real media unless asked; SMOOTHCAST_QUEUE_CRAWL=0 opts out.
+        flag = os.environ.get("SMOOTHCAST_QUEUE_CRAWL")
+        if flag == "1" or (flag != "0" and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1"):
+            host.enable_queue_crawl()
         self.publish()
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
@@ -526,6 +558,8 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
+        if self.host._queue_crawler is not None:
+            self.host._queue_crawler.close()
         self.server.preview_bridge.publish(None, allow_decode=False)
         self.server.cover_bridge.publish(None)
         if self.host._preview_scope is not None:
