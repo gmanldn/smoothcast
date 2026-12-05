@@ -108,3 +108,47 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.parametrize("autojoin", [False, True], ids=["manual", "saved-name"])
+def test_stalled_login_returns_to_usable_join_form(autojoin):
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            if autojoin:
+                page.add_init_script("localStorage.setItem('sc_name', 'Slow join')")
+            login_attempts = []
+
+            def stall_first_login(route):
+                login_attempts.append(route)
+                if len(login_attempts) > 1:
+                    route.continue_()
+
+            page.route("**/api/login", stall_first_login)
+            page.goto(origin + "/", wait_until="domcontentloaded", timeout=3000)
+            form = page.locator("#loginForm")
+            button = form.get_by_role("button")
+            if not autojoin:
+                form.locator("#name").fill("Slow join")
+                button.click()
+            expect(page.locator("#error")).to_contain_text("timed out", timeout=7000)
+            expect(form).to_be_visible()
+            expect(button).to_be_enabled()
+            expect(page.locator("#dashboard")).to_be_hidden()
+            assert len(login_attempts) == 1
+            form.locator("#name").fill("Slow join")
+            button.click()
+            expect(page.locator("#dashboard")).to_be_visible(timeout=3000)
+            assert len(login_attempts) == 2
+            context.close()
+            browser.close()
+    finally:
+        rig.close()
