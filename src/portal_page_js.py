@@ -2774,7 +2774,11 @@ async function restoreUpload(){
         showError("uploadStatus",`Choose ${record.name} again to resume from ${state.received} bytes.`);
         return;
       }catch(error){
-        if(error.status===404){await uploadStorage("readwrite",store=>store.delete(record.id));continue}
+        if(error.status===404){
+          // A different node may still own the durable bytes or receipt.
+          if(csrf===session&&!stalePage)showError("uploadStatus","A saved upload is unavailable on this node. Reconnect to check it again.");
+          continue;
+        }
         // Avoid exposing stored filenames until the current cookie has been checked.
         if(csrf===session&&!stalePage)showError("uploadStatus","Could not check for interrupted uploads. Reload to try again.");
         return;
