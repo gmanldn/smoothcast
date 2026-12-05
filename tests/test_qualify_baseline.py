@@ -139,6 +139,23 @@ def test_artifact_names_follow_the_regression_workflow_uploads():
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/verify.yml").read_text(encoding="utf-8")
     assert "name: verify-${{ github.sha }}-py${{ matrix.python-version }}" in workflow
     assert "name: verify-${{ github.sha }}-focused-contracts" in workflow
+    # Setup contract lanes attribute their failures by JUnit too (#3763).
+    for os_name in ("ubuntu-24.04", "macos-15", "windows-2025"):
+        assert (qb.artifact_name(f"Verify / Setup contract ({os_name})", sha)
+                == f"verify-{sha}-setup-{os_name}")
+    assert "name: verify-${{ github.sha }}-setup-${{ matrix.os }}" in workflow
+    setup = workflow.split("\n  setup-contract:\n", 1)[1].split("\n  installed-artifact:", 1)[0]
+    assert setup.count("--junitxml=setup-junit/") == 4
+    assert "if: always()" in setup
+
+
+def test_failed_setup_contract_with_junit_is_attributed_not_soft():
+    job = "Verify / Setup contract (macos-15)"
+    verdict = qb.evaluate({LINUX: "success", MAC: "success", WIN: "success", job: "failure"},
+                          {LINUX: frozenset(), MAC: frozenset(), WIN: frozenset(),
+                           job: frozenset({"tests.test_x::test_y"})}, {})
+    assert verdict.new == {job: ["tests.test_x::test_y"]}
+    assert not verdict.soft
 
 
 # ---- promote_test wiring: injected API and artefact directory, never real GitHub ----

@@ -49,6 +49,8 @@ _SUITE = re.compile(r"Regression suite \((.+)\)\Z")
 # Verify's two full-suite lanes (verify.yml portable-tests) upload JUnit too.
 _FOCUSED = "Verify / Focused behavioural contracts"
 _PORTABLE = re.compile(r"Verify / Portable regressions \(Python (\d+\.\d+)\)\Z")
+# Setup contract lanes upload JUnit even when red, so failures are attributed (#3763).
+_SETUP = re.compile(r"Verify / Setup contract \((.+)\)\Z")
 _FAILED = "failure"
 _PASSING = ("success", "skipped")
 MAX_IDS = 20_000
@@ -77,6 +79,9 @@ def artifact_name(job: str, sha: str) -> Optional[str]:
     portable = _PORTABLE.match(job)
     if portable:
         return f"verify-{sha}-py{portable.group(1)}"
+    setup = _SETUP.match(job)
+    if setup:
+        return f"verify-{sha}-setup-{setup.group(1)}"
     match = _SUITE.search(job)
     if not match:
         return None
