@@ -33,7 +33,7 @@ def city_svg(scope: str) -> str:
             if x > 970:
                 break
     buildings = "".join(layers)
-    return f'''<svg class="sc-cityscape" data-sc-scene="{scope}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    return f'''<svg class="sc-cityscape" data-sc-scene="{scope}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
 <defs>
  <linearGradient id="{p}-sky" x2="0" y2="1"><stop stop-color="#050b19"/><stop offset=".53" stop-color="#173956"/><stop offset="1" stop-color="#080f24"/></linearGradient>
  <radialGradient id="{p}-haze"><stop stop-color="#226da0" stop-opacity=".46"/><stop offset="1" stop-color="#112c49" stop-opacity="0"/></radialGradient>
