@@ -809,6 +809,28 @@ function externalAcquireIdentity(state){
           query:typeof a.query==="string"&&a.query.trim()&&a.query.length<=240?a.query.trim():null,
           mirror:x.duration_provenance==="mirroring"};
 }
+function exactExternalMeshMatch(query,result){
+  // Do not choose from truncated, stale or still-running federated searches.
+  if(!result||result.partial!==false||result.next!==null||
+     (Array.isArray(result.pending_origins)&&result.pending_origins.length)||!Array.isArray(result.groups))return null;
+  const film=/^(.+) \(((?:19[2-9]|20[0-4])\d)\)$/.exec(query||"");
+  const episode=/^(.+) S(\d{2,3})E(\d{2,3})$/.exec(query||"");
+  if(!film&&!episode)return null;
+  const norm=v=>typeof v==="string"?v.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu," ").trim():"";
+  const keys=new Set();
+  for(const group of result.groups){
+    if(!group||!Array.isArray(group.items))return null;
+    for(const row of group.items){
+      if(!row||typeof row.id!=="string"||!row.id||row.id.length>256)continue;
+      const matches=film?group.type==="films"&&norm(row.title)===norm(film[1])&&row.year===Number(film[2])&&!row.show&&row.season==null&&row.episode==null:
+        norm(row.show)===norm(episode[1])&&row.season===Number(episode[2])&&row.episode===Number(episode[3]);
+      if(matches)keys.add(row.id);
+    }
+  }
+  if(keys.size!==1)return null;
+  const key=[...keys][0];
+  return result.groups.some(group=>group.items.some(row=>row?.id===key&&Array.isArray(row.copies)&&row.copies.some(copy=>copy?.online===true)))?key:null;
+}
 function syncExternalAcquire(state){
   const next=externalAcquireIdentity(state);
   if(JSON.stringify(next)!==JSON.stringify(externalAcquire)){
@@ -823,9 +845,29 @@ $("identifyExternal")?.addEventListener("click",async()=>{
   const say=message=>{if(current===externalAcquire&&status){status.hidden=false;status.textContent=message}};
   if(!current.id){
     if(!current.query){say(current.mirror?"Source identity unavailable. Connect the source tab to identify this mirrored video.":"Waiting for identifiable source metadata.");return}
-    const input=$("findInput");if(!input)return;
-    say("Identified "+current.query+". Choose a verified source in Find.");
-    location.hash="#findPanel";input.value=current.query;input.dispatchEvent(new Event("input"));input.focus();return;
+    const session=csrf;
+    externalAcquireBusy=true;button.disabled=true;say("Identified "+current.query+". Checking the mesh…");
+    try{
+      const film=/^(.+) \(((?:19[2-9]|20[0-4])\d)\)$/.exec(current.query);
+      const episode=/^(.+) S(\d{2,3})E(\d{2,3})$/.exec(current.query);
+      let key=null;
+      if(film||episode){
+        const response=await fetch("/api/search?q="+encodeURIComponent((film||episode)[1])+"&limit=50",{credentials:"same-origin"});
+        if(response.ok)key=exactExternalMeshMatch(current.query,await response.json());
+      }
+      if(current!==externalAcquire||csrf!==session)return;
+      if(key){
+        if(!externalAcquireAttempt)externalAcquireAttempt="qa"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36);
+        const reply=await post("/api/action",{action:"queue_add_key",key,queue_revision:queueRevision,queue_command_id:externalAcquireAttempt});
+        if(csrf===session)say(reply.message||"Exact mesh copy requested. Follow progress in Queue.");
+        void refresh();return;
+      }
+      const input=$("findInput");if(!input)return;
+      say("Identified "+current.query+". No unique verified mesh copy; choose a source in Find.");
+      location.hash="#findPanel";input.value=current.query;input.dispatchEvent(new Event("input"));input.focus();
+    }catch(error){if(csrf===session)say(error.message||"Mesh lookup failed; retry safely.")}
+    finally{externalAcquireBusy=false;button.disabled=!externalAcquire}
+    return;
   }
   if(!linkCapabilities.youtube||linkStorageAvailable===false){say("Identified the exact YouTube video; no eligible download worker or storage is available.");return}
   if(!window.confirm("Download this identified video and add it to Up Next? Confirm that you are authorised to download it."))return;
