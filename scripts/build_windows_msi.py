@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Build, verify and hash the SmoothCast Windows MSI with one command (#534).
 
-Run on Windows x64 from the MSYS2 UCRT64 Python that can import GTK4,
-libadwaita and PyInstaller. The script never installs tools, signs the MSI,
+Run on Windows x64 from the MSYS2 UCRT64 Python that can import PyInstaller. The script never installs tools, signs the MSI,
 starts the GUI or contacts a receiver. PyInstaller stays the only payload
 authority (`scripts/build_release.py`); WiX v6 turns the verified payload
 manifest into the canonical per-user MSI.

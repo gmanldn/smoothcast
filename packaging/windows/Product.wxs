@@ -48,7 +48,7 @@
     <Launch Condition="VersionNT64" Message="SmoothCast needs a 64-bit version of Windows." />
     <!-- Windows Installer reports Windows 10/11 as VersionNT 603 (and WindowsBuild 9600)
          to packages without a Windows 10 compatibility declaration, so 603 is the only
-         usable floor; the frozen app's GTK4 runtime enforces Windows 10 in practice. -->
+         usable floor; the frozen app follows the Python and PyInstaller runtime floor. -->
     <Launch Condition="VersionNT &gt;= 603" Message="SmoothCast needs Windows 10 or newer." />
 
     <Icon Id="SmoothCast.ico" SourceFile="$(IconFile)" />
