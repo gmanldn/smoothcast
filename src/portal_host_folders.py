@@ -11,8 +11,10 @@ desktop uses before it is saved.
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
+import error_log
 import library_folders
 import paths
 import subtitle_search
@@ -173,13 +175,59 @@ def state(cfg: dict) -> dict:
     }
 
 
+class _Repoint:
+    """Latest-wins, serialized indexer re-point off the reply path (#3466, #3756).
+
+    First attach imports the sqlite/search stack and starts the indexer; on the
+    owner thread that outlasted the 4 s command wait and showed a false 503.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending: tuple | None = None
+        self._running = False
+
+    def submit(self, notify, folders, *, spawn=None) -> None:
+        with self._lock:
+            self._pending = (notify, folders)
+            if self._running:
+                return
+            self._running = True
+        (spawn or self._spawn)(self._drain)
+
+    @staticmethod
+    def _spawn(target) -> None:
+        threading.Thread(target=target, name="library-repoint", daemon=True).start()
+
+    def _drain(self) -> None:
+        while True:
+            with self._lock:
+                job, self._pending = self._pending, None
+                if job is None:
+                    self._running = False
+                    return
+            try:
+                job[0](job[1])
+            except Exception:  # noqa: BLE001 - re-point failure is logged; the saved folders stay
+                error_log.log("Library indexer re-point failed after a folder change",
+                              exc_info=True, code="runtime.background_job_failed")
+
+
+_repoint = _Repoint()
+
+
 def _save_library(w, folders) -> None:
     from config_persistence import save_config
     w.cfg["library_folders"] = library_folders.to_config(folders)
     save_config(w.cfg)
     notify = getattr(w, "on_library_folders_changed", None)
     if callable(notify):
-        notify(folders)
+        _repoint.submit(notify, folders)
+
+
+def _same_folder(existing, path) -> bool:
+    real = os.path.realpath(str(path))
+    return any(os.path.realpath(f.path) == real for f in existing)
 
 
 def apply(w, payload: dict) -> dict:
@@ -201,9 +249,13 @@ def apply(w, payload: dict) -> dict:
             folders, error = library_folders.add(
                 existing, str(path), str(payload.get("label") or ""),
                 str(payload.get("kind") or "auto"), payload.get("shared") is not False)
+            if error and _same_folder(existing, path):
+                error = None  # retry of an applied add: already added is success
+                folders = existing
             if error:
                 raise FolderError(error)
-            _save_library(w, folders)
+            if folders is not existing:
+                _save_library(w, folders)
         elif op in {"library_update", "library_remove"}:
             folder_id = payload.get("id")
             if not any(f.id == folder_id for f in existing):

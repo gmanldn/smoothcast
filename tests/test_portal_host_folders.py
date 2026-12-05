@@ -55,6 +55,12 @@ def test_browse_refuses_outside_roots_files_and_links(home, tmp_path):
             hf.resolve_allowed(str(home / "escape"))
 
 
+@pytest.fixture(autouse=True)
+def inline_repoint(monkeypatch):
+    """Run the off-reply-path indexer re-point inline so tests stay deterministic."""
+    monkeypatch.setattr(hf._Repoint, "_spawn", staticmethod(lambda target: target()))
+
+
 class _Server:
     def __init__(self, host=True):
         self.host = host
@@ -234,3 +240,50 @@ def test_storage_choose_rejects_nul_and_surrogate_paths(tmp_path):
     import storage_folder
     for bad in ("/tmp/a\0b", "/tmp/\ud800x"):
         assert not storage_folder.choose(bad, app_root=tmp_path).ok
+
+
+def test_library_add_replies_before_slow_indexer_repoint_runs(home, monkeypatch):
+    """#3466/#3756: a slow first indexer attach must not delay the reply into a false 503."""
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    queued = []
+    monkeypatch.setattr(hf._Repoint, "_spawn", staticmethod(queued.append))
+    w, _, changed = _window(home)
+    state = _call(w, op="library_add", path=str(home / "Films"), label="Movies")
+    assert [f["label"] for f in state["library"]] == ["Movies"]
+    assert changed == [] and len(queued) == 1  # indexer work deferred, config already saved
+    _call(w, op="library_add", path=str(home / "Music"))
+    assert len(queued) == 1  # coalesced onto the one pending drain
+    queued[0]()
+    assert len(changed) == 1 and [f.label for f in changed[0]] == ["Movies", "Music"]  # latest wins
+
+
+def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home, monkeypatch):
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    logged = []
+    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    calls = []
+
+    def flaky(folders):
+        calls.append(len(folders))
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+
+    w, _, _ = _window(home)
+    w.on_library_folders_changed = flaky
+    _call(w, op="library_add", path=str(home / "Films"))
+    _call(w, op="library_add", path=str(home / "Music"))
+    assert calls == [1, 2] and logged == ["runtime.background_job_failed"]
+
+
+def test_library_add_retry_of_applied_folder_is_success(home, monkeypatch):
+    import config_persistence
+    saves = []
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: saves.append(1))
+    w, _, changed = _window(home)
+    first = _call(w, op="library_add", path=str(home / "Films"), label="Movies")
+    again = _call(w, op="library_add", path=str(home / "Films"), label="Movies")
+    assert again["library"] == first["library"] and len(saves) == 1 and len(changed) == 1
+    with pytest.raises(PortalRequestError):  # a different folder inside it is still refused
+        _call(w, op="library_add", path=str(home / "Films" / "Action"))
