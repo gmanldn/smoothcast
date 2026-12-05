@@ -14,7 +14,7 @@ It is driven only by the status document the page already polls
 (``window.scSyncGetStarted``), links to existing page sections, and promises nothing the
 running service cannot do (no scan button: discovery belongs to the screens and
 settings panels). It hides itself once a TV or speaker is chosen and something
-is waiting or playing, while anything plays, and for good after "Hide" (kept in
+is waiting or playing, while anything plays, and for good after "Dismiss" (kept in
 ``localStorage`` on this device only).
 
 Stable element ids (for browser checks): ``getStarted`` (section),
@@ -45,13 +45,11 @@ const health=el("p",{id:"getStartedHealth",class:"field-hint",role:"status","ari
 const media=step("getStartedMedia","2. Add something to play",[link("#uploadCard","Upload a file"),link("#findPanel","Find something")]);
 const invite=step("getStartedInvite","3. Invite people (optional)",[link("#roomInvite","Share the room link")]);
 invite.state.textContent="Optional";
-invite.detail.textContent="Anyone on the same Wi-Fi can join, add to Up Next and help choose.";
-const hide=el("button",{id:"getStartedHide",type:"button",class:"secondary",text:"Hide"});
+invite.detail.textContent="Share the room over Wi-Fi.";
+const hide=el("button",{id:"getStartedHide",type:"button",class:"secondary","aria-label":"Dismiss getting started",text:"Dismiss"});
 const card=el("section",{id:"getStarted",class:"get-started","aria-labelledby":"getStartedHeading",hidden:true},
-  el("h2",{id:"getStartedHeading",text:"Get started"}),
-  el("p",{class:"field-hint",text:"Three steps to your first cast. This card goes away once something is playing."}),
-  el("ol",{class:"steps get-started-steps"},target.item,media.item,invite.item),health,
-  el("div",{class:"actions"},hide));
+  el("div",{class:"get-started-head"},el("h2",{id:"getStartedHeading",text:"Get started"}),hide),
+  el("ol",{class:"steps get-started-steps"},target.item,media.item,invite.item),health);
 anchor.before(card);
 const mark=(s,done,state,detail)=>{s.item.dataset.done=done?"1":"0";s.state.textContent=state;s.detail.textContent=detail};
 let painted="";
@@ -83,7 +81,7 @@ const sync=()=>{
     :"";
   health.hidden=!health.textContent;
   if(waiting>0)mark(media,true,"Done",waiting===1?"1 item is waiting in Up Next.":waiting+" items are waiting in Up Next.");
-  else mark(media,false,"Nothing yet","Upload a file from this device, or find something in the house library.");
+  else mark(media,false,"Nothing yet","Choose media from your device or library.");
 };
 hide.addEventListener("click",()=>{try{localStorage.setItem(HIDE_KEY,"1")}catch(_){}card.hidden=true;painted=""});
 // The status render calls this right after it stores shortcutState, so the card

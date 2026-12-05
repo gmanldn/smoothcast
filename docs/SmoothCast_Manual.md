@@ -2,13 +2,13 @@
 
 **Product guide and technical reference | develop v2.5.56 | 2 December 2026**
 
-**Media — Seamless & Beautiful Through Design**
+**Media Engineered Beautifully - Automatically**
 
 Source snapshot: [82f050e710f0c7ad817d19e2d4305e79a874606b](https://github.com/gmanldn/smoothcast/commit/82f050e710f0c7ad817d19e2d4305e79a874606b), build identity `v2.5.56 - 2026-12-02 054054 - Happy-Stiletto`. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `scripts/build_manual.py`. Layout revision and targeted Find/trackers update reviewed on 2 December 2026 against [2.5.70](https://github.com/gmanldn/smoothcast/commit/9e54e8ea8eba57239afc95f1fea1cc9f7d4feebf); the original technical audit baseline above is retained. Screenshots show the real web room served on loopback with sample titles; no receiver was involved. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
 
 ## PART I — The experience
 
-### Media — Seamless & Beautiful Through Design
+### Media Engineered Beautifully - Automatically
 
 *Your media on every screen in the house, and everyone in the room has a hand on the queue.*
 
