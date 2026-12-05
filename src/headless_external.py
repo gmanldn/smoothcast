@@ -615,7 +615,13 @@ class ExternalWatch:
                 key = getattr(renderer, "key", "")
                 if key:
                     wanted.setdefault(key, ("dlna", renderer, getattr(renderer, "name", "") or key))
-        wanted = dict(list(wanted.items())[:self.MAX_OBSERVED])
+        if len(wanted) > self.MAX_OBSERVED:
+            # A home with many receivers must never drop the one already showing
+            # external media: keep it, then the first discovered others.
+            current = self.model.receiver()
+            kept = [key for key in wanted if key == current]
+            kept += [key for key in wanted if key != current][:self.MAX_OBSERVED - len(kept)]
+            wanted = {key: wanted[key] for key in kept}
         retired = []
         with self._lock:
             for key in list(self._observers):

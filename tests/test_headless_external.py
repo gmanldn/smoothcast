@@ -629,6 +629,50 @@ def test_a_discovered_dlna_renderer_playing_elsewhere_is_reported():
     assert bedroom.sent == [("resume",)]
 
 
+def test_the_receiver_already_showing_media_survives_the_observer_cap():
+    """Discovery order must never evict the receiver that is actually playing.
+
+    A home with more receivers than ``MAX_OBSERVED`` used to truncate the freshly
+    discovered list, so the receiver already showing another app's cast could be
+    released and the Live card cleared even though it was still playing.
+    """
+    class Counting(FakePort):
+        def __init__(self, name, info=None):
+            super().__init__(name=name, info=info)
+            self.reads = 0
+
+        def external_info(self):
+            self.reads += 1
+            return self.info
+
+    playing = {"player_state": "PLAYING", "current_time": 5.0,
+               "duration": 600.0, "title": "Some Film"}
+    idle = {"player_state": "IDLE"}
+    devices = [SimpleNamespace(name=f"r{i}", host=f"192.168.1.{10 + i}", port=8009)
+               for i in range(12)]
+    keys = {device.name: f"{device.host}:8009" for device in devices}
+    ports = {}
+    first = devices[:8]
+    later = [device for device in devices if device.name != "r7"] + [devices[7]]  # r7 last
+    discoveries = [first, later]
+
+    def observer(_kind, device):
+        info = playing if device.name == "r7" else idle
+        return ports.setdefault(device.name, Counting(keys[device.name], info))
+
+    model = he.ExternalPlayback(clock=Clock())
+    watch = he.ExternalWatch(model, lambda: None, lambda: False, lambda: None,
+                             discovered=lambda: (discoveries.pop(0) if discoveries else devices, ()),
+                             observer=observer)
+    assert watch.tick()
+    assert model.receiver() == keys["r7"]
+    # r7 is now last in discovery order; the cap must still keep it observed.
+    assert watch.tick()
+    assert model.receiver() == keys["r7"]
+    assert ports["r7"].reads >= 2
+    assert len(watch._observers) == he.ExternalWatch.MAX_OBSERVED
+
+
 def test_observers_are_released_once_a_receiver_is_bound_and_gone_ones_retired():
     ports = {"192.168.1.20:8009": Observer("a", {"player_state": "IDLE"}), "192.168.1.21:8009": Observer("b", {"player_state": "IDLE"}),
              "DLNA · Bedroom · 192.168.1.30": Observer("c", {"player_state": "IDLE"})}
