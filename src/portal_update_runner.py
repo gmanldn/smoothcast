@@ -210,7 +210,7 @@ class PersistentStageRunner:
         # A click during a cast arms the restart for when casting stops (#3987).
         self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
-        self._started = clock()
+        self._started, self._refuse = clock(), update_admission.RefusalLog(clock)  # last refusal (#4081)
 
     def _casting(self) -> bool:
         """Playback, a transfer or a watched session is live; an unreadable probe counts as busy."""
@@ -236,7 +236,7 @@ class PersistentStageRunner:
         elif result.get("state") == "available":
             casting = self._casting()
             result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
-                          restart_armed=self._armed,
+                          restart_armed=self._armed, bounce_blocked=self._refuse.reason,
                           auto_restart=(self._bounce is not None and self._busy is not None
                                         and self._quit is not None),
                           message=("Restarts when casting and transfers finish; casting is never interrupted."
@@ -274,8 +274,8 @@ class PersistentStageRunner:
         """Run the pre-bounce work once per candidate; never while casting, never raising."""
         if self._prepare is None or self._prepared == tip:
             return True
-        if not tip or self._casting():
-            return False  # idle-only: preparation must not compete with playback
+        if not tip or self._casting():  # idle-only: preparation must not compete with playback
+            return self._refuse("no_candidate" if not tip else "prepare_busy")
         try:
             if self._prepare(tip) is True:
                 self._prepared = tip
@@ -284,25 +284,25 @@ class PersistentStageRunner:
             import error_log
             error_log.log_throttled("update_prepare", f"Update preparation failed ({type(exc).__name__})",
                                     code="app.update_prepare_failed")
-        return False
+        return self._refuse("prepare_refused")
 
     def _try_bounce(self, tip):
         if self._bounce is None or self._busy is None or self._quit is None:
-            return
+            return self._refuse("not_wired")
         # Prepare first (old daemon still serving), even before the uptime gate.
         if not self._prepare_ahead(tip):
             return
         if self._clock() - self._started < self._min_uptime:
-            return  # too soon after this service started; a later check retries
+            return self._refuse("uptime")  # too soon after this service started; a later check retries
         if not update_admission.shared.reserve(self._busy):
-            return
+            return self._refuse("admission_busy")
         try:
-            if self.enabled() and tip and self._bounce(tip):
-                self._restarting = True
+            if self.enabled() and tip and (self._bounce(tip) or self._refuse("claim_refused")):
+                self._refuse.reason, self._restarting = None, True
                 self._quit()
                 return  # admission remains closed until process exit
         except Exception:  # noqa: BLE001 - do not force an unsafe or failed bounce
-            self._restarting = False
+            self._restarting = self._refuse("bounce_error")
         update_admission.shared.release()
 
     def apply(self, *, confirmed=False):
