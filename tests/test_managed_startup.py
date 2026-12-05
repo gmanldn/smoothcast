@@ -474,3 +474,26 @@ def test_daemon_selection_falls_back_to_verified_previous_daemon(tmp_path, monke
         install / "releases" / A / "src/sc_core_daemon.py")
     (install / "releases" / A / "src/sc_core_daemon.py").write_bytes(b"tampered")
     assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY) is None
+
+
+def test_failed_launch_can_rollback_only_its_unchanged_adopted_lease(root, monkeypatch):
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    assert not ms.rollback_adopted(root, txn, B)
+    assert ms.adopt_pending(root, txn, B)
+    original = ma._validated_lease(root)
+    with monkeypatch.context() as patch:
+        patch.setattr(ma, "_validated_lease", lambda _: {**original, "expires": original["expires"] + 1})
+        assert not ms.rollback_adopted(root, txn, B)
+    with monkeypatch.context() as patch:
+        patch.setattr(ms.time, "time", lambda: original["expires"] + 1)
+        assert not ms.rollback_adopted(root, txn, B)
+    assert not ms.rollback_adopted(root, txn, A)
+    assert ma.read_active(root)["current"] == B
+    assert ms.rollback_adopted(root, txn, B)
+    assert ma.read_active(root)["current"] == A
+    assert ms.pending(root) is None
+    assert not ms.rollback_adopted(root, txn, B)

@@ -331,3 +331,55 @@ def test_plain_sc_refreshes_registered_install_then_carries_web_intent(monkeypat
     assert sc.main([]) == 7
     assert calls == [("refresh", tmp_path, "linux"),
                      ("handoff", tmp_path, ["--web-daemon"], {"updated": True})]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("spawn_failed", True), ("child_failed", True), ("bad_receipt", True),
+    ("live_child", False), ("other_owner", False), ("singleton", False),
+    ("foreign_lease", False), ("good_receipt", False),
+])
+def test_failed_managed_daemon_rolls_back_only_after_own_child_exits(
+        tmp_path, monkeypatch, case, expected):
+    import daemon_launch
+
+    class Child:
+        stopped = False
+
+        def poll(self):
+            if case == "singleton":
+                return daemon_launch.ALREADY_RUNNING
+            if case == "child_failed" or self.stopped:
+                return 1
+            return None
+
+        def terminate(self):
+            self.stopped = True
+
+        def wait(self, timeout):
+            return 0
+
+    child = Child()
+    ms = launch.managed_startup
+    commit = "a" * 40
+    calls = []
+    monkeypatch.setattr(launch, "ROOT", tmp_path)
+    monkeypatch.setattr(ms, "adopt_pending", lambda *a: case != "foreign_lease")
+    monkeypatch.setattr(ms, "rollback_adopted", lambda *a: calls.append(a) or True)
+    monkeypatch.setattr(ms, "await_acknowledgement", lambda *a: case == "good_receipt")
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: case == "other_owner")
+
+    def start(command, **kw):
+        if case == "spawn_failed":
+            return 1
+        kw["on_started"](child)
+        if case in ("child_failed", "live_child", "foreign_lease", "other_owner"):
+            if case in ("foreign_lease", "other_owner"):
+                child.stopped = True
+            return 1
+        return 0
+
+    monkeypatch.setattr(daemon_launch, "start", start)
+    result = launch.start_managed_daemon(["fake"], cwd=tmp_path, env={}, opener=None,
+                                         quiet=True, pending=("txn", commit))
+    assert result == (0 if case == "good_receipt" else 1)
+    assert calls == ([(tmp_path, "txn", commit)] if expected else [])

@@ -584,26 +584,51 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
             shutil.rmtree(ready_dir, ignore_errors=True)
 
 
+def _rollback_failed_daemon(txn, commit, spawned, adopted):
+    """Do not switch references while any primary may still use the candidate."""
+    import daemon_launch
+
+    if not adopted:
+        return
+    try:
+        if any(process.poll() is None for process in spawned) or daemon_launch.core_running():
+            return
+        if managed_startup.rollback_adopted(ROOT, txn, commit):
+            print("SmoothCast: failed generation rolled back; next launch uses the previous build.",
+                  file=sys.stderr)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"SmoothCast: rollback deferred ({type(exc).__name__}); preserve activation journal.",
+              file=sys.stderr)
+
+
 def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
     """A detached daemon must publish its own exact activation receipt."""
     import daemon_launch
 
     txn, commit = pending
-    managed_startup.adopt_pending(ROOT, txn, commit)
+    adopted = managed_startup.adopt_pending(ROOT, txn, commit)
     with tempfile.TemporaryDirectory(prefix="smoothcast-activation-") as directory:
         ready = Path(directory) / "ready"
         child_env = dict(env)
         child_env[managed_startup.READY_ENV] = str(ready)
         spawned = []
-        result = daemon_launch.start(command, cwd=cwd, env=child_env, opener=opener,
-                                     quiet=quiet, on_started=spawned.append)
+        try:
+            result = daemon_launch.start(command, cwd=cwd, env=child_env, opener=opener,
+                                         quiet=quiet, on_started=spawned.append)
+        except (OSError, RuntimeError):
+            _rollback_failed_daemon(txn, commit, spawned, adopted)
+            raise
         if result:
+            if result != daemon_launch.ALREADY_RUNNING:
+                _rollback_failed_daemon(txn, commit, spawned, adopted)
             return result
         # A lost singleton race can return success by attaching to another
         # process. That is not proof that our selected generation was loaded.
         process = spawned[0] if spawned else None
         if process is None or process.poll() is not None:
             print("SmoothCast: activation not acknowledged by our daemon.", file=sys.stderr)
+            if process is not None and process.poll() != daemon_launch.ALREADY_RUNNING:
+                _rollback_failed_daemon(txn, commit, spawned, adopted)
             return 1
         try:
             if managed_startup.await_acknowledgement(ROOT, txn, commit, ready):
@@ -624,7 +649,7 @@ def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
             except (OSError, subprocess.TimeoutExpired):
                 print("SmoothCast: could not confirm child exit; preserve activation journal.",
                       file=sys.stderr)
-        # Leave the existing journal/lease recovery protocol authoritative.
+        _rollback_failed_daemon(txn, commit, spawned, adopted)
         return 1
 
 
