@@ -134,6 +134,15 @@ gates, delays or reverts a `develop` push:
   Workflow job tokens stay read-only: only the owner token (`SC_PATCH_TOKEN`)
   passes the ruleset, so a missing or expired token stops promotion loudly.
 
+- **Pipeline lag report (#3766).** `python3 scripts/ci/pipeline_lag.py [--json]`
+  (and one `pipeline lag:` line in `agent.py board`) shows where delivery waits:
+  `test` tip age, commits `develop` is ahead, last qualify run (result, duration,
+  whether it promoted), changes per recent `promote/test-*` PR, oldest ready PR in
+  the integration queue (flagged over 15 minutes) and pending certification
+  deferrals (count, oldest, ship-UNVERIFIED). Read-only: local git, the batch
+  ledger and at most three `gh` calls cached 60 s; without `gh` the GitHub rows
+  read `?` and are named as unavailable.
+
 `test` proves automated lanes only: hardware and device acceptance stay
 separate, and integrating `test` or `develop` into `main` is the owner's call.
 
