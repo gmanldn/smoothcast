@@ -26,6 +26,8 @@ def evidence(info):
     if not isinstance(info, dict):
         return None
     query = playback_state.external_title_query(info)
+    if playback_state.external_is_mirroring(info):
+        return None  # mirror transport duration/size are not source media evidence
     key = media_knowledge.identity_key(playback_state.external_video_identity(info), query)
     if key is None and query and query[0] == "programme":
         # Bare title only: observations, never a trusted runtime cache key.
