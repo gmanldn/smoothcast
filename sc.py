@@ -307,9 +307,8 @@ def _main(argv: list[str] | None = None) -> int:
 
     # Ordinary operator startup is web-first. Carry the explicit flag through
     # the cache, installer and update handoffs, even into pre-cutover builds.
-    # Retain the explicitly selected legacy route only during migration; do
-    # not reinterpret media operands or diagnostic commands as empty launches.
-    if args in ([], ["--minimised"]):
+    # Do not reinterpret media operands or diagnostic commands as empty launches.
+    if args in ([], ["--minimised"], ["--minimized"]):
         args = ["--web-daemon", *args]
 
     target = _target()
@@ -384,7 +383,7 @@ def _main(argv: list[str] | None = None) -> int:
         return launch.main(args)
 
     if target is not None and installed is None and not version_query:
-        if not portable and "--boot" not in args and "--minimised" not in args:
+        if not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args):
             # A normal first run installs the explicitly invoked application;
             # portable mode remains a deliberate separate choice. Subsequent
             # installed launches use only the official remote for updates.
@@ -426,7 +425,7 @@ def _main(argv: list[str] | None = None) -> int:
         if checkout_refresh.installed_revision(ROOT) != before:
             return _launch_installed(ROOT, args, updated=True)
     if daemon_mode:
-        if installed == ROOT.resolve() and not portable and "--boot" not in args and "--minimised" not in args:
+        if installed == ROOT.resolve() and not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args):
             import first_install
             first_install.offer(installed, target)
             if install_location.boot_service_registered(installed):
