@@ -58,6 +58,7 @@ import room_activity
 import room_event_replay
 import portal_screen_page
 import portal_library_http
+import upload_probe
 import portal_mesh_http
 import portal_update_http
 import portal_pwa
@@ -1594,6 +1595,20 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
+        if handler_name == "upload_probe":
+            try:
+                body = self._body()
+                token = self._cookie_token() or ""
+                participant = self.server.session_participant(token)
+                caps = self.server.participant_capabilities(
+                    participant, host=self.server.session_is_host(token)) if participant else set()
+                answer = upload_probe.for_server(self.server).probe(
+                    token, body.get("key"), body.get("size"), can_read_library="media:read" in caps)
+                return self._send(200, {"ok": True, **answer})
+            except upload_probe.ProbeError as exc:
+                return self._error(400, str(exc))
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
         if handler_name == "upload_announce":
             try:
                 if self.server.uploads is None:
@@ -1681,6 +1696,7 @@ class _Handler(BaseHTTPRequestHandler):
                             self._cookie_token() or "", upload_id, accepted=False)
                         raise PortalRequestError(503, "SmoothCast could not start this upload") from exc
                     self.server.uploads.finish_dispatch(token, upload_id, accepted=True)
+                upload_probe.for_server(self.server).warm(media_path)
                 portal_pool.note_finished(self.server, upload_id, complete=True)
                 message = ("Added to the shared queue." if queue_only else
                            "Upload received; playback request accepted.")
