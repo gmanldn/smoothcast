@@ -178,6 +178,26 @@ Native consecutive upgrades, rollback and active-stream qualification remain
 open under #579. Native package/receiver
 qualification remains separate.
 
+## Owner-directed 2.7 release acceptance (5 December 2026, #4377)
+
+The 2.7 release requires strict automated qualification on the exact candidate:
+full Linux/macOS/Windows regressions, existing mandatory setup/artifact/media
+checks, real headless browser journeys (a clean, full
+`major_browser_smoke.py` PASS), and simulated receiver reliability and
+continuity. Missing, stale, failed or skipped applicable evidence blocks release
+acceptance. A baseline-relative staging promotion is not a strict release pass.
+Record separate dated exact-SHA evidence in `docs/release_qualification.json`
+and verify with `python3 scripts/ci/release_qualification.py --strict --release 2.7.0`.
+Do not infer success from a green orchestration tick or merge. Physical receiver
+coverage is tracked separately in #208; missing hardware must not block 2.7.
+A recorded real regression is not excused by that distinction.
+
+Prioritise work by severity and release impact. Keep normal source integration,
+local installed-update checks, staging promotion and owner-only release acceptance
+distinct. Automatic buffer-protected activation follows the proven-continuity
+contract in [update architecture](UPDATE_ARCHITECTURE.md); the strict hosted
+release gate does not supersede #3829 for installed develop updates.
+
 ## Owner-controlled integration and publishing
 
 1. Explicitly inspect and review the qualified test candidate and reconcile
