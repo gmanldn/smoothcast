@@ -367,7 +367,7 @@
   "progress_model.py": 114,
   "pseudo_locale.py": 34,
   "pwa_manifest.py": 65,
-  "pwa_offline.py": 36,
+  "pwa_offline.py": 150,
   "pychromecast_backend.py": 705,
   "queue_accessibility.py": 20,
   "queue_component.py": 68,
