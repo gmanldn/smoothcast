@@ -11,7 +11,8 @@ report the blocker; never fall back to a direct `develop` update.
 Hosted work follows the same isolation rule as native work: one ticket, one
 branch, one PR into `develop`. Use GitHub operations to create a branch from
 the exact current `develop` SHA, create immutable commits on that branch,
-create or reuse a PR with base `develop`, request automatic merge, and verify
+create or reuse a source-only PR with base `develop`, label it
+`sc-integration-ready` (no independent auto-merge), and verify
 the PR is merged before recording integration. Use `Refs #N` in the PR body
 instead of `Fixes #N`; issue closure remains an evidence-based `finish` action.
 
@@ -19,11 +20,11 @@ The hosted connector transport in `scripts/connector_ship.mjs` that updates
 the `develop` ref directly is retired and deliberately fails closed. Do not
 use its former manifests, PATCH candidates, changelog candidate or `update_ref`
 path to publish ticket code. No connector call may move the `develop` ref for
-an agent. Follow [workflow](workflow.md#versions-and-changelog): append the
-exact source-bound PATCH as a final version-only commit on the ticket branch.
-Do not write the changelog. If develop advances, preserve the source work and
-refresh only your own branch and generated version allocation; do not restart
-implementation or create another ticket branch.
+an agent. Follow [workflow](workflow.md#versions-and-changelog): the coordinator alone
+appends the source-bound PATCH. Do not write version or changelog metadata.
+If develop advances or the coordinator is unavailable, leave source safely
+queued; never allocate or merge independently. Resolve real source conflicts
+only on your own branch after the coordinator requests it (#3910).
 
 ## Native network diagnosis
 
