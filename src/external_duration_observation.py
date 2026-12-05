@@ -90,7 +90,17 @@ class Observation:
             return None, self.generation
         if request:
             self._resolver.request(identity, self.generation)
-        return self._resolver.get(identity, self.generation), self.generation
+        result = self._resolver.get(identity, self.generation)
+        if result is None and self.knowledge is not None:
+            from media_knowledge import identity_key
+            # Exact public video or film/episode only. Bare titles require the
+            # background ambiguity check across editions. The worker still
+            # runs and can replace a title estimate with a local library match.
+            exact = identity_key(youtube_id, query)
+            seconds = self.knowledge.peek(exact)
+            if _valid_duration(seconds):
+                result = ExternalDuration(identity, self.generation, seconds)
+        return result, self.generation
 
 
 LOOKUP_KEY = "external_duration_lookup"

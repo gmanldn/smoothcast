@@ -106,6 +106,23 @@ class MediaKnowledge:
         while len(self._hot) > HOT_LIMIT:
             self._hot.popitem(last=False)
 
+    def peek(self, key):
+        """Fresh exact provider evidence in RAM only; never wait for disk work."""
+        if not isinstance(key, str) or len(key) > 2048 or not self._lock.acquire(blocking=False):
+            return None
+        try:
+            cached = self._hot.get(key)
+            if cached is None:
+                return None
+            seconds, observed, loaded = cached
+            now = self.clock()
+            if valid(seconds) and 0 <= now - observed < TTL and 0 <= now - loaded < HOT_TTL:
+                self._hot.move_to_end(key)
+                return seconds
+            return None
+        finally:
+            self._lock.release()
+
     def get(self, key):
         if not isinstance(key, str) or len(key) > 2048:
             return None
