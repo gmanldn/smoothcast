@@ -674,3 +674,34 @@ def test_late_short_runtime_cannot_rewind_repeated_cached_sample(monkeypatch):
     model.observe("tv", sample, ours=False)
     assert model.snapshot()["position"] == pytest.approx(261.0)
     assert model.snapshot()["duration"] is None
+
+
+def test_cached_bare_external_title_publishes_runtime_without_network():
+    """A known film must update Live without a provider or a new receiver sample."""
+    import tempfile
+    from pathlib import Path
+    from media_knowledge import MediaKnowledge, identity_key
+
+    with tempfile.TemporaryDirectory() as root:
+        cache = MediaKnowledge(Path(root) / "metadata.sqlite3")
+        cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+        pending, published = [], []
+        model = he.ExternalPlayback(
+            cfg=lambda: {"external_duration_lookup": False, "external_title_duration_lookup": False},
+            submit=lambda work, done: pending.append((work, done)) or True,
+            on_change=lambda: published.append(model.snapshot()))
+        model.duration_cache = MediaKnowledge(cache.path)
+        sample = {"player_state": "PLAYING", "title": "Deadpool",
+                  "stream_type": "LIVE", "current_time": 120.0}
+        model.observe("tv", sample, ours=False)
+        assert model.snapshot()["duration"] is None
+        while pending:
+            work, done = pending.pop(0)
+            work()
+            done()
+        snap = model.snapshot()
+        assert snap["duration"] == 6480
+        assert snap["duration_label"] == "1:48:00 (estimated)"
+        assert snap["position"] >= 120
+        assert not snap["can_seek"]
+        assert published[-1]["duration"] == 6480
