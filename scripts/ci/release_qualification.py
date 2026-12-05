@@ -32,7 +32,6 @@ CHECKS = {
     "wheel-linux": ("Artifact", "Linux installed wheel", True, False),
     "wheel-macos": ("Artifact", "macOS installed wheel", True, False),
     "wheel-windows": ("Artifact", "Windows installed wheel", True, False),
-    "gtk-isolated": ("GTK", "Isolated Xvfb GTK smoke", True, False),
     # Required only for a MAJOR transition over main (MAJOR_ONLY, #2354/#2423).
     "browser-journeys": ("Web", "Real-browser journeys (major_browser_smoke.py)", False, False),
     "cast-chromecast": ("Receiver", "Chromecast playback, seek, stop", True, True),

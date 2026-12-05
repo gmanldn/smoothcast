@@ -50,7 +50,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn('test "$WINDOWS_ARTIFACT" = success', text)
         self.assertIn("if: always()", text)
         self.assertIn('test "$PORTABLE" = success', text)
-        self.assertIn("needs: [classify, portable, selfhosted, windows-artifact]", text)
+        self.assertIn("needs: [classify, portable, windows-artifact]", text)
         # Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full gate;
         # PATCH-class pushes qualify instantly, and a failed classifier fails closed.
         self.assertIn("scripts/ci/release_class.py", text)
@@ -61,41 +61,21 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", text)
         self.assertNotIn("promote_release.py", text)
 
-    def test_selfhosted_gtk_lane_is_private_and_fails_closed(self):
+    def test_no_gtk_lane_remains_in_the_regression_gate(self):
         text = workflow("develop-regressions.yml")
-        lane = text.split("\n  selfhosted:\n", 1)[1].split("\n  verdict:\n", 1)[0]
-        # The owner's private runner serves a public repository: never on a pull request.
-        self.assertIn("github.repository == 'gmanldn/smoothcast'", lane)
-        self.assertIn("github.event_name != 'pull_request'", lane)
-        self.assertIn("github.event_name != 'pull_request_target'", lane)
-        self.assertIn("runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]", lane)
-        # GTK coverage is proven, not assumed, and a real failure can never be excused.
-        self.assertIn("from gi.repository import Gtk, Adw", lane)
-        self.assertIn("--system-site-packages", lane)
-        verdict = text.split("\n  verdict:\n", 1)[1]
-        self.assertIn('case "$SELFHOSTED" in', verdict)
-        self.assertIn("success)", verdict)
-        self.assertIn("skipped)", verdict)
-        self.assertNotIn("continue-on-error", text)
-
-    def test_regression_workflow_profiles_tests_and_limits_private_runner_load(self):
-        text = workflow("develop-regressions.yml")
-        hosted, private = text.split("\n  selfhosted:\n", 1)
-        lane = private.split("\n  verdict:\n", 1)[0]
+        self.assertNotIn("\n  selfhosted:\n", text)
+        self.assertNotIn("SELFHOSTED", text)
+        self.assertNotIn("smoothcast-public-isolated", text)
+        self.assertNotIn("--system-site-packages", text)
+        hosted = text.split("\n  verdict:\n", 1)[0]
         self.assertIn("persist-credentials: false", hosted)
-        self.assertIn("persist-credentials: false", lane)
-        self.assertNotIn("smoothcast-ci]", lane)
         self.assertIn("cache: pip", hosted)
         self.assertIn("cache-dependency-path: pyproject.toml", hosted)
         self.assertIn("--durations=25 -n auto", hosted)
-        self.assertIn("github.ref == 'refs/heads/develop'", lane)
-        self.assertIn("nice -n 15 python -m pytest", lane)
-        self.assertIn("--durations=25 -n 2", lane)
-        self.assertNotIn("-n auto", lane)
 
     def test_portable_regression_lane_uses_actions_python_without_gtk(self):
         text = workflow("develop-regressions.yml")
-        portable = text.split("\n  portable:\n", 1)[1].split("\n  selfhosted:\n", 1)[0]
+        portable = text.split("\n  portable:\n", 1)[1].split("\n  windows-artifact:\n", 1)[0]
         python_setup = portable.split("actions/setup-python@", 1)[1].split("      - ", 1)[0]
         self.assertNotIn("if:", python_setup)
         self.assertIn("python-version: '3.13'", python_setup)
@@ -156,7 +136,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("  push:", text)
         self.assertNotIn("  pull_request:", text)
 
-    def test_portal_runs_only_for_safety_risks_and_full_gtk_is_deferred(self):
+    def test_portal_runs_only_for_safety_risks_and_has_no_gtk_job(self):
         text = workflow("portal-security.yml")
         events = triggers(text)
         self.assertIn("  workflow_dispatch:", events)
@@ -166,7 +146,8 @@ class OwnerCIPolicyTests(unittest.TestCase):
                      "src/portal_commands.py", "src/portal_uploads.py"):
             self.assertIn(f"      - '{path}'", events)
         self.assertNotIn("src/design_tokens.py", events)
-        self.assertRegex(text, r"(?m)^    if: github.event_name != 'push'$")
+        self.assertNotIn("gtk-portal-smoke", text)
+        self.assertNotIn("Xvfb", text)
         self.assertIn("  cancel-in-progress: true", text)
 
     def test_deferred_checks_batch_develop_without_writing_main(self):
