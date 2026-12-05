@@ -149,8 +149,10 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
-  // #3980: show the last known Live card now; the first status reconciles it in place.
-  if(!lastRoomStatusAt){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
+  // The cached card can hydrate Live, but holds no Queue or other pane data.
+  const anchor=location.hash.slice(1);
+  const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
+  if(!lastRoomStatusAt&&liveRoute){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
     if(snap&&paintLiveSnapshot(snap))showJoinedRoom()}
   refresh();
 }
