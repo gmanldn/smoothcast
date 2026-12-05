@@ -34,6 +34,7 @@ import castctl
 import external_duration_observation as observation
 import media_knowledge
 import playback_state
+import sender_metadata
 from config_defaults import DEFAULTS
 
 EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
@@ -128,9 +129,11 @@ class ExternalPlayback:
         self._wrapper = None
         self._own_content: str | None = None
         self._own_until = -math.inf
+        self._sender = sender_metadata.SenderMetadataBridge(self._clock)
         self._reset()
 
     def _reset(self) -> None:
+        self._sender.revoke()
         self._info: dict | None = None
         self._receiver = ""
         self._receiver_label = ""
@@ -178,6 +181,29 @@ class ExternalPlayback:
                 return None
             return (self._receiver, self._info.get("content_id"), self._info.get("media_session_id"))
 
+    def bind_sender(self) -> str | None:
+        """Internal pairing hook: caller must authenticate and obtain sender consent."""
+        with self._lock:
+            token = self._sender.bind(sender_metadata.mirror_key(self._receiver, self._info))
+        if self.on_change is not None:
+            self.on_change()
+        return token
+
+    def report_sender(self, token, sequence, payload) -> bool:
+        """Observe source metadata only; cannot command or acquire the receiver."""
+        with self._lock:
+            key = sender_metadata.mirror_key(self._receiver, self._info)
+            accepted = self._sender.accept(token, key, sequence, payload)
+        if accepted and self.on_change is not None:
+            self.on_change()
+        return accepted
+
+    def revoke_sender(self) -> None:
+        with self._lock:
+            changed = self._sender.revoke()
+        if changed and self.on_change is not None:
+            self.on_change()
+
     def muted(self) -> bool | None:
         with self._lock:
             muted = (self._info or {}).get("volume_muted")
@@ -205,6 +231,7 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            bridge_changed = self._sender.reconcile(sender_metadata.mirror_key(receiver, info))
             if self.duration_cache is not None:
                 from external_media_harvest import ExternalHarvester
                 if self._harvester is None or self._harvester.store is not self.duration_cache:
@@ -245,7 +272,7 @@ class ExternalPlayback:
         # playing, paused observations are not periodically pushed to the portal.
         stationary_seek = (state != "PLAYING" and before is not None
                            and after is not None and before["position"] != after["position"])
-        return _stable(before) != _stable(after) or stationary_seek
+        return bridge_changed or _stable(before) != _stable(after) or stationary_seek
 
     def _lookup(self, info: dict, receiver: str):
         """The desktop's ``observe_window`` without a window: never blocks on a provider."""
@@ -318,7 +345,7 @@ class ExternalPlayback:
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
-            return {
+            view = {
                 "title": title or None,
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
@@ -337,6 +364,17 @@ class ExternalPlayback:
                 "receiver": self._receiver_label or None,
                 "details": playback_state.external_details(info, length_label=self._label) or None,
             }
+            source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
+            if source is not None:
+                # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
+                duration = source["duration"]
+                view.update(title=source["title"] or title or None,
+                            position=source["position"], duration=duration,
+                            duration_label=(playback_state.external_length_label({"duration": duration})
+                                            if duration else "Source length unknown"),
+                            duration_provenance="sender", paused=source["paused"],
+                            buffering=False, rate=source["rate"], can_seek=False)
+            return view
 
 
 def _stable(snapshot: dict | None) -> dict | None:

@@ -33,6 +33,7 @@ class ReceiverInfo(TypedDict, total=False):
     is_active_input: bool
     app_id: str  # running Cast app; "" = none. Absent = backend cannot tell.
     # Another sender's media (#3920); each absent when the receiver did not report it.
+    receiver_session_id: str  # Cast app session, distinct from media session
     display_name: str  # the running Cast app's name
     stream_type: str
     content_type: str

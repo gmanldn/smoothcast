@@ -512,6 +512,7 @@ py-modules = [
     "search_query",
     "series_model",
     "server",
+    "sender_metadata",
     "session_plan",
     "settings",
     "settings_catalog",

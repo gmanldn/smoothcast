@@ -804,3 +804,32 @@ def test_mirror_explicit_top_level_media_title_is_not_discarded():
                                              "external_title_duration_lookup": False})
     model.observe("tv", info, ours=False)
     assert model.snapshot()["title"] == "Example Film (2020)"
+
+
+def test_paired_sender_source_timeline_is_read_only_and_fenced_to_mirror_session():
+    now = Clock()
+    model = he.ExternalPlayback(clock=now, cfg=lambda: {"external_duration_lookup": False,
+                                                         "external_title_duration_lookup": False})
+    assert model.bind_sender() is None
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("tv", mirror, ours=False)
+    token = model.bind_sender()
+    assert token
+    report = {"title": "Example Film (2020)", "duration": 5400, "position": 100,
+              "paused": False, "rate": 1}
+    assert model.report_sender(token, 0, report)
+    snap = model.snapshot()
+    assert snap["title"] == "Example Film (2020)"
+    assert snap["position"] == 100 and snap["duration"] == 5400
+    assert snap["duration_provenance"] == "sender" and not snap["can_seek"]
+    now.now += 2
+    assert model.snapshot()["position"] == 102
+    assert model.report_sender(token, 1, {**report, "position": 102, "paused": True})
+    now.now += 2
+    assert model.snapshot()["paused"] and model.snapshot()["position"] == 102
+    model.observe("tv", {**mirror, "receiver_session_id": "session-b"}, ours=False)
+    assert not model.report_sender(token, 2, report)
+    assert model.snapshot()["duration_provenance"] == "mirroring"
+    assert model.snapshot()["duration"] is None

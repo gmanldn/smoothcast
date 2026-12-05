@@ -69,3 +69,21 @@ artifact contract and headless import smoke tests are release gates. A real
 clean-install run on supported operating systems is separate evidence from
 source integration. See #4173 for remaining cross-path/mesh qualification,
 including browser-range sources without verified file identity.
+
+
+## Sender-side metadata for opaque mirroring
+
+Receiver metadata and the catalogue fallback cannot establish a mirrored
+video's source position when the receiver exposes only cast elapsed time.
+The read-only sender lease in `sender_metadata.py` and `ExternalPlayback`
+is the internal contract for an explicitly consented, authenticated companion.
+It binds to one observed receiver/app session, accepts bounded title, source
+duration, position, pause and rate reports, rejects replay, and expires after
+ten seconds without a valid report. Session changes revoke it. A paired source
+clock is distinct from receiver-confirmed media and never grants seek rights.
+
+This is not yet an installed browser companion or a network pairing endpoint.
+The remaining work is least-privilege selected-tab collection, authenticated
+pairing and transport, safe sender-evidence harvesting with separate provenance,
+and mocked browser-to-host qualification. No arbitrary tab/history access,
+raw media URLs, remote debugging or unconsented collection is required.
