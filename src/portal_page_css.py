@@ -857,7 +857,23 @@ CSS += LIVE_CSS
 
 # Owner queue and update refinement (#4167); preserve pinned transfer rows.
 CSS += """
-#queuePanel .queue-sr-heading:not(:focus){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+#queuePanel #queueHeading{color:var(--accent);font-size:1.1rem;margin:0}
+#queuePanel #queueHeading:focus:not(:focus-visible){outline:none}
+#queuePanel #queue{gap:var(--sc-space-xs);border:0;margin:var(--sc-space-sm) 0}
+#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-md);background:var(--input)}
+#queuePanel #queue>.queue-item[aria-current="true"],#queuePanel #queue>.queue-item.now{border-color:var(--accent);border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--input))}
+#queuePanel #queue>.queue-item.incoming{border-style:dashed}
+#queuePanel #queue>.queue-item:not(.pinned):hover{border-color:var(--accent)}
+#queuePanel [data-queue-id] .queue-position{cursor:grab;display:grid;place-items:center;align-content:center;min-height:44px;min-width:2.4rem;color:var(--muted)}
+#queuePanel [data-queue-id] .queue-position::before{content:"⠿";font-size:1.25rem;color:var(--accent);line-height:1}
+#queuePanel [data-queue-id] .queue-position:active{cursor:grabbing}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:none}
+#queuePanel #queue>.queue-item:not(.pinned) .chip{justify-self:start}
+#queuePanel .queue-actions button[data-queue-action="remove"]{color:var(--danger);border-color:var(--line)}
+#queuePanel #queueFeedback{margin:var(--sc-space-xs) 0}
+@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:26rem}}
+@container queue-pane (max-width:819px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr)}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{justify-content:flex-start;padding-left:0}}
+
 #queuePanel .room-heading{margin-bottom:0}
 #queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}

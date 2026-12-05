@@ -234,10 +234,25 @@ def test_queue_has_visible_order_and_compact_header(room, size):
         assert rows.locator(".queue-position").all_text_contents() == ["01", "02", "03"]
         assert rows.nth(0).get_attribute("aria-posinset") == "1"
         assert rows.nth(1).get_attribute("aria-posinset") == "2"
-        assert g.page.locator("#queueHeading").inner_text() == "Queue"
-        assert g.page.locator("#queueHeading").evaluate(
-            "(e) => getComputedStyle(e).clipPath !== 'none' || document.activeElement === e"
+        assert g.page.locator("#queueHeading").inner_text() == "Up Next"
+        assert g.page.locator("#queueHeading").is_visible()
+        assert g.page.locator("#queue").evaluate(
+            "(e) => !!(e.compareDocumentPosition(document.getElementById('selectVisibleQueue')) & 4)"
         )
+        assert rows.nth(1).evaluate("(e) => parseFloat(getComputedStyle(e).borderTopWidth) > 0")
+        assert rows.nth(1).locator(".queue-position").get_attribute("draggable") == "true"
+        assert rows.nth(1).locator(".queue-position").get_attribute("data-queue-drag") == "1"
+        assert rows.nth(1).locator(".chip").is_visible()
+        for action, caption in (("move-earlier", "Move up"), ("move-later", "Move down"),
+                                ("remove", "Remove")):
+            button = rows.nth(1).locator(f'[data-queue-action="{action}"]')
+            assert caption in button.inner_text()
+            assert button.is_visible() and len(button.get_attribute("title")) > 25
+        assert rows.first.locator('[data-queue-action="move-earlier"]').is_disabled()
+        assert rows.last.locator('[data-queue-action="move-later"]').is_disabled()
+        for ident in ("selectVisibleQueue", "clearQueue", "openUploadEntry", "openLinkAcquisition",
+                      "openFindEntry", "uploadQueue", "cancelUpload", "linkAuthorised"):
+            assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
         assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
         assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()
         assert rows.nth(1).locator('[data-queue-action="remove"]').is_visible()
