@@ -218,3 +218,24 @@ check(!dash.getAttribute("data-room-blade")&&current()==="homePanel","home clear
 """
     subprocess.run(["node", "-"], input=harness + router + checks,
                    text=True, check=True, timeout=30)
+
+
+def test_queue_workspace_consolidates_controls_without_losing_routes():
+    html = portal._HTML
+    page = Layout()
+    page.feed(html)
+    ids = list(page.ids)
+    assert ids.index("queue") < ids.index("queueManagement") < ids.index("queueContribution")
+    assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
+    assert ids.index("queueContribution") < ids.index("openUploadEntry") < ids.index("uploadCard")
+    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary")
+    for control in ("selectVisibleQueue", "clearQueueSelection", "moveSelectedEarlier",
+                    "moveSelectedLater", "removeSelectedQueue", "clearQueue", "videoFile",
+                    "uploadQueue", "uploadButton", "pauseUpload", "cancelUpload",
+                    "transferJourney", "transferRate", "transferEta", "transferTech",
+                    "linkInput", "linkSubmit", "openFindEntry"):
+        assert control in page.ids
+    assert page.ids["openUploadEntry"]["href"] == "#uploadCard"
+    assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
+    assert page.ids["openFindEntry"]["href"] == "#findPanel"
+    assert 'main:has(#dashboard:not([hidden])[data-room-blade="queuePanel"]){max-width:1680px' in html

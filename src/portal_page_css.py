@@ -943,3 +943,31 @@ header.app-bar::after{display:none}
  #scBoot .sc-boot-track i{background:var(--scene-accent)}
 }
 """
+
+
+# Queue workspace: match Live width, one management bar and one contribution surface.
+CSS += r"""
+@media(min-width:1100px){
+  main:has(#dashboard:not([hidden])[data-room-blade="queuePanel"]){max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px)}
+}
+#queuePanel .queue-management,#queuePanel .queue-contribution{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);padding:var(--sc-space-md);margin:var(--sc-space-sm) 0}
+#queuePanel .queue-management-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);justify-content:space-between}
+#queuePanel .queue-management .queue-toolbar{flex:1 1 auto;min-width:0;margin:0;padding:0;gap:var(--sc-space-xs)}
+#queuePanel .queue-management #queueSelectionCount{flex:0 1 auto;margin-right:var(--sc-space-sm)}
+#queuePanel .queue-management .quick-links{margin:0;min-width:0}
+#queuePanel .queue-management #queueFeedback{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
+#queuePanel .queue-contribution>.contribute,#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
+#queuePanel .queue-contribution>.contribute{padding-top:0}
+#queuePanel .queue-contribution>.contribute h3{font-size:1.05rem;letter-spacing:0;text-transform:none;color:var(--text)}
+#queuePanel .queue-contribution .queue-add-links a:first-child{border-color:var(--border)}
+#queuePanel .queue-contribution .queue-add-links a:hover{border-color:var(--accent)}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
+#queuePanel .queue-contribution>.queue-transfer-summary{padding-bottom:0}
+#queuePanel .queue-contribution .transfer-journey{border:0;border-top:var(--hair);border-radius:0;background:transparent;padding:var(--sc-space-sm) 0;margin:var(--sc-space-sm) 0}
+#queuePanel .queue-contribution #linkAcquisition>summary{min-height:44px}
+@media(max-width:560px){
+  #queuePanel .queue-management-row{align-items:flex-start}
+  #queuePanel .queue-management #queueSelectionCount{flex:1 1 100%}
+  #queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}
+}
+"""
