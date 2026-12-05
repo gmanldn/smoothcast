@@ -2550,6 +2550,112 @@ async function uploadStorage(mode, operation){
     }finally{db.close()}
   }catch(_){return undefined}
 }
+// Content key (#1244, #366): bit-for-bit the host's fingerprint.quick_hash. LAN pages are plain
+// http (no crypto.subtle), so SHA-256 is pure JS and runs in a Blob Web Worker; if no worker can
+// start, the same code runs on the main thread in 1 MiB steps with a yield between them.
+function scSha256(){
+  const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const W=new Uint32Array(64),buf=new Uint8Array(64);
+  let fill=0,total=0;
+  const rotr=(x,n)=>(x>>>n)|(x<<(32-n));
+  function block(b,o){
+    for(let i=0;i<16;i++,o+=4)W[i]=(b[o]<<24)|(b[o+1]<<16)|(b[o+2]<<8)|b[o+3];
+    for(let i=16;i<64;i++){
+      const a=W[i-15],c=W[i-2];
+      W[i]=(W[i-16]+(rotr(a,7)^rotr(a,18)^(a>>>3))+W[i-7]+(rotr(c,17)^rotr(c,19)^(c>>>10)))|0;
+    }
+    let a=H[0],b1=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];
+    for(let i=0;i<64;i++){
+      const t1=(h+(rotr(e,6)^rotr(e,11)^rotr(e,25))+((e&f)^(~e&g))+K[i]+W[i])|0;
+      const t2=((rotr(a,2)^rotr(a,13)^rotr(a,22))+((a&b1)^(a&c)^(b1&c)))|0;
+      h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b1;b1=a;a=(t1+t2)|0;
+    }
+    H[0]+=a;H[1]+=b1;H[2]+=c;H[3]+=d;H[4]+=e;H[5]+=f;H[6]+=g;H[7]+=h;
+  }
+  return{
+    update(data){
+      let i=0;const n=data.length;total+=n;
+      if(fill){
+        while(i<n&&fill<64)buf[fill++]=data[i++];
+        if(fill<64)return;
+        block(buf,0);fill=0;
+      }
+      for(;i+64<=n;i+=64)block(data,i);
+      while(i<n)buf[fill++]=data[i++];
+    },
+    hex(){
+      const bits=total*8,pad=new Uint8Array(((fill<56?56:120)-fill)+8);
+      pad[0]=0x80;
+      const hi=Math.floor(bits/4294967296),lo=bits>>>0,end=pad.length;
+      pad[end-8]=hi>>>24;pad[end-7]=hi>>>16;pad[end-6]=hi>>>8;pad[end-5]=hi;
+      pad[end-4]=lo>>>24;pad[end-3]=lo>>>16;pad[end-2]=lo>>>8;pad[end-1]=lo;
+      const keep=total;this.update(pad);total=keep;
+      return Array.from(H,v=>(v>>>0).toString(16).padStart(8,"0")).join("");
+    }
+  };
+}
+// size as ASCII, then the whole file (<= 12 MiB) or first, middle and last 4 MiB; 32 hex chars.
+async function scQuickKeyCompute(file,step,pause){
+  const size=file.size,C=4*1024*1024,STEP=1024*1024,sha=scSha256(),text=String(size),pre=new Uint8Array(text.length);
+  for(let i=0;i<text.length;i++)pre[i]=text.charCodeAt(i);
+  sha.update(pre);
+  const mid=Math.floor((size-C)/2);
+  const ranges=size<=3*C?[[0,size]]:[[0,C],[mid,mid+C],[size-C,size]];
+  const want=ranges.reduce((n,r)=>n+r[1]-r[0],0);
+  let done=0;
+  for(const [from,to] of ranges){
+    for(let at=from;at<to;at+=STEP){
+      const stop=Math.min(to,at+STEP),bytes=new Uint8Array(await file.slice(at,stop).arrayBuffer());
+      if(bytes.length!==stop-at)throw Error("File changed while reading");
+      sha.update(bytes);done+=bytes.length;
+      step(done,want);
+      await pause();
+    }
+  }
+  return "qh:"+sha.hex().slice(0,32);
+}
+const SC_QH_WORKER_SOURCE="const scSha256="+scSha256.toString()+";const scQuickKeyCompute="+scQuickKeyCompute.toString()
+  +";self.onmessage=async e=>{try{const key=await scQuickKeyCompute(e.data.file,(d,t)=>self.postMessage({progress:[d,t]}),()=>0);self.postMessage({key})}catch(err){self.postMessage({error:String(err&&err.message||err)})}};";
+// Resolves to "qh:<32 hex>" or null (never rejects). Off-thread when a worker starts; the page
+// stays live either way. onProgress(done,total) is throttled to whole-percent changes.
+function scQuickKey(file,{onProgress,timeoutMs=20000}={}){
+  return new Promise(resolve=>{
+    let worker=null,url=null,timer=null,settled=false,last=-1;
+    const finish=value=>{
+      if(settled)return;settled=true;clearTimeout(timer);
+      if(worker){try{worker.terminate()}catch(_){}}
+      if(url){try{URL.revokeObjectURL(url)}catch(_){}}
+      resolve(value);
+    };
+    const step=(done,total)=>{
+      const pct=total>0?Math.floor(done*100/total):100;
+      if(pct!==last){last=pct;try{onProgress&&onProgress(done,total)}catch(_){}}
+    };
+    timer=setTimeout(()=>finish(null),timeoutMs);
+    const inline=()=>{
+      if(settled)return;
+      scQuickKeyCompute(file,step,()=>new Promise(r=>setTimeout(r,0))).then(finish,()=>finish(null));
+    };
+    try{
+      if(typeof Worker!=="function"||typeof Blob!=="function"||typeof URL?.createObjectURL!=="function")return inline();
+      url=URL.createObjectURL(new Blob([SC_QH_WORKER_SOURCE],{type:"text/javascript"}));
+      worker=new Worker(url);
+      worker.onmessage=e=>{
+        const m=e.data||{};
+        if(m.progress)step(m.progress[0],m.progress[1]);
+        else if(typeof m.key==="string")finish(m.key);
+        else finish(null);
+      };
+      worker.onerror=()=>{
+        if(settled)return;
+        try{worker.terminate()}catch(_){}
+        worker=null;inline();
+      };
+      worker.postMessage({file});
+    }catch(_){worker=null;inline()}
+  });
+}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
