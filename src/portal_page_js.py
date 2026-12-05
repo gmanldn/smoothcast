@@ -1531,12 +1531,16 @@ async function saveHostSetting(key,input){
       el.classList.toggle("sc-pane-off",!searching&&!el.dataset.settingsGroup.split(" ").includes(String(index)));
     }
     links.forEach((link,i)=>{
-      link.hidden=!groupVisible(i);
+      const hide=!groupVisible(i);
+      // Write only a change: re-setting hidden="" is still a mutation record, which re-ran this
+      // observer forever and froze the page before DOMContentLoaded.
+      if(link.hidden!==hide)link.hidden=hide;
       if(i===index&&!searching)link.setAttribute("aria-current","true");else link.removeAttribute("aria-current");
     });
     if(pick){
-      [...pick.options].forEach((option,i)=>{option.hidden=!groupVisible(i)});
-      pick.value=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
+      [...pick.options].forEach((option,i)=>{const hide=!groupVisible(i);if(option.hidden!==hide)option.hidden=hide});
+      const want=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
+      if(pick.value!==want)pick.value=want;
     }
   }
   function applyFilter(){
