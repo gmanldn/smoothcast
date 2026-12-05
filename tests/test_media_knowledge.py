@@ -249,3 +249,54 @@ def test_file_estimate_does_not_join_variants_or_override_measured_runtime(tmp_p
     assert cache.title_duration(query) is None
     assert cache.record_observation(*evidence({**base, "duration": 1850}))
     assert cache.title_duration(query) == 1850
+
+
+def test_warm_exact_runtime_publishes_before_worker_and_refines_from_library(tmp_path, monkeypatch):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    key = identity_key(query=("film", "example", 2020, 0))
+    cache.put(key, 5400)
+    jobs, calls = [], []
+
+    class Provider:
+        def library_duration(self, query, cancelled):
+            calls.append(query)
+            return 5401
+
+        def title_duration(self, query, cancelled):
+            raise AssertionError("unnecessary network")
+
+    observer = Observation(Provider(), jobs.append, knowledge=cache)
+    sample = {"title": "Example (2020)", "current_time": 30}
+    with monkeypatch.context() as patch:
+        def no_disk():
+            raise AssertionError("first paint opened SQLite")
+        patch.setattr(cache, "_connect", no_disk)
+        result, generation = observer.observe(sample, "tv", enabled=True, title_enabled=True)
+        assert result.seconds == 5400 and result.generation == generation
+        assert len(jobs) == 1 and not calls
+        other, other_generation = observer.observe({"title": "Different (2021)"}, "tv",
+                                                   enabled=True, title_enabled=True)
+        assert other is None and other_generation != generation
+    for job in jobs[:]:
+        job()
+    jobs.clear()
+    observer.observe(sample, "tv", enabled=True, title_enabled=True)
+    jobs.pop()()
+    result, _ = observer.observe(sample, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 5401
+
+
+def test_peek_never_waits_for_database_lock_and_rejects_stale_entries(tmp_path):
+    from media_knowledge import HOT_TTL
+    now = [1000.0]
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    key = identity_key(query=("film", "example", 2020, 0))
+    cache.put(key, 5400)
+    assert cache.peek(key) == 5400
+    with cache._lock:
+        assert cache.peek(key) is None
+    assert cache.peek(None) is None
+    now[0] += HOT_TTL
+    assert cache.peek(key) is None
+    assert cache.get(key) == 5400
+    assert cache.peek(key) == 5400
