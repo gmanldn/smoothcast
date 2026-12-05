@@ -29,6 +29,14 @@ close only on demonstrated acceptance (`finish --defer-close` if only tests
 remain; then run `reconcile --close-tested`). `scripts/ticket_digest.py --next`
 skips claimed work. `agent.py fleet` is advisory; 40 slots are capacity, not a process target. Recover pending PRs; never hold a lease waiting for optional CI.
 
+## Branch authority (owner ruling 5 December 2026, #3829)
+
+Installed live updates always select the official remote `develop` tip and
+apply local integrity, ancestry, health and rollback gates. They never wait
+for hosted qualification or read `test`. `test` is CI-owned release-candidate
+staging for owner-reviewed integration into `main`, never a deployment source
+or updater dependency. Keep full exact-SHA release qualification separate.
+
 ## Version and journal (P0)
 
 Canonical SemVer lives in `src/version.py`. Every integrated ticket PR advances
