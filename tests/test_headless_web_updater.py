@@ -137,3 +137,35 @@ def test_persistent_runner_checks_only_with_consent_and_never_restarts():
     assert portal_update_status.home_status(snapshot, can_start=True)["action"] == "check"
     assert not wrapped.apply(confirmed=True)["ok"]
     assert calls == ["check"]
+
+
+def test_daemon_update_waits_for_an_in_flight_link_download(monkeypatch, tmp_path):
+    """An idle owner is not an idle room: a running acquisition must not be restarted away (#588)."""
+    import link_acquisition
+    monkeypatch.setattr(sys, "platform", "linux")
+    owner = headless_owner.HeadlessOwner()
+    row = {"stage": "downloading"}
+    jobs = SimpleNamespace(snapshot=lambda: [row])
+    uploads = SimpleNamespace(transfers_active=lambda: False)
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}),
+                             server=SimpleNamespace(link_jobs=jobs, uploads=uploads))
+    stop, args = threading.Event(), {}
+
+    def build(cfg, **kw):
+        args.update(kw)
+        return SimpleNamespace(snapshot=lambda: {"state": "current"}, check=lambda: {})
+
+    portal_update_runner.attach_daemon(hosted, owner, stop, {}, root=tmp_path, build=build)
+    assert args["busy"]()
+    try:
+        args["quit_app"]()
+    except RuntimeError:
+        pass
+    assert not stop.is_set() and owner.handle("queue.add", {"media": "/m/a.wav"})["accepted"]
+    row["stage"] = "ready"
+    assert row["stage"] in link_acquisition.TERMINAL and not args["busy"]()
+    uploads.transfers_active = lambda: True
+    assert args["busy"]()
+    uploads.transfers_active = lambda: False
+    args["quit_app"]()
+    assert stop.is_set()
