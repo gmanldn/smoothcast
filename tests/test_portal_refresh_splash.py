@@ -14,7 +14,7 @@ const assert=require("node:assert/strict");
 let now=0,next=0,routes=0,reduced=false;
 const timers=new Map(),classes=new Set(),fade=new Set();
 const nodes={scBoot:{hidden:true,classList:{add:x=>fade.add(x),remove:x=>fade.delete(x)}},
- scBootHint:{hidden:true,textContent:""},scBootRetry:{hidden:true},login:{hidden:true}};
+ scBootState:{textContent:""},scBootHint:{hidden:true,textContent:""},scBootRetry:{hidden:true},login:{hidden:true}};
 const document={documentElement:{classList:{add:x=>classes.add(x),remove:x=>classes.delete(x)}},getElementById:id=>nodes[id]};
 const window={scBootRoute:()=>routes++};
 const matchMedia=()=>({matches:reduced});
@@ -215,23 +215,14 @@ assert.equal(btn.dataset.statusDetail,"Reconnecting");assert.equal(btn.dataset.u
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
 
-if __name__ == "__main__":
-    # Fast dependency-free release gate; missing Node is a hard error here.
-    if not shutil.which("node"):
-        raise SystemExit("Node.js is required for mandatory splash qualification")
-    tests = [value for name, value in globals().items() if name.startswith("test_") and callable(value)]
-    for test in tests:
-        test()
-    print(f"Splash readiness: {len(tests)} regression checks passed")
-
-
 def test_update_restart_is_explained_with_elapsed_time_and_never_spins_forever():
     _run(r"""
 Date.now=()=>now;
 window.scBootUpdate();
 assert(!nodes.scBootHint.hidden);
-assert(/restarting \(update\)\. 0 s elapsed/.test(nodes.scBootHint.textContent));
-tick(3000);assert(/restarting \(update\)\. 3 s elapsed/.test(nodes.scBootHint.textContent));
+assert.equal(nodes.scBootState.textContent,"Applying an update");
+assert(/0 s elapsed/.test(nodes.scBootHint.textContent));
+tick(3000);assert(/3 s elapsed/.test(nodes.scBootHint.textContent));
 tick(30000);assert(/30 s elapsed/.test(nodes.scBootHint.textContent));
 assert(!nodes.scBootRetry.hidden);assert(window.scBootPending());
 window.scBootUpdate();assert(timers.size>=1);
@@ -244,3 +235,28 @@ def test_roll_over_marks_the_splash_as_an_update_restart():
     roll = JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
     assert "window.scBootShow?.();window.scBootUpdate?.();" in roll
     assert "scReloadWhenBack(back)" in roll
+
+
+def test_reconnect_status_is_calm_until_diagnostics_are_needed():
+    _run(r"""
+assert.equal(nodes.scBootState.textContent,"Connecting to your room");
+window.scBootReady();tick(150);window.scBootShow();
+assert.equal(nodes.scBootState.textContent,"Reconnecting to your room");
+assert(!fade.has("sc-boot-late"));assert(nodes.scBootRetry.hidden);
+tick(3150);assert.equal(nodes.scBootHint.textContent,"This page reconnects automatically.");
+tick(30150);assert(fade.has("sc-boot-late"));assert(!nodes.scBootRetry.hidden);
+assert.equal(nodes.scBootState.textContent,"Taking a little longer");
+window.scBootReady();tick(30300);window.scBootShow();
+assert(!fade.has("sc-boot-late"));assert(nodes.scBootRetry.hidden);
+""")
+
+
+if __name__ == "__main__":
+    # Fast dependency-free release gate; missing Node is a hard error here.
+    if not shutil.which("node"):
+        raise SystemExit("Node.js is required for mandatory splash qualification")
+    tests = [value for name, value in globals().items() if name.startswith("test_") and callable(value)]
+    for test in tests:
+        test()
+    print(f"Splash readiness: {len(tests)} regression checks passed")
+
