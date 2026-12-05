@@ -370,3 +370,17 @@ def test_automatic_refresh_never_queues_while_busy():
     assert not d._scan_again
     d.refresh()
     assert d._scan_again
+
+
+def test_default_source_uses_active_cast_backend_not_private_passive_probe(monkeypatch):
+    import castctl
+    import dlna
+    import device_discovery_core
+
+    monkeypatch.setattr(castctl, "scan", lambda timeout: [TV])
+    monkeypatch.setattr(castctl, "_passive_cast_scan",
+                        lambda *_: pytest.fail("bypassed configured Cast backend"))
+    monkeypatch.setattr(dlna, "discover", lambda: [])
+    monkeypatch.setattr(device_discovery_core, "scan_receivers",
+                        lambda cast_scan, dlna_scan, runtime: (cast_scan(), dlna_scan()))
+    assert hd.default_scan_source()() == ([TV], [])
