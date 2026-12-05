@@ -67,6 +67,52 @@ def test_failed_silent_proof_cannot_restart_an_active_cast(gate, error):
     assert calls == [("proof", runner.runner.tip)] * 2
 
 
+def test_persistent_check_cannot_replace_candidate_during_preparation(gate):
+    import threading
+
+    first, second = "a" * 40, "b" * 40
+    calls, results, errors = [], [], []
+    preparing, continue_install = threading.Event(), threading.Event()
+    inner = SimpleNamespace(tip=None, snapshot=lambda: {"state": "available"})
+
+    def discover():
+        inner.tip = first if inner.tip is None else second
+        calls.append(("discover", inner.tip))
+
+    def prepare(tip):
+        calls.append(("prepare", tip))
+        preparing.set()
+        assert continue_install.wait(5)
+        return True
+
+    inner.check = discover
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, min_uptime=0, prepare=prepare,
+        bounce=lambda tip: calls.append(("bounce", tip)) or True,
+        quit_app=lambda: calls.append(("quit", None)),
+    )
+
+    def background():
+        try:
+            results.append(runner.check())
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=background)
+    worker.start()
+    try:
+        assert preparing.wait(5)
+        runner.check()
+        assert runner.apply()["restarted"] is False
+        assert inner.tip == first
+    finally:
+        continue_install.set()
+        worker.join(5)
+    assert not worker.is_alive() and not errors
+    assert results[0]["state"] == "restarting"
+    assert calls == [("discover", first), ("prepare", first), ("bounce", first), ("quit", None)]
+
+
 def test_idle_host_rolls_over_without_any_click(gate):
     calls = []
     runner = _runner(lambda: False, calls)
