@@ -301,3 +301,58 @@ def test_full_page_script_paints_an_incoming_row_then_its_completion_without_err
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     program = "const SOURCE=" + __import__("json").dumps(source) + ";\n" + FULL_PAGE
     subprocess.run(["node", "-"], input=program, check=True, timeout=60, text=True)
+
+
+def test_full_page_pending_link_cancel_survives_progress_repaints_and_polls():
+    """Owner complaint: a download in progress 'can't be cancelled'. The pending cancel must
+    survive every progress repaint and status poll, then vanish with the job; a failed cancel is
+    explained and re-enabled; a retried job (same id) starts fresh."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    prelude = FULL_PAGE.split("(async()=>{", 1)[0]
+    checks = r"""
+(async()=>{
+  await new Promise(r=>setImmediate(r));
+  let posts=[],release,fail=false;
+  run("refresh=async()=>{}");
+  ctx.requestAnimationFrame=f=>{Promise.resolve().then(f);return 1};
+  const tick=()=>new Promise(r=>setImmediate(r));
+  run("post=(path,body)=>{globalThis.__post(path,body);return new Promise((ok,no)=>{globalThis.__settle=[ok,no]})}");
+  ctx.__post=(p,b)=>posts.push([p,b]);
+  const job=(extra={})=>({id:"j1",title:"Clip",kind:"youtube",stage:"downloading",received:5,total:100,can_cancel:true,...extra});
+  const poll=jobs=>{run("renderLinkJobs("+JSON.stringify({link_jobs:jobs})+");paintIncoming()")};
+  const stop=()=>run("queueElement.children[0]").children[1].children[1];
+  poll([job()]);
+  const li=run("queueElement.children[0]"),btn=stop();
+  assert.equal(btn.hidden,false);assert.equal(btn.textContent,"Cancel");assert.equal(btn.disabled,false);
+  btn.listeners.click();await tick();
+  assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true);
+  for(const received of [20,40,60]){
+    poll([job({received})]);                    // progress repaint + status poll
+    assert.equal(run("queueElement.children[0]"),li,"progress replaced the row");
+    assert.equal(stop(),btn);assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true);
+  }
+  poll([job({received:70,cancelling:true})]);   // host acknowledges
+  assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true);
+  btn.listeners.click();assert.equal(posts.length,1,"double click posted twice");
+  ctx.__settle[0]({message:"Cancellation requested"});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true,"reply must not re-enable it");
+  poll([job({received:80,cancelling:true})]);
+  assert.equal(btn.textContent,"Cancelling\u2026");assert.equal(btn.disabled,true);
+  poll([job({stage:"cancelled",can_cancel:false,can_retry:true})]);
+  assert.equal(run("queueElement.children.length"),0,"row must go once cancelled");
+  poll([job({stage:"pending",can_cancel:true,can_retry:false,received:0})]);   // retried: same id
+  assert.equal(stop().textContent,"Cancel");assert.equal(stop().disabled,false,"retry inherited a stale cancel");
+  stop().listeners.click();await tick();
+  ctx.__settle[1](Error("That download has already finished or is already in Up Next."));
+  await new Promise(r=>setImmediate(r));
+  poll([job({received:1})]);
+  assert.equal(stop().textContent,"Cancel");assert.equal(stop().disabled,false);
+  assert.equal(run("document.getElementById('queueFeedback').textContent"),"That download has already finished or is already in Up Next.");
+  assert.deepEqual(errors,[]);
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    program = "const SOURCE=" + __import__("json").dumps(source) + ";\n" + prelude + checks
+    subprocess.run(["node", "-"], input=program, check=True, timeout=60, text=True)

@@ -1051,6 +1051,8 @@ function paintIncoming(){
   });
   for(const li of old.values())li.remove();
   for(const id of Array.from(transferMeters.keys()))if(!rows.some(r=>r.id===id))transferMeters.delete(id);
+  // A pending cancel lives only while the job can still be cancelled; a retried job (same id) must not stay 'Cancelling…'.
+  for(const id of Array.from(linkCancelling))if(!queueLinkJobs.some(j=>String(j.id)===id))linkCancelling.delete(id);
 }
 function playbackFeedback(state){
   const feedback=state.cast_feedback;
