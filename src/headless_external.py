@@ -32,6 +32,7 @@ from collections.abc import Callable
 import cast_first_paint
 import castctl
 import external_duration_observation as observation
+import media_knowledge
 import playback_state
 from config_defaults import DEFAULTS
 
@@ -121,6 +122,7 @@ class ExternalPlayback:
         self.on_change = on_change
         self._clock = clock
         self._lock = threading.RLock()
+        self.duration_cache: media_knowledge.MediaKnowledge | None = None
         self._observer: observation.Observation | None = None
         self._wrapper = None
         self._own_content: str | None = None
@@ -246,7 +248,8 @@ class ExternalPlayback:
         base = self.provider()
         local = callable(getattr(self.indexer(), "search_rows", None))
         if not ((enabled and callable(getattr(base, "youtube_duration", None)))
-                or (title_enabled and callable(getattr(base, "title_duration", None))) or local):
+                or (title_enabled and callable(getattr(base, "title_duration", None))) or local
+                or (self.duration_cache is not None and (enabled or title_enabled))):
             if self._observer is not None:
                 self._observer.reset()
             return None, None
@@ -256,7 +259,7 @@ class ExternalPlayback:
         if self._observer is None or self._observer.provider is not self._wrapper:
             def start(work):
                 return self._submit(work, done=self._refresh)
-            self._observer = observation.Observation(self._wrapper, start)
+            self._observer = observation.Observation(self._wrapper, start, knowledge=self.duration_cache)
         return self._observer.observe(info, receiver, enabled=enabled, title_enabled=title_enabled)
 
     def _refresh(self) -> None:

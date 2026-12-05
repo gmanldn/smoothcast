@@ -390,6 +390,10 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     hermetic = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env),
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
+    if not hermetic:
+        from media_knowledge import MediaKnowledge
+        owner.external.duration_cache = MediaKnowledge(
+            paths.data_dir() / "media-knowledge" / "metadata.sqlite3")
     hosted = HostedPortal(host, address,
                           env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
     host.receivers.restore()
