@@ -63,14 +63,14 @@ def test_flip_gate_requires_exact_sha_green_verdict():
     assert "regression verdict" in A.decide_flip(**{**GOOD, "qualified": False})[1]
 
 
-def test_cadence_is_five_minutes_with_bounded_backoff():
-    assert A.INTERVAL_S == 300.0
-    assert A.next_delay(0, rng=lambda: 0) == 300
-    assert A.next_delay(0, rng=lambda: 1) == 360
-    assert A.next_delay(1, rng=lambda: 0) == 600
-    assert A.next_delay(1, rng=lambda: 1) == 660
-    assert A.next_delay(10, rng=lambda: 0) == 3600       # 300 * 2**4 clamps to MAX_BACKOFF_S
-    assert A.next_delay(99, rng=lambda: 1) == 3660       # capped at 3600 plus jitter
+def test_cadence_is_two_minutes_with_bounded_backoff():
+    assert A.INTERVAL_S == 120.0
+    assert A.next_delay(0, rng=lambda: 0) == 120
+    assert A.next_delay(0, rng=lambda: 1) == 135
+    assert A.next_delay(1, rng=lambda: 0) == 240
+    assert A.next_delay(1, rng=lambda: 1) == 255
+    assert A.next_delay(10, rng=lambda: 0) == 3600       # 120 * 2**5 clamps to MAX_BACKOFF_S
+    assert A.next_delay(99, rng=lambda: 1) == 3615       # capped at 3600 plus jitter
 
 
 @pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
@@ -452,8 +452,10 @@ def test_unit_files_are_five_minute_oneshot_that_does_not_kill_children(tmp_path
     assert f"WorkingDirectory={tmp_path}" in service
     assert "Environment=PYTHONPATH=setup:src" in service
     assert f'ExecStart="/usr/bin/python3" "{tmp_path}/setup/auto_update.py" --run' in service
-    assert "OnUnitActiveSec=5min" in timer and "WantedBy=timers.target" in timer
-    assert "OnUnitActiveSec=10min" not in timer
+    assert "OnUnitInactiveSec=120s" in timer and "WantedBy=timers.target" in timer
+    assert "OnUnitActiveSec=" not in timer
+    assert "OnBootSec=30s" in timer and "RandomizedDelaySec=15s" in timer
+    assert "AccuracySec=5s" in timer
 
 
 def test_systemd_path_arguments_escape_unit_syntax():
@@ -539,7 +541,7 @@ def test_maybe_refresh_timer_rewrites_old_units_exactly_once(tmp_path):
         calls.append(cmd)
 
     assert A.maybe_refresh_timer(installed, home=home, python="py", run=run) is True
-    assert "OnUnitActiveSec=5min" in (unit_dir / "smoothcast-update.timer").read_text(encoding="utf-8")
+    assert "OnUnitInactiveSec=120s" in (unit_dir / "smoothcast-update.timer").read_text(encoding="utf-8")
     assert calls == [["systemctl", "--user", "daemon-reload"]]
     # A second pass finds identical text: no write and no daemon-reload.
     calls.clear()
@@ -556,7 +558,7 @@ def test_maybe_refresh_timer_survives_missing_systemd(tmp_path):
 
     assert A.maybe_refresh_timer(tmp_path / "app", home=tmp_path / "cfg", python="py", run=run) is True
     timer = (tmp_path / "cfg" / "systemd" / "user" / "smoothcast-update.timer").read_text(encoding="utf-8")
-    assert "OnUnitActiveSec=5min" in timer
+    assert "OnUnitInactiveSec=120s" in timer
 
 
 def test_run_once_refreshes_units_for_an_installed_node(tmp_path):
