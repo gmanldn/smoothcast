@@ -147,6 +147,9 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  // #3980: show the last known Live card now; the first status reconciles it in place.
+  if(!lastRoomStatusAt){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
+    if(snap&&paintLiveSnapshot(snap))showJoinedRoom()}
   refresh();
 }
 $("loginForm").addEventListener("submit",async e=>{
@@ -242,8 +245,8 @@ async function rejoinAfterRestart(saved){
   finally{rejoining=false}
 }
 function expireSession(){
-  stopPlayhead();playhead=null;
-  csrf="";
+  stopPlayhead();playhead=null;transportRollback=null;
+  csrf="";forgetLiveSnapshot();
   resetProfileEdit();
   resetRoomNameEdit();
   roomEvents.stop();
@@ -972,7 +975,7 @@ async function cancelLinkJob(id){
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
+const INCOMING_CHIPS={pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
@@ -1022,7 +1025,7 @@ function paintIncoming(){
   if(nowRow&&!q.querySelector(':scope > li[data-queue-id][aria-current="true"]'))rows.push(nowRow);
   for(const r of serverTransfers){
     const own=byId.get(r.id);
-    const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
+    const stage=r.stage!=="receipt_pending"&&own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
     rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
       received:Number(r.received)||0,size:Number(r.size)||0,
       committed:Number.isSafeInteger(r.committed)&&r.committed>=0&&r.committed<=r.received?r.committed:null,
@@ -1036,7 +1039,7 @@ function paintIncoming(){
   const transfers=rows.filter(row=>row.cls==="incoming");
   const badge=$("barTransfers");
   if(badge){
-    const attention=transfers.some(row=>["paused","retry"].includes(row.stage));
+    const attention=transfers.some(row=>["paused","retry","receipt_pending"].includes(row.stage));
     const allKnown=transfers.length>0&&transfers.every(row=>Number.isSafeInteger(row.size)&&row.size>0&&Number.isSafeInteger(row.received)&&row.received>=0&&row.received<=row.size);
     const total=allKnown?transfers.reduce((sum,row)=>sum+row.size,0):0;
     const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
@@ -1054,7 +1057,7 @@ function paintIncoming(){
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
   if(summary){
     const count=rows.filter(row=>row.cls==="incoming").length;
-    const attention=rows.some(row=>["paused","retry"].includes(row.stage));
+    const attention=rows.some(row=>["paused","retry","receipt_pending"].includes(row.stage));
     const copy=count?count+" incoming file"+(count===1?"":"s")+(attention?" · Your transfer needs attention":" · progress shown below"):"No active uploads";
     if(summary.textContent!==copy)summary.textContent=copy;
   }
@@ -1095,7 +1098,7 @@ function paintIncoming(){
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
-    const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing"].includes(row.stage);
+    const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing","receipt_pending"].includes(row.stage);
     li._cancel=cancellable?row.cancel:null;stop.hidden=!cancellable;
     if(cancellable){
       const busyCancel=row.cancel.kind==="link"?(row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
@@ -1218,12 +1221,21 @@ function renderExternalCast(s){
   else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
 }
 // Transport feels instant: the clock and Play/Pause flip locally at once; the next snapshot confirms or corrects it.
+// A rejected control restores exactly what was on screen before it (clock anchor, toggle, state line).
+let transportRollback=null;
+function rollbackTransport(){
+  playheadHold=null;  // #4000: a failed command never keeps its optimistic playhead
+  const r=transportRollback;transportRollback=null;if(!r)return;
+  stopPlayhead();playhead=r.playhead;paintedAt=-1;paintPlayhead();schedulePlayhead();
+  renderPlaybackToggle(r.playhead.s.state);monitorText("state",r.label);
+}
 function optimisticTransport(action,value){
-  if(action==="rejected"){playheadHold=null;return}  // the command failed: the next snapshot wins outright
+  transportRollback=null;
   if(!playhead)return;const s=playhead.s;
+  if((action==="play_pause"||action==="stop"||action==="seek")&&(s.state==="PLAYING"||s.state==="PAUSED"))transportRollback={playhead,label:$("state").textContent};
   const hold=state=>{playheadHold={state,title:s.title,session:s.session_id,until:performance.now()+4000}};
   if(action==="play_pause"&&(s.state==="PLAYING"||s.state==="PAUSED")){
-    const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:playheadPosition(performance.now()),snapshot_age_ms:0};
+    const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:projectPosition(s,playhead.age,performance.now()-playhead.at),snapshot_age_ms:0};
     hold(next.state);trackPlayhead(next,true);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
   }else if(action==="seek"&&(s.state==="PLAYING"||s.state==="PAUSED")&&Number.isFinite(value)&&value>=0){
     // #4000: the playhead lands where the guest let go, at once, and keeps running from there.
@@ -1249,6 +1261,7 @@ function applyStatus(d){
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
+    clearLiveSnapshotMarker();
     applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
@@ -1305,7 +1318,7 @@ $("musicAutogain").checked=!!raw.music_autogain;
 renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery();renderRecoveryStrip(true);
+statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery({live:[s,position]});renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -1327,10 +1340,56 @@ function renderHomePeople(room){
 // Recovery hint for the standalone offline page (#3932). Holds no room name, PIN,
 // session or token; at most one write per 5 s, with one trailing write so a late change
 // (e.g. "restarting" just before the service bounces) is not lost.
-const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0};
+const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0,live:null};
 function writeRecovery(){scRecovery.timer=0;scRecovery.writtenAt=Date.now();
   try{localStorage.setItem("sc.recovery",JSON.stringify({v:1,at:scRecovery.writtenAt,version:scRecovery.version,build:scRecovery.build,
-    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}}
+    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}
+  if(scRecovery.live&&csrf)try{localStorage.setItem(LIVE_SNAPSHOT_KEY,JSON.stringify({...liveSnapshotOf(...scRecovery.live),at:scRecovery.writtenAt}))}catch(_){}}
+// Instant first paint (#3980): the Live card's last visible fields, written with the
+// recovery hint (same 5 s cadence) from the [view, position] applyStatus last noted. Never the room name, PIN, session, tokens or queue.
+const LIVE_SNAPSHOT_KEY="sc.live",LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
+function liveSnapshotOf(s,position){
+  const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
+  return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
+    media_kind:str(s.media_kind,12),media_details:str(s.media_details,160),media_size:str(s.media_size,40),
+    external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
+    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),
+    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
+}
+// localStorage is client-controlled: validate every field and fall back to nothing.
+function readLiveSnapshot(raw,now){
+  let d;try{d=JSON.parse(raw)}catch(_){return null}
+  if(!d||typeof d!=="object"||d.v!==1||typeof d.at!=="number"||!(now-d.at>=0&&now-d.at<LIVE_SNAPSHOT_MAX_AGE_MS))return null;
+  const snap=liveSnapshotOf(d,d.position);snap.at=d.at;return snap;
+}
+function forgetLiveSnapshot(){scRecovery.live=null;try{localStorage.removeItem(LIVE_SNAPSHOT_KEY)}catch(_){}}
+// Paint the Live card from the snapshot before the first status: same elements and the
+// same hidden toggles as applyStatus (no reflow on reconcile), a frozen clock, transport
+// disabled and a visible "last known" marker until the room answers.
+function paintLiveSnapshot(s){
+  const card=$("playback");if(!card)return false;
+  card.classList.add("is-stale");card.dataset.stale="1";
+  monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
+  const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+  monitorText("title",nowPlayingTitle(titleCopy));$("title").title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
+  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";app.hidden=!s.external_view}
+  const details=[s.active&&s.media_details,s.active&&s.media_size].filter(Boolean).join(" · "),nd=$("nowDetails");if(nd){nd.textContent=details;nd.hidden=!details}
+  const h=$("idleHint");if(h)h.hidden=s.active||s.preparing||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(s.state.toUpperCase());
+  const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
+  monitorText("receiver","Playing on: "+receiverCopy);monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
+  const duration=s.duration,position=duration>0?Math.min(s.position,duration):s.position,max=duration||1;
+  const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
+  pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
+  $("seekHelp").hidden=seekable||!s.active;
+  $("elapsed").textContent=clock(position);
+  $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
+  const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
+  renderPlaybackToggle(s.state);
+  document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
+  window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
+  return true;
+}
+function clearLiveSnapshotMarker(){const card=$("playback");if(card&&card.dataset.stale){card.classList.remove("is-stale");delete card.dataset.stale}}
 function noteRecovery(patch){
   try{if(patch&&"direct_url" in patch)patch={...patch,direct_url:patch.direct_url?recoveryUrl(patch.direct_url):null};
     if(patch)Object.assign(scRecovery,patch);
@@ -1461,16 +1520,47 @@ async function saveHostSetting(key,input){
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }
-// Settings jump links and filter (#3148): only Settings selectors; hidden sections drop their link.
+// Settings sub-navigation, one section at a time, and filter (#3148). Only Settings selectors; every
+// section stays in the document (hidden by class), so no control is ever removed.
 (()=>{
   const nav=$("settingsJump"),box=$("settingsFilter"),status=$("settingsFilterStatus"),panel=$("advancedPanel");
+  const pick=$("settingsGroupSelect");
   if(!nav||!box||!panel)return;
+  const links=[...nav.querySelectorAll("a[data-settings-jump]")];
   const visible=el=>!!el&&!el.hidden&&!el.closest("[hidden]");
-  function syncLinks(){
-    for(const link of nav.querySelectorAll("a[data-settings-jump]")){
-      const target=link.dataset.settingsJump.split(" ").map(id=>$(id)).find(visible);
-      link.hidden=!target;
-      if(target)link.setAttribute("href","#"+target.id);
+  const tag=(el,index)=>{
+    if(!el)return;
+    const list=(el.dataset.settingsGroup||"").split(" ").filter(Boolean);
+    if(!list.includes(String(index)))list.push(String(index));
+    el.dataset.settingsGroup=list.join(" ");
+  };
+  links.forEach((link,index)=>{
+    for(const id of link.dataset.settingsJump.split(" ")){
+      const el=$(id);if(!el)continue;
+      const split=el.closest("#hostSettingsControls");
+      if(split&&el!==split){tag(el,index);tag(split,index)}
+      else tag(el.closest("#advancedPanel>*,.preference-catalog>*")||el,index);
+    }
+  });
+  tag($("hostStorageReadout"),links.findIndex(l=>l.dataset.settingsJump.includes("hostFolders")));
+  let current=0;
+  const groupVisible=index=>links[index]&&[...panel.querySelectorAll("[data-settings-group]")]
+    .some(el=>el.dataset.settingsGroup.split(" ").includes(String(index))&&visible(el));
+  function show(index){
+    if(!groupVisible(index))index=links.findIndex((_l,i)=>groupVisible(i));
+    if(index<0)index=0;
+    current=index;
+    const searching=box.value.trim()!=="";
+    for(const el of panel.querySelectorAll("[data-settings-group]")){
+      el.classList.toggle("sc-pane-off",!searching&&!el.dataset.settingsGroup.split(" ").includes(String(index)));
+    }
+    links.forEach((link,i)=>{
+      link.hidden=!groupVisible(i);
+      if(i===index&&!searching)link.setAttribute("aria-current","true");else link.removeAttribute("aria-current");
+    });
+    if(pick){
+      [...pick.options].forEach((option,i)=>{option.hidden=!groupVisible(i)});
+      pick.value=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
     }
   }
   function applyFilter(){
@@ -1486,10 +1576,26 @@ async function saveHostSetting(key,input){
       group.classList.toggle("sc-filtered",!!needle&&own.length>0&&![...own].some(r=>!r.classList.contains("sc-filtered")));
     }
     status.textContent=needle?(shown?shown+(shown===1?" setting matches.":" settings match."):"No settings match."):"";
+    show(current);
   }
+  const openFor=id=>{
+    const el=$(id);if(!el||!panel.contains(el))return;
+    const owner=el.closest("[data-settings-group]");
+    if(!owner)return;
+    const index=Number(owner.dataset.settingsGroup.split(" ")[0]);
+    if(!Number.isNaN(index))show(index);
+  };
+  for(const link of links)link.addEventListener("click",event=>{
+    event.preventDefault();box.value="";applyFilter();
+    show(links.indexOf(link));
+    const heading=$("roomSettingsHeading");if(heading?.scrollIntoView)heading.scrollIntoView({block:"start"});
+  });
+  if(pick)pick.addEventListener("change",()=>{box.value="";applyFilter();openFor(pick.value)});
   box.addEventListener("input",applyFilter);
-  if(typeof MutationObserver==="function")new MutationObserver(syncLinks).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
-  syncLinks();
+  window.addEventListener("hashchange",()=>openFor(location.hash.slice(1)));
+  if(typeof MutationObserver==="function")new MutationObserver(()=>show(current)).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
+  show(0);
+  if(location.hash)openFor(location.hash.slice(1));
 })();
 function renderRoomIdentity(room){
   const canRename=room?.can_rename===true;
@@ -1943,6 +2049,7 @@ async function act(action,value,extra={}){
     }
     if(value!==undefined)body.value=value;
     const result=await post("/api/action",body);
+    if(!queueEdit)transportRollback=null;
     showError("errorDash",result.message||"Command accepted");
     if(action.startsWith("queue_"))$("queueFeedback").textContent=result.message||"Queue change accepted; updating the list…";
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
@@ -1953,8 +2060,8 @@ async function act(action,value,extra={}){
         $("queueFeedback").textContent="Move accepted; waiting for the updated Up Next order.";
     }
   }catch(err){
+    if(!queueEdit)rollbackTransport();
     showError("errorDash",err.message);
-    if(!queueEdit)optimisticTransport("rejected");
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
        pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
@@ -2396,8 +2503,9 @@ async function sendChunk(path,file,offset,end){
 // The final room action (queue or play) is idempotent server-side, so a
 // transient busy or network error must be retried instead of stalling a
 // multi-file batch after every byte has already arrived.
-async function completeUpload(path,queueOnly,headers){
+async function completeUpload(path,queueOnly,headers,session=csrf){
   for(let attempt=0;;attempt++){
+    if(!session||csrf!==session)throw Object.assign(Error("Room access changed"),{status:401});
     if(cancelUpload)throw Error("Upload cancelled");
     if(pauseRequested)throw Error("Transfer paused");
     try{return await uploadRequest("POST",path+"/complete",JSON.stringify({queue:queueOnly}),headers)}catch(error){
@@ -2602,6 +2710,31 @@ async function clearPendingUpload(){
   pendingUpload=null;
   if(id)await uploadStorage("readwrite",store=>store.delete(id));
 }
+function savedUploadMatchesStatus(record,state){
+  const name=record.name.trim().normalize("NFC").replace(/\\/g,"/").split("/").pop();
+  return !!state&&state.id===record.id&&state.name===name&&state.size===record.size
+    &&validUploadProgress(state.received,record.size);
+}
+function savedUploadReceipt(record,state){
+  return savedUploadMatchesStatus(record,state)&&state.received===record.size
+    &&state.committed===record.size&&state.complete===true&&state.receipt_saved===true
+    &&state.dispatch_state==="accepted";
+}
+async function recoverFullQueueUpload(record,state,session){
+  // Do not replay a cast or trust a browser-supplied intent. Old servers
+  // without durable receipts cannot qualify this automatic recovery.
+  if(!savedUploadMatchesStatus(record,state)||state.received!==record.size
+    ||state.queue_only!==true||state.ready_to_cast!==false
+    ||typeof state.receipt_saved!=="boolean")return null;
+  if(!session||csrf!==session)throw Error("Room access changed");
+  const path="/api/uploads/"+record.id;
+  await completeUpload(path,true,{"Content-Type":"application/json"},session);
+  if(csrf!==session)throw Error("Room access changed");
+  const confirmed=await uploadRequest("GET",path);
+  if(csrf!==session||!savedUploadReceipt(record,confirmed)||confirmed.queue_only!==true)
+    throw Error("Durable queue receipt not confirmed");
+  return confirmed;
+}
 async function restoreUpload(){
   if(uploading||!csrf)return;
   const session=csrf;
@@ -2617,13 +2750,28 @@ async function restoreUpload(){
     for(const record of candidates){
       if(csrf!==session)return;
       try{
-        const state=await uploadRequest("GET","/api/uploads/"+record.id);
+        let state=await uploadRequest("GET","/api/uploads/"+record.id);
         if(csrf!==session)return;
-        if(!validUploadProgress(state.received,record.size)){
+        if(!savedUploadMatchesStatus(record,state)){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
-        if(state.complete===true&&state.receipt_saved===true&&state.dispatch_state==="accepted"){
+        if(!savedUploadReceipt(record,state)&&state.received===record.size
+          &&state.queue_only===true&&state.ready_to_cast===false&&typeof state.receipt_saved==="boolean"){
+          transferView("verify",record.size,record.size,"Finishing saved transfer",true);
+          try{
+            state=await recoverFullQueueUpload(record,state,session);
+          }catch(error){
+            if(csrf===session&&!stalePage){
+              monitorText("transferOperation","Delivery confirmation pending");
+              transferEvent("Saved bytes retained; queue receipt still unconfirmed");
+              showError("uploadStatus","All bytes received. Queue delivery is not confirmed yet. Reconnect to retry; keep the original file.");
+            }
+            return; // Preserve the IndexedDB handle even if the reply was lost.
+          }
+          if(csrf!==session)return;
+        }
+        if(savedUploadReceipt(record,state)){
           monitorText("transferFileName",record.name);
           monitorText("transferDelivery",state.queue_only?"Queue addition previously accepted":"Playback request previously accepted");
           transferView("deliver",record.size,record.size,"Recovered saved delivery receipt",state.queue_only);
@@ -3596,20 +3744,27 @@ function syncMediaSession(s){
   const home=$("homeButton"),top=$("roomTop"),pill=$("barNow"),pillTitle=$("barNowTitle");
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
-  const still=()=>typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let lastNavigatedHash=null;
   function syncRoomBlade(navigate=false){
     const target=$(location.hash.slice(1));
-    const blade=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
-    if(selected)dash.setAttribute("data-room-blade",selected);
-    else dash.removeAttribute("data-room-blade");
-    for(const link of dash.querySelectorAll("nav a")){
+    if(selected!==previous){
+      if(selected)dash.setAttribute("data-room-blade",selected);
+      else dash.removeAttribute("data-room-blade");
+    }
+    for(const link of dash.querySelectorAll(":scope > nav a")){
       if(link.getAttribute("href")==="#"+(selected||"homePanel"))link.setAttribute("aria-current","page");
       else link.removeAttribute("aria-current");
     }
-    if(navigate&&!dash.hidden&&target&&dash.contains(target)&&(selected||previous)){
-      target.scrollIntoView({block:"start",behavior:"auto"});
+    if(navigate&&!dash.hidden&&lastNavigatedHash!==location.hash){
+      lastNavigatedHash=location.hash;
+      if(!blade||target===blade)window.scrollTo({top:0,behavior:"instant"});
+      else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"instant"});
+    }
+    if(navigate&&!dash.hidden&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback"].includes(target.id))&&!target.contains(document.activeElement)){
         const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":selected==="screensPanel"?"screensPanelHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
@@ -3626,7 +3781,8 @@ function syncMediaSession(s){
     event.preventDefault();
     if(location.hash)history.replaceState(null,"",location.pathname+location.search);
     syncRoomBlade();
-    window.scrollTo({top:0,behavior:still()?"auto":"smooth"});
+    lastNavigatedHash=location.hash;
+    window.scrollTo({top:0,behavior:"instant"});
     top.focus({preventScroll:true});
   };
   home.addEventListener("click",goHome);
@@ -3647,7 +3803,10 @@ function syncMediaSession(s){
   const watch=new MutationObserver(syncPill);
   for(const node of [title,state])watch.observe(node,{childList:true,characterData:true,subtree:true});
   watch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
-  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(!(window.scBootPending&&window.scBootPending()))});
+  const routeWatch=new MutationObserver(()=>{
+    if(dash.hidden){lastNavigatedHash=null;return}
+    syncRoomBlade(!(window.scBootPending&&window.scBootPending()));
+  });
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();
@@ -3705,6 +3864,15 @@ function syncMediaSession(s){
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
+  // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
+  let rolling=false;
+  function rollOver(){
+    if(rolling)return;rolling=true;
+    window.scSaveDrafts?.();window.scBootShow?.();
+    const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
+    if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
+  }
+  function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
       btn.hidden=true;
@@ -3727,10 +3895,14 @@ function syncMediaSession(s){
     const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
-    delete btn.dataset.updateAction;
+    delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
-    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
-    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
+    // Downloaded and waiting for a service bounce: idle hosts roll over by themselves
+    // (2-minute spacing, #3922); only a live cast or transfer waits for a click.
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Click For UI Restart",d.restart_armed===true?"Restart armed; it happens automatically when casting stops":"Update ready; casting is not interrupted, the restart waits until it finishes");if(d.restart_armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent="Restart armed: it happens automatically when casting stops."}}
+    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else if(d.can_start&&d.state==="checking"){
@@ -3789,10 +3961,11 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      if(d.armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent=d.message||"Restart armed: it happens automatically when casting stops."}
       if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
-      void scReloadWhenBack(()=>{busy=false;load()});
+      rollOver();
     }catch(e){
       showError("errorDash",e.message);
       if(line){line.hidden=false;line.dataset.tone="warn";line.textContent=e.message||"Update request failed."}

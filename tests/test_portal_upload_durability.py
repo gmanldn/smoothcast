@@ -426,6 +426,10 @@ def test_restart_after_rename_before_catalogue_publish(tmp_path, monkeypatch, ch
             assert path == final and name == "film.mkv" and dispatch
             assert second.status(replacement, uid)["complete"]
             assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "published"
+    finally:
+        second.close()
+
+
 def test_orderly_bounce_preserves_identity_and_committed_bytes(tmp_path, monkeypatch):
     now = [100.0]
     first = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
@@ -551,3 +555,57 @@ def test_queue_receipt_revocation_preserves_media_but_not_access(tmp_path, monke
         assert second.completed_media()[0]["id"] == uid
     finally:
         second.close()
+
+
+def test_unsaved_receipt_remains_visible_and_fences_update(upload, monkeypatch):
+    manager, now = upload
+    uid = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    assert manager.finalize("owner", uid)[2]
+    assert manager.transfers_active()
+    original = manager._write_metadata
+    def full_disk(_upload):
+        raise OSError("disk full")
+    monkeypatch.setattr(manager, "_write_metadata", full_disk)
+    with pytest.raises(portal_uploads.UploadError, match="receipt"):
+        manager.finish_dispatch("owner", uid, accepted=True)
+    assert manager.transfers_active()
+    row, = manager.room_transfers()
+    assert row["stage"] == "receipt_pending"
+    assert row["received"] == row["committed"] == 3
+    monkeypatch.setattr(manager, "_write_metadata", original)
+    assert manager.finalize("owner", uid)[2] is False
+    assert not manager.transfers_active()
+    assert manager.room_transfers() == []
+
+
+def test_receipt_expiry_in_live_daemon_does_not_evict_media(upload):
+    manager, now = upload
+    uid = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = manager.finalize("owner", uid)
+    manager.finish_dispatch("owner", uid, accepted=True)
+    now[0] += portal_uploads.PARTIAL_TTL_SECONDS - 1
+    assert manager.status("owner", uid)["receipt_saved"]
+    now[0] += 1
+    with pytest.raises(portal_uploads.UploadError):
+        manager.status("owner", uid)
+    manager.sweep_stale(force=True)
+    assert uid not in manager._uploads
+    assert not (manager.root / f"{uid}.upload.json").exists()
+    assert final.read_bytes() == b"abc"
+    assert manager.completed_media()[0]["id"] == uid
+
+
+def test_revoking_unaccepted_published_upload_preserves_catalogue_media(upload):
+    import hashlib
+    manager, _ = upload
+    uid = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = manager.finalize("owner", uid)
+    manager.finish_dispatch("owner", uid, accepted=False)
+    manager.revoke_owner_keys({hashlib.sha256(b"owner").hexdigest()})
+    assert final.read_bytes() == b"abc"
+    assert manager.completed_media()[0]["id"] == uid
+    with pytest.raises(portal_uploads.UploadError):
+        manager.status("owner", uid)

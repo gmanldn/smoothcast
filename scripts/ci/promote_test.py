@@ -54,6 +54,9 @@ ID_LIMIT = 40  # failing ids listed per issue body; the rest are counted, not dr
 JOURNAL_LIMIT = 40
 MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
 QUALIFICATION_INTERVAL = 1800
+# Automatic ticks (#3766): the cron fallback and every develop push. They share the
+# no-automatic-retry rule; only an explicit workflow_dispatch may retry a red snapshot.
+AUTOMATIC_EVENTS = ("schedule", "push")
 MARK_LOOKBACK_DAYS = 7  # a rerun of the same qualification finds its own markers
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 # Same boundary rule as agent.py ticket_commits: #12 never matches #123 or 1#2.
@@ -442,7 +445,8 @@ def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
     for row in recent:
         if row["id"] != run_id and _timestamp(row.get("updated_at")) >= now - QUALIFICATION_INTERVAL:
             candidates[row["id"]] = row
-    if event == "schedule":
+    automatic = event in AUTOMATIC_EVENTS
+    if automatic:
         for row in exact:
             if row["id"] != run_id:
                 candidates[row["id"]] = row
@@ -461,9 +465,9 @@ def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
             continue
         if now - max(starts) < QUALIFICATION_INTERVAL:
             return False, "half-hour cooldown: previous qualification started less than 30 minutes ago"
-        if event == "schedule" and row.get("head_sha") == sha:
+        if automatic and row.get("head_sha") == sha:
             return False, "unchanged snapshot already attempted; await new develop or manual retry"
-    if event == "schedule" and len(exact) == 100:
+    if automatic and len(exact) == 100:
         # An old attempt may precede the bounded history of idle ticks.
         return False, "unchanged snapshot history saturated; manual review required"
     return True, "half-hour budget available"
@@ -478,7 +482,7 @@ def cmd_plan(args) -> int:
     if qualify and args.cadence:
         run_id = os.environ.get("GITHUB_RUN_ID", "")
         event = os.environ.get("GITHUB_EVENT_NAME", "")
-        if not run_id.isdecimal() or event not in ("schedule", "workflow_dispatch"):
+        if not run_id.isdecimal() or event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
             raise PromoteError("missing scheduled qualification identity")
         due, why = qualification_due(args.repo, sha, int(run_id), event, time.time(), get=api)
         if not due:
@@ -569,6 +573,28 @@ def cmd_mark(args) -> int:
         print(f"::warning::{len(overflow)} ticket(s) over the {args.limit}-per-run limit were not "
               "marked: " + " ".join(f"#{n}" for n in overflow))
     return 1 if failed else 0
+
+
+def cmd_held(args) -> int:
+    """Tickets the snapshot's closure sweep must not close: those a new failing test touches.
+
+    Same scoping as ``mark --scoped`` (#3905). Evidence that cannot be scoped (crash,
+    missing lane or JUnit) holds every ticket: ``held=all``. Writes nothing to GitHub.
+    """
+    sha, previous = _check_sha(args.sha), _check_sha(args.previous)
+    if not is_ancestor(previous, sha):
+        raise PromoteError("previous test is not an ancestor of the tested commit")
+    tickets = covered_tickets(git("log", "--no-merges", "--format=%B", f"{previous}..{sha}"))
+    try:
+        clear, _note = scoped_tickets(args, sha, previous, tickets)
+    except PromoteError as exc:
+        print(f"::warning::closure held for every ticket: {exc}")
+        held = "all"
+    else:
+        held = ",".join(str(n) for n in sorted(set(tickets) - set(clear)))
+    print(f"held={held}")
+    set_output(held=held)
+    return 0
 
 
 def cmd_promote(args) -> int:
@@ -699,16 +725,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in (("plan", cmd_plan), ("seed", cmd_seed), ("promote", cmd_promote), ("red", cmd_red),
-                          ("mark", cmd_mark)):
+                          ("mark", cmd_mark), ("held", cmd_held)):
         command = sub.add_parser(name)
         command.add_argument("--sha", required=True)
         command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         if name == "plan":
             command.add_argument("--cadence", action="store_true",
                                  help="enforce the automatic half-hour admission budget")
-        elif name != "seed":
+        elif name not in ("seed", "held"):
             command.add_argument("--run-url", required=True)
-        if name in ("promote", "red", "mark"):
+        if name in ("promote", "red", "mark", "held"):
             command.add_argument("--lane", action="append", default=[], metavar="NAME=RESULT")
             command.add_argument("--run-id", type=int, help="Actions run whose jobs are judged")
             command.add_argument("--evidence-dir", help="downloaded per-lane JUnit artefacts")
@@ -725,6 +751,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--run-id", type=int, required=True, help="the Actions run whose JUnit is read")
             command.add_argument("--evidence-dir", required=True, help="gh run download target")
             command.add_argument("--baseline-out", required=True, help="e.g. docs/test-baseline.json")
+        if name == "held":
+            command.add_argument("--from", dest="previous", required=True,
+                                 help="the test tip before this run promoted")
         if name == "mark":
             command.add_argument("--scoped", action="store_true",
                                  help="red snapshot: mark only tickets no new failing test touches")

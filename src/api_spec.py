@@ -144,6 +144,10 @@ PATHS: dict[str, dict] = {
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
     "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
+    "/api/uploads/probe": {"post": _op(
+        "Ask whether a file is already in this computer's library, cache, the house or your earlier "
+        "uploads before sending its bytes (answers from indexes only; never a path)",
+        csrf=True, method_body="UploadProbe", tag="uploads")},
     "/api/uploads/announce": {"post": _op("Announce a browser file batch before its bytes upload",
                                           csrf=True, method_body="UploadAnnounce", tag="uploads")},
     "/api/uploads/{id}": {
@@ -260,6 +264,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/uploads", "post"): "uploads:create",
     ("/api/uploads/target", "post"): "uploads:create",
     ("/api/uploads/announce", "post"): "uploads:create",
+    ("/api/uploads/probe", "post"): "uploads:create",
     ("/api/uploads/{id}", "put"): "uploads:manage",
     ("/api/uploads/{id}", "delete"): "uploads:manage",
     ("/api/uploads/{id}/complete", "post"): "uploads:manage",
@@ -360,6 +365,8 @@ SCHEMAS = {
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
         "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
         "id": {"type": "string"}}},
+    "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
+        "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
         "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"}}},
 }

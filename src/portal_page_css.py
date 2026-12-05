@@ -268,8 +268,8 @@ main{padding-top:6px}
 #dashboard[data-room-blade="meshPanel"]>:not(nav):not(#errorDash):not(#meshPanel),
 #dashboard[data-room-blade="findPanel"]>:not(nav):not(#errorDash):not(#findPanel),
 #dashboard[data-room-blade="mediaPanel"]>:not(nav):not(#errorDash):not(#mediaPanel),
-#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none}
-#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none}
+#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none!important}
+#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}
 #dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
@@ -682,21 +682,28 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #queuePanel #uploadCard #videoFile{padding:10px var(--sc-space-md);cursor:pointer}
 #queuePanel>.quick-links{margin:0 0 6px}
 @media(min-width:1000px){#advancedPanel .advanced-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr)}#advancedPanel .advanced-grid>section{grid-column:auto!important}}
-#advancedPanel #nameForm .actions,#advancedPanel #roomNameForm .actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm)}
-#advancedPanel #nameForm button,#advancedPanel #roomNameForm button{white-space:nowrap;min-height:44px;padding:0 14px}
+#advancedPanel #nameForm .actions,#advancedPanel #roomNameForm .actions{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}
+#advancedPanel #nameForm input,#advancedPanel #roomNameForm input{flex:999 1 12rem;min-width:0}
+#advancedPanel #nameForm button,#advancedPanel #roomNameForm button{flex:1 0 auto;white-space:nowrap;min-height:44px;padding:0 14px}
 #advancedPanel #hostStorageReadout{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sc-space-xs) var(--sc-space-md);padding:10px 14px;margin:10px 0}
 #advancedPanel #hostStorageReadout h3{margin:0;font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 #advancedPanel #hostStorageReadout p{margin:0;font-size:.86rem;overflow-wrap:anywhere}
 /* All control kinds reserve the same column width. */
 @media(max-width:480px){#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,140px)}}
-#advancedPanel .settings-jump{display:grid;grid-template-columns:auto minmax(0,260px);gap:var(--sc-space-xs) var(--sc-space-md);align-items:center;padding:var(--sc-space-sm) 0}
+#advancedPanel{display:grid;grid-template-columns:minmax(190px,230px) minmax(0,1fr);gap:0 var(--sc-space-xl);align-items:start}
+#advancedPanel>*{grid-column:2;min-width:0}
+#advancedPanel>h2{grid-column:1/-1}
+#advancedPanel>.settings-jump{grid-column:1;grid-row:2/span 12;position:sticky;top:72px;display:grid;gap:var(--sc-space-sm);align-content:start;padding:0}
 #advancedPanel .settings-jump label{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-#advancedPanel .settings-jump input{min-height:36px;margin:0}
-#advancedPanel .settings-jump-links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs) var(--sc-space-sm)}
-#advancedPanel .settings-jump-links a{padding:var(--sc-space-xs) var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);font-size:.82rem;text-decoration:none;color:var(--text);background:var(--input)}
+#advancedPanel .settings-jump input{min-height:36px;margin:0;width:100%}
+#advancedPanel .settings-jump #settingsFilterStatus{margin:0;min-height:0}
+#advancedPanel .settings-jump-links{display:grid;gap:var(--sc-space-xs)}
+#advancedPanel .settings-jump-links a{padding:var(--sc-space-sm) var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);font-size:.86rem;text-decoration:none;color:var(--text);background:var(--input)}
 #advancedPanel .settings-jump-links a:hover,#advancedPanel .settings-jump-links a:focus-visible{border-color:var(--accent)}
-#advancedPanel .settings-jump-links a[hidden],#advancedPanel .sc-filtered{display:none!important}
-#advancedPanel #settingsJump #settingsFilterStatus{grid-column:1/-1;margin:0;min-height:0}
+#advancedPanel .settings-jump-links a[aria-current="true"]{border-color:var(--accent);font-weight:700}
+#advancedPanel .settings-jump .settings-jump-select{display:none}
+#advancedPanel .settings-jump-links a[hidden],#advancedPanel .sc-filtered,#advancedPanel .sc-pane-off{display:none!important}
+@media(max-width:760px){#advancedPanel{grid-template-columns:minmax(0,1fr)}#advancedPanel>*,#advancedPanel>.settings-jump{grid-column:1}#advancedPanel>.settings-jump{grid-row:auto;position:static}#advancedPanel .settings-jump-links{display:none}#advancedPanel .settings-jump label.settings-jump-select,#advancedPanel .settings-jump select.settings-jump-select{display:block}#advancedPanel .settings-jump select.settings-jump-select{min-height:44px}}
 #advancedPanel [id^="settings-"],#advancedPanel #hostFolders,#advancedPanel #hostMaintenance,#advancedPanel #hostTransfer,#advancedPanel #hostLocalSettings,#advancedPanel #roomAccessPanel,#advancedPanel #hostReceiversPanel,#advancedPanel #magnetSettingsPanel,#advancedPanel #settingsYou{scroll-margin-top:72px}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
 /* Inline first paint and readiness fade; no external asset or forced minimum. */
@@ -760,13 +767,7 @@ CSS += r"""
 #roomRecentBox>a{display:inline-flex;align-items:center;min-height:44px}
 .room-survey:empty{display:none}
 .room-survey{margin-top:var(--sc-space-lg)}
-@media(min-width:820px){
-  /* Up Next and Room side by side; the repeated #dashboard lifts these over the one-blade-at-a-time hide rules. */
-  #dashboard#dashboard#dashboard[data-room-blade="queuePanel"]>#peoplePanel,
-  #dashboard#dashboard#dashboard[data-room-blade="peoplePanel"]>#queuePanel{display:block}
-  #dashboard[data-room-blade="queuePanel"]>#queuePanel,#dashboard[data-room-blade="peoplePanel"]>#queuePanel{grid-column:1;align-self:start}
-  #dashboard[data-room-blade="queuePanel"]>#peoplePanel,#dashboard[data-room-blade="peoplePanel"]>#peoplePanel{grid-column:2;align-self:start}
-}
+/* #3999: Queue and Room remain separate at all widths. */
 @media(prefers-reduced-motion:reduce){.room-card{transition:none}}
 /* Compact media-list hierarchy: retain the complete queue, not a grid of cards. */
 #appBar .brand{flex:1 1 auto;gap:10px}
@@ -774,8 +775,12 @@ CSS += r"""
 #appBar .brand .site-mark svg{width:34px;height:34px}
 #appBar .brand h1{font-size:1.35rem}
 #appBar .brand .sc-version{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
-#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:0;max-width:12rem;min-height:44px;padding:4px 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
-#appBar #updateBtn[data-update-state="available"]:not(:disabled){border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:44px;max-width:12rem;min-height:44px;padding:4px 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
+/* #3987: small top-right control; a downloaded update glows orange (--warn). */
+#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 1px var(--warn),0 0 10px color-mix(in srgb,var(--warn) 45%,transparent);animation:scUpdateGlow 2.4s ease-in-out infinite alternate}
+@keyframes scUpdateGlow{from{box-shadow:0 0 0 1px var(--warn),0 0 4px color-mix(in srgb,var(--warn) 25%,transparent)}to{box-shadow:0 0 0 1px var(--warn),0 0 14px color-mix(in srgb,var(--warn) 60%,transparent)}}
+@media(prefers-reduced-motion:reduce){#appBar #updateBtn[data-update-ready]{animation:none}}
+@media(prefers-contrast:more){#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-width:2px;color:var(--text)}}
 #appBar #updateBtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #appBar .home-btn{flex:none}
 @media(max-width:560px){
@@ -861,4 +866,8 @@ CSS += r"""
 body:has(#dashboard[hidden]) #barTransfers{display:none}
 @media(max-width:560px){#barTransfers{gap:4px;padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:360px){#barTransferProgress{display:none}}
+"""
+
+CSS += r"""
+#dashboard>section{grid-column:1/-1;min-width:0}
 """

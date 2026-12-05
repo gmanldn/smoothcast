@@ -21,14 +21,16 @@ class _Tree(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack, self.parent, self.problems = [], {}, []
+        self.ancestors, self.ids = {}, []
 
     def handle_starttag(self, tag, attrs):
-        if tag not in TRACKED:
-            return
         ident = dict(attrs).get("id")
         if ident:
+            self.ids.append(ident)
             self.parent[ident] = self.stack[-1][1] if self.stack else None
-        self.stack.append((tag, ident))
+            self.ancestors[ident] = tuple(node for _, node in self.stack if node)
+        if tag in TRACKED:
+            self.stack.append((tag, ident))
 
     def handle_endtag(self, tag):
         if tag not in TRACKED:
@@ -58,11 +60,43 @@ def test_every_pane_is_a_direct_child_of_dashboard():
         assert tree.parent[pane] == "dashboard", f"{pane} sits inside {tree.parent[pane]}, not #dashboard"
 
 
-def test_live_contents_stay_inside_live_and_queue_contents_inside_queue():
+# Required feature inventory: links may cross panes, actual controls must not.
+REQUIRED = {
+    "homePanel": ("playback", "title", "receiver", "livePoster", "nowArt", "progress",
+                  "seek", "elapsed", "duration", "volume", "quickCastCard",
+                  "subtitlesDialog", "pictureDialog", "streamHealth", "glance"),
+    "queuePanel": ("queue", "queueCount", "queueSelectionCount", "clearQueue",
+                   "uploadCard", "videoFile", "uploadButton", "uploadProgress",
+                   "transferJourney", "transferBytes", "transferRate", "transferEta",
+                   "pauseUpload", "cancelUpload", "linkAcquisition", "linkInput",
+                   "linkSubmit", "queueTransferSummary", "libraryCopiesPanel"),
+    "findPanel": ("findForm", "findInput", "findSubmit", "findResults",
+                  "youtubeSearch", "youtubeResultsPanel", "magnetSearch", "magnetAuto",
+                  "magnetResultsPanel", "libraries", "libBody"),
+    "mediaPanel": ("mediaNodes", "mediaTabVideo", "mediaTabMusic", "mediaTabPictures",
+                   "mediaTabOther", "mediaSearch", "mediaList", "mediaMore"),
+    "meshPanel": ("meshAvailability", "localLivePanel", "activity", "peers",
+                  "networkActivity", "netMap", "netMachines", "meshDetails",
+                  "meshTargets", "meshNodes", "meshAcquisitions"),
+    "screensPanel": ("screensPanelHeading", "screensCount", "screensList", "screensMsg"),
+    "peoplePanel": ("people", "peopleEmpty", "roomRecentBox", "roomRecent", "roomSurvey"),
+    "advancedPanel": ("nameForm", "displayName", "roomNameForm", "musicAutogain",
+                      "hostStorageReadout", "hostReceiversPanel", "hostReceiverForm"),
+}
+
+
+def test_each_pane_owns_every_required_feature_and_no_other_panes():
     tree = _tree()
-    for inner in ("playback", "livePoster", "quickCastCard"):
-        assert tree.parent[inner] != "dashboard", f"{inner} escaped Live"
-    assert tree.parent["queue"] == "queuePanel"
+    assert len(tree.ids) == len(set(tree.ids)), "duplicate DOM IDs"
+    for pane, features in REQUIRED.items():
+        for feature in features:
+            assert feature in tree.ancestors, f"{pane} lost {feature}"
+            owners = [p for p in tree.ancestors[feature] if p in PANES]
+            assert owners == [pane], f"{feature}: expected {pane}, got {owners}"
+        for other in PANES:
+            assert pane not in tree.ancestors[other], f"{other} nested in {pane}"
+    for ident, ancestors in tree.ancestors.items():
+        assert sum(pane in ancestors for pane in PANES) <= 1, ident
 
 
 def test_nav_has_one_link_per_pane_in_owner_order():
@@ -78,7 +112,9 @@ def test_css_shows_exactly_one_pane_per_route_and_home_by_default():
     css = portal_page_css.CSS
     for pane in PANES:
         assert f'#dashboard[data-room-blade="{pane}"]>:not(nav):not(#errorDash):not(#{pane})' in css
-    assert "#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none}" in css
+    assert "#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}" in css
+    assert '#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none!important}' in css
+    assert "#dashboard#dashboard#dashboard[data-room-blade=" not in css
 
 
 def test_live_preview_height_is_bounded_and_collapses_without_artwork():

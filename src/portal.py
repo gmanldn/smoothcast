@@ -58,6 +58,7 @@ import room_activity
 import room_event_replay
 import portal_screen_page
 import portal_library_http
+import upload_probe
 import portal_mesh_http
 import portal_update_http
 import portal_pwa
@@ -1665,6 +1666,20 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
+        if handler_name == "upload_probe":
+            try:
+                body = self._body()
+                token = self._cookie_token() or ""
+                participant = self.server.session_participant(token)
+                caps = self.server.participant_capabilities(
+                    participant, host=self.server.session_is_host(token)) if participant else set()
+                answer = upload_probe.for_server(self.server).probe(
+                    token, body.get("key"), body.get("size"), can_read_library="media:read" in caps)
+                return self._send(200, {"ok": True, **answer})
+            except upload_probe.ProbeError as exc:
+                return self._error(400, str(exc))
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
         if handler_name == "upload_announce":
             try:
                 if self.server.uploads is None:
@@ -1752,6 +1767,7 @@ class _Handler(BaseHTTPRequestHandler):
                             self._cookie_token() or "", upload_id, accepted=False)
                         raise PortalRequestError(503, "SmoothCast could not start this upload") from exc
                     self.server.uploads.finish_dispatch(token, upload_id, accepted=True)
+                upload_probe.for_server(self.server).warm(media_path)
                 portal_pool.note_finished(self.server, upload_id, complete=True)
                 message = ("Added to the shared queue." if queue_only else
                            "Upload received; playback request accepted.")
@@ -2554,7 +2570,7 @@ __SC_PEOPLE_ACCESS__
 <div id="roomSurvey" class="room-survey" data-owner="site-survey"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name. Addresses, PINs and file locations are never shown here.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><div id="settingsYou" class="advanced-grid">
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2>__SC_SETTINGS_NAV__<div id="settingsYou" class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
 <label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>
@@ -2581,6 +2597,7 @@ _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n"))
          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+         .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                   + portal_room_access.panel_html() + portal_host_receivers.panel_html())
          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())

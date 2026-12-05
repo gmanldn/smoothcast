@@ -325,8 +325,9 @@ const location={hash:""};
 const window={};
 const loginButton=elements.loginButton;
 let csrf="paired",shortcutState={},statusFailures=3,uploading=false,activeUploadController=null,roomRenameEdit={session:"paired"};
-let playhead=null,playheadTimer=null;
+let playhead=null,playheadTimer=null,transportRollback={},forgotLive=0;
 function stopPlayhead(){}
+function forgetLiveSnapshot(){forgotLive++}
 const pendingControls={clear(){}};const roomEvents={stop(){}};
 function syncRemoteWakeLock(){}
 function resetUploadBatch(){}
@@ -345,6 +346,8 @@ assert.equal(elements.pin.focusCount,0);
 assert.match(elements.error.textContent,/name to rejoin/);
 assert.equal(elements.login.hidden,false);
 assert.equal(elements.dashboard.hidden,true);
+assert.equal(forgotLive,1,"an expired session forgets the cached Live card");
+assert.equal(transportRollback,null);
 """
     subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + scenario,
                    check=True, text=True, timeout=30)
@@ -738,6 +741,7 @@ def test_mesh_retry_timer_is_cancelled_on_room_exit_and_tab_resume():
     harness = r"""
 const assert = require("node:assert/strict");
 let retry = null,backoff=3000,tid=0;
+const meshRandom=()=>0;
 const document={hidden:false};
 const scheduled=new Map(),cancellations=[];
 function setTimeout(callback,ms){const id=++tid;scheduled.set(id,{callback,ms});return id}

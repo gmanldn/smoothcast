@@ -661,12 +661,18 @@ def settings_jump_html() -> str:
         f'<a href="#{escape(targets[0])}" data-settings-jump="{escape(" ".join(targets))}">{escape(label)}</a>'
         for label, targets in SETTINGS_JUMP_GROUPS
     )
+    options = "".join(
+        f'<option value="{escape(targets[0])}">{escape(label)}</option>'
+        for label, targets in SETTINGS_JUMP_GROUPS
+    )
     return ('<div id="settingsJump" class="settings-jump" role="navigation" aria-label="Settings sections">'
             '<label for="settingsFilter">Find a setting</label>'
             '<input id="settingsFilter" type="search" autocomplete="off" maxlength="60" '
             'placeholder="Search settings" aria-describedby="settingsFilterStatus">'
-            f'<span class="settings-jump-links">{links}</span>'
-            '<span id="settingsFilterStatus" class="field-hint" role="status" aria-live="polite"></span></div>')
+            '<span id="settingsFilterStatus" class="field-hint" role="status" aria-live="polite"></span>'
+            '<label for="settingsGroupSelect" class="settings-jump-select">Section</label>'
+            f'<select id="settingsGroupSelect" class="settings-jump-select">{options}</select>'
+            f'<span class="settings-jump-links">{links}</span></div>')
 
 
 def host_controls_html() -> str:
@@ -779,6 +785,6 @@ def web_overview_html() -> str:
     import portal_host_folders_panel  # deferred: keeps this module import-light
     import portal_host_maintenance
     import portal_host_transfer_panel
-    return (settings_jump_html() + "".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
+    return ("".join(sections) + host_controls_html() + portal_host_folders_panel.panel_html()
             + portal_host_maintenance.panel_html() + portal_host_transfer_panel.panel_html()
             + host_local_html())

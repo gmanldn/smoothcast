@@ -8,9 +8,17 @@ controller's weight).
 
 * ``SMOOTHCAST_PERMIT_HELD`` set (by ``process_budget.run_bounded``/ship/batch_certify):
   a parent already holds the permit, so nothing is acquired (no double counting).
-* ``SMOOTHCAST_PYTEST_PERMIT=0``: opt out. ``CI``/``GITHUB_ACTIONS`` set: skipped (single tenant).
+* ``SMOOTHCAST_PYTEST_PERMIT=0``: opt out, honoured only while the host is healthy. If load1 is above
+  ``SMOOTHCAST_PYTEST_GATE_LOAD`` (default 12) or MemAvailable is below
+  ``SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB`` (default 1024) the run takes a permit anyway (or exits 3
+  UNVERIFIED after the wait); ``SMOOTHCAST_PYTEST_GATE=0`` disables the gate. A parent-held permit
+  (``SMOOTHCAST_PERMIT_HELD``, nested runs) is never gated. ``CI``/``GITHUB_ACTIONS`` set: skipped.
 * ``SMOOTHCAST_PYTEST_PERMIT_WAIT``: seconds to wait (default 900). Timing out aborts the
   run with an explicit UNVERIFIED message; it is never a pass or a silent skip.
+Weight: runs whose named test files start a real daemon or browser (``daemon_files``) add
+``SMOOTHCAST_PYTEST_DAEMON_WEIGHT`` (default 1) slots and never take the micro lane.
+Identical runs (same HEAD, same uncommitted diff, same pytest arguments) on one host are serialized
+by an advisory lock (``serialize_identical``); the second prints "already running" and waits.
 While held, ``SMOOTHCAST_PERMIT_HELD=1`` is exported so nested pytest runs do not wait on us.
 
 Micro lane (#3472): a serial run naming 1-3 test files (``tests/test_x.py[::node]``, nothing
@@ -21,10 +29,12 @@ never a pass. A busy micro pool tries one free heavy slot without waiting again.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -40,7 +50,17 @@ HELD = "SMOOTHCAST_PERMIT_HELD"
 OPT_OUT = "SMOOTHCAST_PYTEST_PERMIT"
 WAIT = "SMOOTHCAST_PYTEST_PERMIT_WAIT"
 LANE = "SMOOTHCAST_PYTEST_LANE"
+GATE = "SMOOTHCAST_PYTEST_GATE"
+GATE_LOAD = "SMOOTHCAST_PYTEST_GATE_LOAD"
+GATE_MEM = "SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB"
+DAEMON_WEIGHT = "SMOOTHCAST_PYTEST_DAEMON_WEIGHT"
 DEFAULT_WAIT = 900.0
+DEFAULT_GATE_LOAD = 12.0
+DEFAULT_GATE_MEM_MIB = 1024
+DEFAULT_DAEMON_WEIGHT = 1
+# Test sources that start a real daemon, browser or e2e fixture cost far more than unit tests.
+_DAEMON_SOURCE = re.compile(r"sc_core_daemon|daemon_isolation|headless_e2e|mark\.(e2e|major_browser)"
+                            r"|playwright")
 _STATE: dict = {}
 _TEST_FILE_ARG = re.compile(r"^[^\s:]+\.py(::\S+)?$")
 
@@ -100,9 +120,9 @@ def _watch(cap_mib: int, stop: threading.Event, exit=os._exit) -> None:
         time.sleep(process_budget.MICRO_SAMPLE_SECONDS)
 
 
-def _acquire(config, slots: int, weight: int, wait: float):
+def _acquire(config, slots: int, weight: int, wait: float, heavy: bool = False):
     """(permit, lane). Micro for small serial runs when the host has micro capacity."""
-    if weight == 1 and micro_selection(getattr(config, "args", None),
+    if weight == 1 and not heavy and micro_selection(getattr(config, "args", None),
                                        getattr(config.option, "numprocesses", None)):
         try:
             permit = process_budget.acquire_micro_session(wait)
@@ -113,16 +133,118 @@ def _acquire(config, slots: int, weight: int, wait: float):
     return process_budget.acquire(slots, wait, weight=weight), "heavy"
 
 
-def skip_reason(environ=os.environ, *, worker: bool = False) -> str | None:
+def _float_env(environ, name: str, default: float) -> float:
+    try:
+        value = float(environ.get(name, default))
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and value >= 0 else default
+
+
+def _load1() -> float | None:
+    try:
+        return os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return None
+
+
+def overload_reason(environ=os.environ, *, load=None, mem_mib=None) -> str | None:
+    """Why the host is too busy to honour the opt-out (None when healthy or unmeasurable)."""
+    if environ.get(GATE, "").strip() == "0":
+        return None
+    load = _load1() if load is None else load
+    mem_mib = process_budget._mem_available_mib() if mem_mib is None else mem_mib
+    limit = _float_env(environ, GATE_LOAD, DEFAULT_GATE_LOAD)
+    floor = _float_env(environ, GATE_MEM, DEFAULT_GATE_MEM_MIB)
+    if load is not None and load > limit:
+        return f"load1 {load:.1f} > {limit:g}"
+    if mem_mib is not None and mem_mib < floor:
+        return f"MemAvailable {mem_mib} MiB < {floor:g} MiB"
+    return None
+
+
+def skip_reason(environ=os.environ, *, worker: bool = False, load=None, mem_mib=None) -> str | None:
     if worker:
         return "xdist worker (the controller holds the permit)"
     if environ.get("CI") or environ.get("GITHUB_ACTIONS"):
         return "CI runner (single tenant)"
-    if environ.get(OPT_OUT, "").strip() == "0":
-        return f"opted out via {OPT_OUT}=0"
     if environ.get(HELD, "").strip() not in ("", "0"):
         return f"a parent already holds a permit ({HELD})"
+    if environ.get(OPT_OUT, "").strip() == "0":
+        busy = overload_reason(environ, load=load, mem_mib=mem_mib)
+        if busy is None:
+            return f"opted out via {OPT_OUT}=0"
+        _STATE["gate_note"] = f"host overloaded ({busy}): {OPT_OUT}=0 ignored, taking a permit"
     return None
+
+
+def daemon_files(args, root=None) -> list[str]:
+    """Named test files whose source starts a real daemon/browser (directories are not scanned)."""
+    found = []
+    for arg in args or []:
+        name = str(arg).split("::")[0]
+        if not name.endswith(".py"):
+            continue
+        path = os.path.join(str(root), name) if root and not os.path.isabs(name) else name
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                if _DAEMON_SOURCE.search(handle.read(400_000)):
+                    found.append(name)
+        except OSError:
+            continue
+    return sorted(set(found))
+
+
+def daemon_extra(environ=os.environ) -> int:
+    try:
+        return max(0, min(process_budget.MAX_SLOTS, int(environ.get(DAEMON_WEIGHT, DEFAULT_DAEMON_WEIGHT))))
+    except ValueError:
+        return DEFAULT_DAEMON_WEIGHT
+
+
+def run_identity(args, cwd=None) -> str | None:
+    """Key of this exact run: HEAD, uncommitted diff, untracked names and the pytest arguments."""
+    def git(*cmd):
+        out = subprocess.run(["git", *cmd], cwd=cwd, capture_output=True, text=True, timeout=10)
+        if out.returncode:
+            raise OSError(out.stderr)
+        return out.stdout
+    try:
+        digest = hashlib.sha256()
+        for part in (git("rev-parse", "HEAD"), git("diff", "HEAD"),
+                     git("ls-files", "--others", "--exclude-standard"), "\0".join(map(str, args))):
+            digest.update(part.encode("utf-8", "replace") + b"\0")
+        return digest.hexdigest()[:24]
+    except (OSError, subprocess.SubprocessError):
+        return None  # not a checkout or git unavailable: no dedupe, never a failure
+
+
+def serialize_identical(key: str, wait: float, root=None, sleep=time.sleep, say=None):
+    """Hold an advisory lock for this exact run; wait while another process has it. None on timeout."""
+    root = process_budget.default_root() if root is None else root
+    root.mkdir(parents=True, exist_ok=True)
+    handle = open(root / f"identical-{key}.lock", "a+")
+    deadline = time.monotonic() + wait
+    announced = False
+    while True:
+        try:
+            # process_budget owns the portable lock (fcntl on POSIX, msvcrt on Windows, #4018).
+            if not process_budget._try_lock(handle):
+                raise OSError("identical run lock is held")
+            handle.seek(0)
+            handle.truncate()
+            handle.write(str(os.getpid()))
+            handle.flush()
+            return handle
+        except OSError:
+            if not announced and say:
+                say(f"identical test run already running on this host (run {key}); waiting for it "
+                    f"instead of starting a second process")
+                announced = True
+            if time.monotonic() >= deadline:
+                handle.close()
+                return None
+            sleep(1.0)
 
 
 def weight_for(numprocesses, slots: int) -> int:
@@ -145,12 +267,28 @@ def pytest_sessionstart(session) -> None:
         return
     slots = process_budget.default_slots()
     requested = getattr(config.option, "numprocesses", None)
+    note = _STATE.pop("gate_note", None)
+    if note:
+        print(note, file=sys.stderr, flush=True)
+    args = getattr(config, "args", None) or []
     weight = weight_for(requested, slots)
-    print(f"waiting for test permit (weight {weight} of {slots} host slots; "
-          f"opt out: {OPT_OUT}=0)", file=sys.stderr, flush=True)
+    heavy = daemon_files(args, getattr(config, "rootpath", None))
+    if heavy:
+        weight = min(weight + daemon_extra(), slots, process_budget.MAX_SLOTS)
+    print(f"waiting for test permit (weight {weight} of {slots} host slots"
+          f"{'; real-daemon files: ' + ', '.join(heavy[:3]) if heavy else ''}; "
+          f"opt out: {OPT_OUT}=0 when the host is healthy)", file=sys.stderr, flush=True)
+    key = run_identity(getattr(getattr(config, "invocation_params", None), "args", args),
+                       getattr(config, "rootpath", None)) if args else None
+    if key:
+        lock = serialize_identical(key, wait_seconds(), say=lambda m: print(m, file=sys.stderr, flush=True))
+        if lock is None:
+            pytest.exit(f"UNVERIFIED: identical run still in progress after {wait_seconds():g}s", returncode=3)
+        _STATE["identical"] = lock
     try:
-        permit, lane = _acquire(config, slots, weight, wait_seconds())
+        permit, lane = _acquire(config, slots, weight, wait_seconds(), bool(heavy))
     except process_budget.BudgetWaitExceeded as exc:
+        _release_identical()
         pytest.exit(f"UNVERIFIED: no test permit within {wait_seconds():g}s ({exc})", returncode=3)
     _STATE["permit"] = permit
     if lane == "micro":
@@ -166,7 +304,14 @@ def pytest_sessionstart(session) -> None:
               file=sys.stderr, flush=True)
 
 
+def _release_identical() -> None:
+    lock = _STATE.pop("identical", None)
+    if lock is not None:
+        process_budget._unlock(lock)  # releases the lock and closes the handle
+
+
 def pytest_sessionfinish(session) -> None:
+    _release_identical()
     _STATE.pop("capman", None)
     stop = _STATE.pop("stop", None)
     if stop is not None:

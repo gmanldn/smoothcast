@@ -280,8 +280,9 @@ def _playhead_source() -> str:
 
 def _optimistic_source() -> str:
     source = portal._HTML
-    start = source.index("function optimisticTransport(")
-    return source[start:source.index("\nfunction ", start + 1)]
+    start = source.index("let transportRollback=null;")
+    end = source.index("function optimisticTransport(")
+    return source[start:source.index("\nfunction ", end + 1)]
 
 
 HARNESS = r"""
@@ -336,9 +337,13 @@ optimisticTransport("seek",300);
 now+=4100;trackPlayhead({...film,position:14});
 assert.equal(shown(),14,"after the hold the receiver is authoritative");
 optimisticTransport("seek",200);
-optimisticTransport("rejected");
+assert.equal(shown(),200);
+rollbackTransport();
+assert.equal(playheadHold,null);
+assert.ok(Math.abs(shown()-14)<1e-6,"a failed seek restores the playhead it replaced");
 trackPlayhead({...film,position:14.1});
-assert.ok(Math.abs(shown()-14.1)<1e-6,"a failed command never keeps its guess");
+frame(600);
+assert.ok(Math.abs(shown()-14.7)<1e-6,"and the next snapshot is followed, with no hold");
 optimisticTransport("seek",250);
 trackPlayhead({...film,title:"Next film",position:0});
 assert.equal(shown(),0,"other media is never held back");
@@ -377,4 +382,5 @@ trackPlayhead({...film,position:600});assert.equal(frames.length,0);
 def test_page_sends_seek_optimistically_and_releases_on_failure():
     script = portal._HTML
     assert 'if(!busy&&action==="seek")optimisticTransport(action,value);' in script
-    assert 'if(!queueEdit)optimisticTransport("rejected");' in script
+    rollback = script.split("function rollbackTransport(", 1)[1].split("function optimisticTransport(", 1)[0]
+    assert "playheadHold=null;" in rollback and "if(!queueEdit)rollbackTransport();" in script

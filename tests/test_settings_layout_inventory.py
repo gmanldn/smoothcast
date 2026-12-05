@@ -141,3 +141,16 @@ def test_valid_host_settings_are_returned_unchanged():
     assert settings_catalog.validate_host_setting("quality_auto", False) == ("quality_auto", False)
     assert settings_catalog.validate_host_setting("portal_port", 0) == ("portal_port", 0)
     assert settings_catalog.validate_host_setting("portal_port", 50000) == ("portal_port", 50000)
+
+
+def test_one_section_at_a_time_hides_by_class_and_narrow_screens_get_a_selector():
+    js, css = portal_page_js.JS, portal_page_css.CSS
+    nav = settings_catalog.settings_jump_html()
+    assert 'id="settingsGroupSelect"' in nav and nav.count("<option") == len(settings_catalog.SETTINGS_JUMP_GROUPS)
+    assert "sc-pane-off" in js and "aria-current" in js and 'addEventListener("hashchange"' in js
+    assert "#advancedPanel .sc-pane-off" in css
+    assert "position:sticky" in css[css.index("#advancedPanel>.settings-jump{"):][:200]
+    assert "@media(max-width:760px){#advancedPanel{" in css
+    # The sub-navigation is the pane's own direct child, before every group, and not part of the catalogue.
+    assert REGION.index('id="settingsJump"') < REGION.index('id="settingsYou"')
+    assert 'id="settingsJump"' not in settings_catalog.web_overview_html()

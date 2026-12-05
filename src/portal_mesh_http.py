@@ -124,6 +124,7 @@ def _serve(handler, stream) -> None:
         handler.connection.settimeout(STREAM_TIMEOUT_S)
         handler.close_connection = True
         handler.send_response(200)
+        handler._is_stream = True  # timed as portal.stream, not portal.request (#2429)
         for name, value in (("Content-Type", "text/event-stream; charset=utf-8"),
                             ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
                             ("X-Content-Type-Options", "nosniff"), ("Connection", "close")):

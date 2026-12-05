@@ -194,6 +194,22 @@ only; the symlink and foreign-user guards never touch real user files.
 - A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
   `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
 - Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
+- The opt-out is a host-gated courtesy for nested runs, not a bypass: when load1 is above
+  `SMOOTHCAST_PYTEST_GATE_LOAD` (default 12) or MemAvailable is below
+  `SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB` (default 1024) the run takes a permit anyway (or exits 3
+  UNVERIFIED after `SMOOTHCAST_PYTEST_PERMIT_WAIT`). `SMOOTHCAST_PYTEST_GATE=0` disables the gate.
+  A parent-held permit (`SMOOTHCAST_PERMIT_HELD`) is never gated, so nested runs and the micro lane are unchanged.
+- Weight: named test files whose source mentions `sc_core_daemon`, `daemon_isolation`, `headless_e2e`,
+  `mark.e2e`/`mark.major_browser` or `playwright` start real daemons or browsers. They add
+  `SMOOTHCAST_PYTEST_DAEMON_WEIGHT` (default 1) slots to the permit weight and never take the micro lane.
+  Directory and testpaths runs are not scanned (their weight is the worker count).
+- Identical runs: a run with explicit arguments takes an advisory lock keyed on HEAD, the uncommitted
+  diff, untracked names and the pytest arguments (`<budget dir>/identical-<key>.lock`). A second
+  identical run prints "identical test run already running" and waits (serialized, never a reused
+  result) before taking its permit, so it never doubles the load.
+- Ship's local checks run the impact-selected files with `-x` (stop at the first failure) and a
+  `SMOOTHCAST_SHIP_CHECK_SECONDS` cap (default 90). Files not finished are UNVERIFIED and deferred to
+  batch_certify / hosted CI (#3539); never a pass.
 - Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
   static, because any conftest change makes `impact_select` run the full suite.
 
