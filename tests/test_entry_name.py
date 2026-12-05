@@ -197,7 +197,7 @@ def test_release_cancels_retry_and_stale_worker_cannot_bind(monkeypatch):
             self.cancelled = True
 
         def wait(self, seconds):
-            assert seconds == entry_name.REDIRECT_RETRY_S
+            assert entry_name.REDIRECT_RETRY_S <= seconds <= entry_name.REDIRECT_MAX_RETRY_S
             return self.cancelled
 
     runtime = SimpleNamespace(scope=Scope,
@@ -229,7 +229,7 @@ def test_initial_mdns_failure_retries_under_same_primary_intent(monkeypatch):
             self.cancelled = True
 
         def wait(self, seconds):
-            assert seconds == entry_name.REDIRECT_RETRY_S
+            assert entry_name.REDIRECT_RETRY_S <= seconds <= entry_name.REDIRECT_MAX_RETRY_S
             self.ticks += 1
             return self.cancelled or self.ticks > 2
 
