@@ -52,6 +52,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             _state_shows(ann, "Paused")
             toggle.filter(has_text="Resume").wait_for(timeout=8000)
 
+            ann.page.locator("#npFine > summary").click()
             forward = ann.page.locator("#seekForwardTen")
             forward.wait_for(state="visible")
             wait_until(forward.is_enabled, "+10 s to enable for a seekable session")
@@ -243,6 +244,7 @@ def test_a_second_guest_pauses_seeks_back_and_stops_and_the_first_guest_follows(
             for guest in (ann, ben):
                 guest.open("homePanel")
                 guest.page.locator("#title").filter(has_text="track0.mp3").wait_for(timeout=8000)
+            ben.page.locator("#npFine > summary").click()
             back = ben.page.locator("#seekBackTen")
             wait_until(back.is_enabled, "-10 s to enable", pump=ann.page)
 
