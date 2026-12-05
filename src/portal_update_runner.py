@@ -107,6 +107,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
                     prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
+                    baseline=lambda: auto_update.selected_revision(install_root),
                     settle=lambda tip: auto_update.settle_generation(
                         install_root, stage_root / tip[:12], tip, service_owner=True),
                     busy=busy, quit_app=quit_app)
@@ -199,16 +200,15 @@ class PersistentStageRunner:
     MIN_UPTIME_S = 120.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
-                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None):
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         # Staging, verification and the release export run here, while the previous
         # generation still serves, so the restart window only switches (#4070).
-        self._prepare, self._prepared = prepare, None
+        self._prepare, self._prepared, self._baseline = prepare, None, baseline
         self._settle, self._advance_lock = settle, threading.Lock()
-        self._restarting = False
         # A click during a cast arms the restart for when casting stops (#3987).
-        self._armed = False
+        self._restarting = self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
         self._started, self._refuse = clock(), update_admission.RefusalLog(clock)  # last refusal (#4081)
 
@@ -237,6 +237,7 @@ class PersistentStageRunner:
             casting = self._casting()
             result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
                           restart_armed=self._armed, bounce_blocked=self._refuse.reason,
+                          prepare_blocked=update_admission.prepare_refusal.reason,
                           auto_restart=(self._bounce is not None and self._busy is not None
                                         and self._quit is not None),
                           message=("Restarts when casting and transfers finish; casting is never interrupted."
@@ -271,19 +272,18 @@ class PersistentStageRunner:
         return False
 
     def _prepare_ahead(self, tip) -> bool:
-        """Run the pre-bounce work once per candidate; never while casting, never raising."""
-        if self._prepare is None or self._prepared == tip:
+        """Run the pre-bounce work once per candidate and baseline; never while casting, never raising."""
+        key = update_admission.prepared_key(tip, self._baseline)
+        if self._prepare is None or self._prepared == key:
             return True
         if not tip or self._casting():  # idle-only: preparation must not compete with playback
             return self._refuse("no_candidate" if not tip else "prepare_busy")
         try:
             if self._prepare(tip) is True:
-                self._prepared = tip
+                self._prepared = key
                 return True
         except Exception as exc:  # noqa: BLE001 - an unprepared candidate is simply not bounced
-            import error_log
-            error_log.log_throttled("update_prepare", f"Update preparation failed ({type(exc).__name__})",
-                                    code="app.update_prepare_failed")
+            update_admission.log_failure("update_prepare", exc)
         return self._refuse("prepare_refused")
 
     def _try_bounce(self, tip):
