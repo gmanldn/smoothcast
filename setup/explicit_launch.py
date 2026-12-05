@@ -27,6 +27,36 @@ def _env() -> dict:
             if k not in excluded and not k.startswith("GIT_")}
 
 
+BACKUP_PREFIX = ".smoothcast-runtime-backup-"
+BACKUP_OWNER = ".smoothcast-owned-by"
+
+
+def prune_runtime_backups(installed: Path) -> list[Path]:
+    """Remove only retired runtime backups this installer created for ``installed``.
+
+    A backup is owned when it is a real (non-link) sibling directory with our
+    prefix whose owner marker names exactly this install root. Anything else,
+    including legacy unmarked backups, is left alone. Idempotent.
+    """
+    removed = []
+    try:
+        parent = installed.resolve().parent
+        siblings = sorted(parent.glob(BACKUP_PREFIX + "*"))
+    except OSError:
+        return removed
+    for entry in siblings:
+        try:
+            if entry.is_symlink() or not entry.is_dir() or entry.resolve().parent != parent:
+                continue
+            if (entry / BACKUP_OWNER).read_text(encoding="utf-8").strip() != str(installed.resolve()):
+                continue
+            shutil.rmtree(entry)
+            removed.append(entry)
+        except (OSError, ValueError):
+            continue
+    return removed
+
+
 def _stop(installed: Path, stage: Path) -> bool:
     """Use a runtime with psutil; scan/clean in the same interpreter on all OSes."""
     import fresh_start
@@ -66,7 +96,8 @@ def _clean_runtime(installed: Path, enabled: bool):
         return
     if runtime.is_symlink() or not runtime.is_dir():
         raise ValueError("Refusing to rebuild a linked or non-directory runtime")
-    backup = Path(tempfile.mkdtemp(prefix=".smoothcast-runtime-backup-", dir=installed.parent))
+    backup = Path(tempfile.mkdtemp(prefix=BACKUP_PREFIX, dir=installed.parent))
+    (backup / BACKUP_OWNER).write_text(str(installed.resolve()), encoding="utf-8")
     saved = backup / ".venv"
     moved = False
     try:
@@ -83,6 +114,7 @@ def _clean_runtime(installed: Path, enabled: bool):
             elif runtime.exists():
                 runtime.unlink()
             saved.rename(runtime)
+        (backup / BACKUP_OWNER).unlink(missing_ok=True)
         backup.rmdir()
         raise
     else:
