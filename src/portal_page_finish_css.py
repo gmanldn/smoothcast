@@ -90,11 +90,13 @@ header.app-bar::after{display:none}
 """
 
 
-# Queue workspace: match Live width, one management bar and one contribution surface.
+# One joined-room workspace; login retains its existing narrower layout.
 CSS += r"""
 @media(min-width:1100px){
-  main:has(#dashboard:not([hidden])[data-room-blade="queuePanel"]){max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px)}
+  main:has(#dashboard:not([hidden])){width:100%;max-width:none;padding-inline:clamp(var(--sc-space-md),2vw,28px)}
 }
+#dashboard{min-width:0}
+/* Queue workspace: one management bar and one contribution surface. */
 #queuePanel .queue-management,#queuePanel .queue-contribution{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);padding:var(--sc-space-md);margin:var(--sc-space-sm) 0}
 #queuePanel .queue-management-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);justify-content:space-between}
 #queuePanel .queue-management .queue-toolbar{flex:1 1 auto;min-width:0;margin:0;padding:0;gap:var(--sc-space-xs)}

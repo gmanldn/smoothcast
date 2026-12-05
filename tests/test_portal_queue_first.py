@@ -238,7 +238,7 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert page.ids["openUploadEntry"]["href"] == "#uploadCard"
     assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
     assert page.ids["openFindEntry"]["href"] == "#findPanel"
-    assert 'main:has(#dashboard:not([hidden])[data-room-blade="queuePanel"]){max-width:1680px' in html
+    assert "main:has(#dashboard:not([hidden])){width:100%;max-width:none;" in html
 
 
 def test_queue_feedback_has_no_idle_approval_message():

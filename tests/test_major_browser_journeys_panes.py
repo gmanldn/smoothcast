@@ -32,3 +32,36 @@ def test_each_tab_shows_only_its_pane_and_does_not_drift():
                 assert page.evaluate(STATE) == first, "the page moved on its own"
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280, 1920, 2560])
+def test_every_pane_uses_the_same_available_workspace(width):
+    from playwright.sync_api import expect
+
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Width check", (width, 900))
+            page = guest.page
+            panes = page.locator("#dashboard > nav a").evaluate_all(
+                "links => links.map(a => a.getAttribute('href').slice(1))")
+            assert len(panes) == 8 and len(set(panes)) == 8
+            dashboard = page.locator("#dashboard")
+            main = page.locator("main").first
+            # Default Live before navigation must share the same width.
+            expect(page.locator("#homePanel")).to_be_visible()
+            reference = main.bounding_box()["width"]
+            assert abs(reference - width) <= 24, (width, reference)
+            for pane in panes:
+                guest.open(pane)
+                expect(dashboard).to_have_attribute("data-room-blade", pane)
+                box = page.locator(f"#{pane}").bounding_box()
+                dash = dashboard.bounding_box()
+                assert box is not None and dash is not None
+                assert abs(main.bounding_box()["width"] - reference) <= 1, (width, pane)
+                assert abs(box["x"] - dash["x"]) <= 1, (width, pane, box, dash)
+                assert abs(box["width"] - dash["width"]) <= 1, (width, pane, box, dash)
+                assert page.evaluate(STATE)["shown"] == [pane]
+                assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1
+    finally:
+        room.close()
