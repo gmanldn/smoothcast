@@ -164,7 +164,7 @@ def bind_room_server(address, pin, dispatch, **kwargs):
                     raise
     if denied:
         error_log.log("Automatic node ports 666–675 require LAN listener setup; using an unprivileged fallback.",
-                      code="entry.node_port.needs_setup")
+                      code="entry.node_port_needs_setup")
     for port in range(FALLBACK_ROOM_PORT, FALLBACK_ROOM_PORT + 10):
         try:
             return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), True

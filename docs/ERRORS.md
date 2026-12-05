@@ -544,6 +544,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Use an SRT or other supported subtitle file.
   2. Turn subtitles off.
 
+<a id="errors-entry-node-port-needs-setup"></a>
+## `entry.node_port_needs_setup`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast could not use its usual node port, so it is using a different one.
+- Try:
+  1. No action is needed to keep using SmoothCast on this computer.
+  2. Run the LAN listener setup so other devices can reach the usual node port.
+
 <a id="errors-portal-missing-capability"></a>
 ## `portal.missing_capability`
 
