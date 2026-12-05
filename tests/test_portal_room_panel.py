@@ -91,6 +91,8 @@ assert.equal(f(1).role.textContent,"Guest");
 assert.equal(f(1).hint.textContent,"Adding to Up Next");
 assert.equal(f(0).hint.textContent,"Active just now");
 assert.equal(f(2).hint.textContent,"Away");assert.match(f(2).state.textContent,/Away/);
+// #3982: spoken presence sits beside the coloured dot, so its text never sits on the dot's fill.
+cards.forEach(c=>{assert.equal(c._p.dot.children.length,0);assert.equal(c._p.state.parent,c)});
 assert.equal(nodes.roomLive.textContent,"Live");assert.equal(nodes.peopleEmpty.hidden,true);
 // A second render reuses the very same card nodes (no flicker, focus survives).
 const before=[...cards];
