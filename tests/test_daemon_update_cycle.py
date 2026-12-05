@@ -17,7 +17,7 @@ import sys
 import threading
 import types
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +29,7 @@ for sub in ("setup", "src"):
         sys.path.insert(0, str(ROOT / sub))
 import auto_update as A  # noqa: E402
 import headless_owner  # noqa: E402
+from http_listener import ThreadingHTTPServer  # noqa: E402 - the old room binds like the product
 import portal_update_runner  # noqa: E402
 import update_installed  # noqa: E402
 
@@ -37,7 +38,7 @@ NEW = "c" * 40
 
 # Stub of the installed ``sc.py``: serves its generation on loopback, preferring the old port.
 STUB_SC = r'''
-import http.server, json, os, socket, sys
+import http.server, json, os, socket, socketserver, sys
 gen = open(os.path.join(os.path.dirname(__file__), "src", ".smoothcast-build")).readline().strip()
 if "--web-daemon" not in sys.argv:
     sys.exit(3)
@@ -51,6 +52,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 class S(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
+    def server_bind(self):  # like http_listener (#4052): the real daemon's bind never waits on DNS
+        socketserver.TCPServer.server_bind(self)
 try:
     srv = S(("127.0.0.1", int(os.environ["SC_TEST_PORT"])), H)
 except OSError:

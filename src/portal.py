@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from functools import lru_cache, wraps
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import guest_messages
 import hashlib
 import errno
@@ -39,6 +39,7 @@ import smoothcast_assets
 import error_log
 import exporters
 import failure_boundary
+from http_listener import ThreadingHTTPServer
 import task_runtime
 import peer_discovery
 import participant_panel
