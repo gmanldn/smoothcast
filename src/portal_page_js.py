@@ -281,7 +281,7 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
   const art=x?str(x.art):"",sameOrigin=art.startsWith("/")&&!art.startsWith("//")&&!art.includes("\\");
   const v={...s,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
     active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:"",media_size:"",
-    can_preview:false,preview_id:null,cover_id:null,cover_title:title,cover_year:app,queue_playing_id:null};
+    can_preview:false,preview_id:null,cover_id:typeof s.cover_id==="string"?s.cover_id:null,cover_title:title,cover_year:app,queue_playing_id:null};
   if(!x)return {...v,state:"EXTERNAL",state_label:"External · "+(app||"another app"),position:0,duration:0,length_label:"",can_play_pause:false,can_stop:false,can_seek:false};
   const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
   // An unknown position never runs a clock: BUFFERING holds it while Pause stays offered.
