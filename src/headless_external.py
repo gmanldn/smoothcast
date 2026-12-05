@@ -109,6 +109,46 @@ def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
     return True, seekable
 
 
+def _continuous_metadata(previous, current):
+    """Retain identity evidence across partial samples of a proven media session.
+
+    Live time, duration, commands and volume are never carried forward.
+    Mirroring may change source tabs without changing its transport session.
+    """
+    if (not previous or playback_state.external_is_mirroring(previous)
+            or playback_state.external_is_mirroring(current)):
+        return current
+    session = current.get("media_session_id")
+    content, app = current.get("content_id"), current.get("app_id")
+    if (type(session) is not int or session <= 0
+            or not isinstance(content, str) or not content
+            or not isinstance(app, str) or not app
+            or (session, content, app) != (previous.get("media_session_id"),
+                                          previous.get("content_id"), previous.get("app_id"))):
+        return current
+    old_title = playback_state._sender_media_title(previous)
+    new_title = playback_state._sender_media_title(current)
+    old_query = playback_state.external_title_query(previous)
+    new_query = playback_state.external_title_query(current)
+    if (new_title and new_title != old_title) or (new_query and new_query != old_query):
+        return current
+    if not old_title and not old_query:
+        return current
+    result = dict(current)
+    prior_meta = previous.get("media_metadata")
+    next_meta = current.get("media_metadata")
+    meta = dict(next_meta) if isinstance(next_meta, dict) else {}
+    if isinstance(prior_meta, dict):
+        for key in ("seriesTitle", "season", "episode", "seasonNumber", "episodeNumber", "images"):
+            if key not in meta and key in prior_meta:
+                meta[key] = prior_meta[key]
+    if not new_title and old_title:
+        meta["title"] = old_title
+    if meta:
+        result["media_metadata"] = meta
+    return result
+
+
 class ExternalPlayback:
     """Pure-ish model: samples in, contract out. Duration lookups run on ``submit``."""
 
@@ -231,6 +271,8 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            if receiver == self._receiver:
+                info = _continuous_metadata(self._info, info)
             bridge_changed = self._sender.reconcile(sender_metadata.mirror_key(receiver, info))
             if self.duration_cache is not None:
                 from external_media_harvest import ExternalHarvester
