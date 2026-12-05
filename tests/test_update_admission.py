@@ -53,3 +53,17 @@ def test_probe_and_unknown_activity_defer_without_stranding_admission():
     assert gate.reserve(lambda: False)
     assert not work()
     gate.release()
+
+
+def test_unreadable_activity_refuses_the_restart_and_is_logged(monkeypatch):
+    import error_log
+    logged = []
+    monkeypatch.setattr(error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    gate = update_admission.Admission()
+
+    def broken():
+        raise RuntimeError("probe failed")
+
+    assert not gate.reserve(broken)
+    assert logged == ["runtime.background_job_failed"]
+    assert gate.reserve(lambda: False)  # the failed reservation was released
