@@ -372,7 +372,10 @@ SCHEMAS = {
         # Browser v3 sampled fingerprint: when the requester's own verified copy
         # is already stored, the host casts/queues it and answers 200
         # {existing: id} instead of 201 with a new upload (#4014).
-        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        # Seconds read by the browser from the media header: a provisional length
+        # for Now Playing until the host's ffprobe confirms it (#4000).
+        "duration": {"type": "number", "exclusiveMinimum": 0}}},
 }
 
 

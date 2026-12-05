@@ -167,14 +167,18 @@ def test_the_waiter_never_walks_the_cache_directory(monkeypatch, tmp_path):
     for i in range(10_000):
         (tmp_path / f"unrelated-{i:05d}.bin").write_bytes(b"")
     _write_hls(tmp_path, session_playlist(), [_ts(0), _ts(1)])
-    walks = []
     path_type = type(tmp_path)
-    for name in ("glob", "rglob", "iterdir"):
-        monkeypatch.setattr(path_type, name,
-                            lambda self, *a, _n=name, **k: walks.append(_n) or iter(()))
-    for name in ("scandir", "listdir", "walk"):
-        monkeypatch.setattr(streamer.os, name,
-                            lambda *a, _n=name, **k: walks.append(_n) or iter(()))
-    clock, session = _session(monkeypatch, tmp_path, lambda now: progress_model.EMPTY)
-    assert session._wait_for_segments(2) is True
-    assert walks == []
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("segment readiness must not enumerate the cache")
+
+    # Path methods, os and time are process-global. Restore them before
+    # pytest does fixture cleanup, including when the assertion fails.
+    with monkeypatch.context() as patch:
+        clock, session = _session(patch, tmp_path, lambda now: progress_model.EMPTY)
+        for name in ("glob", "rglob", "iterdir"):
+            patch.setattr(path_type, name, forbidden)
+        for name in ("scandir", "listdir", "walk"):
+            patch.setattr(streamer.os, name, forbidden)
+        assert session._wait_for_segments(2) is True
+        assert clock.now - 1000.0 < 1

@@ -16,6 +16,7 @@ import link_acquisition
 import settings
 import update_action
 import update_admission
+from update_runner_wrappers import IdleDaemonRunner, RetryableInitRunner  # noqa: F401 - re-exported
 
 
 PORTABLE_UPDATE_MESSAGE = (
@@ -107,6 +108,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
                     prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
+                    baseline=lambda: auto_update.selected_revision(install_root),
                     settle=lambda tip: auto_update.settle_generation(
                         install_root, stage_root / tip[:12], tip, service_owner=True),
                     busy=busy, quit_app=quit_app)
@@ -140,52 +142,6 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
         preserve=preserve, intent=intent, bounce=bounce)
 
 
-
-class RetryableInitRunner:
-    """Retry initialization explicitly; a staged marker never authorizes activation."""
-
-    def __init__(self, channel, reason, factory, *, service_owned=False):
-        import threading
-        self.channel, self.reason, self.factory = channel, reason, factory
-        self._runner = None
-        self._service_owned = service_owned
-        self._lock = threading.Lock()
-
-    @property
-    def service_owned(self):
-        # This flag only schedules checks; build_runner still enforces actual
-        # installation registration and supervisor ownership before staging.
-        runner = self._runner
-        return self._service_owned if runner is None else getattr(runner, "service_owned", False)
-
-    def snapshot(self):
-        runner = self._runner
-        if runner is not None:
-            return runner.snapshot()
-        return {"state": "failed", "message": f"Update service could not start ({self.reason}). Check again.",
-                "channel": self.channel, "behind": 0, "can_update": False,
-                "target_version": None, "candidate_label": None}
-
-    def check(self):
-        if not self._lock.acquire(blocking=False):
-            return self.snapshot()
-        try:
-            if self._runner is None:
-                result = self.factory()
-                if isinstance(result, RetryableInitRunner):
-                    self.reason = result.reason
-                    return self.snapshot()
-                self._runner = result
-            return self._runner.check()
-        finally:
-            self._lock.release()
-
-    def apply(self, *, confirmed=False):
-        if self._runner is None:
-            return {"ok": False, "message": "Check for updates first; nothing was changed."}
-        return self._runner.apply(confirmed=confirmed)
-
-
 class PersistentStageRunner:
     """Stage while running; request a voluntary idle exit for the supervisor.
 
@@ -199,16 +155,15 @@ class PersistentStageRunner:
     MIN_UPTIME_S = 120.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
-                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None):
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         # Staging, verification and the release export run here, while the previous
         # generation still serves, so the restart window only switches (#4070).
-        self._prepare, self._prepared = prepare, None
+        self._prepare, self._prepared, self._baseline = prepare, None, baseline
         self._settle, self._advance_lock = settle, threading.Lock()
-        self._restarting = False
         # A click during a cast arms the restart for when casting stops (#3987).
-        self._armed = False
+        self._restarting = self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
         self._started, self._refuse = clock(), update_admission.RefusalLog(clock)  # last refusal (#4081)
 
@@ -237,6 +192,7 @@ class PersistentStageRunner:
             casting = self._casting()
             result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
                           restart_armed=self._armed, bounce_blocked=self._refuse.reason,
+                          prepare_blocked=update_admission.prepare_refusal.reason,
                           auto_restart=(self._bounce is not None and self._busy is not None
                                         and self._quit is not None),
                           message=("Restarts when casting and transfers finish; casting is never interrupted."
@@ -271,19 +227,18 @@ class PersistentStageRunner:
         return False
 
     def _prepare_ahead(self, tip) -> bool:
-        """Run the pre-bounce work once per candidate; never while casting, never raising."""
-        if self._prepare is None or self._prepared == tip:
+        """Run the pre-bounce work once per candidate and baseline; never while casting, never raising."""
+        key = update_admission.prepared_key(tip, self._baseline)
+        if self._prepare is None or self._prepared == key:
             return True
         if not tip or self._casting():  # idle-only: preparation must not compete with playback
             return self._refuse("no_candidate" if not tip else "prepare_busy")
         try:
             if self._prepare(tip) is True:
-                self._prepared = tip
+                self._prepared = key
                 return True
         except Exception as exc:  # noqa: BLE001 - an unprepared candidate is simply not bounced
-            import error_log
-            error_log.log_throttled("update_prepare", f"Update preparation failed ({type(exc).__name__})",
-                                    code="app.update_prepare_failed")
+            update_admission.log_failure("update_prepare", exc)
         return self._refuse("prepare_refused")
 
     def _try_bounce(self, tip):
@@ -325,29 +280,6 @@ class PersistentStageRunner:
                                 if self._casting() else "Restart armed: it happens automatically in a moment.")}
         finally:
             self._advance_lock.release()
-
-
-class IdleDaemonRunner:
-    """Installed updates only: never interrupt or promise handoff of an active cast."""
-
-    def __init__(self, runner):
-        self.runner = runner
-
-    @property
-    def service_owned(self):
-        return getattr(self.runner, "service_owned", False)
-
-    def snapshot(self):
-        return self.runner.snapshot()
-
-    def check(self):
-        return self.runner.check()
-
-    def apply(self, *, confirmed=False):
-        result = self.runner.apply(confirmed=False)
-        if result.get("needs_confirmation"):
-            return {"ok": False, "message": "Playback is active, or a download is in progress. Update after it finishes."}
-        return result
 
 
 def room_transfers_active(server) -> bool:

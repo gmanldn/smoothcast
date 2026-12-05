@@ -45,8 +45,8 @@ class Element {
     return selector===":scope > li.empty"?this.children.find(x=>x.tag==="li"&&x.className.split(" ").includes("empty"))||null:null
   }
   setAttribute(name,value){this.attrs[name]=value}
-  getAttribute(name){return this.attrs[name]??null}
-  addEventListener(kind,fn){(this.listeners||(this.listeners={}))[kind]=fn}
+  addEventListener(){}
+  getAttribute(name){return name in this.attrs?this.attrs[name]:null}
   remove(){if(this.parent){const i=this.parent.children.indexOf(this);if(i>=0)this.parent.children.splice(i,1);this.parent=null}}
   get firstChild(){return this.children[0]||null}
 }
@@ -55,9 +55,9 @@ const queueElement=queue,frames=[];
 const document={createElement:tag=>new Element(tag)};
 const requestAnimationFrame=fn=>(frames.push(fn),frames.length);
 const fileUnits=n=>`${n} B`;
-const $=()=>null;  // no app-bar transfer badge or summary in this minimal DOM
-let cancelUpload=false,batchTotal=0;
-const clock=n=>String(n),meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"";
+const $=()=>null;  // paintIncoming reads optional header badges; absent in this DOM stub
+let cancelUpload=false,batchTotal=0;  // page state read by the per-row Cancel button
+const meterTransfer=()=>({rate:0,elapsed:0}),transferLine=()=>"",monitorText=()=>{};  // later page helpers, not under test here
 function flush(){while(frames.length)frames.shift()()}
 """
     checks = r"""

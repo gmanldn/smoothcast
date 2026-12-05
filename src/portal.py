@@ -28,6 +28,7 @@ import actions
 import api_spec
 import lan_guard
 import latency_stats
+import cast_first_paint
 import portal_upload_reuse
 import portal_commands
 import room_policy
@@ -78,6 +79,7 @@ import portal_preview
 from browser_range_transport import RangeRegistry
 from growing_file import Stalled
 import settings_catalog
+import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_uploads
@@ -480,6 +482,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         # Copy request data before the HTTP handler returns; never retain its socket.
         payload = {"path": result["cast_path"], "name": result["name"],
                    "upload_id": upload_id, "early": True,
+                   "duration": cast_first_paint.upload_seconds(self, upload_id),
                    "client": result.get("client", ""), "_portal_auth_key": key}
 
         started = []
@@ -1045,7 +1048,8 @@ class _Handler(BaseHTTPRequestHandler):
             t0 = self._req_t0
             if t0 is not None:   # skip idle keep-alive timeouts; numbers only, no path/peer
                 name = "portal.stream" if self._is_stream else "portal.request"
-                latency_stats.shared().record(name, (time.monotonic() - t0) * 1000.0)
+                portal_route_label.record(latency_stats.shared(), name, getattr(self, "command", None),
+                                          getattr(self, "path", None), (time.monotonic() - t0) * 1000.0)
 
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
@@ -1224,6 +1228,7 @@ class _Handler(BaseHTTPRequestHandler):
         items = state.get("queue")
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "muted", "can_seek", "active", "busy",
+            "duration_provisional", "starting",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",
@@ -1780,6 +1785,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self.server.uploads.revoke_owner_keys({key})
                     return self._error(403, guest_messages.ACCESS_REMOVED)
                 portal_pool.note_started(self.server, created.get("id"), token)
+                # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
+                cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
             except PortalRequestError as exc:
                 return self._exception_error(exc)
             except portal_uploads.UploadError as exc:
@@ -1817,6 +1824,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.dispatch("queue_add" if queue_only else "cast_upload", {
                             "path": str(media_path), "name": name,
                             "upload_id": upload_id, "early": False,
+                            "duration": cast_first_paint.upload_seconds(self.server, upload_id),
                             "cast_target": self.server.uploads.cast_target(token, upload_id),
                             "_portal_source": "upload",
                             "client": self.client_address[0],
@@ -2531,10 +2539,10 @@ __SC_ROOM_NAV__
 </section>
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
 <h2 id="quickCastHeading">Cast or add media</h2>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
+<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Show upload, YouTube, magnet and find shortcuts">Add</button></div>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
 </section>
-<div class="home-actions" role="group" aria-label="Quick actions">
+<div class="home-actions" id="homeActions" role="group" aria-label="Quick actions" hidden>
 <a class="home-action" id="homeUpload" href="#uploadCard" title="Send a file from this phone or computer to the room"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 20h16"/></svg></span><strong>Upload or transfer</strong><span>Send a file from this device</span></a>
 <a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></svg></span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>

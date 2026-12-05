@@ -48,7 +48,6 @@ const requestAnimationFrame=f=>{f();return 0};
 const fileUnits=n=>n+"B",clock=n=>String(n);
 const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"";
 function showError(id,msg){$(id).textContent=msg}
-function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text}
 async function refresh(){}
 let postImpl=async()=>({message:"Cancellation requested"});
 async function post(path,body){posts.push([path,body]);return postImpl(path,body)}
@@ -58,7 +57,9 @@ els.cancelUpload.listeners.click=()=>{uploadClicks++;cancelUpload=true};
 
 def _script():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")]
+    # monitorText is a later page helper paintIncoming calls; stubbed here exactly as the page defines it.
+    stub = "function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text}\n"
+    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")] + stub
 
 
 def _node(checks: str) -> None:
@@ -250,8 +251,7 @@ FULL_PAGE = r"""
 const vm=require("node:vm"),assert=require("node:assert/strict");
 class El{
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
-    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;
-    this.value=tag==="progress"||tag==="meter"?0:""}  // like the DOM: inputs hold strings
+    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
   get firstChild(){return this.children[0]||null}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
   replaceChildren(...n){this.children=[];this.append(...n)}
@@ -265,8 +265,7 @@ class El{
 }
 const lenient=o=>new Proxy(o,{
   get(t,k){if(k in t||typeof k==="symbol"||k==="then")return t[k];const f=function(){return lenient(new El("x"))};
-    return new Proxy(f,{get:(_,p)=>p===Symbol.toPrimitive?()=>"":p===Symbol.iterator?function*(){}:p==="length"?0:undefined,
-      apply:()=>undefined})},
+    return new Proxy(f,{get:(_,p)=>p===Symbol.toPrimitive?()=>"":p==="length"?0:undefined,apply:()=>undefined})},
   set(t,k,v){t[k]=v;return true}});
 const els={};
 const document={getElementById:id=>els[id]||(els[id]=lenient(new El("x"))),createElement:t=>lenient(new El(t)),
