@@ -737,3 +737,25 @@ def test_mirroring_never_invents_a_source_timeline(tmp_path):
     assert published[-1]["duration_label"] == snap["duration_label"]
     model.observe("tv", sample, ours=False)
     assert model.snapshot()["duration_label"] == "Tab mirroring"
+
+
+def test_headless_nested_title_survives_generic_receiver_and_late_runtime():
+    provider = Provider()
+    model, pending, published = _lookup_model({}, provider)
+    sample = {"player_state": "PLAYING", "current_time": 10.0,
+              "title": "Default Media Receiver", "display_name": "Default Media Receiver",
+              "media_session_id": 1, "content_id": "opaque-external-content",
+              "media_metadata": {"title": "2001.A.Space.Odyssey.1968.1080p.mkv"}}
+    model.observe("tv", sample, ours=False)
+    assert "2001" in model.snapshot()["title"]
+    assert model.snapshot()["duration"] is None
+    work, done = pending.pop()
+    work()
+    done()
+    snap = model.snapshot()
+    assert provider.calls == [("title", ("film", "2001 a space odyssey", 1968, 0))]
+    assert snap["duration"] == 5400.0 and snap["duration_provenance"] == "provider"
+    assert snap["position"] >= 10.0 and not snap["can_seek"]
+    assert published == [1]
+    model.observe("tv", {**sample, "player_state": "IDLE"}, ours=False)
+    assert model.snapshot() is None
