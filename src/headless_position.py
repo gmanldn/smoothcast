@@ -40,7 +40,7 @@ class StreamClock:
                 self._set_display_state("BUFFERING")
                 return
             if state not in {"PLAYING", "PAUSED", "BUFFERING"}:
-                return
+                state = self._display_state  # older ports may omit player_state
             if isinstance(current, bool) or not isinstance(current, (int, float)):
                 self._set_display_state(state)
                 return
