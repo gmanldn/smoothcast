@@ -171,3 +171,24 @@ if __name__ == "__main__":
     for test in tests:
         test()
     print(f"Splash readiness: {len(tests)} regression checks passed")
+
+
+def test_update_restart_is_explained_with_elapsed_time_and_never_spins_forever():
+    _run(r"""
+Date.now=()=>now;
+window.scBootUpdate();
+assert(!nodes.scBootHint.hidden);
+assert(/restarting \(update\)\. 0 s elapsed/.test(nodes.scBootHint.textContent));
+tick(3000);assert(/restarting \(update\)\. 3 s elapsed/.test(nodes.scBootHint.textContent));
+tick(30000);assert(/30 s elapsed/.test(nodes.scBootHint.textContent));
+assert(!nodes.scBootRetry.hidden);assert(window.scBootPending());
+window.scBootUpdate();assert(timers.size>=1);
+window.scBootReady();assert(!window.scBootPending());
+tick(30500);assert.equal(timers.size,0);
+""")
+
+
+def test_roll_over_marks_the_splash_as_an_update_restart():
+    roll = JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
+    assert "window.scBootShow?.();window.scBootUpdate?.();" in roll
+    assert "scReloadWhenBack(back)" in roll

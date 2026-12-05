@@ -2353,9 +2353,9 @@ __SC_PAGE_CSS__
 </style><script id="scBootInit">
 (function(){
   const root=document.documentElement;
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,routed=false;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false;
   const node=id=>document.getElementById(id);
-  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer)};
+  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
   function paint(){
     const splash=node("scBoot");
     if(splash){splash.hidden=false;splash.classList.remove("sc-boot-fade")}
@@ -2368,16 +2368,28 @@ __SC_PAGE_CSS__
     if(pending)return;
     pending=true;clear();root.classList.add("sc-boot");paint();
     noticeTimer=setTimeout(()=>{
-      if(!pending)return;
+      if(!pending||tickTimer)return;
       const hint=node("scBootHint");
       if(hint){hint.textContent="Connecting to your SmoothCast room…";hint.hidden=false}
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
       const hint=node("scBootHint"),retry=node("scBootRetry");
-      if(hint){hint.textContent="Still reconnecting. Check that the SmoothCast computer is online.";hint.hidden=false}
+      if(hint&&!tickTimer){hint.textContent="Still reconnecting. Check that the SmoothCast computer is online.";hint.hidden=false}
       if(retry)retry.hidden=false;
     },30000);
+  };
+  // #3932: an update restart says so and counts up, so the wait is never an unexplained spinner.
+  // The caller's reload-when-back loop is bounded and ends the splash through scBootReady.
+  function paintUpdate(){
+    const hint=node("scBootHint");
+    if(hint){hint.textContent="SmoothCast is restarting (update). "+Math.max(0,Math.floor((Date.now()-updateAt)/1000))+" s elapsed. This page reloads by itself.";hint.hidden=false}
+    tickTimer=setTimeout(paintUpdate,1000);
+  }
+  window.scBootUpdate=()=>{
+    if(!pending)window.scBootShow();
+    if(tickTimer)return;
+    updateAt=Date.now();clearTimeout(noticeTimer);paintUpdate();
   };
   window.scBootReady=()=>{
     if(!pending)return;
