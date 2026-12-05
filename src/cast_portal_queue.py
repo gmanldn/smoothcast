@@ -6,6 +6,7 @@ methods run on the GTK main thread because ``PortalQueueMixin`` is part of
 """
 from __future__ import annotations
 
+import cache_first
 import guest_messages
 import hashlib
 from functools import lru_cache
@@ -423,26 +424,34 @@ class PortalQueueController:
                 # (#414); in-process callers (GTK Find, CLI helpers) already act
                 # on the live queue they hold.
                 w._portal_check_queue_revision(payload)
+            source = ""
             try:
                 path = w._portal_library_path(payload.get("key"))
             except PortalRequestError:
-                return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
-                                                 payload.get("_portal_auth_key"))
+                path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
+                if path is None:
+                    return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
+                                                     payload.get("_portal_auth_key"))
+                source = cache_first.FROM_CACHE
             # Like validated uploads, a library queue edit does not own the receiver.
             w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library")
             if str(path) not in w.queue:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
-            return "Added to the queue."
+            return f"Added to the queue {source}." if source else "Added to the queue."
         if operation == "play_key":
             # Play a library search result now (#414): enqueue the validated
             # local path, then start that exact item. Remote-only results are
             # not playable yet; they must never be reported as started.
             if "queue_revision" in payload:
                 w._portal_check_queue_revision(payload)
+            source = ""
             try:
                 path = w._portal_library_path(payload.get("key"))
             except PortalRequestError:
-                raise PortalRequestError(409, UNAVAILABLE_COPY) from None
+                path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
+                if path is None:
+                    raise PortalRequestError(409, UNAVAILABLE_COPY) from None
+                source = cache_first.FROM_CACHE
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
             w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), "library")
@@ -451,6 +460,8 @@ class PortalQueueController:
             reason = w._cast_path(pathlib.Path(str(path)), 0.0)
             if reason is not None:
                 raise PortalRequestError(409, reason)
+            if source:
+                return f"Playback requested {source}; waiting for the room receiver."
             return "Playback requested; waiting for the room receiver."
         if operation == "queue_play":
             index = w._portal_queue_index(payload.get("id"))
