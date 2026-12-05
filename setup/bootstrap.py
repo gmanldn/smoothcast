@@ -1,8 +1,8 @@
 """SmoothCast installer: Python 3.10+ and operating-system built-ins only.
 
-Native GTK4/libadwaita and FFmpeg must be installed through the platform's
-package manager. Never silently report installation success when native GTK,
-the CLI, or the isolated runtime is missing.
+FFmpeg must be installed through the platform's package manager. Never report
+installation success when the CLI or isolated runtime is missing. The retired
+native interface is not a provisioning option.
 
 This is a bootstrapper, not a guarantee of cross-platform feature parity.
 """
@@ -77,85 +77,52 @@ HOMEBREW_INSTALL_URL = (
 WINDOWS_PACKAGES = (
     "mingw-w64-ucrt-x86_64-python",
     "mingw-w64-ucrt-x86_64-python-pip",
-    "mingw-w64-ucrt-x86_64-python-gobject",
     # UCRT64 cannot assume python.org binary wheels are ABI-compatible.
     "mingw-w64-ucrt-x86_64-python-psutil",
     "mingw-w64-ucrt-x86_64-python-zeroconf",
-    "mingw-w64-ucrt-x86_64-gtk4",
-    "mingw-w64-ucrt-x86_64-libadwaita",
-    "mingw-w64-ucrt-x86_64-gstreamer",
-    "mingw-w64-ucrt-x86_64-gst-plugins-base",
-    "mingw-w64-ucrt-x86_64-gst-plugins-good",
-    "mingw-w64-ucrt-x86_64-gst-libav",
     "mingw-w64-ucrt-x86_64-ffmpeg",
     "mingw-w64-ucrt-x86_64-gcc",  # pip may build pure/native dependencies
 )
-_WINDOWS_GTK_PREFIXES = ("python-gobject", "gtk4", "libadwaita", "gstreamer", "gst-")
 _MACOS_CORE = ("python", "ffmpeg")
-_MACOS_GTK = ("pygobject3", "gtk4", "libadwaita", "gstreamer")
-LINUX_PACKAGES = {
-    "apt-get": (
-        "python3-gi", "python3-gi-cairo", "gir1.2-gtk-4.0",
-        "gir1.2-adw-1", "python3-venv", "ffmpeg",
-        "libgtk-4-media-gstreamer", "gstreamer1.0-plugins-base",
-        "gstreamer1.0-plugins-good", "gstreamer1.0-libav",
-    ),
-    "dnf": ("python3-gobject", "gtk4", "libadwaita", "python3-pip",
-            "ffmpeg-free", "gstreamer1-plugins-base", "gstreamer1-plugins-good"),
-    "pacman": ("python-gobject", "gtk4", "libadwaita", "ffmpeg",
-               "gst-plugins-base", "gst-plugins-good", "gst-libav"),
-}
-
-
 LINUX_CORE_PACKAGES = {
     "apt-get": ("python3-venv", "ffmpeg"),
     "dnf": ("python3-pip", "ffmpeg-free"),
     "pacman": ("ffmpeg",),
 }
+LINUX_PACKAGES = LINUX_CORE_PACKAGES  # compatibility name; only web runtime packages
 
 
 def gtk_required(env: dict[str, str] | None = None) -> bool:
-    """GTK4/libadwaita/PyGObject is an opt-in extra (legacy native GUI only).
+    """Compatibility shim for older launch callers; GTK provisioning is retired.
 
-    The web UI, updates and the sc-core daemon never need it. Set
-    SMOOTHCAST_REQUIRE_GTK=1 to demand the native GUI stack (legacy path).
+    SMOOTHCAST_REQUIRE_GTK is intentionally ignored for new installations.
+    Historical generation validation lives separately in managed_probe.
     """
-    value = (env if env is not None else os.environ).get("SMOOTHCAST_REQUIRE_GTK", "")
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
 
 
 def windows_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
-    """MSYS2 package set: GTK/PyGObject/GStreamer only for the opt-in legacy GUI."""
-    if gtk_required(env):
-        return WINDOWS_PACKAGES
-    return tuple(p for p in WINDOWS_PACKAGES
-                 if not p.removeprefix("mingw-w64-ucrt-x86_64-").startswith(_WINDOWS_GTK_PREFIXES))
+    """Native Windows dependencies for the web-only runtime."""
+    return WINDOWS_PACKAGES
 
 
 def macos_packages(env: dict[str, str] | None = None) -> tuple[str, ...]:
-    """Homebrew formulae: GTK only for the opt-in legacy GUI."""
-    return _MACOS_CORE + (_MACOS_GTK if gtk_required(env) else ())
+    """Native macOS dependencies for the web-only runtime."""
+    return _MACOS_CORE
 
 
 def gui_ok(python: Path | str, *, env: dict[str, str] | None = None) -> bool:
-    """True when GTK is importable, or when GTK is not required (optional extra)."""
-    return (not gtk_required(env)) or works(python, GUI_CHECK, env=env)
+    """Compatibility shim: new installations have no native GUI to probe."""
+    return True
 
 
 def venv_site_flags(env: dict[str, str] | None = None) -> list[str]:
-    """``--system-site-packages`` only for the legacy GTK stack (distro PyGObject).
-
-    The web-only runtime is a clean venv: it must not see a system ``gi``.
-    """
-    return ["--system-site-packages"] if gtk_required(env) else []
+    """Never create a venv with access to system-site packages."""
+    return []
 
 
 def linux_packages(manager: str) -> tuple[str, ...]:
-    return LINUX_PACKAGES[manager] if gtk_required() else LINUX_CORE_PACKAGES[manager]
-
-
-class SetupError(RuntimeError):
-    pass
+    return LINUX_CORE_PACKAGES[manager]
 
 
 def say(message: str) -> None:
@@ -274,22 +241,8 @@ def pick_runtime(candidates: list[Path | str], *,
             return Path(candidate)
     raise SetupError(
         "No usable Python 3.10+ interpreter was found after installing native "
-        "packages (GTK4/libadwaita required only with SMOOTHCAST_REQUIRE_GTK=1)."
+        "packages."
     )
-
-
-def linux_media_ready(manager: str) -> bool:
-    """GTK's video decoder requires native media plugins, not just PyGObject."""
-    if manager == "apt-get":
-        try:
-            result = subprocess.run(
-                ["dpkg-query", "-W", "-f=${Status}", "libgtk-4-media-gstreamer"],
-                capture_output=True, text=True, timeout=5, check=False,
-            )
-            return result.returncode == 0 and "install ok installed" in result.stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-    return bool(shutil.which("gst-inspect-1.0"))
 
 
 def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
@@ -310,13 +263,13 @@ def install_linux(*, check: bool = False) -> tuple[Path, dict[str, str]]:
         if not ready or missing or not venv_ready:
             raise SetupError(
                 f"Linux prerequisites missing: python={not bool(ready)}"
-                f"{' (GTK required by SMOOTHCAST_REQUIRE_GTK)' if gtk_required() else ''}, "
+                ", "
                 f"tools={', '.join(missing) or 'none'}, "
                 f"venv/ensurepip={not venv_ready} "
                 "(on Debian/Ubuntu install python3-venv)"
             )
         return Path(ready), dict(os.environ)
-    if not ready or missing or not venv_ready or (manager is not None and gtk_required() and not linux_media_ready(manager)):
+    if not ready or missing or not venv_ready:
         if not manager:
             raise SetupError(
                 "Unsupported Linux package manager; supported: apt-get, dnf, pacman."
@@ -480,10 +433,9 @@ def windows_env(root: Path) -> dict[str, str]:
     )
     env["MSYSTEM"] = "UCRT64"
     env["MSYS2_ROOT"] = str(root.resolve())
-    # PyGObject's MSYS2 runtime needs an explicit DLL search directory.
-    if gtk_required(env):  # legacy native GUI only; the web-only runtime exports no GI paths
-        env["PYGI_DLL_PATH"] = str(root / "ucrt64" / "bin")
-        env["GI_TYPELIB_PATH"] = str(root / "ucrt64" / "lib" / "girepository-1.0")
+    # A stale desktop environment must not reintroduce GI into this runtime.
+    env.pop("PYGI_DLL_PATH", None)
+    env.pop("GI_TYPELIB_PATH", None)
     env["XDG_DATA_DIRS"] = os.pathsep.join(
         (str(root / "ucrt64" / "share"), env.get("XDG_DATA_DIRS", "")),
     )
@@ -856,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.check and not args.no_shortcuts:
             checked_run([str(isolated), str(ROOT / "setup" / "shortcuts.py"),
                          "--target", args.target], env=env)
-        say(f"Verified Python/{'GTK4/libadwaita/' if gtk_required() else ''}catt/FFmpeg (GTK optional): {isolated}")
+        say(f"Verified Python/catt/FFmpeg: {isolated}")
         if not args.check:
             initialize_install_state(isolated, env)
             reconcile_managed_reference()
