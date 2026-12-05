@@ -171,6 +171,53 @@ def test_content_less_sample_right_after_our_playback_is_ours_until_grace_ends()
     assert model.snapshot() is not None
 
 
+def test_late_receiver_duration_does_not_rewind_cached_position(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
+    model.observe("tv", sample, ours=False)
+    now[0] += 4
+    assert model.snapshot()["position"] == pytest.approx(65.0)
+    assert model.observe("tv", {**sample, "duration": 600.0}, ours=False)
+    snap = model.snapshot()
+    assert snap["position"] == pytest.approx(65.0)
+    assert snap["duration"] == 600.0
+    assert snap["duration_provenance"] == "receiver"
+    now[0] += 1
+    assert model.snapshot()["position"] == pytest.approx(66.0)
+    model.observe("tv", {**sample, "duration": 600.0, "current_time": 0.0}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("state", ["PAUSED", "BUFFERING"])
+def test_external_stationary_seek_pushes_new_position(state):
+    model = he.ExternalPlayback(clock=Clock())
+    port = FakePort(info={**YOUTUBE, "player_state": state})
+    frames = []
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: frames.append(model.snapshot()))
+    assert watch.tick()
+    port.info = {**port.info, "current_time": 0.0}
+    assert watch.tick()
+    assert frames[-1]["position"] == 0.0
+    if state == "PAUSED":
+        assert not watch.tick()
+
+
+def test_external_new_session_reanchors_even_with_same_position(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    sample = {**YOUTUBE, "media_session_id": 1}
+    model.observe("tv", sample, ours=False)
+    now[0] += 4
+    model.observe("tv", {**sample, "media_session_id": 2}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(61.0)
+
+
 def test_a_playhead_tick_alone_is_not_a_contract_change():
     model = he.ExternalPlayback(clock=Clock())
     assert model.observe("tv", YOUTUBE, ours=False) is True

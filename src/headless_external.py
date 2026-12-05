@@ -205,8 +205,13 @@ class ExternalPlayback:
             metadata, generation = self._lookup(info, receiver)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
-            key = (receiver, state, info.get("current_time"), info.get("media_session_id"),
-                   content, info.get("duration"), info.get("playback_rate"))
+            # Duration is metadata, not a new position sample. In particular a
+            # late receiver length must not rewind an already advancing clock.
+            identity = (info.get("app_id"), info.get("media_session_id"), content)
+            if not any(identity[1:]):
+                identity += (playback_state.external_title_identity(info),)
+            key = (receiver, state, info.get("current_time"), identity,
+                   info.get("playback_rate"))
             fresh = key != self._sample_key or self._tracker is None
             self._info, self._receiver, self._state = dict(info), receiver, state
             self._receiver_label = label or receiver
@@ -226,7 +231,11 @@ class ExternalPlayback:
                 self._tracker.duration = self._total
             self._label = observation.label(info, self._total, self._provenance)
             after = self.snapshot()
-        return _stable(before) != _stable(after)
+        # A paused/buffering receiver can seek from another controller. Unlike
+        # playing, paused observations are not periodically pushed to the portal.
+        stationary_seek = (state != "PLAYING" and before is not None
+                           and after is not None and before["position"] != after["position"])
+        return _stable(before) != _stable(after) or stationary_seek
 
     def _lookup(self, info: dict, receiver: str):
         """The desktop's ``observe_window`` without a window: never blocks on a provider."""
