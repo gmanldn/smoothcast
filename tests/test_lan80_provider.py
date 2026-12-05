@@ -58,3 +58,17 @@ def test_provider_never_invokes_helper_for_nonprivate_or_untrusted_path(monkeypa
     for address in ("0.0.0.0", "127.0.0.1", "8.8.8.8", "192.168.1.9"):
         assert lan80_provider.bind_private_port80(address) is None
     assert not invoked
+
+
+def test_node_provider_rejects_arbitrary_ports_before_launch(monkeypatch):
+    monkeypatch.setattr(lan80_provider, "trusted_helper", lambda _: pytest.fail("unexpected helper lookup"))
+    for port in (0, 22, 665, 676, 1023, 8080, "666", True):
+        assert lan80_provider.bind_private_port("192.168.1.9", port) is None
+
+
+def test_node_provider_only_accepts_new_abi(monkeypatch):
+    monkeypatch.setattr(lan80_provider, "trusted_helper",
+                        lambda path: path == lan80_provider.LEGACY_HELPER)
+    monkeypatch.setattr(lan80_provider.subprocess, "run",
+                        lambda *a, **k: pytest.fail("legacy helper cannot bind node ports"))
+    assert lan80_provider.bind_private_port("192.168.1.9", 666) is None
