@@ -398,3 +398,51 @@ async function fetch(path,options){
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=30, text=True)
+
+
+def test_fully_received_queue_upload_recovers_without_source_file():
+    """Run the real recovery helper; no file access and no receiver required."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    start = script.index("function savedUploadMatchesStatus(")
+    end = script.index("async function restoreUpload(", start)
+    progress = script[script.index("function validUploadProgress("):
+                      script.index("function validSavedUpload(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",calls=[],fail=false,change=false;
+const record={id:"A".repeat(32),name:"film.mkv",size:100};
+const state={id:record.id,name:record.name,size:100,received:100,committed:100,
+  queue_only:true,ready_to_cast:false,receipt_saved:false,dispatch_state:"not_submitted",complete:false};
+let result={...state,receipt_saved:true,dispatch_state:"accepted",complete:true};
+async function completeUpload(path,queue,headers,session){
+  calls.push(["complete",path,queue,session]);
+  if(fail)throw Error("disk full");
+  if(change)csrf="new-session";
+}
+async function uploadRequest(method,path){calls.push([method,path]);return result}
+"""
+    checks = r"""
+(async()=>{
+  assert.equal(await recoverFullQueueUpload(record,state,"session"),result);
+  assert.equal(calls.length,2); assert.equal(calls[0][2],true);
+  for(const invalid of [{received:99},{size:101},{id:"B".repeat(32)},
+      {name:"other.mkv"},{queue_only:false},{ready_to_cast:true},{receipt_saved:undefined}]){
+    calls=[];
+    assert.equal(await recoverFullQueueUpload(record,{...state,...invalid},"session"),null);
+    assert.equal(calls.length,0);
+  }
+  calls=[];fail=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/disk full/);
+  assert.equal(calls.length,1);fail=false;
+  result={...result,receipt_saved:false};calls=[];
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/not confirmed/);
+  assert.equal(calls.length,2);
+  calls=[];change=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/access changed/);
+  assert.equal(calls.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+progress+script[start:end]+checks,
+                   text=True, check=True, timeout=30)
