@@ -246,6 +246,34 @@ def _display_seconds(value: object) -> float | None:
     return seconds if math.isfinite(seconds) and 0 <= seconds <= MAX_EXTERNAL_RUNTIME else None
 
 
+def _episode_name(value):
+    """Preserve an explicit series premiere year as part of the episode identity."""
+    if (not isinstance(value, str) or not 1 <= len(value.strip()) <= 160
+            or any(not c.isprintable() or c in "/\\:@" for c in value)):
+        return None
+    name = " ".join(re.sub(r"[._]+", " ", value).strip(" -").casefold().split())
+    year = re.fullmatch(r"(.+?)\s+\(?((?:19[2-9]|20[0-4])\d)\)?", name)
+    return f"{year[1].strip()} ({year[2]})" if year else name or None
+
+
+def _episode_number(value, low, high):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+        value = int(value)
+    return value if type(value) is int and low <= value <= high else None
+
+
+def _structured_episode(meta):
+    series = _episode_name(meta.get("seriesTitle") or meta.get("series_title"))
+    season = _episode_number(meta.get("season", meta.get("seasonNumber")), 0, 99)
+    number = _episode_number(meta.get("episode", meta.get("episodeNumber")), 1, 999)
+    return ("episode", series, season, number) if series and season is not None and number else None
+
+
+_EPISODE_MARKER = re.compile(
+    r"(?i)(?<![a-z0-9])(?:S(\d{1,2})[ ._-]*E(\d{1,3})|"
+    r"(\d{1,2})x(\d{1,3})|Season[ ._-]+(\d{1,2})[ ._-]+Episode[ ._-]+(\d{1,3}))(?!\d)")
+
+
 def external_title_query(info: dict | None) -> tuple | None:
     """Recognise an episode, year-qualified film, or candidate programme title.
 
@@ -256,33 +284,46 @@ def external_title_query(info: dict | None) -> tuple | None:
         return None
     meta = info.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
+    if str(info.get("display_name") or "").casefold() == "chrome mirroring":
+        return None
+    structured = _structured_episode(meta)
     title = info.get("title") or meta.get("title")
+    if not title:
+        return structured
     if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
             or any(c in title for c in "/\\:@")
             or any(not c.isprintable() for c in title)):
-        return None
-    if str(info.get("display_name") or "").casefold() == "chrome mirroring":
         return None
     title = re.sub(r"\.(?:mkv|mp4|avi|webm|mov|m4v)$", "", title.strip(), flags=re.I)
     # Multiple episodes and special/extended cuts need a different identity.
     if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered)\b", title, re.I):
         return None
-    episode = re.search(r"(?i)\bS(\d{1,2})[ ._-]*E(\d{1,3})\b|\b(\d{1,2})x(\d{2,3})\b", title)
+    episode = _EPISODE_MARKER.search(title)
     if episode:
         suffix = title[episode.end():]
-        if re.match(r"(?i)^[ ._-]*(?:E\d+|S\d+E\d+|\d{1,3}\b)", suffix):
+        if (_EPISODE_MARKER.search(suffix)
+                or re.match(r"(?i)^[ ._&+-]*(?:E\d+|S\d+E\d+|\d{1,3}\b)", suffix)):
             return None
-        name = " ".join(re.sub(r"[._]+", " ", title[:episode.start()]).strip(" -").split())
-        season, number = episode.group(1, 2) if episode.group(1) else episode.group(3, 4)
-        if name and int(number) > 0:
-            return "episode", name.casefold(), int(season), int(number)
-    series = meta.get("seriesTitle") or meta.get("series_title")
-    season, number = meta.get("season"), meta.get("episode")
-    if (isinstance(series, str) and 1 <= len(series.strip()) <= 160
-            and all(c.isprintable() and c not in "/\\:@" for c in series)
-            and type(season) is int and 0 <= season <= 99
-            and type(number) is int and 1 <= number <= 999):
-        return "episode", " ".join(series.casefold().split()), season, number
+        name = _episode_name(title[:episode.start()])
+        season, number = (episode.group(1, 2) if episode.group(1) else
+                          episode.group(3, 4) if episode.group(3) else episode.group(5, 6))
+        if int(number) == 0:
+            return None
+        if structured:
+            # A conflicting season/episode must not silently select either runtime.
+            if structured[2:] != (int(season), int(number)):
+                return None
+            if name and name != structured[1]:
+                # A title may carry the premiere year while the receiver omits it.
+                bare = lambda value: re.sub(r" \(\d{4}\)$", "", value)  # noqa: E731
+                if bare(name) != bare(structured[1]) or (name != bare(name) and structured[1] != bare(structured[1])):
+                    return None
+                if name == bare(name):
+                    name = structured[1]
+            return "episode", name or structured[1], int(season), int(number)
+        return ("episode", name, int(season), int(number)) if name else None
+    if structured:
+        return structured
     year = re.search(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
     if year:
         name = " ".join(re.sub(r"[._]+", " ", title[:year.start()]).strip(" -([").split())
