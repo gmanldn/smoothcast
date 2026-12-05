@@ -1037,6 +1037,55 @@ def update_eligible(installed: Path, tip: str) -> bool:
     return bool(_SHA.fullmatch(tip or ""))
 
 
+def service_stage_root() -> Path:
+    """Separate service-owned staging from the ordinary updater's cache."""
+    import paths
+    return paths.cache_dir() / "pnode-staged-develop"
+
+
+def activate_service_stage(installed: Path, *, log=print) -> bool:
+    """Called only by the boot supervisor under both lifetime locks.
+
+    No live primary is stopped. Never fall back to replacing flat sources;
+    the existing managed launch receipt remains the final activation gate.
+    """
+    try:
+        import launch
+        import managed_activation
+
+        if not setting_enabled(installed):
+            return False
+        stage_root = service_stage_root()
+        tip = _stage_state(stage_root).get("commit")
+        if not isinstance(tip, str) or not _SHA.fullmatch(tip):
+            return False
+        if launch.gui_instances(all_installations=True):
+            return False
+        if managed_activation.pending_transaction(installed) is not None:
+            return False
+        previous = selected_revision(installed)
+        if previous == tip or not previous or automatic_retry_blocked(installed, tip):
+            return False
+        if latest_tip() != tip:
+            return False
+        stage = stage_root / tip[:12]
+        if not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed):
+            return False
+        if not setting_enabled(installed) or launch.gui_instances(all_installations=True):
+            return False
+        if not install_generation(installed, stage, tip, log=log):
+            rollback_managed_switch(installed, tip, log=log)
+            return False
+        if defer_managed_switch(installed, tip, log=log) is not True:
+            rollback_managed_switch(installed, tip, log=log)
+            return False
+        log("SmoothCast update: service candidate selected; awaiting exact daemon readiness.")
+        return True
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
+        log("SmoothCast update: service candidate deferred; continuing normal boot.")
+        return False
+
+
 def qualified_handoff(installed: Path) -> bool:
     """A saved direct cast, or an HLS cast whose server/encoder run outside the primary's service cgroup."""
     import json

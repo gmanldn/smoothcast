@@ -87,6 +87,7 @@ def test_service_uses_foreground_boot_and_holds_both_locks(world, monkeypatch):
         import os
         assert args == ["--boot"]
         assert os.environ["SMOOTHCAST_BOOT_FOREGROUND"] == "1"
+        assert os.environ["SMOOTHCAST_PNODE_STAGE_OWNER"] == "1"
         with pytest.raises(install_location.InstallBusy):
             install_location.check_install_idle(root, allow_update=True)
         return 75
@@ -125,3 +126,39 @@ def test_partial_registration_recovery_requires_positive_absence(world):
     boot_service.disable(root, config=config, run=lambda *a, **kw:
                          SimpleNamespace(stdout="LoadState=not-found\nActiveState=inactive\n"))
     assert not marker.exists()
+
+
+def test_supervisor_only_activates_verified_cached_candidate(world, monkeypatch, tmp_path):
+    import auto_update as updater
+    import managed_activation
+    root, _, _, _ = world
+    old, tip = "a" * 40, "b" * 40
+    stage_root = tmp_path / "stages"
+    events = []
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: True)
+    monkeypatch.setattr(updater, "service_stage_root", lambda: stage_root)
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": tip})
+    monkeypatch.setattr(updater, "selected_revision", lambda _: old)
+    monkeypatch.setattr(updater, "automatic_retry_blocked", lambda *_: False)
+    monkeypatch.setattr(managed_activation, "pending_transaction", lambda _: None)
+    monkeypatch.setattr(updater, "latest_tip", lambda: tip)
+    monkeypatch.setattr(updater, "validate_staged", lambda stage, sha, previous:
+                        stage == stage_root / tip[:12] and sha == tip and previous == old)
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "install_generation", lambda *a, **kw: events.append("switch") or True)
+    monkeypatch.setattr(updater, "defer_managed_switch", lambda *a, **kw: events.append("defer") or True)
+    monkeypatch.setattr(updater, "rollback_managed_switch", lambda *a, **kw: events.append("rollback"))
+    assert updater.activate_service_stage(root)
+    assert events == ["switch", "defer"]
+    events.clear()
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [123])
+    assert not updater.activate_service_stage(root)
+    assert not events
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
+    monkeypatch.setattr(updater, "latest_tip", lambda: "c" * 40)
+    assert not updater.activate_service_stage(root)
+    assert not events
+    monkeypatch.setattr(updater, "latest_tip", lambda: tip)
+    monkeypatch.setattr(updater, "defer_managed_switch", lambda *a, **kw: False)
+    assert not updater.activate_service_stage(root)
+    assert events == ["switch", "rollback"]

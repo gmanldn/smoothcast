@@ -116,3 +116,24 @@ def test_portable_cache_cannot_be_an_installed_update_target(monkeypatch, tmp_pa
     assert "temporary portable cache" in runner.snapshot()["message"]
     assert "sc.py" in runner.snapshot()["message"]
     assert not runner.apply()["ok"]
+
+
+def test_persistent_runner_checks_only_with_consent_and_never_restarts():
+    calls = []
+    enabled = [False]
+    runner = SimpleNamespace(snapshot=lambda: {"state": "available", "target_version": "v2.6.310",
+                                               "can_update": True},
+                             check=lambda: calls.append("check"),
+                             apply=lambda **kw: calls.append("apply"))
+    wrapped = portal_update_runner.IdleDaemonRunner(
+        portal_update_runner.PersistentStageRunner(runner, lambda: enabled[0]))
+    assert wrapped.service_owned
+    assert wrapped.check()["state"] == "paused"
+    assert not calls
+    enabled[0] = True
+    snapshot = wrapped.check()
+    assert snapshot["state"] == "deferred" and not snapshot["can_update"]
+    assert snapshot["target_version"] == "v2.6.310"
+    assert portal_update_status.home_status(snapshot, can_start=True)["action"] == "check"
+    assert not wrapped.apply(confirmed=True)["ok"]
+    assert calls == ["check"]
