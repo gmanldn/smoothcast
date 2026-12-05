@@ -98,7 +98,6 @@ def refresh(installed: Path, target: str, launcher_root: Path) -> int | None:
             return None
         # These are pure updater helpers from the new launcher, not the old
         # installed updater. The cache is downloaded before stopping anything.
-        sys.path.insert(0, str(launcher_root / "src"))
         import auto_update
         import checkout_refresh
         import install_location
@@ -155,7 +154,6 @@ def repair_missing(installed: Path, target: str, launcher_root: Path) -> int:
         if choice.source == "checkout" or not choice.sha:
             raise RuntimeError("no verified official develop cache available")
         stage, tip = choice.tree.resolve(), choice.sha
-        sys.path.insert(0, str(launcher_root / "src"))
         import auto_update
         import install_location
         import managed_fetch

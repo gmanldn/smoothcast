@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TextIO
 
+import daemon_spawn
 import ipc_platform
 import owner_arbitration
 import paths
@@ -246,13 +247,12 @@ def attach(*, quiet: bool = False, out: TextIO | None = None,
 def spawn(command: list[str], *, cwd: Path, env: dict[str, str]) -> tuple[subprocess.Popen, Path]:
     """Start the daemon, its output going to the log file.
 
-    Detached from this launcher, except under ``daemon_service.run_foreground`` (#3720):
+    Detached from this launcher, except under ``daemon_service.run_foreground`` (via ``daemon_spawn.attach``) (#3720):
     there the child stays attached with inherited output, for an OS service manager.
     """
-    import daemon_service
     log = log_path()
     paths.ensure_private(log.parent)
-    detach, attached = daemon_service.spawn_options(daemon_service.is_windows(), subprocess)
+    detach, attached = daemon_spawn.spawn_options(daemon_spawn.is_windows(), subprocess)
     if attached is not None:
         process = subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, **detach)
         attached.append(process)

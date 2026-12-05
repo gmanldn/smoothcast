@@ -280,6 +280,9 @@ def _main(argv: list[str] | None = None) -> int:
         return 1
 
     sys.path.insert(0, str(SETUP))
+    # setup/ helpers (daemon_default, explicit_launch) import src modules; the entry
+    # script owns that wiring so they never edit sys.path themselves (#690).
+    sys.path.insert(1, str(ROOT / "src"))
     import fresh_start
 
     fresh, args = fresh_start.take_flag(args)  # consumed before every other mode

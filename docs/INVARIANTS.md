@@ -18,7 +18,7 @@ using `python3 scripts/ci/check_invariants.py`. This is a traceability map,
 | INV-008 | Late transport callbacks cannot mutate a replaced session or device | src/cast_session.py | tests/test_transport_serialization.py::test_stale_callbacks_never_modify_a_replaced_session_or_device |
 | INV-009 | Ordinary tests refuse to contact the active user desktop | src/cli.py | tests/test_cli_control.py::RoutingAndIsolationTests::test_test_context_never_starts_or_attaches_to_the_service |
 | INV-010 | Opt-in network probes discard replies for obsolete targets | src/network_route_ui.py | tests/test_network_route_gui.py::test_selection_changed_while_worker_runs_never_shows_previous_tv_result |
-| INV-011 | GTK modules remain split into bounded maintainable units | src/cast_control.py | tests/test_agent_token_efficiency.py::AgentTokenEfficiencyTests::test_gui_modules_stay_small_enough_to_read_narrowly |
+| INV-011 | GTK modules remain split into bounded maintainable units | src/cast_session.py | tests/test_agent_token_efficiency.py::AgentTokenEfficiencyTests::test_gui_modules_stay_small_enough_to_read_narrowly |
 
 Add a new row and guarding pytest test **together** when introducing a new
 documented safety invariant, then annotate its architecture section with
