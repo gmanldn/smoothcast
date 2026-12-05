@@ -28,6 +28,7 @@ import threading
 from dataclasses import dataclass
 from typing import TextIO
 import media_tools
+import process_identity
 import task_runtime
 
 FLOOR_DB = -60.0
@@ -213,6 +214,7 @@ class AudioMonitor:
         try:
             self._proc = subprocess.Popen(
                 args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=process_identity.tagged_environment("monitor"),
             )
         except OSError:
             self._cleanup()
