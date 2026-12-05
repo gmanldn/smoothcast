@@ -34,7 +34,7 @@ import managed_generations as mg
 
 ACTIVE, JOURNAL, LEASE = "active.json", "journal.json", "activation.lease"
 MARKER = "install-marker.json"  # written by the installer (#3106)
-TERMINAL = {"acked", "rolled_back", "aborted"}
+TERMINAL = {"acked", "settled", "rolled_back", "aborted"}
 MAX_JSON = 1 << 20
 DEFAULT_ACK_SECONDS = 300.0
 
@@ -177,6 +177,12 @@ def _load_journal(root: Path) -> dict | None:
     _commit(data.get("prev_before"), True)
     _runtime_record(data.get("runtime"))
     _runtime_record(data.get("runtime_before"))
+    if "equivalent_to" in data:
+        if (_commit(data["equivalent_to"]) != data.get("from")
+                or data.get("runtime") is None or data.get("runtime") != data.get("runtime_before")):
+            raise ActivationError("Equivalent activation journal is corrupt")
+    elif state == "settled":
+        raise ActivationError("Equivalent activation journal is missing its baseline")
     return data
 
 
@@ -352,8 +358,40 @@ def _rollback(root: Path, journal: dict, hook) -> str:
     return _finish(root, journal, "rolled_back", hook)
 
 
+def _equivalent_release(root: Path, baseline: str, candidate: str) -> bool:
+    """Prove equivalence from verified immutable generations, never staged.json."""
+    import restart_scope
+
+    def manifest(commit: str) -> dict:
+        verify_release(root, commit)
+        release = root / "releases" / commit
+        meta = _read(release / "stage-manifest.json", single_link=True,
+                     max_bytes=mg.MAX_MANIFEST_BYTES)
+        if meta is None or meta.get("commit") != commit:
+            raise ActivationError("Equivalent activation requires a verified manifest")
+        files = dict(meta["files"])
+        # Generated provenance is verified by verify_release and must bind to
+        # this generation. It is not executable content.
+        with (release / mg.BUILD_MARKER).open("rb") as handle:
+            marker = handle.read(129)
+        if len(marker) > 128 or marker.splitlines()[:1] != [commit.encode("ascii")]:
+            raise ActivationError("Equivalent activation build marker is invalid")
+        files.pop(mg.BUILD_MARKER)
+        return files
+
+    def reader(commit: str):
+        def read(relative: str) -> bytes:
+            with (root / "releases" / commit / relative).open("rb") as handle:
+                return handle.read(restart_scope.MAX_VERSION_BYTES + 1)
+        return read
+
+    verdict = restart_scope.classify(manifest(baseline), manifest(candidate),
+                                     read_old=reader(baseline), read_new=reader(candidate))
+    return verdict.scope == restart_scope.SCOPE_NONE
+
+
 def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
-             runtime: Path | str | None = None,
+             runtime: Path | str | None = None, equivalent_to: str | None = None,
              clock: Callable[[], float] = time.time, ack_seconds: float = DEFAULT_ACK_SECONDS,
              hook: Callable[[str], None] = _noop) -> str:
     """Make *commit* current. Returns the transaction id awaiting acknowledgement.
@@ -362,10 +400,17 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
     is verified and recorded with the switch (None records none). Any failure
     before the single switch leaves ``active.json`` untouched. Re-activating the
     current commit is refused unless a newly verified runtime is being recorded.
+
+    Explicit equivalent mode instead settles the transaction without a new
+    primary acknowledgement. The caller must establish the loaded baseline
+    and hold the install-wide lock. Only a matching managed current reference,
+    unchanged runtime and independently verified no-restart diff qualify.
     """
     root = Path(root)
     mg._directory(root)
     commit = str(_commit(commit))
+    if equivalent_to is not None:
+        _commit(equivalent_to)
     runtime_ref = runtime_reference(root, runtime) if runtime is not None else None
     now = clock()
     if (not _finite_time(now) or not _finite_time(ack_seconds)
@@ -376,8 +421,14 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
     try:
         prior = _load_journal(root)
         if prior is not None and prior.get("state") not in TERMINAL:
+            if equivalent_to is not None:
+                raise ActivationError("Equivalent activation refuses an open transaction")
             _settle(root, prior, hook)  # we hold the lease, so its owner's has expired
         active = read_active(root)
+        if equivalent_to is not None and (
+                active["current"] != equivalent_to or runtime_ref is None
+                or active["runtime"] != runtime_ref or generation_shadowed(root)):
+            raise ActivationError("Equivalent activation baseline or runtime changed")
         if active["current"] == commit and active["runtime"] == runtime_ref:
             raise ActivationError("Generation is already current")
     except Exception:  # a simulated hard crash (BaseException) must leave state as-is
@@ -386,6 +437,8 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
     journal = {"txn": txn, "to": commit, "from": active["current"],
                "prev_before": active["previous"], "runtime": runtime_ref,
                "runtime_before": active["runtime"], "state": "planned"}
+    if equivalent_to is not None:
+        journal["equivalent_to"] = equivalent_to
     try:
         _save(root, journal, "planned", hook)
         verify_release(root, commit)
@@ -393,15 +446,29 @@ def activate(root: Path, commit: str, *, probe: Callable[[Path], bool],
             raise ActivationError("Health probe rejected the staged generation")
         journal = _save(root, journal, "probed", hook)
         hook("before_switch")
+        if equivalent_to is not None:
+            if (not _equivalent_release(root, equivalent_to, commit)
+                    or read_active(root) != active or not runtime_matches(root, runtime_ref)
+                    or generation_shadowed(root)):
+                raise ActivationError("Equivalent activation proof failed")
+            lease = _validated_lease(root)
+            if lease is None or lease["txn"] != txn or lease["expires"] <= clock():
+                raise ActivationError("Equivalent activation lease expired")
         _atomic_write(root / ACTIVE, {"current": commit, "previous": active["current"],
                                       "seq": active["seq"] + 1, "runtime": runtime_ref}, hook)
         hook("after_switch")
-        _save(root, journal, "switched", hook)
-    except ActivationError:
-        _abort_or_rollback(root, journal, hook)
-        raise
+        journal = _save(root, journal, "switched", hook)
+        if equivalent_to is not None:
+            # Distinct terminal outcome: no claim that a new process started.
+            _finish(root, journal, "settled", hook)
     except Exception as exc:
-        _abort_or_rollback(root, journal, hook)
+        # In equivalent mode the caller also owns the installation-wide lock.
+        # Never undo another transaction if its activation lease was replaced.
+        lease = _validated_lease(root) if equivalent_to is not None else None
+        if equivalent_to is None or (lease is not None and lease["txn"] == txn):
+            _abort_or_rollback(root, journal, hook)
+        if isinstance(exc, ActivationError):
+            raise
         raise ActivationError(f"Activation failed safely: {type(exc).__name__}") from exc
     return txn
 
@@ -422,7 +489,8 @@ def acknowledge(root: Path, txn: str, commit: str, *,
     root = Path(root)
     journal = _load_journal(root)
     if (journal is None or journal.get("txn") != txn
-            or journal.get("state") not in ("switched", "awaiting_launch")):
+            or journal.get("state") not in ("switched", "awaiting_launch")
+            or "equivalent_to" in journal):
         raise ActivationError("No matching activation awaits acknowledgement")
     lease = _validated_lease(root)
     if lease is not None and lease["txn"] != txn:
@@ -445,7 +513,8 @@ def defer_for_launch(root: Path, txn: str, commit: str, *,
     root = Path(root)
     journal = _load_journal(root)
     if (journal is None or journal.get("txn") != txn
-            or journal.get("state") != "switched" or journal.get("to") != commit
+            or journal.get("state") != "switched" or "equivalent_to" in journal
+            or journal.get("to") != commit
             or read_active(root)["current"] != commit):
         raise ActivationError("No matching switched generation can be deferred")
     lease = _validated_lease(root)
@@ -500,7 +569,7 @@ def rollback(root: Path, txn: str, *, hook: Callable[[str], None] = _noop) -> st
 
 def recover(root: Path, *, clock: Callable[[], float] = time.time,
             hook: Callable[[str], None] = _noop) -> str:
-    """Replay after a crash. Idempotent; returns idle|busy|aborted|rolled_back|acked."""
+    """Replay after a crash. Idempotent; returns idle|busy|aborted|rolled_back|acked|settled."""
     root = Path(root)
     journal = _load_journal(root)
     terminal = journal is not None and journal.get("state") in TERMINAL
