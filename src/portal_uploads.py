@@ -27,6 +27,7 @@ import growing_http
 import media_catalogue
 import room_checkpoint
 import store
+import update_admission
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -337,6 +338,10 @@ def _cancel_progress(upload: _Upload) -> None:
     with upload.progress_changed:
         upload.cancelled = True
         upload.progress_changed.notify_all()
+
+
+def _update_draining():
+    raise UploadError(503, "SmoothCast is restarting for an update. Retry shortly.")
 
 
 class UploadManager:
@@ -778,6 +783,7 @@ class UploadManager:
             finally:
                 upload.lock.release()
 
+    @update_admission.shared.wrap(_update_draining)
     def create(self, owner: str, name_value: object, size_value: object,
                client: str = "", *, queue_only: bool = False,
                cast_target: str | None = None, batch: tuple[int, int] | None = None,
@@ -1076,6 +1082,7 @@ class UploadManager:
                     })
             return rows
 
+    @update_admission.shared.wrap(_update_draining)
     def announce(self, owner: str, items: object) -> int:
         """Record a guest's not-yet-started batch files (names and sizes only)."""
         if not isinstance(owner, str) or not owner:
@@ -1138,6 +1145,7 @@ class UploadManager:
             elif upload.early_cast == "active" and not accepted:
                 upload.early_cast = "declined"
 
+    @update_admission.shared.wrap(_update_draining)
     def append(self, owner: str, upload_id: str, content_range: str,
                content_length: int, source: BinaryIO) -> dict:
         upload = self._get(owner, upload_id)
@@ -1285,6 +1293,7 @@ class UploadManager:
         upload.keep_partial = True
         return True
 
+    @update_admission.shared.wrap(_update_draining)
     def finalize(self, owner: str, upload_id: str, *,
                  queue_only: bool | None = None) -> tuple[Path, str, bool]:
         upload = self._get(owner, upload_id)

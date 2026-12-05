@@ -1055,6 +1055,35 @@ def service_stage_root() -> Path:
     return paths.cache_dir() / "pnode-staged-develop"
 
 
+def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
+    """Record a bounded restart attempt, not permission to activate anything.
+
+    The caller has already verified the stage and reserved idle admission.
+    The supervisor independently verifies the official tip and local health.
+    """
+    from cache_privacy import write_private_json_atomic
+
+    import managed_activation
+
+    running = selected_revision(installed)
+    if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
+            or not running or running == tip
+            or managed_activation.pending_transaction(installed) is not None
+            or _stage_state(stage_root).get("commit") != tip
+            or automatic_retry_blocked(installed, tip)):
+        return False
+    receipt = stage_root / "service-bounce.json"
+    previous = _read_json_object(receipt) or {}
+    now = int(time.time())
+    stamp = previous.get("at")
+    if type(stamp) is int:
+        elapsed = now - stamp
+        if 0 <= elapsed < (600 if previous.get("commit") == tip else 120):
+            return False
+    write_private_json_atomic(receipt, {"commit": tip, "at": now})
+    return True
+
+
 def activate_service_stage(installed: Path, *, log=print) -> bool:
     """Called only by the boot supervisor under both lifetime locks.
 

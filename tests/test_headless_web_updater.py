@@ -184,3 +184,45 @@ def test_persistent_init_failure_keeps_background_retry_eligibility():
     assert runner.service_owned
     assert runner.check()["state"] == "current"
     assert runner.service_owned
+
+
+def test_persistent_update_bounces_only_after_idle_admission(monkeypatch):
+    import update_admission
+
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    busy = [True]
+    calls = []
+    inner = SimpleNamespace(tip="a" * 40, check=lambda: None,
+                            snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: busy[0],
+        bounce=lambda tip: calls.append(tip) or True,
+        quit_app=lambda: calls.append("quit"))
+    assert runner.check()["state"] == "deferred"
+    assert not calls
+    busy[0] = False
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["a" * 40, "quit"]
+    assert runner.check()["state"] == "restarting"
+    assert not gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_persistent_update_failed_exit_releases_admission(monkeypatch):
+    import update_admission
+
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    inner = SimpleNamespace(tip="a" * 40, check=lambda: None,
+                            snapshot=lambda: {"state": "available"})
+
+    def fail():
+        raise RuntimeError("playback won race")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False,
+        bounce=lambda tip: True, quit_app=fail)
+    assert runner.check()["state"] == "deferred"
+    assert gate.reserve(lambda: False)
+    gate.release()

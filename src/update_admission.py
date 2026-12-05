@@ -1,0 +1,62 @@
+"""Process-local admission barrier for an idle update restart.
+
+Ordinary admissions never hold the mutex during network or disk work.
+Reservation is nonblocking, fail-closed, and remains held until exit.
+"""
+from __future__ import annotations
+
+import functools
+import threading
+import weakref
+
+
+class Admission:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._active = 0
+        self._reserved = False
+        self._probes = []
+
+    def register_probe(self, probe):
+        with self._lock:
+            self._probes = [ref for ref in self._probes if ref() is not None]
+            self._probes.append(weakref.WeakMethod(probe))
+
+    def wrap(self, rejected):
+        def decorate(fn):
+            @functools.wraps(fn)
+            def call(*args, **kwargs):
+                with self._lock:
+                    admitted = not self._reserved
+                    if admitted:
+                        self._active += 1
+                if not admitted:
+                    return rejected()
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    with self._lock:
+                        self._active -= 1
+            return call
+        return decorate
+
+    def reserve(self, busy) -> bool:
+        with self._lock:
+            if self._reserved or self._active:
+                return False
+            self._reserved = True
+            probes = [ref() for ref in self._probes]
+        try:
+            if not busy() and not any(probe() for probe in probes if probe is not None):
+                return True
+        except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
+            pass
+        self.release()
+        return False
+
+    def release(self):
+        with self._lock:
+            self._reserved = False
+
+
+shared = Admission()

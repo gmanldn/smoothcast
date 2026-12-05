@@ -36,6 +36,7 @@ import magnet_sources
 import torrent_frontier
 import tracker_book
 import task_runtime
+import update_admission
 
 MAX_LINK = 1500
 MAX_BYTES = 2 * 1024**3
@@ -1299,6 +1300,10 @@ class _JobJournal:
         })
 
 
+def _update_draining():
+    raise LinkError(503, "SmoothCast is restarting for an update. Retry shortly.")
+
+
 class LinkJobs:
     """One bounded worker per room; snapshots expose no URL, hash or path."""
     def __init__(self, root: Path, provider, deliver: Callable, owner_active: Callable):
@@ -1393,6 +1398,7 @@ class LinkJobs:
             self._journal.close()
             self._journal = None
 
+    @update_admission.shared.wrap(_update_draining)
     def submit(self, owner: str, value: object, request: object) -> str:
         source = parse_link(value)
         if not isinstance(request, str) or not REQUEST_ID.fullmatch(request):
@@ -1415,6 +1421,7 @@ class LinkJobs:
                     return job.id
             return self._enqueue(owner, source, request)
 
+    @update_admission.shared.wrap(_update_draining)
     def retry(self, owner: str, job_id: object) -> str:
         """One explicit retry of a failed/cancelled row; never a second download.
 

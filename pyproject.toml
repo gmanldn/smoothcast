@@ -540,6 +540,7 @@ py-modules = [
     "ui_theme",
     "ui_tokens",
     "update_action",
+    "update_admission",
     "update_button_state",
     "update_control",
     "update_facts",
