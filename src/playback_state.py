@@ -322,7 +322,7 @@ def external_title_query(info: dict | None) -> tuple | None:
         if external_video_identity(info):
             return None  # inconsistent app/media status: do not borrow a previous video ID
     else:
-        title = next((v for v in (info.get("title"), meta.get("title"))
+        title = next((v for v in (meta.get("title"), info.get("title"))
                       if not _generic_external_title(v, info)), None)
     if not title:
         return structured
@@ -516,7 +516,7 @@ def external_display_clock(info: dict | None, state: str,
 def _external_title(fields: dict) -> str:
     meta = fields.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    values = (fields.get("title"), meta.get("title"), meta.get("subtitle"), meta.get("artist"))
+    values = (meta.get("title"), fields.get("title"), meta.get("subtitle"), meta.get("artist"))
     for value in values:
         if not _generic_external_title(value, fields):
             return value.strip()[:256]
