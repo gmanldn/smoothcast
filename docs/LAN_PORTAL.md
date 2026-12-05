@@ -86,7 +86,7 @@ portless URL, the room page and its build identity. A check from the installer
 host confirms its view of the LAN. Native qualification also opens the URL
 from a second device on the same network.
 
-A primary with failed mDNS initialisation or registration retries every 30
+A primary with failed mDNS initialisation or registration retries after two seconds, backing off to at most 30
 seconds while it retains the primary role, including when port 80 is the room
 port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
 `entry.mdns.unavailable`, `entry.mdns.init_failed` and
@@ -120,8 +120,18 @@ address and reason) as `entry.port80.needs_setup` (no permission and no helper
 installed), `entry.port80.helper_failed`, `entry.port80.in_use` (another program
 holds port 80; it is never replaced) or `entry.port80.bind_failed`.
 
-The portal prefers TCP 8080 on its selected private LAN interface, with a bounded
-fallback on a real collision. Explicit high-port choices are preserved. It does not check a port and bind later. It uses Python's
+Automatic node ports start at TCP 666 on the selected private LAN interface,
+then try 667–675 on collision. Explicit high-port choices are preserved. On
+Linux, the versioned root-owned lan-bind-v2 helper accepts only TCP 80 and
+666–675; the old port-80 ABI remains a compatibility fallback. The new helper
+requires explicit administrator consent, never automatic privilege escalation.
+If privileged ports cannot be acquired or the range is exhausted, the room
+tries 8080–8089, then an OS-assigned port, and reports its actual URL. Separate
+hosts can use the same numeric port because their IPs differ. The existing
+primary-election lease owns the portless alias; don't bounce a healthy listener.
+Unprivileged listener logic follows the official develop application update;
+new privileged helper ABI revisions require explicit provisioning. Native
+macOS/Windows privileged-port provisioning is not yet qualified. It does not check a port and bind later. It uses Python's
 standard-library `http.server` module; no web framework, portal package or
 additional runtime dependency is installed. The page, styles and scripts are
 served locally with no external assets.

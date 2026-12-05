@@ -17,7 +17,8 @@ import lan_guard
 
 SERVICE_TYPE = "_http._tcp.local."
 MAX_ALTERNATES = 5
-REDIRECT_RETRY_S = 30.0
+REDIRECT_RETRY_S = 2.0
+REDIRECT_MAX_RETRY_S = 30.0
 
 
 def candidate_names(base: str = lan_guard.ENTRY_NAME) -> list[str]:
@@ -156,7 +157,8 @@ class EntryName:
         self._retry_scope = scope
 
         def retry(active_scope):
-            while not active_scope.wait(REDIRECT_RETRY_S):
+            delay = REDIRECT_RETRY_S
+            while not active_scope.wait(delay):
                 with self._lock:
                     # Cancellation and lease identity fence a stale worker after
                     # release/reacquisition, even if it was waiting for the lock.
@@ -170,6 +172,8 @@ class EntryName:
                     if self.name is not None and self.port == 80:
                         self._retry_scope = None
                         return
+                    healthy = bool(self.name and getattr(self._redirect, "active", False))
+                    delay = REDIRECT_RETRY_S if healthy else min(REDIRECT_MAX_RETRY_S, delay * 2)
 
         try:
             thread = runtime.spawn_daemon("entry-redirect-retry", scope, retry)

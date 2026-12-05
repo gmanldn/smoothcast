@@ -104,7 +104,8 @@ QUEUE_COMMAND_CAPACITY = 512
 CLIENT_SCHEMA = 1
 MIN_PORT = 49152
 MAX_PORT = 65535
-DEFAULT_ROOM_PORT = 8080
+DEFAULT_ROOM_PORT = 666
+FALLBACK_ROOM_PORT = 8080
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
@@ -129,20 +130,48 @@ def _port_is_taken(exc: OSError) -> bool:
 
 
 def bind_room_server(address, pin, dispatch, **kwargs):
-    """Bind preferred port; fall back only on an actual port collision."""
-    try:
-        return _PortalHTTPServer(address, pin, dispatch, **kwargs), False
-    except OSError as exc:
-        if not _port_is_taken(exc):
-            raise
-        if address[1] == DEFAULT_ROOM_PORT:
-            for port in range(DEFAULT_ROOM_PORT + 1, DEFAULT_ROOM_PORT + 10):
+    """Atomic automatic bind from 666; preserve the explicit high-port path.
+
+    Privileged ports on Linux use the fixed-ABI descriptor helper only when
+    ordinary bind is denied. Never elevate the daemon or change global policy.
+    """
+    if address[1] != DEFAULT_ROOM_PORT:
+        try:
+            return _PortalHTTPServer(address, pin, dispatch, **kwargs), False
+        except OSError as exc:
+            if not _port_is_taken(exc):
+                raise
+            return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
+
+    from lan80_provider import bind_private_port
+    denied = False
+    for port in range(DEFAULT_ROOM_PORT, DEFAULT_ROOM_PORT + 10):
+        try:
+            return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), port != DEFAULT_ROOM_PORT
+        except OSError as exc:
+            if _port_is_taken(exc):
+                continue
+            if exc.errno not in (errno.EACCES, errno.EPERM):
+                raise
+            denied = True
+            listener = bind_private_port(address[0], port)
+            if listener is not None:
                 try:
-                    return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), True
-                except OSError as collision:
-                    if not _port_is_taken(collision):
-                        raise
-        return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
+                    return _PortalHTTPServer((address[0], port), pin, dispatch,
+                                             listener=listener, **kwargs), port != DEFAULT_ROOM_PORT
+                except BaseException:
+                    listener.close()
+                    raise
+    if denied:
+        error_log.log("Automatic node ports 666–675 require LAN listener setup; using an unprivileged fallback.",
+                      code="entry.node_port.needs_setup")
+    for port in range(FALLBACK_ROOM_PORT, FALLBACK_ROOM_PORT + 10):
+        try:
+            return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), True
+        except OSError as exc:
+            if not _port_is_taken(exc):
+                raise
+    return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
 
 
@@ -215,11 +244,21 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  commands: portal_commands.CommandDispatcher | None = None,
                  fence: portal_commands.CommandFence | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
-                 room: portal_room.PortalRoom | None = None, room_name: object = None) -> None:
+                 room: portal_room.PortalRoom | None = None, room_name: object = None,
+                 listener=None) -> None:
         # Bound accepted sockets before ThreadingHTTPServer allocates a worker,
         # including clients that stall while sending request headers.
         self._connection_slots = threading.BoundedSemaphore(MAX_HTTP_CONNECTIONS)
-        super().__init__(address, _Handler)
+        if listener is None:
+            super().__init__(address, _Handler)
+        else:
+            # The provider has already checked family, address and SO_ACCEPTCONN.
+            # Adopt the open socket; never rebind or reserve then release the port.
+            super().__init__(address, _Handler, bind_and_activate=False)
+            self.socket.close()
+            self.socket = listener
+            self.server_address = listener.getsockname()
+            self.server_name, self.server_port = self.server_address
         self.pin = pin
         self.dispatch = dispatch
         self.uploads = uploads

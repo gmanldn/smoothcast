@@ -78,7 +78,7 @@ DEFAULTS: dict = {
     "auto_update_installed": False,  # Desktop toggle: developer-channel auto staging installed.
     "release_check_verify": True,  # Fresh consent; legacy verify_updates is ignored (#138).
     "hls_port": 8767,  # Preferred HLS port; a free one is used if taken (#231).
-    "portal_port": 0,  # Automatic: prefer 8080 on the chosen LAN interface.
+    "portal_port": 0,  # Automatic: prefer 666 on the chosen LAN interface.
     "portal_port_custom": False,  # Distinguish explicit choices from legacy persisted auto ports.
     "lower_ffmpeg_priority": True,  # Run FFmpeg at below-normal priority (#247).
     "preferred_audio_languages": [],  # e.g. ["ja", "en"]; empty = file default (#38)

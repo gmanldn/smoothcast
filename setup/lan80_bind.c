@@ -80,10 +80,19 @@ static int send_listener(int channel, int listener) {
 int main(int argc, char **argv) {
     struct sockaddr_in address = { .sin_family = AF_INET, .sin_port = htons(80) };
     int channel, listener, yes = 1, ok;
-    if (argc != 3 ||
+    if ((argc != 3 && argc != 4) ||
         inet_pton(AF_INET, argv[1], &address.sin_addr) != 1 ||
         !private_address(address.sin_addr) || !assigned_address(address.sin_addr) ||
         (channel = channel_fd(argv[2])) < 0) return 2;
+    if (argc == 4) {
+        char *end;
+        long port;
+        if (!*argv[3] || strspn(argv[3], "0123456789") != strlen(argv[3])) return 2;
+        errno = 0;
+        port = strtol(argv[3], &end, 10);
+        if (errno || *end || (port != 80 && (port < 666 || port > 675))) return 2;
+        address.sin_port = htons((uint16_t)port);
+    }
     listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (listener < 0) return 3;
     ok = setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == 0 &&

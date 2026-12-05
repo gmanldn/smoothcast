@@ -338,7 +338,7 @@ class HostedPortal:
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
         if self.port_fallback:
-            print(f"SmoothCast: requested room port {address[1]} is occupied; using {self.url}. "
+            print(f"SmoothCast: requested room port {address[1]} is unavailable; using {self.url}. "
                   "The preferred port will be retried on the next launch.", file=sys.stderr, flush=True)
         # Links, library, serve thread, presence and mesh, in the desktop room's order.
         headless_portal_room.start(self, uploads.root)
