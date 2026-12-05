@@ -343,16 +343,26 @@ class CattBackend:
             self._mirror.forget(host)
 
     def scan(self, timeout: float = 30) -> list[Device]:
+        deadline = time.monotonic() + max(0.0, timeout)
+        failed = False
         try:
             devices = _passive_cast_scan(timeout)
-        except Exception:  # noqa: BLE001 - fall back to the compatibility scan on any discovery failure
-            # Older/broken discovery environments retain the compatibility
-            # path. Its JSON keys collapse duplicate names, so do not use
-            # that result as evidence for an automatic IP route.
-            self._advertisements = ()
-            return _catt_scan(timeout)
-        self._advertisements = tuple(devices)
-        return devices
+        except Exception:  # noqa: BLE001 - compatibility scan on discovery failure
+            devices = []
+            failed = True
+        if devices:
+            self._advertisements = tuple(devices)
+            return devices
+        # Empty multicast results can be transient. Try the existing
+        # compatibility route within the original budget, not just on error.
+        # Its JSON keys collapse duplicate names: never grant route authority.
+        self._advertisements = ()
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            return _catt_scan(remaining)
+        if failed:
+            raise errors.coded(CastError("Cast discovery budget expired"), "discovery.failed")
+        return []
 
     def receiver_route(self, name: str) -> str:
         """Avoid repeated mDNS lookups only for a uniquely verified receiver."""
