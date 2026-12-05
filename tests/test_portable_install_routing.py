@@ -72,22 +72,26 @@ def test_installed_wins_even_if_checkout_runtime_exists(entry, tmp_path, monkeyp
     module._install_desktop.assert_not_called()
 
 
-def test_fresh_install_routes_to_new_saved_location(entry, tmp_path):
+def test_fresh_install_routes_through_the_verified_official_installer(entry, monkeypatch):
+    """A first normal run installs the verified official develop; no checkout fallback (#3801)."""
     module, runtime = entry
-    installed = tmp_path / "installed"
+    installer = mock.Mock(return_value=0)
+    monkeypatch.setitem(sys.modules, "operator_install", mock.Mock(run=installer))
     runtime.runtime_ready.return_value = False
-    module._installed_root.side_effect = [None, installed]
     assert module.main([]) == 0
-    module._bootstrap.assert_called_once_with("linux")
-    module._launch_installed.assert_called_once_with(installed, ["--web-daemon"])
+    installer.assert_called_once_with("linux", ROOT, clean=False, launch_args=["--web-daemon"])
+    module._bootstrap.assert_not_called()
+    module._launch_installed.assert_not_called()
     runtime.main.assert_not_called()
     module._install_desktop.assert_not_called()
 
 
-def test_successful_bootstrap_without_runtime_is_failure(entry):
+def test_unverified_official_installer_fails_the_launch_without_fallback(entry, monkeypatch):
     module, runtime = entry
+    monkeypatch.setitem(sys.modules, "operator_install", mock.Mock(run=mock.Mock(return_value=1)))
     runtime.runtime_ready.return_value = False
     assert module.main([]) == 1
+    module._bootstrap.assert_not_called()
     runtime.main.assert_not_called()
     module._install_desktop.assert_not_called()
 
