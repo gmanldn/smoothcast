@@ -843,7 +843,10 @@ def main(argv: list[str] | None = None) -> int:
                 say("Automatic updates: checking develop every 2 minutes; switches only when playback and transfers are safe.")
             except OSError as exc:
                 say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
-        install_summary.report(ROOT, checked=args.check)
+        if os.environ.get("SMOOTHCAST_INSTALL_PHASE") == "prepare" and not args.check:
+            say("Application files and runtime prepared; live WebUI readiness has not yet been checked.")
+        else:
+            install_summary.report(ROOT, checked=args.check)
         return 0
     except (SetupError, ValueError, OSError) as exc:
         print(f"[SmoothCast setup] FAILED: {exc}", file=sys.stderr, flush=True)
