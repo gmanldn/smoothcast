@@ -387,3 +387,36 @@ def test_unavailable_log_never_changes_the_bounce_decision(gate, monkeypatch):
     monkeypatch.setattr(error_log, "log", broken)
     runner = _runner(Clock(), busy=lambda: True)
     assert runner.check()["bounce_blocked"] == "admission_busy"
+
+
+@pytest.mark.parametrize("reason, expected", [
+    ("uptime", "two-minute"),
+    ("restart_unproven", "proof"),
+    ("prepare_refused", "preparation is incomplete"),
+    ("claim_refused", "supervisor"),
+    ("admission_busy", "active room work"),
+    ("preparation_stale", "repeating local verification"),
+    ("bounce_error", "retrying safely"),
+])
+def test_deferred_home_explains_actual_restart_refusal(reason, expected):
+    runner = _runner(Clock())
+    runner._refuse.reason = reason
+    snap = runner.snapshot()
+    assert snap["state"] == "deferred" and snap["bounce_blocked"] == reason
+    assert expected in snap["message"]
+    assert not snap["can_update"]
+
+
+def test_active_cast_has_priority_over_old_restart_refusal():
+    runner = _runner(Clock(), busy=lambda: True)
+    runner._refuse.reason = "restart_unproven"
+    assert "casting is never interrupted" in runner.snapshot()["message"]
+
+
+def test_no_restart_settlement_does_not_promise_a_bounce():
+    runner = _runner(Clock())
+    runner.runner.snapshot = lambda: {"state": "available", "restart_scope": "none"}
+    runner._refuse.reason = "settlement_pending"
+    snap = runner.snapshot()
+    assert snap["needs_restart"] is False
+    assert "without restarting" in snap["message"]
