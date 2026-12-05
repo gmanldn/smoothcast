@@ -34,6 +34,8 @@ a = Analysis(
         *catt_modules,
         *ytdlp_modules,
         *collect_submodules("pychromecast"),
+        # MPRIS uses lazy D-Bus imports and is supported on Linux only.
+        *(collect_submodules("dbus_fast") if sys.platform == "linux" else []),
         "gi.repository.Gtk",
         "gi.repository.Adw",
         "gi.repository.Gdk",
