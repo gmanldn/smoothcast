@@ -205,3 +205,26 @@ def test_service_deferred_and_paused_are_not_activation_faults():
         assert not result["restart_needed"]
         assert result["detail"] == "Service owns activation"
     assert staged["restart_needed"]
+
+
+def test_deferred_service_rechecks_in_thirty_seconds(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    now = [100.0]
+    runner = SimpleNamespace(check=lambda: None)
+
+    def submit(*args):
+        future = Future()
+        future.set_result(None)
+        return future
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+    def check():
+        return pus.schedule_check(runner, {"state": "deferred"}, clock=lambda: now[0],
+                                  runtime=runtime)
+    assert check()
+    now[0] += 29
+    assert not check()
+    now[0] += 1
+    assert check()
