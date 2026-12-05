@@ -90,3 +90,25 @@ def test_explicit_install_reoffers_declined_helper_but_never_implicit_elevation(
     install.offer(tmp_path, interactive=True, retry_declined=True, ask=ask)
     ask.assert_called_once()
     provision.assert_called_once_with(tmp_path / "setup" / "lan80_bind.c")
+
+
+def test_read_only_helper_status_distinguishes_missing_tool_and_capability(tmp_path, monkeypatch):
+    helper = tmp_path / "lan-bind-v2"
+    monkeypatch.setattr(install, "HELPER", helper)
+    admin = Mock()
+    monkeypatch.setattr(install, "_admin", admin)
+    assert install.helper_status() == "missing_helper"
+    helper.touch()
+    monkeypatch.setattr(install, "_safe_ancestors", lambda _: True)
+    monkeypatch.setattr(install, "_root_owned", lambda *a, **k: True)
+    monkeypatch.setattr(install.os, "access", lambda *a: True)
+    monkeypatch.setattr(install, "_tool", Mock(side_effect=RuntimeError("missing")))
+    assert install.helper_status() == "capability_tool_unavailable"
+    monkeypatch.setattr(install, "_tool", lambda _: "/usr/sbin/getcap")
+    run = Mock(return_value=Mock(stdout=""))
+    monkeypatch.setattr(install.subprocess, "run", run)
+    assert install.helper_status() == "capability_mismatch"
+    run.return_value.stdout = f"{helper} cap_net_bind_service=ep"
+    assert install.helper_status() == "ready"
+    assert run.call_args.args[0] == ["/usr/sbin/getcap", str(helper)]
+    admin.assert_not_called()
