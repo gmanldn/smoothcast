@@ -69,8 +69,9 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 async function post(path,body){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
-  const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
-  const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
+  const joining=path==="/api/login";
+  const controller=joining||["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
+  const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
@@ -79,6 +80,7 @@ async function post(path,body){
     if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
     return d;
   }catch(error){
+    if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
@@ -212,7 +214,7 @@ async function fetchSession(){
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
           return;
-        }catch(_){restoreTimer=setTimeout(restore,4000);return}
+        }catch(error){if(!stalePage)showError("error",error.message)}
       }
       $("login").hidden=false;
       if(window.scBootReady)window.scBootReady();

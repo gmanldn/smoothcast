@@ -134,6 +134,35 @@ const response=(status,data)=>({response:{status,ok:status===200},data});
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
 
+def test_login_deadline_releases_stalled_request():
+    start = JS.index("async function post(")
+    source = JS[start:JS.index("const keepScreenOn=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const stalePage=false,csrf="",clientHeaders={};
+let expire, delay, cleared=false;
+function setTimeout(fn,ms){expire=fn;delay=ms;return 1}
+function clearTimeout(id){assert.equal(id,1);cleared=true}
+function fetch(path,options){
+  assert.equal(path,"/api/login");
+  return new Promise((resolve,reject)=>{
+    options.signal?.addEventListener("abort",()=>reject(options.signal.reason),{once:true});
+  });
+}
+"""
+    checks = r"""
+(async()=>{
+  const pending=post("/api/login",{pin:"",name:"Guest"});
+  assert.equal(delay,5000);
+  expire();
+  await assert.rejects(pending,/Joining timed out/);
+  assert(cleared);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):
