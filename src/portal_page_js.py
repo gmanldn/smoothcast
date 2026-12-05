@@ -1262,6 +1262,7 @@ async function refresh(){
   }catch(err){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
+      setRoomLive(false,Date.now()<rateDelayUntil?"busy":"");
       showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":(err instanceof TypeError||err.message==="Connection lost")?OFFLINE_COPY:err.message);
       window.scBootShow?.();roomEvents.stop();
     }
@@ -1359,9 +1360,86 @@ function renderRoomIdentity(room){
   if(join&&join.textContent!==title)join.textContent=title;
   if(renameInput&&document.activeElement!==renameInput&&renameInput.value!==name)renameInput.value=name;
 }
-function renderRoom(room){lastRoom=room;renderRoomIdentity(room);renderGlance(room);if(window.updateTick)window.updateTick();renderHomePeople(room);const people=$("people");const participants=Array.isArray(room?.participants)?room.participants:[];
-const signature=JSON.stringify([room?.me?.id,participants.map(person=>[person.id,person.name,person.color,person.online])]);
-if(signature!==participantRenderKey){participantRenderKey=signature;people.replaceChildren();for(const person of participants){const chip=document.createElement("span");chip.className="person"+(person.online?"":" offline");const avatar=document.createElement("span");avatar.className="avatar";avatar.style.background=person.color;avatar.textContent=initials(person.name);const name=document.createElement("span");name.textContent=person.name+(room.me&&room.me.id===person.id?" (you)":"");chip.append(avatar,name);people.append(chip)}}const activity=$("activity");if(room&&room.activity){const filter=$("activityFilter").value,events=[...room.activity].filter(e=>activityMatches(e,filter)).slice(-12);$("activityEmpty").hidden=events.length>0||!room.activity.length;const keep=new Set(events.map(e=>e.seq));for(const [seq,line] of activityLines)if(!keep.has(seq)){line.remove();activityLines.delete(seq)}for(const event of events){let line=activityLines.get(event.seq);if(!line){line=document.createElement("div");line.className="ev";const time=document.createElement("time"),text=document.createElement("span");text.textContent=describe(event);line.append(time,text);activityLines.set(event.seq,line)}const time=line.firstChild,label=ago(event.at);if(time.textContent!==label)time.textContent=label;if(time.dataset.at!==String(event.at)){time.dataset.at=String(event.at);time.title=new Date(event.at*1000).toLocaleString()}}[...events].reverse().forEach((event,index)=>{const line=activityLines.get(event.seq);if(activity.children[index]!==line)activity.insertBefore(line,activity.children[index]||null)})}}
+// Room panel (#708): cards keyed by participant id, patched in place on every
+// status render (the existing poll/SSE path; no extra timer) so focus, scroll and
+// selection survive. Only guest-safe fields are read: name, colour, online, host flag.
+const roomCards=new Map(),ADDING_ACTIONS=new Set(["queue_add_key","queue_next","play_key"]),ACTIVE_SECONDS=60;
+function roomHints(room){
+  const hints=new Map(),now=Date.now()/1000;
+  for(const event of Array.isArray(room?.activity)?room.activity:[]){
+    const age=now-Number(event.at);
+    if(!event.actor||!(age>=0&&age<=ACTIVE_SECONDS)||event.type==="left")continue;
+    const adding=event.type==="action"&&ADDING_ACTIONS.has(event.data?.action);
+    const previous=hints.get(event.actor);
+    if(adding)hints.set(event.actor,"Adding to Up Next");
+    else if(previous!=="Adding to Up Next")hints.set(event.actor,"Active just now");
+  }
+  return hints;
+}
+function setText(node,text){if(node.textContent!==text)node.textContent=text}
+function makeRoomCard(){
+  const card=document.createElement("li");card.className="room-card";
+  const avatar=document.createElement("span");avatar.className="avatar";avatar.setAttribute("aria-hidden","true");
+  const body=document.createElement("span");body.className="room-card-body";
+  const name=document.createElement("span");name.className="room-card-name";
+  const hint=document.createElement("span");hint.className="room-card-hint muted";
+  body.append(name,hint);
+  const role=document.createElement("span");role.className="room-role chip";
+  const dot=document.createElement("span");dot.className="presence";
+  const state=document.createElement("span");state.className="sr-only";
+  dot.append(state);
+  card.append(avatar,body,role,dot);
+  card._p={avatar,name,hint,role,dot,state};
+  return card;
+}
+function renderRoomPanel(room){
+  const list=$("people");if(!list)return;
+  const people=Array.isArray(room?.participants)?room.participants:[];
+  const hints=roomHints(room),seen=new Set();
+  people.forEach((person,index)=>{
+    seen.add(person.id);
+    let card=roomCards.get(person.id);
+    if(!card){card=makeRoomCard();roomCards.set(person.id,card)}
+    const f=card._p,me=!!(room.me&&room.me.id===person.id);
+    setText(f.avatar,initials(person.name));
+    if(f.avatar.style.background!==person.color)f.avatar.style.background=person.color;
+    setText(f.name,person.name+(me?" (you)":""));
+    const hint=person.online?(hints.get(person.id)||""):"Away";
+    setText(f.hint,hint);f.hint.hidden=!hint;
+    setText(f.role,person.host?"Host":"Guest");
+    f.dot.className="presence "+(person.online?"online":"offline");
+    setText(f.state,person.online?"Online":"Away");
+    card.classList.toggle("offline",!person.online);
+    if(list.children[index]!==card)list.insertBefore(card,list.children[index]||null);
+  });
+  for(const [id,card] of roomCards)if(!seen.has(id)){card.remove();roomCards.delete(id)}
+  // Honest empty state: only when nobody else is listed.
+  const empty=$("peopleEmpty");if(empty)empty.hidden=people.length>1;
+  renderRoomRecent(room);
+  setRoomLive(true);
+}
+const recentLines=new Map();
+function renderRoomRecent(room){
+  const list=$("roomRecent");if(!list)return;
+  const events=(Array.isArray(room?.activity)?room.activity:[]).slice(-5).reverse();
+  const keep=new Set(events.map(e=>e.seq));
+  for(const [seq,line] of recentLines)if(!keep.has(seq)){line.remove();recentLines.delete(seq)}
+  events.forEach((event,index)=>{
+    let line=recentLines.get(event.seq);
+    if(!line){line=document.createElement("li");const text=document.createElement("span"),time=document.createElement("time");line.append(text,time);setText(text,describe(event));recentLines.set(event.seq,line)}
+    setText(line.lastChild,ago(event.at));
+    if(list.children[index]!==line)list.insertBefore(line,list.children[index]||null);
+  });
+  const empty=$("roomRecentEmpty");if(empty)empty.hidden=events.length>0;
+}
+// Live/stale marker: a failed poll never blanks the roster; it says so honestly.
+function setRoomLive(live,why){
+  const label=$("roomLive"),panel=$("peoplePanel");if(!label||!panel)return;
+  panel.classList.toggle("is-stale",!live);
+  const text=live?"Live":(why==="busy"?"Updates are busy. Showing the room as it was":"Reconnecting. Showing the room as it was")+(lastRoomStatusAt?" at "+new Date(lastRoomStatusAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"");
+  setText(label,text);
+}
+function renderRoom(room){lastRoom=room;renderRoomIdentity(room);renderGlance(room);if(window.updateTick)window.updateTick();renderHomePeople(room);renderRoomPanel(room);const activity=$("activity");if(room&&room.activity){const filter=$("activityFilter").value,events=[...room.activity].filter(e=>activityMatches(e,filter)).slice(-12);$("activityEmpty").hidden=events.length>0||!room.activity.length;const keep=new Set(events.map(e=>e.seq));for(const [seq,line] of activityLines)if(!keep.has(seq)){line.remove();activityLines.delete(seq)}for(const event of events){let line=activityLines.get(event.seq);if(!line){line=document.createElement("div");line.className="ev";const time=document.createElement("time"),text=document.createElement("span");text.textContent=describe(event);line.append(time,text);activityLines.set(event.seq,line)}const time=line.firstChild,label=ago(event.at);if(time.textContent!==label)time.textContent=label;if(time.dataset.at!==String(event.at)){time.dataset.at=String(event.at);time.title=new Date(event.at*1000).toLocaleString()}}[...events].reverse().forEach((event,index)=>{const line=activityLines.get(event.seq);if(activity.children[index]!==line)activity.insertBefore(line,activity.children[index]||null)})}}
 $("activityFilter").addEventListener("change",()=>{if(lastRoom)renderRoom(lastRoom)});
 let peerRenderKey=null;
 function renderPeers(peers,available){

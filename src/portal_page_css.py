@@ -721,3 +721,40 @@ CSS += r"""
 #queuePanel [data-queue-id] .queue-select::before,#queuePanel [data-queue-id] .queue-select::after{content:none}
 }
 """
+
+# Room panel (#708): card roster beside Up Next on wide screens, its own tab on
+# phones (no horizontal scroll, 44 px rows). #roomSurvey is lane T's empty slot.
+CSS += r"""
+.room-cards,.room-recent{list-style:none;margin:var(--sc-space-sm) 0 0;padding:0;display:grid;gap:var(--sc-space-sm)}
+.room-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:var(--sc-space-sm);min-height:44px;padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--border);border-radius:var(--sc-radius-md);background:var(--input);transition:opacity .2s}
+.room-card.offline{opacity:.6}
+.room-card .avatar{width:32px;height:32px;font-size:.8rem}
+.room-card-body{display:flex;flex-direction:column;min-width:0}
+.room-card-name{font-weight:650;overflow-wrap:anywhere}
+.room-card-hint{font-size:.78rem}
+.room-card-hint[hidden]{display:none}
+.room-role.chip{margin:0;font-size:.72rem}
+.presence{width:10px;height:10px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 2px var(--input)}
+.presence.online{background:var(--ok)}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.room-live{font-size:.8rem}
+#peoplePanel.is-stale .room-live{color:var(--warn);font-weight:650}
+#peoplePanel.is-stale .room-cards{opacity:.7}
+#roomRecentBox{margin-top:var(--sc-space-lg)}
+#roomRecentBox h3{margin:0;font-size:1rem}
+.room-recent{gap:2px;font-size:.84rem}
+.room-recent li{display:flex;justify-content:space-between;gap:var(--sc-space-sm);min-width:0}
+.room-recent li>span{overflow-wrap:anywhere}
+.room-recent time{color:var(--muted);white-space:nowrap}
+#roomRecentBox>a{display:inline-flex;align-items:center;min-height:44px}
+.room-survey:empty{display:none}
+.room-survey{margin-top:var(--sc-space-lg)}
+@media(min-width:820px){
+  /* Up Next and Room side by side; the repeated #dashboard lifts these over the one-blade-at-a-time hide rules. */
+  #dashboard#dashboard#dashboard[data-room-blade="queuePanel"]>#peoplePanel,
+  #dashboard#dashboard#dashboard[data-room-blade="peoplePanel"]>#queuePanel{display:block}
+  #dashboard[data-room-blade="queuePanel"]>#queuePanel,#dashboard[data-room-blade="peoplePanel"]>#queuePanel{grid-column:1}
+  #dashboard[data-room-blade="queuePanel"]>#peoplePanel,#dashboard[data-room-blade="peoplePanel"]>#peoplePanel{grid-column:2;align-self:start}
+}
+@media(prefers-reduced-motion:reduce){.room-card{transition:none}}
+"""
