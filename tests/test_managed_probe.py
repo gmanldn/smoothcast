@@ -165,13 +165,15 @@ def test_probe_still_requires_gtk_for_legacy_native_opt_in(tmp_path, monkeypatch
         assert mp.default_probe(gen) is False
 
 
-def test_linux_core_packages_exclude_gtk_unless_required(monkeypatch):
+def test_linux_core_packages_exclude_gtk_even_with_legacy_opt_in(monkeypatch):
     monkeypatch.delenv("SMOOTHCAST_REQUIRE_GTK", raising=False)
     for manager in bootstrap.LINUX_PACKAGES:
         assert not any("gi" in p or "gtk" in p or "adw" in p or "libadwaita" in p
                        or "gobject" in p for p in bootstrap.linux_packages(manager))
     monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
-    assert bootstrap.linux_packages("apt-get") == bootstrap.LINUX_PACKAGES["apt-get"]
+    for manager, names in bootstrap.LINUX_CORE_PACKAGES.items():
+        assert bootstrap.linux_packages(manager) == names
+        assert not any("gtk" in name or "adwaita" in name for name in names)
 
 
 def test_pick_runtime_accepts_gtk_free_python(monkeypatch):
