@@ -67,7 +67,11 @@ def gtk_panel_tabs() -> tuple[tuple[str, str, str], ...]:
 def web_room_nav_html() -> str:
     """Generate browser room navigation from the shared room-section model."""
     links = []
-    for item in ROOM_SECTIONS:
+    # Browser order is owner-defined; leave the legacy GTK sequence intact.
+    order = ("home", "queue", "people", "find", "media", "mesh", "devices", "settings")
+    sections = {item["key"]: item for item in ROOM_SECTIONS}
+    for key in order:
+        item = sections[key]
         target = item["web"]
         if not target or item.get("web_nav", True) is False:
             continue

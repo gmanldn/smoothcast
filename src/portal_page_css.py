@@ -840,3 +840,13 @@ CSS += r"""
 #homePanel .get-started-steps{margin:4px 0;gap:8px}
 @media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
 """
+
+CSS += r"""
+/* Global transfer badge: existing status feed; no extra polling or extra row. */
+#barTransfers{order:2;display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 9px;border:var(--hair);border-radius:var(--sc-radius-pill);font-size:.78rem;font-weight:700;color:var(--text);background:var(--card);text-decoration:none;font-variant-numeric:tabular-nums}
+#barTransfers:hover{border-color:var(--accent)}
+#barTransferCount{color:var(--accent)}
+body:has(#dashboard[hidden]) #barTransfers{display:none}
+@media(max-width:560px){#barTransfers{gap:4px;padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:360px){#barTransferProgress{display:none}}
+"""

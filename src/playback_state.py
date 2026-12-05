@@ -404,8 +404,10 @@ def external_display_clock(info: dict | None, state: str,
     total, _source = external_display_duration(info, metadata, generation=generation)
     position = _display_seconds(info.get("current_time")) if isinstance(info, dict) else None
     if position is not None:
+        raw_rate = info.get("playback_rate") if isinstance(info, dict) else None
+        rate = float(raw_rate) if type(raw_rate) in (int, float) and 0.05 <= raw_rate <= 4 else 1.0
         tracker.start(min(position, total) if total else position, total,
-                      playing=state == "PLAYING")
+                      playing=state == "PLAYING", rate=rate)
     else:
         tracker.duration = total
     return tracker
