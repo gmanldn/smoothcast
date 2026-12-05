@@ -497,3 +497,61 @@ def test_failed_launch_can_rollback_only_its_unchanged_adopted_lease(root, monke
     assert ma.read_active(root)["current"] == A
     assert ms.pending(root) is None
     assert not ms.rollback_adopted(root, txn, B)
+
+
+def _prespawn_launch(root, monkeypatch, *, core_running):
+    """launch_daemon where the candidate B fails verification and A is the fallback."""
+    import daemon_launch
+    import launch
+
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms, "active_launch", lambda *_a, **_k: (
+        root / "py", root / "releases" / A / "src" / "sc_core_daemon.py"))
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: core_running)
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("pre-spawn rollback must not signal or spawn any process")
+
+    for name in ("kill", "killpg"):
+        monkeypatch.setattr(os, name, forbidden, raising=False)
+    monkeypatch.setattr(launch.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(launch.daemon_default, "run", forbidden)
+    with pytest.raises(RuntimeError, match="no verified matching daemon"):
+        launch.launch_daemon(["--boot"])
+    return txn
+
+
+def test_prespawn_verification_failure_rolls_back_candidate_without_signals(root, monkeypatch):
+    _prespawn_launch(root, monkeypatch, core_running=False)
+    assert ma.read_active(root)["current"] == A
+    assert ms.pending(root) is None  # the next launch is not wedged on the journal
+
+
+def test_prespawn_verification_failure_leaves_a_running_daemon_and_journal_alone(root, monkeypatch):
+    txn = _prespawn_launch(root, monkeypatch, core_running=True)
+    assert ma.read_active(root)["current"] == B
+    assert ms.pending(root) == (txn, B)
+
+
+def test_prespawn_rollback_ignores_a_lease_adopted_by_another_launcher(root, monkeypatch):
+    import launch
+
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    ms.adopt_pending(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)  # as if another process holds this lease
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms, "active_launch", lambda *_a, **_k: None)
+    import daemon_launch
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: False)
+    with pytest.raises(RuntimeError, match="no verified matching daemon"):
+        launch.launch_daemon(["--boot"])
+    assert ma.read_active(root)["current"] == B and ms.pending(root) == (txn, B)
