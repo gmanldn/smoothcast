@@ -350,7 +350,7 @@ SCHEMAS = {
         "required": ["archive", "webtorrent", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
-            "trackers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}},
+            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
@@ -372,7 +372,10 @@ SCHEMAS = {
         # Browser v3 sampled fingerprint: when the requester's own verified copy
         # is already stored, the host casts/queues it and answers 200
         # {existing: id} instead of 201 with a new upload (#4014).
-        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        # Seconds read by the browser from the media header: a provisional length
+        # for Now Playing until the host's ffprobe confirms it (#4000).
+        "duration": {"type": "number", "exclusiveMinimum": 0}}},
 }
 
 

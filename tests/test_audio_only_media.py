@@ -27,14 +27,84 @@ from gui_source import main_window_methods, requires_gui_modules
 pytestmark = requires_gui_modules()
 
 
+# Fixture encoders are host-dependent: Homebrew FFmpeg on hosted macOS lacks
+# libvorbis (#4062). SmoothCast itself only decodes these codecs (every FFmpeg
+# build ships the native decoders) and always encodes AAC, so fixtures fall back
+# to FFmpeg's built-in encoder for the same codec instead of skipping.
+FIXTURE_ENCODER_FALLBACKS = {
+    "libvorbis": ("vorbis", ("-strict", "-2", "-ac", "2")),
+    "libopus": ("opus", ("-strict", "-2", "-ac", "2", "-ar", "48000")),
+}
+_encoders: frozenset[str] | None = None
+
+
+def available_encoders() -> frozenset[str]:
+    global _encoders
+    if _encoders is None:
+        listing = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            check=True, capture_output=True, text=True, timeout=20,
+        ).stdout
+        _encoders = frozenset(
+            fields[1] for fields in (line.split() for line in listing.splitlines())
+            if len(fields) > 1 and fields[1] != "=" and len(fields[0]) == 6
+            and fields[0][0] in "AVS"
+        )
+    return _encoders
+
+
+def fixture_encoder_args(codec: str) -> list[str]:
+    """Return ``-c:a`` args for ``codec``, or its built-in equivalent."""
+    encoders = available_encoders()
+    if codec in encoders:
+        return ["-c:a", codec]
+    fallback, extra = FIXTURE_ENCODER_FALLBACKS.get(codec, (None, ()))
+    if fallback in encoders:
+        return ["-c:a", fallback, *extra]
+    raise AssertionError(f"host FFmpeg has neither {codec} nor a built-in fallback")
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
 class AudioOnlyMediaTests(unittest.TestCase):
     def make_fixture(self, path: Path, codec: str) -> None:
         subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-             "-i", "sine=frequency=440:duration=2.2", "-vn", "-c:a", codec,
-             "-y", str(path)], check=True, capture_output=True, timeout=20,
+             "-i", "sine=frequency=440:duration=2.2", "-vn",
+             *fixture_encoder_args(codec), "-y", str(path)],
+            check=True, capture_output=True, timeout=20,
         )
+
+    def test_fixture_encoder_falls_back_to_builtin_when_external_lib_missing(self):
+        """A host without libvorbis/libopus still builds the probe fixtures (#4062)."""
+        global _encoders
+        saved = _encoders
+        try:
+            _encoders = frozenset({"aac", "flac", "vorbis", "opus"})
+            self.assertEqual(fixture_encoder_args("libvorbis"),
+                             ["-c:a", "vorbis", "-strict", "-2", "-ac", "2"])
+            self.assertEqual(fixture_encoder_args("libopus")[:2], ["-c:a", "opus"])
+            self.assertEqual(fixture_encoder_args("flac"), ["-c:a", "flac"])
+            _encoders = frozenset({"aac"})
+            with self.assertRaisesRegex(AssertionError, "neither libvorbis"):
+                fixture_encoder_args("libvorbis")
+        finally:
+            _encoders = saved
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for codec, extra in FIXTURE_ENCODER_FALLBACKS.values():
+                with self.subTest(codec=codec):
+                    path = root / f"builtin-{codec}.ogg"
+                    subprocess.run(
+                        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                         "-i", "sine=frequency=440:duration=2.2", "-vn",
+                         "-c:a", codec, *extra, "-y", str(path)],
+                        check=True, capture_output=True, timeout=20,
+                    )
+                    media = streamer.ffprobe(path)
+                    self.assertTrue(media.is_audio_only)
+                    self.assertEqual(media.audio_streams[0].codec, codec)
+                    self.assertFalse(media.direct_ok)
+                    self.assertIn("AAC transcode", media.direct_reason)
 
     def test_media_probe_reads_case_insensitive_music_tags_and_track_totals(self):
         media = streamer.MediaInfo(Path("song.flac"))

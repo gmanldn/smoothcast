@@ -68,12 +68,28 @@ def test_scan_skips_hidden_dirs_unsupported_ext_and_non_files(tmp_path):
     assert list(ss._scan(str(tmp_path), "film")) == [ok]
 
 
-def test_scan_survives_entry_oserror(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failed_method", ["is_symlink", "is_dir", "is_file"])
+def test_scan_survives_entry_oserror(tmp_path, monkeypatch, failed_method):
+    ok = touch(tmp_path, "Film.en.srt")
+
     class Bad:
-        name, path = "Film.srt", "/nowhere/Film.srt"
+        name, path = "Film.srt", str(tmp_path / "Film.srt")
+
+        def _check(self, method):
+            if method == failed_method:
+                raise OSError("vanished")
+            return False
 
         def is_symlink(self):
-            raise OSError("vanished")
+            return self._check("is_symlink")
+
+        def is_dir(self, *, follow_symlinks):
+            assert follow_symlinks is False
+            return self._check("is_dir")
+
+        def is_file(self, *, follow_symlinks):
+            assert follow_symlinks is False
+            return self._check("is_file")
 
     class Scan:
         def __enter__(self):
@@ -83,10 +99,16 @@ def test_scan_survives_entry_oserror(tmp_path, monkeypatch):
             return False
 
         def __iter__(self):
-            return iter([Bad()])
+            return iter([Bad(), *good_entries])
 
-    monkeypatch.setattr(ss.os, "scandir", lambda d: Scan())
-    assert list(ss._scan(str(tmp_path), "film")) == []
+    # Capture a genuine directory entry for the next file. A disappearing
+    # entry must not suppress other legitimate subtitles in the same folder.
+    with os.scandir(tmp_path) as entries:
+        good_entries = list(entries)
+    with monkeypatch.context() as patch:
+        patch.setattr(ss.os, "scandir", lambda d: Scan())
+        result = list(ss._scan(str(tmp_path), "film"))
+    assert result == [ok]
 
 
 def test_rank_orders_language_exact_stem_cast_format_srt_then_name(tmp_path):

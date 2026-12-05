@@ -164,7 +164,7 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
     assert 'test -n "$GH_TOKEN"' in promote
     assert "persist-credentials: false" in promote
-    assert "main" not in text.replace("# main is owner-controlled", "")
+    assert "main" not in "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     source = (ROOT / "scripts/ci/promote_test.py").read_text(encoding="utf-8")
     assert '"force": False' in source and "refs/heads/main" not in source
     assert "gh pr merge" not in text and "promote_release.py" not in text

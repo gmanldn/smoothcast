@@ -8,6 +8,7 @@ import time
 import paths
 import tracker_book
 from store import Store
+from magnet_settings_view import panel_html as panel_html, settings_script as settings_script
 
 # Adapter identities survive a reviewed origin change. Never use a URL read
 # from this file for a fetch. No search terms, guest identities or media names.
@@ -83,12 +84,25 @@ class Registry:
 
 # Owner configuration is distinct from advisory provider health. Only reviewed
 # catalogue IDs are enabled here; user tracker URLs never become search URLs.
-MAX_TRACKERS = 8
+MAX_TRACKERS = 32
+SETTINGS_MAX_BODY = 12 * 1024  # 32 canonical ASCII URLs of at most 256 bytes, plus JSON
 MAX_RESULTS = 8
 # Operator publishes this public endpoint; also present in ngosang's HTTPS list
 # on 2026-12-02. Availability is not a qualification or an observed seed count.
 # https://open.ftorrent.com/ and https://ngosang.github.io/trackerslist/
-RECOMMENDED_TRACKERS = ("https://open.ftorrent.com/announce",)
+# Bundled HTTPS bootstrap subset from the published trackers_all_https.txt
+# (ngosang/trackerslist, 2026-12-05). These are announce endpoints, not
+# searchable catalogues or a promise of reachability. Owner choices survive.
+RECOMMENDED_TRACKERS = (
+    "https://open.ftorrent.com/announce",
+    "https://tracker.aburaya.live/announce",
+    "https://track3r.site/announce",
+    "https://tracker.pmman.tech/announce",
+    "https://tracker.nekomi.cn/announce",
+    "https://004430.xyz/announce",
+    "https://tracker.7471.top/announce",
+    "https://tracker.zhuqiy.com/announce",
+)
 DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
                   "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
 
@@ -105,7 +119,7 @@ def validate_policy(value: object) -> dict:
         raise ValueError("Result limit must be between 1 and 8.")
     raw = value["trackers"]
     if not isinstance(raw, list) or len(raw) > MAX_TRACKERS:
-        raise ValueError("Supply no more than eight owner-entered announce trackers.")
+        raise ValueError("Supply no more than 32 owner-entered announce trackers.")
     trackers = []
     for item in raw:
         canon = tracker_book.canonical(item)
@@ -167,6 +181,8 @@ def tracker_options(policy: dict, harvested=()) -> list[str]:
     clean = validate_policy(policy)
     trackers = list(clean["trackers"])
     for url in harvested:
+        if len(trackers) >= tracker_book.MAX_ACTIVE:
+            break
         if tracker_book.canonical(url) == url and url not in trackers:
             trackers.append(url)
     options = ["--enable-dht=" + ("true" if clean["dht"] else "false")]
@@ -187,102 +203,4 @@ def settings_snapshot() -> dict:
                             "ready": registry.ready(provider)}
     return {"policy": Policy().read(), "health": health,
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
-            "tracker_book": tracker_book.Book().snapshot()}
-
-
-def panel_html() -> str:
-    return """
-<section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
-<h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
-<p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
-<form id="magnetSettingsForm">
-<div class="host-setting-grid">
-<label class="host-setting"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox"><span id="magnetHealthArchive" class="field-hint"></span></label>
-<label class="host-setting"><strong>WebTorrent open films</strong><input id="magnetSettingWebtorrent" type="checkbox"><span id="magnetHealthWebtorrent" class="field-hint"></span></label>
-<label class="host-setting"><strong>Maximum search results</strong><input id="magnetSettingLimit" type="number" min="1" max="8" step="1" required></label>
-<label class="host-setting"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox"><span class="field-hint">Default on; works without additional trackers on a qualified peer-capable worker.</span></label>
-</div>
-<label class="host-setting" for="magnetSettingTrackers"><strong>Additional HTTP(S) announce trackers (one per line)</strong>
-<textarea id="magnetSettingTrackers" rows="5" maxlength="2055" spellcheck="false" placeholder="Tracker address, one per line (HTTPS, port 443)"></textarea>
-<span class="field-hint">Optional, maximum eight; public HTTPS port 443 (preferred) or HTTP port 80. HTTP is unencrypted. A tracker learns your IP and selected infohash. UDP awaits separate isolation qualification. No guest-supplied trackers, credentials or automatic downloads.</span></label>
-<label class="host-setting"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox"><span id="magnetBookStatus" class="field-hint"></span></label>
-<div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
-<p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
-</form></section>"""
-
-
-def settings_script() -> str:
-    """Host Settings script for the magnet panel, spliced into the room page's main script scope."""
-    return _SETTINGS_SCRIPT.rstrip("\n")
-
-
-_SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
-function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elements)el.disabled=!on}
-function renderMagnetSettings(data){
-  const policy=data.policy,health=data.health||{};
-  if(data.defaults)magnetDefaults=data.defaults;
-  if(!policy)return;
-  $("magnetSettingArchive").checked=policy.archive;
-  $("magnetSettingWebtorrent").checked=policy.webtorrent;
-  $("magnetSettingDht").checked=policy.dht;
-  $("magnetSettingLimit").value=String(policy.result_limit);
-  $("magnetSettingTrackers").value=policy.trackers.join("\n");
-  if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;
-    $("magnetBookStatus").textContent=data.tracker_book.count+" of "+data.tracker_book.capacity+" public trackers kept, refreshed daily from published lists and ranked by uptime and use. The best "+data.tracker_book.active_limit+" are tried in order for new downloads after yours. Each tracker learns your IP and the selected infohash."}
-  renderMagnetHealth(health);
-}
-function renderMagnetHealth(health){
-  for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
-    const row=health[key];if(!row){$(id).textContent="";continue}
-    const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
-    $(id).textContent=row.origin+" · "+(row.ready?"Ready to try":"Cooling down")+" · Last success: "+when;
-  }
-}
-async function loadMagnetSettings(){
-  if(magnetSettingsLoaded||magnetSettingsLoading||!csrf||stalePage||Date.now()<magnetSettingsRetryAt)return;
-  magnetSettingsLoading=true;const session=csrf;
-  try{
-    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const data=await response.json();
-    if(session!==csrf||lastRoom?.can_rename!==true)return;
-    if(!response.ok)throw Error(data.error||"Magnet settings are unavailable");
-    renderMagnetSettings(data);magnetSettingsUsable(true);$("magnetSettingsStatus").textContent="";
-    $("magnetSettingsPanel").hidden=false;magnetSettingsLoaded=true;
-  }catch(error){
-    // Shown, never silent (#3148): the form stays disabled so unloaded defaults cannot be saved over the host's choices.
-    if(session===csrf&&lastRoom?.can_rename===true){
-      magnetSettingsUsable(false);$("magnetSettingsPanel").hidden=false;
-      $("magnetSettingsStatus").textContent=(error.message||"Magnet settings are unavailable")+". Retrying shortly…";
-      magnetSettingsRetryAt=Date.now()+10000;
-    }
-  }finally{magnetSettingsLoading=false}
-}
-$("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults)renderMagnetSettings({policy:magnetDefaults})});
-$("magnetSettingsRefresh").addEventListener("click",async()=>{
-  if(!csrf||stalePage||lastRoom?.can_rename!==true||magnetSettingsLoading)return;
-  const session=csrf,button=$("magnetSettingsRefresh"),status=$("magnetSettingsStatus");
-  button.disabled=true;magnetSettingsLoading=true;
-  try{
-    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||"Provider health unavailable.");
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetHealth(data.health||{});status.textContent="Provider health refreshed. Unsaved settings preserved."}
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh provider health."}
-  finally{button.disabled=false;magnetSettingsLoading=false}
-});
-$("magnetSettingsForm").addEventListener("submit",async event=>{
-  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true||!magnetSettingsLoaded)return;
-  const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
-  if(save.disabled)return;
-  save.disabled=true;status.textContent="Saving magnet settings…";
-  const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
-    dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
-    trackers:$("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),
-    use_harvested_trackers:$("magnetSettingHarvested").checked};
-  try{
-    const data=await post("/api/settings/magnets",policy);
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
-  }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
-  finally{save.disabled=false}
-});
-"""
+            "tracker_limit": MAX_TRACKERS, "tracker_book": tracker_book.Book().snapshot()}

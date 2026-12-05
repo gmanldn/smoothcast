@@ -54,6 +54,9 @@ ID_LIMIT = 40  # failing ids listed per issue body; the rest are counted, not dr
 JOURNAL_LIMIT = 40
 MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
 QUALIFICATION_INTERVAL = 1800
+# One-time owner-approved recovery of the 29 November test tip (#4256).
+_BOOTSTRAP_TEST = "66be282328d801b54849e1bbdd3f8f9feefa277f"
+_BOOTSTRAP_BASELINE = "13fe7e0ded99f88fd433dde4f4e07aa923c75ef9"
 # Automatic ticks (#3766): the cron fallback and every develop push. They share the
 # no-automatic-retry rule; only an explicit workflow_dispatch may retry a red snapshot.
 AUTOMATIC_EVENTS = ("schedule", "push")
@@ -332,12 +335,24 @@ def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
         name = qb.artifact_name(job, sha)
         if name is None or jobs[job] == "skipped":
             continue
-        found = [f for f in sorted((Path(evidence_dir) / name).glob("*.xml"))
+        directory = Path(evidence_dir) / name
+        found = [f for f in sorted(directory.glob("*.xml"))
                  if f.is_file() and not f.is_symlink()]
         try:
+            if job in qb.REQUIRED_JOBS:
+                # Pytest can emit a partial XML report after interruption.
+                # Only an ordinary completed suite exit can excuse known reds.
+                receipt = directory / "regression-exit.txt"
+                if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 16:
+                    junit[job] = None
+                    continue
+                expected = {"success": "0", "failure": "1"}.get(jobs[job])
+                if expected is None or receipt.read_text(encoding="ascii").strip() != expected:
+                    junit[job] = None
+                    continue
             junit[job] = (frozenset().union(*(qb.junit_failures(f.read_bytes()) for f in found))
                           if found else None)
-        except (OSError, qb.BaselineError):
+        except (OSError, UnicodeError, qb.BaselineError):
             junit[job] = None
     return junit
 
@@ -385,7 +400,17 @@ def judge(args, sha: str, test: str, lanes: dict) -> qb.Verdict:
         return qb.Verdict(False, ["no run evidence supplied (--run-id and --evidence-dir)"])
     try:
         baseline = qb.parse_baseline(read_at(test, qb.BASELINE_PATH))
-        if baseline is None and args.seed_baseline:
+        if baseline is None and test == _BOOTSTRAP_TEST and not args.seed_baseline:
+            # Owner-approved recovery (#4256), bounded to the original stalled
+            # tip and existing approved baseline. No new debt may enter the seed.
+            approved = qb.parse_baseline(read_at(_BOOTSTRAP_BASELINE, qb.BASELINE_PATH))
+            candidate = qb.parse_baseline(read_at(sha, qb.BASELINE_PATH))
+            if approved is None or candidate is None:
+                return qb.Verdict(False, ["one-time bootstrap baseline missing"])
+            if qb.widened(approved, candidate):
+                return qb.Verdict(False, ["snapshot widens the approved bootstrap baseline"])
+            baseline = candidate
+        elif baseline is None and args.seed_baseline:
             baseline = qb.parse_baseline(read_at(sha, qb.BASELINE_PATH))  # owner-invoked seed
         elif baseline is not None:
             grown = qb.widened(baseline, qb.parse_baseline(read_at(sha, qb.BASELINE_PATH)) or {})

@@ -310,7 +310,10 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     next_poll()
     page.wait_for_function("() => document.getElementById('updateBtn').dataset.updateState === 'deferred'")
     assert page.locator("#scVersion").text_content() == original
-    assert page.locator("#updateBtn").is_hidden()
+    assert page.locator("#updateBtn").is_visible()
+    assert page.locator("#updateBtn").is_disabled()
+    assert page.locator("#updateBtn").text_content() == "Update ready"
+    assert "v2.6.901" in page.locator("#updateBtn").get_attribute("title")
     assert page.locator("#updateStatus").is_hidden()
 
     live.update(state="current", home={"headline": "SmoothCast is up to date"},
@@ -400,3 +403,250 @@ def test_unreachable_room_shows_compact_recovery_strip_and_retry_recovers(extern
     page.locator("#recoveryRetry").click()
     page.wait_for_function("() => document.getElementById('recoveryStrip').hidden")
     page.wait_for_function("() => document.getElementById('errorDash').textContent === ''")
+
+
+def test_sender_title_cached_runtime_and_clock_survive_external_source_switch(external_page, tmp_path):
+    from headless_external import ExternalPlayback
+    from media_knowledge import MediaKnowledge, identity_key
+    from playwright.sync_api import expect
+
+    page, room = external_page.page, external_page.room
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "example the film", 2020, 0)), 5400)
+    cache.put(identity_key(query=("episode", "example show", 2, 3)), 1800)
+    jobs = []
+    model = ExternalPlayback(
+        cfg=lambda: {"external_duration_lookup": False, "external_title_duration_lookup": False},
+        submit=lambda work, done: jobs.append((work, done)) or True)
+    model.duration_cache = MediaKnowledge(cache.path)
+    room.external_sample = model
+    page.evaluate("window.externalRegressionDocument = document.querySelector('#playback')")
+    def drain():
+        while jobs:
+            work, done = jobs.pop(0)
+            work()
+            done()
+
+    base = {"player_state": "PLAYING", "current_time": 14.0, "stream_type": "BUFFERED",
+            "display_name": "Default Media Receiver", "title": "Default Media Receiver"}
+    film = {**base, "status_text": "Now playing: Example: The Film (2020)",
+            "media_session_id": 1, "content_id": "opaque-film"}
+    model.observe("Living Room TV", film, ours=False)
+    # Exercise the ordinary status refresh, not a browser reload or a synthetic DOM title.
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Example: The Film (2020)")
+    drain()
+    page.evaluate("refresh()")
+    expect(page.locator("#duration")).to_have_text("1:30:00 (estimated)")
+    first = _seconds(page.locator("#elapsed").text_content())
+    page.wait_for_function("(first) => {const p=document.getElementById('elapsed').textContent.split(':').map(Number);return p.reduce((a,b)=>a*60+b,0)>first}", arg=first)
+    assert float(page.locator("#progress").get_attribute("max")) == 5400
+    assert page.locator("#seek").is_hidden()
+
+    model.observe("Living Room TV", {**base, "media_session_id": 2, "content_id": "opaque-episode",
+                  "status_text": "Casting: Example Show S02E03"}, ours=False)
+    drain()
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Example Show S02E03")
+    expect(page.locator("#duration")).to_have_text("30:00 (estimated)")
+
+    model.observe("Living Room TV", {**base, "display_name": "Chrome Mirroring",
+                  "title": "Chrome tab casting", "stream_type": "LIVE", "media_session_id": 3,
+                  "status_text": "Casting tab: Example: The Film (2020)"}, ours=False)
+    drain()
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Example: The Film (2020)")
+    expect(page.locator("#duration")).to_have_text("1:30:00 film runtime (estimated)")
+    assert page.locator("#seek").is_hidden()
+    assert page.evaluate("window.externalRegressionDocument === document.querySelector('#playback')")
+    assert not room.actions
+
+
+def test_paired_sender_browser_timeline_pause_expiry_and_new_source(external_page):
+    """Actual Live rendering of a previously unknown source; no real receiver or network."""
+    from headless_external import ExternalPlayback
+    from playwright.sync_api import expect
+    from sender_metadata import REPORT_TTL
+
+    page, room = external_page.page, external_page.room
+    now = [100.0]
+    model = ExternalPlayback(clock=lambda: now[0],
+                             cfg=lambda: {"external_duration_lookup": False,
+                                          "external_title_duration_lookup": False})
+    room.external_sample = model
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("Living Room TV", mirror, ours=False)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Title unavailable")
+    expect(page.locator("#duration")).to_have_text("Tab mirroring")
+    page.evaluate("window.senderJourney = document.querySelector('#playback')")
+    token = model.bind_sender()
+    assert token
+    report = {"title": "Uncatalogued independent video", "duration": 777, "position": 123,
+              "paused": False, "rate": 1}
+    assert model.report_sender(token, 0, report)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text(report["title"])
+    expect(page.locator("#duration")).to_have_text("12:57")
+    expect(page.locator("#duration")).to_have_attribute("title", "Duration reported by the paired source tab")
+    assert page.locator("#progress").get_attribute("max") == "777"
+    assert page.locator("#seek").is_hidden()
+    first = _seconds(page.locator("#elapsed").text_content())
+    page.wait_for_function("(first) => document.getElementById('elapsed').textContent.split(':').map(Number).reduce((a,b)=>a*60+b,0)>first", arg=first)
+
+    assert model.report_sender(token, 1, {**report, "position": 130, "paused": True})
+    page.evaluate("refresh()")
+    expect(page.locator("#state")).to_have_text("External · Paused")
+    expect(page.locator("#elapsed")).to_have_text("2:10")
+    page.wait_for_timeout(1100)
+    expect(page.locator("#elapsed")).to_have_text("2:10")
+
+    now[0] += REPORT_TTL
+    page.evaluate("refresh()")
+    expect(page.locator("#duration")).to_have_text("Tab mirroring")
+    expect(page.locator("#title")).to_have_text("Title unavailable")
+    assert not model.report_sender(token, 2, report)
+    model.observe("Living Room TV", {"player_state": "PLAYING", "title": "Next film (2021)",
+                  "display_name": "Default Media Receiver", "current_time": 4,
+                  "duration": 7200, "media_session_id": 22}, ours=False)
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Next film (2021)")
+    expect(page.locator("#duration")).to_have_text("2:00:00")
+    assert page.evaluate("window.senderJourney === document.querySelector('#playback')")
+    assert not room.actions
+
+
+def test_external_acquisition_action_is_on_home_and_only_accepts_current_external_identity():
+    assert "ID External Stream &amp; Download Automatically" in _home()
+    assert _home().count('id="identifyExternal"') == 1
+    assert _home().index('id="homeAddToggle"') < _home().index('id="identifyExternal"')
+    source = _function("externalAcquireIdentity")
+    checks = r"""
+const assert=require("node:assert/strict");
+assert.equal(externalAcquireIdentity({state:"IDLE"}),null);
+assert.equal(externalAcquireIdentity({state:"PLAYING",external:{acquisition:{youtube_id:"abcdefghijk"}}}),null);
+assert.deepEqual(externalAcquireIdentity({state:"EXTERNAL",external:{acquisition:{youtube_id:"abcdefghijk",query:"film (2020)"}}}),{id:"abcdefghijk",query:"film (2020)",mirror:false});
+assert.deepEqual(externalAcquireIdentity({state:"EXTERNAL",external:{duration_provenance:"mirroring",acquisition:{youtube_id:"http://private",query:null}}}),{id:null,query:null,mirror:true});
+"""
+    subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
+
+
+def test_exact_external_mesh_match_requires_complete_unique_online_edition():
+    source = _function("exactExternalMeshMatch")
+    checks = r"""
+const assert=require("node:assert/strict");
+const film={id:"f1990",title:"Cyrano de Bergerac",year:1990,copies:[{online:true}]};
+const old={...film,id:"f1950",year:1950};
+const episode={id:"ep",show:"Curb Your Enthusiasm",season:2,episode:3,copies:[{online:true}]};
+const response=(items,type="films")=>({partial:false,next:null,pending_origins:[],groups:[{type,items}]});
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,old])),"f1990");
+assert.equal(exactExternalMeshMatch("cyrano de bergerac",response([film])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([old])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,{...film,id:"other"}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([film,{...film,id:"offline-edition",copies:[{online:false}]}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",response([{...film,copies:[{online:false}]}])),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([film]),partial:true}),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([film]),next:"cursor"}),null);
+assert.equal(exactExternalMeshMatch("cyrano de bergerac (1990)",{...response([film]),pending_origins:["node"]}),null);
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([episode],"episodes")),"ep");
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E04",response([episode],"episodes")),null);
+assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([{...episode,episode:undefined}],"episodes")),null);
+"""
+    subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
+
+
+@pytest.mark.parametrize("local_hit,youtube_hit", [(True, True), (False, False), (True, False)])
+def test_explicit_find_retains_all_three_source_stages(external_page, local_hit, youtube_hit):
+    import json
+    from playwright.sync_api import expect
+
+    page = external_page.page
+    requests = []
+    groups = [{"type": "films", "items": [{"id": "local-film", "title": "Sintel",
+               "year": 2010, "copies": [{"online": True}]}]}] if local_hit else []
+
+    def local(route):
+        requests.append("local")
+        result = {"groups": groups, "partial": False, "next": None, "pending_origins": []}
+        route.fulfill(status=200, content_type="text/event-stream",
+                      body=f"event: results\ndata: {json.dumps(result)}\n\nevent: done\ndata: {{}}\n\n")
+
+    def youtube(route):
+        requests.append("youtube")
+        route.fulfill(json={"results": [{"id": "abcdefghijk", "title": "Sintel trailer"}]
+                           if youtube_hit else []})
+
+    def magnets(route):
+        requests.append("magnets")
+        route.fulfill(json={"results": [{"id": "a" * 40, "title": "Sintel open film",
+                                        "kind": "film", "source": "WebTorrent · Blender Foundation"}]})
+
+    page.route("**/api/search/stream?*", local)
+    page.route("**/api/search/youtube", youtube)
+    page.route("**/api/search/magnets", magnets)
+    # Simulated qualified search worker; downloads still require explicit permission.
+    page.evaluate("""() => {
+      const original = renderLinkJobs;
+      renderLinkJobs = state => original({...state, link_search_available:true,
+        magnet_search_available:true,link_capabilities:{youtube:true,magnet:true}});
+      renderLinkJobs({});
+      location.hash = "#findPanel";
+      document.getElementById("magnetAuto").checked = true;
+    }""")
+    page.locator("#findInput").fill("Sintel")
+    page.wait_for_function("() => !document.getElementById('findStatus').textContent.includes('Searching') && !!document.getElementById('findStatus').textContent")
+    assert "youtube" not in requests and "magnets" not in requests
+    requests.clear()
+    page.locator("#findSubmit").click()
+    expect(page.locator("#magnetResults")).to_contain_text("Sintel open film", timeout=15000)
+    assert requests == ["local", "youtube", "magnets"]
+    if local_hit:
+        expect(page.locator("#findResults")).to_contain_text("Sintel")
+    if youtube_hit:
+        expect(page.locator("#youtubeResults")).to_contain_text("Sintel trailer")
+    assert not page.locator("#magnetAuthorised").is_checked()
+    assert not page.locator("#youtubeAuthorised").is_checked()
+
+
+def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_media(external_page):
+    from playwright.sync_api import expect
+    page = external_page.page
+    expect(page.locator("#scBoot > .sc-cityscape")).to_have_count(1)
+    assert page.locator("#scBoot").is_hidden()
+    page.evaluate("window.scLivePoster.update({active:false,title:''},null,{})")
+    poster = page.locator("#livePoster")
+    expect(poster).to_have_attribute("data-idle", "true")
+    expect(poster.locator(".lp-card strong")).to_have_text("SmoothCast")
+    expect(poster.locator(".lp-card span")).to_have_text("Ready to play")
+    expect(poster.locator(".sc-cityscape")).to_be_visible()
+    expect(poster.locator(".lp-brand-mark")).to_be_visible()
+    page.evaluate("window.scLivePoster.update({active:true,title:'Actual film',session_id:'brand-regression'},null,{})")
+    expect(poster).to_have_attribute("data-idle", "false")
+    expect(poster.locator(".sc-cityscape")).to_be_hidden()
+    expect(poster.locator(".lp-brand-mark")).to_be_hidden()
+    expect(poster.locator(".lp-card strong")).to_have_text("Actual film")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_refined_cinematic_live_geometry_preserves_controls(external_page):
+    page = external_page.page
+    page.wait_for_function("() => !document.getElementById('dashboard').hidden")
+    geometry = page.evaluate("""() => {
+      const card=document.getElementById('playback');
+      const action=document.getElementById('uploadCastNow');
+      const nav=document.querySelector('#dashboard nav');
+      const css=el=>getComputedStyle(el);
+      return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
+        buttonRadius:parseFloat(css(action).borderTopLeftRadius),
+        navRadius:parseFloat(css(nav).borderTopLeftRadius),
+        shadow:css(card).boxShadow,
+        height:action.getBoundingClientRect().height,
+        sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+    }""")
+    assert geometry["cardRadius"] <= 8 and geometry["buttonRadius"] <= 6, geometry
+    assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", geometry
+    assert geometry["height"] >= 44 and geometry["sideways"] <= 0, geometry
+    assert page.locator("#identifyExternal").is_visible()
+    assert page.locator("#scBoot > .sc-cityscape").count() == 1

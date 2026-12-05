@@ -314,9 +314,15 @@ function schedulePlayhead(){
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
 }
+// #4000 ruling 1: our own cast runs from 0:00 the moment it is accepted (starting_age_ms is
+// the host's time since then, so every starting frame agrees); the receiver confirms afterwards.
+function startingView(s){if(!s||s.starting!==true||s.external_view||!s.active)return s;
+  const age=Number(s.starting_age_ms),p=Number(s.position);
+  return {...s,state:"PLAYING",position:(Number.isFinite(p)&&p>0?p:0)+(Number.isFinite(age)&&age>0?age/1000:0)}}
 function trackPlayhead(s,local){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
   // must not continually postpone the next local projection tick.
+  if(!local)s=startingView(s);
   const now=performance.now(),age=Number(s.snapshot_age_ms)||0,prev=playhead,hold=playheadHold;
   const shown=prev?playheadPosition(now):null,next=projectPosition(s,age,0);
   if(!local&&hold){
@@ -578,7 +584,11 @@ function renderQueue(items,revision=queueRevision){
       select.className="queue-select";
       select.dataset.queueSelect=id;
       text.append(select);
+      const position=document.createElement("span");
+      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      text.append(position);
     }
+    set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -586,14 +596,12 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
-    set(li.children[0].children[1],"textContent",(index+1)+(item.votes?" · ▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"")
-      +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
-      +(item.duration?" · "+clock(item.duration):"")
-      +(item.crawl&&item.crawl.state==="ready"?" · ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?" · indexing":"")
-      +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
-      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
+      item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
+      item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"");
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
     attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
@@ -610,7 +618,7 @@ function renderQueue(items,revision=queueRevision){
       "Play "+itemTitle+" next",
       "Remove "+itemTitle+" from Up Next",
     ];
-    const captions=[item.voted?"Voted":"Vote","Play now","↑","↓","Play next","Remove"];
+    const captions=[item.voted?"Voted":"Vote","▶ Play","↑","↓","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
@@ -777,7 +785,103 @@ document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListene
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
 if(location.hash==="#linkAcquisition")openLinkAcquisition();
+(function(){
+  const toggle=$("homeAddToggle"),group=$("homeActions");
+  if(!toggle||!group)return;
+  function setOpen(open,focus){
+    group.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+    if(open&&focus){const first=group.querySelector(".home-action");if(first)first.focus({preventScroll:true})}
+    if(!open&&focus)toggle.focus({preventScroll:true});
+  }
+  toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
+  group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
+  });
+})();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
+let externalAcquire=null,externalAcquireAttempt=null,externalAcquireBusy=false;
+function externalAcquireIdentity(state){
+  const x=state?.state==="EXTERNAL"?state.external:null;
+  if(!x)return null;
+  const a=x.acquisition||{};
+  return {id:typeof a.youtube_id==="string"&&/^[A-Za-z0-9_-]{11}$/.test(a.youtube_id)?a.youtube_id:null,
+          query:typeof a.query==="string"&&a.query.trim()&&a.query.length<=240?a.query.trim():null,
+          mirror:x.duration_provenance==="mirroring"};
+}
+function exactExternalMeshMatch(query,result){
+  // Do not choose from truncated, stale or still-running federated searches.
+  if(!result||result.partial!==false||result.next!==null||
+     (Array.isArray(result.pending_origins)&&result.pending_origins.length)||!Array.isArray(result.groups))return null;
+  const film=/^(.+) \(((?:19[2-9]|20[0-4])\d)\)$/.exec(query||"");
+  const episode=/^(.+) S(\d{2,3})E(\d{2,3})$/.exec(query||"");
+  if(!film&&!episode)return null;
+  const norm=v=>typeof v==="string"?v.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu," ").trim():"";
+  const keys=new Set();
+  for(const group of result.groups){
+    if(!group||!Array.isArray(group.items))return null;
+    for(const row of group.items){
+      if(!row||typeof row.id!=="string"||!row.id||row.id.length>256)continue;
+      const matches=film?group.type==="films"&&norm(row.title)===norm(film[1])&&row.year===Number(film[2])&&!row.show&&row.season==null&&row.episode==null:
+        norm(row.show)===norm(episode[1])&&row.season===Number(episode[2])&&row.episode===Number(episode[3]);
+      if(matches)keys.add(row.id);
+    }
+  }
+  if(keys.size!==1)return null;
+  const key=[...keys][0];
+  return result.groups.some(group=>group.items.some(row=>row?.id===key&&Array.isArray(row.copies)&&row.copies.some(copy=>copy?.online===true)))?key:null;
+}
+function syncExternalAcquire(state){
+  const next=externalAcquireIdentity(state);
+  if(JSON.stringify(next)!==JSON.stringify(externalAcquire)){
+    externalAcquire=next;externalAcquireAttempt=null;
+    const status=$("externalAcquireStatus");if(status){status.hidden=true;status.textContent=""}
+  }
+  const button=$("identifyExternal");if(button)button.disabled=!next||externalAcquireBusy;
+}
+$("identifyExternal")?.addEventListener("click",async()=>{
+  const current=externalAcquire,button=$("identifyExternal"),status=$("externalAcquireStatus");
+  if(!current||externalAcquireBusy||!csrf)return;
+  const say=message=>{if(current===externalAcquire&&status){status.hidden=false;status.textContent=message}};
+  if(!current.id){
+    if(!current.query){say(current.mirror?"Source identity unavailable. Connect the source tab to identify this mirrored video.":"Waiting for identifiable source metadata.");return}
+    const session=csrf;
+    externalAcquireBusy=true;button.disabled=true;say("Identified "+current.query+". Checking the mesh…");
+    try{
+      const film=/^(.+) \(((?:19[2-9]|20[0-4])\d)\)$/.exec(current.query);
+      const episode=/^(.+) S(\d{2,3})E(\d{2,3})$/.exec(current.query);
+      let key=null;
+      if(film||episode){
+        const response=await fetch("/api/search?q="+encodeURIComponent((film||episode)[1])+"&limit=50",{credentials:"same-origin"});
+        if(response.ok)key=exactExternalMeshMatch(current.query,await response.json());
+      }
+      if(current!==externalAcquire||csrf!==session)return;
+      if(key){
+        if(!externalAcquireAttempt)externalAcquireAttempt="qa"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36);
+        const reply=await post("/api/action",{action:"queue_add_key",key,queue_revision:queueRevision,queue_command_id:externalAcquireAttempt});
+        if(csrf===session)say(reply.message||"Exact mesh copy requested. Follow progress in Queue.");
+        void refresh();return;
+      }
+      const input=$("findInput");if(!input)return;
+      say("Identified "+current.query+". No unique verified mesh copy; choose a source in Find.");
+      location.hash="#findPanel";input.value=current.query;input.dispatchEvent(new Event("input"));input.focus();
+    }catch(error){if(csrf===session)say(error.message||"Mesh lookup failed; retry safely.")}
+    finally{externalAcquireBusy=false;button.disabled=!externalAcquire}
+    return;
+  }
+  if(!linkCapabilities.youtube||linkStorageAvailable===false){say("Identified the exact YouTube video; no eligible download worker or storage is available.");return}
+  if(!window.confirm("Download this identified video and add it to Up Next? Confirm that you are authorised to download it."))return;
+  if(current!==externalAcquire)return;
+  if(!externalAcquireAttempt)externalAcquireAttempt="ext-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+  externalAcquireBusy=true;button.disabled=true;say("Identified exact source. Requesting download…");
+  const session=csrf;
+  try{
+    const reply=await post("/api/link-jobs",{url:"https://www.youtube.com/watch?v="+current.id,request_id:externalAcquireAttempt,authorised:true});
+    if(csrf===session)say(reply.message||"Download accepted; follow progress in Queue.");
+    void refresh();
+  }catch(error){if(csrf===session)say(error.message||"Download request failed; retry safely.")}
+  finally{externalAcquireBusy=false;button.disabled=!externalAcquire}
+});
 function updateLinkControls(){
   function linkWorkerExplanation(kind){
     const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
@@ -1050,13 +1154,14 @@ function paintIncoming(){
     const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
     const pct=total>0&&Number.isSafeInteger(total)?Math.floor(received*100/total):null;
     const progress=attention?"Paused / retry":pct===100?"Checking":pct===null?"Active":pct+"%";
-    badge.hidden=transfers.length===0;
+    const hideBadge=transfers.length===0;
+    if(badge.hidden!==hideBadge)badge.hidden=hideBadge;
     if(transfers.length){
       monitorText("barTransferCount",transfers.length+" ↑");
       monitorText("barTransferProgress",progress);
       const label=transfers.length+" file transfer"+(transfers.length===1?"":"s")+" · "+progress+" · Open Queue";
       if(badge.getAttribute("aria-label")!==label)badge.setAttribute("aria-label",label);
-      badge.title=label;
+      if(badge.title!==label)badge.title=label;
     }
   }
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
@@ -1258,6 +1363,7 @@ function applyStatus(d){
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
+    syncExternalAcquire(raw);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
     renderSharedQueue(raw);renderRoomTransfers(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
@@ -1307,11 +1413,11 @@ function applyStatus(d){
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
-    if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",live:"Live stream"}[s.external_provenance]||"";if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -2682,6 +2788,28 @@ async function redeemAlreadyHave(hit,queueOnly,session){
     return csrf===session&&!!reply&&reply.ok!==false;
   }catch(_){return false}
 }
+// #4000 ruling 3: read the length from the file's media header, locally, as a provisional
+// length for Now Playing; the host's ffprobe confirms and wins. Resolves once, to seconds or
+// null (unreadable, endless, error or timeout), and always revokes the object URL.
+function probeMediaDuration(file,timeoutMs=4000){
+  return new Promise(resolve=>{
+    let url="",el=null,timer=0,done=false;
+    const finish=value=>{if(done)return;done=true;clearTimeout(timer);
+      if(el){el.onloadedmetadata=el.onerror=null;try{el.removeAttribute("src");el.load()}catch(_){}}
+      if(url)try{URL.revokeObjectURL(url)}catch(_){}
+      resolve(typeof value==="number"&&Number.isFinite(value)&&value>0?value:null)};
+    try{
+      const type=String(file&&file.type||""),audio=type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(String(file&&file.name||""));
+      el=document.createElement(audio?"audio":"video");el.preload="metadata";el.muted=true;
+      el.onloadedmetadata=()=>finish(el.duration);el.onerror=()=>finish(null);
+      timer=setTimeout(()=>finish(null),timeoutMs);
+      url=URL.createObjectURL(file);el.src=url;
+    }catch(_){finish(null)}
+  });
+}
+// One probe per picked file, started at pick time (first few files) and reused by the upload.
+const mediaLengths=new WeakMap();
+function lengthFor(file){let probe=mediaLengths.get(file);if(!probe){probe=probeMediaDuration(file);mediaLengths.set(file,probe)}return probe}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
@@ -2989,7 +3117,7 @@ function chooseQueueUpload(){
   $("videoFile").focus({preventScroll:true});
   return true;
 }
-$("quickQueueUpload").addEventListener("click",chooseQueueUpload);
+$("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault()});
 $("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
@@ -3116,7 +3244,9 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
+        const lengthProbe=lengthFor(file);  // usually already read at pick time; bounded by its timeout
         const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        const duration=await lengthProbe;
         if(cancelUpload){await discardUpload();break}
         const hit=await probeAlreadyHave(file,session);
         if(cancelUpload){await discardUpload();break}
@@ -3137,6 +3267,7 @@ $("uploadButton").addEventListener("click",async()=>{
           continue;
         }
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.
           queueOnly=state.queue_only===true;
@@ -3382,6 +3513,8 @@ window.addEventListener("drop",event=>{
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
   const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
+  // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
+  for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
   if(quick&&file){
     if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
       $("uploadQueue").checked=true;updateUploadControls();
@@ -3565,10 +3698,12 @@ function syncMediaSession(s){
     const generation=searchGeneration,session=csrf;
     localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
+    let cascadeStarted=false;
     const complete=()=>{
-      if(external&&current()&&localReceived&&!kind&&!availableOnly&&typed.length>=3&&
-         !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
-        input.dispatchEvent(new Event(localHit?"sc-local-hit":"sc-local-miss"));
+      if(!cascadeStarted&&external&&current()&&!kind&&!availableOnly&&typed.length>=3&&
+         !/[\w-]+:/.test(typed)&&input.value.trim()===typed){
+        cascadeStarted=true;input.dispatchEvent(new Event(localHit?"sc-local-hit":"sc-local-miss"));
+      }
     };
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
@@ -3579,16 +3714,16 @@ function syncMediaSession(s){
     out.replaceChildren();status.textContent="Searching shared libraries…";
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
-      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
+      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";complete();stop()}};
       stream.addEventListener("results",accept);
       stream.addEventListener("more",accept);
       stream.addEventListener("done",()=>{if(current()&&source===stream){complete();stop()}});
-      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";complete();stop()}};
       return;
     }
     const request=new AbortController();controller=request;
     try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d);complete()}
-    catch(err){if(current()&&err.name!=="AbortError")status.textContent=err.message}
+    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message;complete()}}
     finally{if(controller===request)controller=null}
   }
 
@@ -3756,13 +3891,14 @@ function syncMediaSession(s){
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
-      if(automatic&&!hit&&current===generation&&csrf===session&&input.value.trim()===q)
-        input.dispatchEvent(new Event("sc-youtube-miss"));
+      if(automatic&&current===generation&&csrf===session&&input.value.trim()===q)
+        input.dispatchEvent(new Event(hit?"sc-youtube-hit":"sc-youtube-miss"));
       if(pending)void drain();
     }
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-local-miss",()=>request(true));
+  input.addEventListener("sc-local-hit",()=>request(true));
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
@@ -3913,7 +4049,7 @@ function syncMediaSession(s){
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-youtube-miss",fallback);
-  input.addEventListener("sc-local-hit",fallback);
+  input.addEventListener("sc-youtube-hit",fallback);
   auto.addEventListener("change",()=>{
     try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
     if(!auto.checked){invalidate();return}
@@ -4059,8 +4195,11 @@ function syncMediaSession(s){
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
-      btn.hidden=true;
-      if(line){line.hidden=false;line.dataset.tone="warn";line.textContent="Update status unavailable. Open Settings or retry after reconnecting."}
+      btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="warn";btn.dataset.statusDetail="Reconnecting";
+      delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.stash;
+      name("Update status unavailable","Open Settings or retry after reconnecting.");
+      btn.title="Update status unavailable. Open Settings or retry after reconnecting.";
+      if(line)line.hidden=true;
       return;
     }
     const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
@@ -4071,6 +4210,8 @@ function syncMediaSession(s){
       badge.textContent=label;badge.setAttribute("aria-label","Host version "+label);
     }
     const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
+    if(line){line.hidden=true;line.textContent="";delete line.dataset.tone}
+    delete btn.dataset.statusDetail;delete btn.dataset.statusTone;
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     const inst=d.install;
     if(line&&inst&&inst.available&&inst.restart_needed&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
@@ -4086,12 +4227,14 @@ function syncMediaSession(s){
     // The installed supervisor already retries at idle. A passive status
     // is sufficient when the runner can schedule the restart itself.
     else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
-      btn.hidden=d.casting===true;btn.disabled=true;btn.dataset.updateReady="queued";
-      name("Update queued",d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready");
+      btn.hidden=false;btn.disabled=true;btn.dataset.updateReady="queued";
+      const detail=d.message||"Applies automatically when the room is ready";
+      name("Update ready",detail);
+      btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
       if(line)line.hidden=true;
     }
-    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Schedule update","Applies after playback and transfers finish")}
-    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
+    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(d.needs_restart===false?"Applying update":"Update ready",d.message||"Applies automatically when the room is ready")}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
@@ -4102,6 +4245,24 @@ function syncMediaSession(s){
       btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.updateAction="check";
     }
     else btn.hidden=true;
+    // Move routine state and full diagnostic copy into the header control.
+    const detail=line?.textContent||d.message||"";
+    const tone=line?.dataset.tone||h?.tone||"";
+    if(btn.hidden){
+      btn.hidden=false;btn.disabled=true;
+      name(h?.headline||(d.state==="current"?"Up to date":"Update status"),detail);
+    }
+    if(d.state==="current"){btn.dataset.statusDetail="Up to date";btn.dataset.statusTone="ok"}
+    else if(d.state==="available"||d.state==="deferred"){
+      btn.dataset.statusDetail=d.target_version||"Ready";
+      btn.dataset.statusTone="warn";
+    }else if(d.state==="checking"||d.state==="updating"||d.state==="restarting"){
+      btn.dataset.statusDetail="In progress";
+    }else if(tone==="warn"){btn.dataset.statusDetail="See details";btn.dataset.statusTone="warn"}
+    if(tone==="warn")btn.dataset.statusTone="warn";
+    btn.title=[btn.title,detail].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" — ");
+    if(detail)btn.setAttribute("aria-label",btn.textContent+". "+detail);
+    if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
   async function load(){
@@ -4151,14 +4312,14 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
-      if(d.armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent=d.message||"Restart armed: it happens automatically when casting stops."}
+      if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
       if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       rollOver();
     }catch(e){
       showError("errorDash",e.message);
-      if(line){line.hidden=false;line.dataset.tone="warn";line.textContent=e.message||"Update request failed."}
+      btn.dataset.statusTone="warn";btn.dataset.statusDetail="Retry";btn.title=e.message||"Update request failed.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true;
       busy=false;btn.disabled=false;
     }
   });

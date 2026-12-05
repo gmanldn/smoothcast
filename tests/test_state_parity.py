@@ -155,7 +155,16 @@ def test_web_change_detector_observes_only_declared_fields():
     # the headless owner publishes (headless_portal via receiver_audio, #3764); the desktop status
     # document never publishes them, so the parity table must not declare them.
     web_only = {"preview_id", "can_preview", "cover_id", "cover_title", "cover_year", "muted"}
-    assert observed - web_only <= state_parity.keys(), sorted(observed - web_only - state_parity.keys())
+    # The daemon additionally publishes provisional runtime and startup state.
+    # Verify the actual producer, rather than treating new SSE fields as unchecked exceptions.
+    headless_only = {"duration_provisional", "starting"}
+    status = source_scan.function("status", owner="HeadlessPortalHost").node
+    produced = {key.value for node in ast.walk(status) if isinstance(node, ast.Dict)
+                for key in node.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+    assert headless_only <= produced, sorted(headless_only - produced)
+    assert headless_only <= observed, sorted(headless_only - observed)
+    unknown = observed - web_only - headless_only - state_parity.keys()
+    assert not unknown, sorted(unknown)
 
 
 def test_every_field_names_a_source_units_clock_and_null_meaning():

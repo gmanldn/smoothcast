@@ -14,14 +14,12 @@ hosted qualification. `test` is solely the release-candidate staging branch.
 - Every development slice is also identified by its Git SHA (`smoothcast
   --build-id`); `smoothcast --version` remains the semantic baseline.
 - `agent.py ship` works from a private per-ticket branch, opens/reuses a PR into
-  `develop`, and requests automatic merge. Agents never push ticket code
+  `develop`, and hands it to the serial coordinator. Agents never push ticket code
   directly to `develop`.
-- `ship` allocates exactly one PATCH in a final source-bound version-only
-  commit after optional checks. Allocation failure preserves the ticket for
-  retry, never falls back to an unchanged public version. Concurrent equal
-  PATCH candidates conflict on BUILD_ALLOCATION; rebase and reallocate.
-  The manual recovery writer is not the normal integration path. Full
-  regressions remain lazy; MINOR and MAJOR are owner-directed.
+- Only the serial coordinator allocates the final source-bound PATCH and
+  requests the exact-head merge. Agents never allocate versions or request
+  independent merge. The queue remains mandatory through outages (#3910).
+  Full regressions remain lazy; MINOR and MAJOR are owner-directed.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 
@@ -209,7 +207,7 @@ the full test suite. A subsequent valid versioned integration can qualify
 without rewriting old history. The required pre-merge GitHub status rule
 remains necessary to prevent invalid integration in the first place.
 
-## Single-writer integration lane (opt-in rollout, #2075)
+## Mandatory single-writer integration lane (#2075, #3910)
 
 The long-term queue separates parallel source work from serial version
 allocation. The durable queue is open same-repository ticket PRs labelled
@@ -270,8 +268,8 @@ launcher and unit, and restart the service. To disable automatic startup:
 `systemctl --user disable --now smoothcast-integration.service`.
 Do not disable user lingering if other user services depend on it.
 
-On each agent-only PC, configure `SC_INTEGRATION_QUEUE=1` in its development
-shell and use the existing ticket workflow. No second coordinator is needed.
+On each agent-only PC, use the ordinary ticket workflow; no queue enrollment
+or environment setting is required. No second coordinator is needed.
 
 ### Manual queue operation
 
@@ -320,9 +318,8 @@ retains the current waiting behaviour. No check is waived and the failed PR
 keeps its label and head during that sweep; its next attempt is revalidated.
 There is no direct develop push, admin merge or automatic main promotion.
 
-Once the designated worker and label exist, native agents can submit with
-`python3 scripts/agent.py ship --queue --message "fix: concrete result"`
-(or set `SC_INTEGRATION_QUEUE=1` in each worker's environment). The agent
+Native agents submit with
+`python3 scripts/agent.py ship --message "fix: concrete result"`. The agent
 performs its existing source checks, journals the exact source SHA before
 pushing, creates or recovers its PR, journals the PR number, and labels it
 for the coordinator. No agent-side PATCH or independent auto-merge is
@@ -332,12 +329,10 @@ Recovery verifies the exact merged PR and source ancestry, fast-forwards
 only the private worktree, and records the integrated SHA. Source-only
 checks are not evidence that the integrated tree has passed tests.
 
-During migration ordinary ship remains supported; do not mix independent
-and queued shipping on the same ticket. Old manually handed-off allocated
-PRs may have receipts referencing superseded allocation SHAs: preserve
-those for manual reconciliation. Service activation and strict server-side
-branch rule verification remain follow-up work in #2075. The queue does
-not replace required GitHub branch rules.
+Classic shipment is retired. Old allocated PRs and receipts require explicit
+coordinator handoff after disabling independent auto-merge. Preserve source
+and receipts; never recreate a competing allocation. Service activation and
+strict server-side branch rules remain required.
 
 Research: [GitHub merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue),
 [Git explicit force-with-lease](https://git-scm.com/docs/git-push),
@@ -378,8 +373,13 @@ once from the updated public checkout to enable this behaviour. Changes to the
 installer or unit itself still require reinstalling; manual and dry-run
 coordinators do not self-restart.
 
-### Automatic queue use (#2313)
+### Mandatory queue use (#3910)
 
-`agent.py ship` discovers `refs/sc-integration/lease` once per enrolled clone. A valid observation persists in the shared local Git ref, including after lease expiry or coordinator shutdown. Enrolled clones submit source-only PRs without a per-shipment network probe; a temporary outage leaves work queued, not racing for versions. Only the coordinator may mutate queued branches, under its live lease and exact-head fences. Unenrolled clones retain classic shipping until discovery succeeds. `SC_INTEGRATION_QUEUE=1` explicitly enrols submissions even before discovery; `SC_INTEGRATION_QUEUE=0` is an explicit emergency classic override for **new, unqueued** shipments only. Do not use the override while a coordinator or another classic writer is integrating. Existing queued receipts always resume in the queue. Restart the coordinator to drain pending work; do not redo source work.
+Every ticket shipment uses the serial queue even when the coordinator is
+unreachable or undiscovered. Neither environment variables nor legacy
+flags permit an independent allocation. Only the coordinator may mutate
+handed-off branches under its live lease and exact-head fences. Recover
+pending legacy allocations explicitly; never silently discard them. Restart
+the coordinator to drain pending work.
 
 If the coordinator stands down on `temp disk below 1024 MiB`, its message names the three largest entries of the temp dir. The owner runs `python3 scripts/agent.py tmp-clean` (a dry run that lists idle, unheld `pytest-of-<user>/pytest-N`, `sc-e2e-*` and `sc-base-*` dirs of the current user) and then `--apply` to remove them; nothing else is ever touched. Test runs, `process_budget` children and headless sandboxes use a disk-backed temp base (`SMOOTHCAST_TMPDIR`, default `~/.cache/smoothcast/tmp`, 0700; unchanged on CI; `SMOOTHCAST_TMPDIR=` opts out), and the coordinator's disk gate measures that base and reports root-disk headroom; `tmp-clean` scans it and `/tmp`. Pytest keeps `tmp_path` only for failed tests (`tmp_path_retention_policy = "failed"`), so green runs leave nothing behind.

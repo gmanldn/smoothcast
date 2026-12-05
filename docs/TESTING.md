@@ -132,21 +132,13 @@ importable rather than the CI flag: where PyGObject loads, the skip is disabled,
 install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
 import in its own step, so a machine without GTK can never silently report GTK tests as passed.
 
-## Optional isolated public GTK lane
+## No GTK lane
 
 The required hosted regression suite uses Python 3.13 without PyGObject on
-Linux, macOS and Windows. The optional full GTK lane is disabled by default.
-Enable it only with a dedicated, disposable, isolated public CI worker carrying
-the `smoothcast-public-isolated` label. Never register a
-private development runner with this public repository, or share its host
-account, credentials, home directory or caches. Event filters alone are not
-a security boundary.
-
-The repository variable `SELFHOSTED_GTK=1` enables the additional lane. Once
-enabled its failure fails the exact-SHA verdict. Public customers do not need
-private infrastructure to build, test or use SmoothCast. Private reviewed
-native verification may provide early feedback but cannot qualify a public
-deployment; the hosted Linux, macOS and Windows verdict remains authoritative.
+Linux, macOS and Windows, and asserts `gi` is absent. There is no isolated GTK
+lane, private runner or `SELFHOSTED_GTK` variable (removed with #3813). Public
+customers do not need private infrastructure to build, test or use SmoothCast;
+the hosted Linux, macOS and Windows verdict is authoritative.
 
 ## Per-feature test notes
 
@@ -188,6 +180,10 @@ an exclusive mode-0600 file; do not bypass it when persisting private media
 paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
+
+## Ship slots (#3271)
+
+`agent.py ship` takes one of `SMOOTHCAST_SHIP_SLOTS` (default 3) host-wide slots, FIFO; `--urgent` or `SMOOTHCAST_SHIP_URGENT=1` goes next. It prints `ship queued: position N of M` every 15 s and exits 4 `ship queue timeout: UNVERIFIED` after `SMOOTHCAST_SHIP_WAIT` (default 1200 s); `--dry-run` takes none.
 
 ## Host test permits (#3271, #3444)
 

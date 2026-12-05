@@ -203,6 +203,7 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 steps.measure("resume -> state changes back", started)
 
                 # 5. Seek forward ten seconds: the elapsed clock moves.
+                page.locator("#npFine > summary").click()
                 elapsed_before = _text(page, "#elapsed")
                 started = time.monotonic()
                 page.locator("#seekForwardTen").click()

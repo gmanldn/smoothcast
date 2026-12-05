@@ -57,7 +57,9 @@ els.cancelUpload.listeners.click=()=>{uploadClicks++;cancelUpload=true};
 
 def _script():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")]
+    # monitorText is a later page helper paintIncoming calls; stubbed here exactly as the page defines it.
+    stub = "function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text}\n"
+    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")] + stub
 
 
 def _node(checks: str) -> None:
@@ -249,7 +251,7 @@ FULL_PAGE = r"""
 const vm=require("node:vm"),assert=require("node:assert/strict");
 class El{
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
-    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
+    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value="";this.options=[]}
   get firstChild(){return this.children[0]||null}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
   replaceChildren(...n){this.children=[];this.append(...n)}

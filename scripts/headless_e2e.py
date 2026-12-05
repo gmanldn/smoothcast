@@ -153,6 +153,11 @@ class Sandbox:
         for name in ("home", "block", "media", "run", "config", "data", "cache", "state"):
             (self.root / name).mkdir()
         (self.block / "gi.py").write_text(BLOCKED_GI, encoding="utf-8")
+        # Every sandbox, including callers that omit daemon_isolation.guarded,
+        # gets the non-bypassable receiver TCP/native catt fence by default.
+        shutil.copyfile(ROOT / "tests" / "receiver_test_fence.py", self.block / "receiver_test_fence.py")
+        (self.block / "sitecustomize.py").write_text(
+            "from receiver_test_fence import install\ninstall()\n", encoding="utf-8")
         self.portal_port = free_port()
         # A private HLS port: the engine otherwise reuses a healthy streamer on the
         # shared default port (another checkout's daemon), which 404s our media.
@@ -228,17 +233,31 @@ class Sandbox:
 
 def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> str:
     """Terminate the service and return what it wrote to stderr."""
-    import signal
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            break
-        try:
-            proc.wait(timeout)
-            break
-        except subprocess.TimeoutExpired:
-            continue
+    if sys.platform == "win32":
+        # The sandbox owns this exact Popen, not every Python/FFmpeg process.
+        # Windows has neither SIGKILL nor killpg; terminate its child tree.
+        if proc.poll() is None:
+            taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+            try:
+                subprocess.run([str(taskkill), "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, timeout=timeout, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # still reap the directly owned process below
+            if proc.poll() is None:
+                proc.kill()
+        proc.wait(timeout)
+    else:
+        import signal
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                proc.wait(timeout)
+                break
+            except subprocess.TimeoutExpired:
+                continue
     path = getattr(proc, "err_path", None)
     return Path(path).read_text("utf-8", "replace") if path else ""
 

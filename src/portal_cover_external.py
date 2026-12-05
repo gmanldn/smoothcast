@@ -11,7 +11,20 @@ import time
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from portal_cover import MAX_ART_BYTES, Art, _sniff
+MAX_ART_BYTES = 1_572_864
+
+
+class Art(NamedTuple):
+    data: bytes
+    mime: str
+
+
+def _sniff(data: bytes) -> str | None:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    return None
 
 
 class ExternalCover(NamedTuple):

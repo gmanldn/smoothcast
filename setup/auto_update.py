@@ -232,7 +232,7 @@ def _stage_commit(stage: Path) -> str | None:
     return revision if isinstance(revision, str) and _SHA.fullmatch(revision) else None
 
 
-def scope_for_stage(installed: Path, stage: Path) -> dict:
+def scope_for_stage(installed: Path, stage: Path, *, loaded_commit: str | None = None) -> dict:
     """Advisory restart-scope verdict for a staged candidate against the running build.
 
     Pure display/decision data from the #1971 classifier: it reads the two trees'
@@ -240,7 +240,20 @@ def scope_for_stage(installed: Path, stage: Path) -> dict:
     never raises. Unknown or unreadable input fails safe to ``core``.
     """
     import restart_scope
-    running_root, running_commit = _running_tree(Path(installed))
+    if loaded_commit is None:
+        running_root, running_commit = _running_tree(Path(installed))
+    else:
+        # Only an independently verified immutable live generation may
+        # override the selected on-disk tree as the comparison baseline.
+        import managed_activation
+        running_root, running_commit = None, None
+        if _SHA.fullmatch(loaded_commit):
+            try:
+                managed_activation.verify_release(installed, loaded_commit)
+                running_root = Path(installed) / "releases" / loaded_commit
+                running_commit = loaded_commit
+            except (OSError, ValueError, RuntimeError):
+                pass
     result = {"scope": restart_scope.SCOPE_CORE, "reason": "no_baseline", "total_changed": 0,
               "core_paths": [], "scope_for": _stage_commit(Path(stage)),
               "scope_against": running_commit}
@@ -1057,6 +1070,42 @@ def service_stage_root() -> Path:
     return paths.cache_dir() / "pnode-staged-develop"
 
 
+def service_restart_proof(installed: Path, stage: Path, tip: str) -> bool:
+    """Positive code-change proof against the actual live service, not its selection.
+
+    The selected revision remains the forward-activation baseline. A divergent
+    live generation needs its own verified immutable tree and process receipt.
+    """
+    import version
+
+    baseline = selected_revision(installed)
+    loaded = version.RUNNING_REVISION
+    if not baseline or not loaded or loaded == tip:
+        return False
+    if baseline == loaded:
+        scope = scope_for_stage(installed, stage)
+    else:
+        identity = _silent_primary(installed, include_self=True)
+        if identity is None or identity[0] != os.getpid() or identity[2] != loaded:
+            return False
+        scope = scope_for_stage(installed, stage, loaded_commit=loaded)
+        if _silent_primary(installed, include_self=True) != identity:
+            return False
+    return (scope.get("scope_for") == tip and scope.get("scope_against") == loaded
+            and selected_revision(installed) == baseline
+            and scope.get("scope") == "core" and scope.get("reason") == "loaded_path_changed")
+
+
+def _selected_restart_recovery(installed: Path, stage_root: Path, tip: str) -> bool:
+    """Already selected is not already running. Recover only a verified live mismatch."""
+    import managed_activation
+
+    if (managed_running_commit(installed) != tip
+            or managed_activation.pending_transaction(installed) is not None):
+        return False
+    return service_restart_proof(installed, Path(stage_root) / tip[:12], tip)
+
+
 def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
     """Record a bounded restart attempt, not permission to activate anything.
 
@@ -1069,7 +1118,8 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
 
     running = selected_revision(installed)
     if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
-            or not running or running == tip
+            or not running
+            or (running == tip and not _selected_restart_recovery(installed, stage_root, tip))
             or managed_activation.pending_transaction(installed) is not None
             or _stage_state(stage_root).get("commit") != tip
             or automatic_retry_blocked(installed, tip)):
@@ -1100,28 +1150,42 @@ def prepare_service_candidate(installed: Path, stage_root: Path, tip: str, *, lo
     Returns True only when a receipt binding this tip to the running baseline
     was written; False means "do not bounce for this candidate".
     """
+    import update_admission
+    refuse = update_admission.prepare_refusal  # stable reason, throttled log, kept for status (#4081)
     try:
         import managed_activation
         from cache_privacy import write_private_json_atomic
 
-        if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
-                or _stage_state(stage_root).get("commit") != tip):
-            return False
+        if not _SHA.fullmatch(tip or ""):
+            return refuse("bad_candidate")
+        if not setting_enabled(installed):
+            return refuse("disabled")
+        if _stage_state(stage_root).get("commit") != tip:
+            return refuse("stage_mismatch")
         previous = selected_revision(installed)
-        if (not previous or previous == tip or automatic_retry_blocked(installed, tip)
-                or managed_activation.pending_transaction(installed) is not None):
-            return False
+        if not previous:
+            return refuse("no_baseline")
+        recovering_selected = previous == tip
+        if recovering_selected and not _selected_restart_recovery(installed, stage_root, tip):
+            return refuse("already_installed")
+        if automatic_retry_blocked(installed, tip):
+            return refuse("retry_blocked")
+        if managed_activation.pending_transaction(installed) is not None:
+            return refuse("pending_transaction")
         stage = Path(stage_root) / tip[:12]
-        if not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed):
-            return False
-        if not prepare_generation(installed, stage, tip, log=log):
-            return False
+        if not validate_staged(stage, tip, previous):
+            return refuse("stage_invalid")
+        if not health_probe(stage, installed=installed):
+            return refuse("health_probe")
+        if not recovering_selected and not prepare_generation(installed, stage, tip, log=log):
+            return refuse("generation_failed")
         managed_activation.verify_release(installed, tip)
         write_private_json_atomic(Path(stage_root) / PREPARED_RECEIPT,
                                   {"commit": tip, "from": previous, "at": int(time.time())})
+        refuse.reason = None
         return True
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
-        return False
+        return refuse("prepare_error")
 
 
 def _prepared_for_window(installed: Path, stage_root: Path, tip: str, previous: str) -> bool:

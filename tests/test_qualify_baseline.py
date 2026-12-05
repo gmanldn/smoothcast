@@ -180,8 +180,10 @@ def test_load_junit_reads_per_lane_artifacts_and_marks_bad_ones_missing(tmp_path
     sha = "e" * 40
     (tmp_path / f"regressions-{sha}-ubuntu-24.04").mkdir()
     (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-results.xml").write_bytes(junit("m::t"))
+    (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-exit.txt").write_text("1\n")
     (tmp_path / f"regressions-{sha}-macos-15").mkdir()
     (tmp_path / f"regressions-{sha}-macos-15" / "regression-results.xml").write_bytes(b"<garbage")
+    (tmp_path / f"regressions-{sha}-macos-15" / "regression-exit.txt").write_text("1\n")
     loaded = pt.load_junit({LINUX: "failure", MAC: "failure", WIN: "failure", "Verify / Lint": "success"},
                            sha, str(tmp_path))
     assert loaded == {LINUX: {"m::t"}, MAC: None, WIN: None}
@@ -363,7 +365,7 @@ def test_live_promoter_and_explicit_advisories_do_not_block_baseline(monkeypatch
                          "Mark covered tickets tested": None,
                          "Browser journeys (advisory evidence)": "failure",
                          "Close verified tickets (advisory)": "cancelled",
-                         "Verify / Startup import budget (GTK, non-blocking)": "failure"})
+                         "Verify / Startup import budget (non-blocking)": "failure"})
     ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
     _stub(monkeypatch, tip=baseline, snapshot=baseline, jobs=jobs, failing=ids)
     verdict = pt.judge(_args(), "snap", "tip", FAIL_LANES)
@@ -386,3 +388,61 @@ def test_required_skipped_and_missing_success_receipt_are_blocking():
 def test_skipped_optional_lane_needs_no_artifact(tmp_path):
     assert pt.load_junit({"Regressions / Regression suite (isolated GTK)": "skipped"},
                          "a" * 40, str(tmp_path)) == {}
+
+
+@pytest.mark.parametrize("candidate,failed,expected", [
+    ({"a::1", "a::2"}, {"a::1"}, True),
+    ({"a::1"}, {"a::1"}, True),
+    ({"a::1", "a::2", "a::3"}, {"a::1"}, False),
+    ({"a::1", "a::2"}, {"a::3"}, False),
+    (None, {"a::1"}, False),
+])
+def test_owner_pinned_bootstrap_never_admits_new_debt(monkeypatch, candidate, failed, expected):
+    approved = qb.render_baseline("a" * 40, {LINUX: {"a::1", "a::2"}})
+    snapshot = qb.render_baseline("b" * 40, {LINUX: candidate}) if candidate is not None else None
+    files = {pt._BOOTSTRAP_TEST: None, pt._BOOTSTRAP_BASELINE: approved, "snap": snapshot}
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: files[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(GREEN, **{LINUX: "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset(failed), MAC: frozenset(), WIN: frozenset()})
+    assert pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok is expected
+
+
+def test_pinned_bootstrap_cannot_excuse_mypy_or_missing_receipt(monkeypatch):
+    approved = qb.render_baseline("a" * 40, {LINUX: {"a::1"}})
+    files = {pt._BOOTSTRAP_TEST: None, pt._BOOTSTRAP_BASELINE: approved, "snap": approved}
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: files[rev])
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(
+        GREEN, **{LINUX: "failure", "Verify / Type check (mypy)": "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: dict(GREEN, **{LINUX: "failure"}))
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {
+        LINUX: frozenset({"a::1"}), MAC: None, WIN: frozenset()})
+    assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
+
+
+@pytest.mark.parametrize("conclusion,receipt,accepted", [
+    ("failure", b"1\n", True),
+    ("success", b"0\n", True),
+    ("failure", None, False),
+    ("failure", b"2\n", False),
+    ("failure", b"3\n", False),
+    ("failure", b"4\n", False),
+    ("failure", b"5\n", False),
+    ("failure", b"130\n", False),
+    ("failure", b"0\n", False),
+    ("success", b"1\n", False),
+    ("failure", b"\xff", False),
+])
+def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusion, receipt, accepted):
+    sha = "f" * 40
+    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory.mkdir()
+    ids = {"m::t"} if conclusion == "failure" else set()
+    (directory / "regression-results.xml").write_bytes(junit(*ids))
+    if receipt is not None:
+        (directory / "regression-exit.txt").write_bytes(receipt)
+    result = pt.load_junit({WIN: conclusion}, sha, str(tmp_path))
+    assert result[WIN] == (frozenset(ids) if accepted else None)
