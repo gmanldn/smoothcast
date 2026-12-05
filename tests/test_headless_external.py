@@ -759,3 +759,13 @@ def test_headless_nested_title_survives_generic_receiver_and_late_runtime():
     assert published == [1]
     model.observe("tv", {**sample, "player_state": "IDLE"}, ours=False)
     assert model.snapshot() is None
+
+
+def test_receiver_metadata_title_beats_opaque_transport_title_on_first_sample():
+    model = he.ExternalPlayback()
+    sample = {**YOUTUBE, "title": "e4a1f8c0980a4c72ad113b95d39f990f",
+              "content_id": "e4a1f8c0980a4c72ad113b95d39f990f",
+              "media_metadata": {"title": "The Iron Giant (1999)"}}
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["title"] == "The Iron Giant (1999)"
+    assert he.playback_state.external_title_query(sample) == ("film", "the iron giant", 1999, 0)
