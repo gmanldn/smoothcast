@@ -19,7 +19,7 @@ CHOICE = ".smoothcast-pnode-choice"
 def offer(root: Path, target: str, *, ask=None, interactive=None, enable=None) -> None:
     """Offer once per install; a failed opt-in is not recorded as success."""
     if interactive is None:
-        interactive = sys.stdin.isatty()
+        interactive = bool(sys.stdin and sys.stdin.isatty())
     if not interactive or (root / ".git").exists() or install_location.boot_service_registered(root):
         return
     choice = root / CHOICE
@@ -44,7 +44,7 @@ def offer(root: Path, target: str, *, ask=None, interactive=None, enable=None) -
         if answer in ("", "n", "no"):
             try:
                 with choice.open("x", encoding="utf-8") as handle:
-                    handle.write("declined\\n")
+                    handle.write("declined\n")
             except OSError:
                 pass  # consent remains off; retrying the question later is safe
         return
@@ -61,6 +61,8 @@ def offer(root: Path, target: str, *, ask=None, interactive=None, enable=None) -
 
 def attach_registered(root: Path, args: list[str], *, call=subprocess.call) -> int:
     """Read-only launch: never start another daemon or acquire the service's locks."""
+    import launch
+    args = launch.media_arguments_from_caller(args, Path.cwd())
     script = (
         "import sys, daemon_launch, browser_open, start_minimised; "
         "args=sys.argv[1:]; quiet='--boot' in args or start_minimised.requested(args); "
