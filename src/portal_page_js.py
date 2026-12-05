@@ -557,7 +557,7 @@ function renderQueue(items,revision=queueRevision){
   if(!rows.length){
     const empty=document.createElement("li");
     empty.className="empty";
-    empty.textContent="Up Next is empty. Find something to play and add it; everyone in the room will see it.";
+    empty.textContent="Up Next is empty. Add a file, link or media below.";
     nodes.push(empty);
   }else rows.slice(0,queueLimit).forEach((item,index)=>{
     const itemTitle=typeof item.title==="string"&&item.title?item.title:"Video";
@@ -588,25 +588,31 @@ function renderQueue(items,revision=queueRevision){
       position.className="queue-position";position.setAttribute("aria-hidden","true");
       text.append(position);
     }
-    set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
+    set(li.children[0].children[4],"textContent","⠿ "+String(index+1).padStart(2,"0"));
+    li.children[0].children[4].dataset.queueDrag="1";
+    li.children[0].children[4].draggable=true;
+    li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
     set(titleNode,"textContent",itemTitle);
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
-    titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
+    titleNode.title="Drag this title to reorder Up Next, or use Move up and Move down. "+itemTitle;
     set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
       item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
       item.contributor?"Added by "+item.contributor:"",
       {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
     set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
-    set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
+    set(li.children[0].children[2],"hidden",false);
+    set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
+    set(li.children[0].children[1],"title","Known media type, duration, preparation state, votes and contributor; missing facts are omitted.");
     attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
     selector.dataset.queueSelect=id;
     attr(selector,"aria-label","Select "+itemTitle+" for queue management");
+    selector.title="Select this item for a bulk move or removal; selection itself does not change the queue.";
     selector.disabled=queueBulkRemoving;
     selector.checked=selectedQueueIds.has(id);
     const buttons=li.children[1].children;
@@ -618,11 +624,19 @@ function renderQueue(items,revision=queueRevision){
       "Play "+itemTitle+" next",
       "Remove "+itemTitle+" from Up Next",
     ];
-    const captions=[item.voted?"Voted":"Vote","▶ Play","↑","↓","Play next","Remove"];
+    const captions=[item.voted?"Voted":"Vote","▶ Play","↑ Move up","↓ Move down","Play next","Remove"];
+    const tips=[
+      item.voted?"Withdraw your vote; the playback order does not change automatically.":"Show you want this item played; voting does not automatically reorder it.",
+      "Request immediate playback on the selected screen; this may replace current playback.",
+      index===0?"Already first in the queue.":"Move this item one position earlier in the shared queue.",
+      index===rows.length-1?"Already last in the queue.":"Move this item one position later in the shared queue.",
+      index===upNextIndex?"Already first after current playback.":"Move this item to play after the current item.",
+      "Remove this item from the shared queue; this is not the upload cancellation control."
+    ];
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
-      set(button,"title",labels[i]);
+      set(button,"title",tips[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
         +([2,3,4,5].includes(i)?" secondary":""));
       set(button,"disabled",(i===2&&index===0)||(i===3&&index===rows.length-1)||(i===4&&index===upNextIndex));
@@ -640,6 +654,7 @@ function renderQueue(items,revision=queueRevision){
       button.type="button";
       button.className="secondary";
       button.dataset.queueMore="1";
+      button.title="Show the next 100 accepted items without changing queue order.";
       button.addEventListener("click",()=>{
       queueLimit+=100;
       queueRenderKey=null;
@@ -1205,6 +1220,7 @@ function paintIncoming(){
     const detail=[row.note,live,durable].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     if(chip.textContent!==label)chip.textContent=label;
+    chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current receiver playback state reported by the room.";
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
@@ -1216,8 +1232,10 @@ function paintIncoming(){
       if(stop.textContent!==caption)stop.textContent=caption;
       stop.disabled=busyCancel;
       const aria="Cancel "+name+" of "+row.title;if(stop.getAttribute("aria-label")!==aria)stop.setAttribute("aria-label",aria);
+      stop.title=aria+". This does not remove media already accepted into Up Next.";
     }
     const total=upload?(byteProgress?row.size:1):row.dur,value=upload?(byteProgress?row.received:(row.stage==="waiting"?0:1)):row.pos;
+    meter.title=upload?"Received bytes or current transfer stage; media checks and acceptance can follow.":"Playback progress against the known duration.";
     meter.hidden=!(total>0);
     if(total>0){if(meter.max!==total)meter.max=total;if(meter.value!==value)meter.value=value}
     const current=q.children[index]||null;
