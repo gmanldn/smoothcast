@@ -163,3 +163,35 @@ def test_queue_refusal_does_not_permanently_suppress_check(monkeypatch):
     runtime = SimpleNamespace(scope=lambda **kw: None, submit=lambda *a: next(results))
     assert not pus.schedule_check(runner, {"state": "idle"}, runtime=runtime)
     assert pus.schedule_check(runner, {"state": "idle"}, runtime=runtime)
+
+
+def test_current_build_rechecks_within_minute_but_ready_candidate_is_stable(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    now = [0.0]
+    calls = []
+
+    def submit(*args):
+        future = Future()
+        future.set_result(None)
+        calls.append(future)
+        return future
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+    runner = SimpleNamespace(check=lambda: None)
+
+    def check(state):
+        return pus.schedule_check(runner, {"state": state}, clock=lambda: now[0],
+                                  runtime=runtime)
+
+    assert check("current")
+    now[0] = 59
+    assert not check("current")
+    now[0] = 60
+    assert check("current")
+    now[0] = 120
+    assert not check("available")
+    now[0] = 360
+    assert check("available")
+    assert len(calls) == 3
