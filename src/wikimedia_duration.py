@@ -10,13 +10,13 @@ import re
 from urllib.parse import urlencode
 
 _API = "https://www.wikidata.org/w/api.php?"
-_FILM_TYPES = {"Q11424", "Q24869", "Q24862", "Q506240"}
+_FILM_TYPES = {"Q11424", "Q24869", "Q24862"}
 _UNIT_SECONDS = {"Q7727": 60, "Q11574": 1, "Q25235": 3600}
 _MAX_CANDIDATES = 5
 
 
 def _norm(value):
-    return " ".join(re.findall(r"[^\\W_]+", value.casefold())) if isinstance(value, str) else ""
+    return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
 
 
 def _url(**params):
@@ -42,7 +42,7 @@ def _year(value):
     timestamp = value.get("time")
     if not isinstance(timestamp, str) or type(value.get("precision")) is not int or value["precision"] < 9:
         return None
-    match = re.match(r"^\\+(\\d{4})-", timestamp)
+    match = re.match(r"^\+(\d{4})-", timestamp)
     return int(match[1]) if match else None
 
 
@@ -51,7 +51,7 @@ def _runtime(value):
     amount = value.get("amount")
     if not isinstance(unit, str) or not isinstance(amount, str) or len(amount) > 32:
         return None
-    match = re.fullmatch(r"https?://www\\.wikidata\\.org/entity/(Q\\d+)", unit)
+    match = re.fullmatch(r"https?://www\.wikidata\.org/entity/(Q\d+)", unit)
     scale = _UNIT_SECONDS.get(match[1]) if match else None
     if scale is None:
         return None
@@ -84,7 +84,7 @@ def film_duration(name, year, fetch, cancelled):
         if normalized not in {_norm(row.get("label")), _norm(alias)}:
             continue
         qid = row.get("id")
-        if isinstance(qid, str) and re.fullmatch(r"Q[1-9]\\d{0,11}", qid):
+        if isinstance(qid, str) and re.fullmatch(r"Q[1-9]\d{0,11}", qid):
             ids.add(qid)
     if not ids or len(ids) > _MAX_CANDIDATES or result.get("search-continue") is not None:
         return None
