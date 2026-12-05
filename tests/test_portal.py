@@ -2407,7 +2407,7 @@ renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopi
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
 scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null,
-liveView=s=>s,renderExternalCast=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop;
+liveView=s=>s,renderExternalCast=noop,syncExternalAcquire=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop;
 """
     scenario = r"""
 const assert=require("node:assert/strict");
