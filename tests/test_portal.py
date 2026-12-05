@@ -262,12 +262,12 @@ const listeners = new Map(), timers = new Map();
 const elements = new Map();
 function element(id) {
   if(!elements.has(id)){
-    elements.set(id, {files: [], hidden: false, textContent: "", className: "", dataset: {},
+    elements.set(id, {files: [], value: "", options: [], hidden: false, textContent: "", className: "", dataset: {},
                       addEventListener(){}, focus(){this.focused=true},
                       getAttribute(){return null}, setAttribute(){}, removeAttribute(){},
-                      contains(){return false}, querySelectorAll(){return []},
+                      contains(){return false}, closest(){return null}, querySelectorAll(){return []},
                       getContext(){return {clearRect(){}, drawImage(){}}},
-                      classList: {add(){}, remove(){}, toggle(){}},
+                      classList: {add(){}, remove(){}, toggle(){}, contains(){return false}},
                       querySelector(){return element("loginButton")}});
   }
   return elements.get(id);
@@ -2357,7 +2357,8 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
         rows = state["room_transfers"]
         assert [(row["title"], row["received"], row["media_kind"]) for row in rows] == [
             ("film.mkv", 0, "video"), ("music.mp3", 0, "audio")]
-        assert all(set(row) == {"id", "title", "media_kind", "received", "size", "intent", "stage"} for row in rows)
+        assert all(set(row) == {"id", "title", "media_kind", "received", "committed", "size", "intent", "stage"} for row in rows)
+        assert [row["committed"] for row in rows] == [0, 0]
         assert all(upload_id not in json.dumps(rows) for upload_id in ids)
         status, _, _ = rig.request("PUT", f"/api/uploads/{ids[0]}", b"abcd",
             cookie=a, csrf=first["csrf"], origin=origin, content_type="application/octet-stream",
@@ -2365,7 +2366,10 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
         assert status == 200
         status, raw, _ = rig.request("GET", "/api/status", cookie=b)
         assert status == 200
-        assert [row["received"] for row in decode(raw)["state"]["room_transfers"]] == [4, 0]
+        rows = decode(raw)["state"]["room_transfers"]
+        assert [row["received"] for row in rows] == [4, 0]
+        assert all(type(row["committed"]) is int and 0 <= row["committed"] <= row["received"] for row in rows)
+        assert all(upload_id not in json.dumps(rows) for upload_id in ids)
         status, _, _ = rig.request("GET", f"/api/uploads/{ids[0]}", cookie=b)
         assert status == 404
         status, _, _ = rig.request("DELETE", f"/api/uploads/{ids[0]}",
