@@ -134,6 +134,10 @@ def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
 _WINDOWS_PORT_TAKEN = frozenset({10013, 10048})
 
 
+# The loopback mirror's own addresses (portal_loopback.LOOPBACK_ADDRESSES).
+LOOPBACK_HOST_PEERS = frozenset({"127.0.0.1", "::1"})
+
+
 def _port_is_taken(exc: OSError) -> bool:
     return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in _WINDOWS_PORT_TAKEN
 
@@ -572,8 +576,10 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 bound = bound.ipv4_mapped
             if bound.is_unspecified:
                 return False
-            # Loopback peers are this computer: the daemon also serves its LAN room there (#4075).
-            return remote == bound or remote.is_loopback
+            if remote == bound:
+                return True
+            # A LAN-bound room is also served on 127.0.0.1 and ::1 for this computer (#4075).
+            return not bound.is_loopback and str(remote) in LOOPBACK_HOST_PEERS
         except ValueError:
             return False
 

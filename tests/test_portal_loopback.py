@@ -137,6 +137,7 @@ def test_loopback_peer_is_the_host_and_loopback_host_names_are_allowed():
         port = server.server_address[1]
         assert server.is_host_client("127.0.0.1") and server.is_host_client("::1")
         assert server.is_host_client("192.168.1.5") and not server.is_host_client("192.168.1.9")
+        assert not server.is_host_client("127.0.0.2")  # only the mirror's own addresses
         for name in ("localhost", "127.0.0.1", "[::1]"):
             assert server.host_allowed(f"{name}:{port}")
         assert not server.host_allowed(f"evil.example:{port}")
