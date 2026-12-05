@@ -130,3 +130,53 @@ def test_live_poster_radii_use_shared_web_tokens():
     src = portal_live_poster.panel_html()
     assert "var(--sc-radius-md)" in src and "var(--sc-radius-pill)" in src
     assert "border-radius:14px" not in src and "border-radius:999px" not in src
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_preview_session_and_scrub_retries_are_independent():
+    """Cached paint, authentication, scrub and rotation; no LAN or real receiver."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True,
+                                             args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.calls=[];
+                window.fetch=async (url, options)=>{
+                    calls.push([url, options.headers["X-CSRF-Token"]]);
+                    return new Response(JSON.stringify({pending:true}),{
+                        status:202,headers:{"Content-Type":"application/json"}});
+                };
+                window.sample={active:true,title:"Film",session_id:"s1",
+                    cover_id:"c".repeat(32),can_preview:true,preview_id:"p".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            assert page.evaluate("calls.length") == 0
+            page.evaluate("scLivePoster.update(sample,'first',{})")
+            page.clock.run_for(50)
+            assert page.evaluate("calls") == [["/api/cover", "first"]]
+            page.evaluate("scLivePoster.scrub(25)")
+            page.clock.run_for(1250)
+            calls = page.evaluate("calls")
+            assert calls.count(["/api/cover", "first"]) >= 2
+            assert calls.count(["/api/preview", "first"]) >= 2
+            # A renewed credential on unchanged media cancels old retry work.
+            old_count = len(calls)
+            page.evaluate("scLivePoster.update(sample,'second',{})")
+            page.clock.run_for(1200)
+            new_calls = page.evaluate("calls")[old_count:]
+            assert new_calls and all(call == ["/api/cover", "second"] for call in new_calls)
+            # Logging out cancels every timer and does not start new work.
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            count = page.evaluate("calls.length")
+            page.clock.run_for(10000)
+            assert page.evaluate("calls.length") == count
+        finally:
+            browser.close()
