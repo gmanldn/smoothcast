@@ -24,6 +24,7 @@ import portal_commands
 import portal_cover
 import portal_preview
 import portal_dispatch
+import portal_loopback
 import lan_sweep
 import portal_status
 import portal_uploads
@@ -223,7 +224,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "can_play_pause": active, "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
-                "external": None}
+                "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
         external = self._external_status(active)
         if external is not None:
             # Another app plays on our receiver (#3920): show it, never as our session
@@ -274,6 +275,12 @@ class HostedPortal:
             address, pin, host.dispatch(self.scheduler),
             uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
+        # http://localhost:PORT reaches this same room, unless another program holds it (#4075).
+        self.loopback, self.loopback_notice = portal_loopback.open_mirrors(self.server)
+        host.loopback_notice = self.loopback_notice
+        if self.loopback_notice:
+            print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
+            error_log.log(self.loopback_notice)
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
@@ -347,6 +354,7 @@ class HostedPortal:
         self.server.stopping.set()
         self.links.close()
         self.library.close()
+        portal_loopback.close_mirrors(self.loopback)
         self.server.shutdown()
         self.server.server_close()
         self.scheduler.shutdown()
