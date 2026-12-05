@@ -92,6 +92,10 @@ LINUX_CORE_PACKAGES = {
 LINUX_PACKAGES = LINUX_CORE_PACKAGES  # compatibility name; only web runtime packages
 
 
+class SetupError(RuntimeError):
+    """Expected installer failure; retain the rollback and CLI error contract."""
+
+
 def gtk_required(env: dict[str, str] | None = None) -> bool:
     """Compatibility shim for older launch callers; GTK provisioning is retired.
 
