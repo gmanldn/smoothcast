@@ -79,8 +79,10 @@ def default_probe(generation: Path, *, fallback_python: Path | None = None) -> b
         return False
     # Legacy GTK opt-in applies only to a generation that still has a native
     # entry. A daemon-only release must not depend on stale desktop settings.
-    if (generation / APP_ENTRY).is_file() and not bootstrap.gui_ok(python):
-        return False
+    legacy_opt_in = os.environ.get("SMOOTHCAST_REQUIRE_GTK", "").strip().lower() in {"1", "true", "yes", "on"}
+    if (generation / APP_ENTRY).is_file() and not (generation / DAEMON_ENTRY).is_file() and legacy_opt_in:
+        if not bootstrap.works(python, bootstrap.GUI_CHECK):
+            return False
     if not bootstrap.works(python, bootstrap.CAST_DEPENDENCIES_CHECK):
         return False
     if (generation / DAEMON_ENTRY).is_file() and not daemon_importable(generation, python):
