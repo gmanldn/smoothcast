@@ -179,3 +179,25 @@ def test_pick_runtime_accepts_gtk_free_python(monkeypatch):
     with mock.patch.object(bootstrap, "python_ok", return_value=True), \
          mock.patch.object(bootstrap, "works", return_value=False):
         assert bootstrap.pick_runtime(["/usr/bin/python3"]) == Path("/usr/bin/python3")
+
+
+@pytest.mark.parametrize("cast_ok,daemon_ok,media_ok,expected", [
+    (True, True, True, True),
+    (False, True, True, False),
+    (True, False, True, False),
+    (True, True, False, False),
+])
+def test_daemon_only_generation_ignores_legacy_gtk_requirement(
+        tmp_path, monkeypatch, cast_ok, daemon_ok, media_ok, expected):
+    gen = generation(tmp_path)
+    (gen / APP).unlink()
+    (gen / mp.DAEMON_ENTRY).write_text("# headless entry\n")
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+    with mock.patch.object(bootstrap, "gui_ok",
+                           side_effect=AssertionError("GTK must not be probed")), \
+         mock.patch.object(bootstrap, "python_ok", return_value=True), \
+         mock.patch.object(bootstrap, "works", return_value=cast_ok), \
+         mock.patch.object(mp, "daemon_importable", return_value=daemon_ok), \
+         mock.patch.object(bootstrap, "check_tools",
+                           return_value=[] if media_ok else ["ffmpeg"]):
+        assert mp.default_probe(gen) is expected
