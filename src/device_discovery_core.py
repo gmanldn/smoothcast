@@ -7,6 +7,7 @@ config persistence are injected, so tests drive it with fakes and never touch a 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 
 import errors
 import settings
@@ -19,7 +20,9 @@ def scan_receivers(cast_scan, dlna_scan, runtime):
     # These are independent network protocols. Start both while this
     # bounded discovery worker is active, then merge only their
     # results here; GTK state remains owned by the completion callback.
-    scope = runtime.scope(deadline=31.0)
+    budget = 31.0
+    deadline = time.monotonic() + budget
+    scope = runtime.scope(deadline=budget)
 
     def guarded(scan):
         try:
@@ -27,14 +30,15 @@ def scan_receivers(cast_scan, dlna_scan, runtime):
         except Exception as exc:  # noqa: BLE001 - isolate one protocol failure
             return None, exc
 
+    cast_future = dlna_future = None
     try:
-        cast_future = runtime.submit("network", scope, lambda _scope: guarded(cast_scan))
-        dlna_future = runtime.submit("network", scope, lambda _scope: guarded(dlna_scan))
+        cast_future = runtime.submit("discovery_protocol", scope, lambda _scope: guarded(cast_scan))
+        dlna_future = runtime.submit("discovery_protocol", scope, lambda _scope: guarded(dlna_scan))
         for label, future in (("Cast", cast_future), ("DLNA", dlna_future)):
             try:
                 if future is None:
                     raise RuntimeError("discovery runtime is unavailable")
-                devices, error = future.result(timeout=31.0)
+                devices, error = future.result(timeout=max(0.0, deadline - time.monotonic()))
                 if error is not None:
                     raise error
             except Exception as exc:  # noqa: BLE001 - boundary: other protocol continues
@@ -47,6 +51,9 @@ def scan_receivers(cast_scan, dlna_scan, runtime):
                 dlna_devices = devices
     finally:
         scope.cancel()
+        for future in (cast_future, dlna_future):
+            if future is not None:
+                future.cancel()
     if cast_devices is None and dlna_devices is None:
         spec = errors.CATALOGUE["discovery.failed"]
         raise UserFacingError(

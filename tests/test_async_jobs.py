@@ -266,7 +266,7 @@ def test_work_domains_are_inherited_by_the_owner_adapter_without_importing_gtk()
     assert "device_discovery_core.ScanScheduler(\n            self, self._run," in discovery_source
     assert "run: Callable[..., None] = _background" in discovery_source
     assert "device_discovery_core.scan_receivers(" in discovery_source
-    assert 'runtime.submit("network"' in discovery_core
+    assert 'runtime.submit("discovery_protocol"' in discovery_core
     assert 'domain="discovery"' in discovery_core
     for domain in ("transport", "status", "media", "cast_start"):
         assert f'domain="{domain}"' in session_source

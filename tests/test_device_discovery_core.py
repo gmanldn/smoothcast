@@ -152,3 +152,32 @@ def test_core_imports_without_gi():
             "import device_discovery_core" % str(SRC))
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_discovery_has_reserved_capacity_under_general_network_saturation():
+    import threading
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    release = threading.Event()
+    started = [threading.Event() for _ in range(task_runtime.LIMITS["network"])]
+
+    def block(scope, ready):
+        ready.set()
+        release.wait(5)
+
+    try:
+        for ready in started:
+            runtime.submit("network", runtime.scope(), lambda s, ready=ready: block(s, ready))
+        assert all(ready.wait(2) for ready in started)
+
+        def dlna():
+            detail = runtime.submit("discovery_detail", runtime.scope(), lambda _: "renderer")
+            return [detail.result(timeout=1)]
+
+        scan = runtime.submit("network_probe", runtime.scope(),
+                              lambda _: core.scan_receivers(lambda: ["cast"], dlna, runtime))
+        assert scan.result(timeout=2) == (["cast"], ["renderer"])
+    finally:
+        release.set()
+        runtime.shutdown()

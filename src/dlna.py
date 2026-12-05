@@ -260,7 +260,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     started = time.monotonic()
     deadline = started + budget
     ssdp_end = started + min(2.0, budget * 0.5)
-    # Plan: share bounded network workers, retain this scan deadline, cancel leftovers on return.
+    # Reserve description workers independently of the outer SSDP protocol probe.
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=budget)
 
@@ -312,7 +312,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
                         except Exception as exc:  # noqa: BLE001 - report only a sanitized failure count
                             return exc
 
-                    future = runtime.submit("network", scope, inspect_scoped)
+                    future = runtime.submit("discovery_detail", scope, inspect_scoped)
                     if future is not None:
                         pending[location] = future
     except OSError as exc:
