@@ -106,6 +106,7 @@ MIN_PORT = 49152
 MAX_PORT = 65535
 DEFAULT_ROOM_PORT = 666
 FALLBACK_ROOM_PORT = 8080
+NODE_HELPER_BUDGET_S = 2.5
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
@@ -143,8 +144,10 @@ def bind_room_server(address, pin, dispatch, **kwargs):
                 raise
             return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
-    from lan80_provider import bind_private_port
+    from lan80_provider import bind_private_port, node_helper_available
     denied = False
+    helper_deadline = None
+    helper_available = None
     for port in range(DEFAULT_ROOM_PORT, DEFAULT_ROOM_PORT + 10):
         try:
             return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), port != DEFAULT_ROOM_PORT
@@ -154,7 +157,17 @@ def bind_room_server(address, pin, dispatch, **kwargs):
             if exc.errno not in (errno.EACCES, errno.EPERM):
                 raise
             denied = True
-            listener = bind_private_port(address[0], port)
+            # A missing v2 helper cannot bind any of the ten node ports.
+            # A slow or wedged helper must not multiply startup delay by ten.
+            if helper_available is None:
+                helper_available = node_helper_available(address[0])
+                helper_deadline = time.monotonic() + NODE_HELPER_BUDGET_S
+            if not helper_available:
+                continue
+            remaining = helper_deadline - time.monotonic()
+            if remaining <= 0:
+                continue
+            listener = bind_private_port(address[0], port, timeout=remaining)
             if listener is not None:
                 try:
                     return _PortalHTTPServer((address[0], port), pin, dispatch,

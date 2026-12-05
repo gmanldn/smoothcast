@@ -72,3 +72,13 @@ def test_node_provider_only_accepts_new_abi(monkeypatch):
     monkeypatch.setattr(lan80_provider.subprocess, "run",
                         lambda *a, **k: pytest.fail("legacy helper cannot bind node ports"))
     assert lan80_provider.bind_private_port("192.168.1.9", 666) is None
+
+
+def test_node_helper_availability_requires_new_trusted_abi(monkeypatch):
+    monkeypatch.setattr(lan80_provider, "trusted_helper",
+                        lambda path: path == lan80_provider.HELPER)
+    assert lan80_provider.node_helper_available("192.168.1.9")
+    assert not lan80_provider.node_helper_available("127.0.0.1")
+    monkeypatch.setattr(lan80_provider, "trusted_helper",
+                        lambda path: path == lan80_provider.LEGACY_HELPER)
+    assert not lan80_provider.node_helper_available("192.168.1.9")
