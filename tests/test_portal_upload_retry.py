@@ -254,7 +254,14 @@ if(errors!==3||updates!==1||prevented!==3)throw Error("locked transfer modified"
 if(!quickCastDestinationCopy("Living Room TV").includes("Living Room TV")||
     !quickCastDestinationCopy(null).includes("Up Next"))throw Error("destination guidance missing");
 """
-    result = subprocess.run(["node", "-e", helper + scenario], capture_output=True,
+    setup, checks = scenario.split('for(const mode', 1)
+    checks = r"""
+if(typeof click!=="function")throw Error("home upload action missing");
+const event={preventDefault(){prevented++}};
+click(event);
+if(!controls.uploadQueue.checked||quickCastIntent||updates!==1||focuses!==1||prevented)throw Error("queue shortcut retained cast intent");
+""" + 'for(const mode' + checks
+    result = subprocess.run(["node", "-e", setup + helper + checks], capture_output=True,
                             text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert 'id="quickQueueUpload"' not in SOURCE
