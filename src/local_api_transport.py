@@ -139,8 +139,14 @@ class LocalApiServer:
         sock.settimeout(0.2)
         self._sock = sock
         self._scope = task_runtime.shared().scope()
-        self._thread = task_runtime.shared().spawn_daemon(
-            "local-api", self._scope, lambda _scope: self._serve(), thread_name="local-api")
+        try:
+            self._thread = task_runtime.shared().spawn_daemon(
+                "local-api", self._scope, lambda _scope: self._serve(), thread_name="local-api")
+            if self._thread is None:
+                raise RuntimeError("local API listener worker unavailable")
+        except BaseException:
+            self.close()
+            raise
         return self
 
     def _bind_unix(self) -> socket.socket:
@@ -177,10 +183,18 @@ class LocalApiServer:
     def close(self) -> None:
         self._stop.set()
         self._scope.cancel()
-        if self._thread is not None:
+        sock = self._sock
+        if sock is not None:
+            # Wake a blocked accept before joining; otherwise every idle
+            # daemon bounce can wait for the listener's polling timeout.
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # Some platforms cannot shutdown a listening socket.
+        if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=2)
-        if self._sock is not None:
-            self._sock.close()
+        if sock is not None:
+            sock.close()
             self._sock = None
         if self._owns_path:  # never unlink a socket another live core owns
             self._unlink_path()
@@ -207,13 +221,25 @@ class LocalApiServer:
                 # Transient (EMFILE, ENOBUFS, ECONNABORTED): keep serving (#2411).
                 self._stop.wait(0.1)
                 continue
-            if task_runtime.shared().spawn_daemon(
+            if self._stop.is_set():
+                conn.close()
+                return
+            try:
+                # Once accepted, the socket needs a cleanup owner even if
+                # cancellation wins before the worker's first instruction.
+                worker = task_runtime.shared().spawn_daemon(
                     "local-api-client", self._scope, lambda _scope, c=conn: self._client(c),
-                    thread_name="local-api-client") is None:
+                    thread_name="local-api-client", run_after_cancel=True)
+            except BaseException:
+                conn.close()
+                raise
+            if worker is None:
                 conn.close()
 
     def _client(self, conn: socket.socket) -> None:
         with conn:
+            if self._stop.is_set() or self._scope.cancelled:
+                return
             conn.settimeout(READ_TIMEOUT)
             if self._token is None and peer_uid(conn) != self._uid:
                 return  # unknown or foreign peer: drop silently, no information leak
@@ -225,6 +251,8 @@ class LocalApiServer:
                     if lines is None or not hmac.compare_digest(lines[0], self._token.encode("ascii")):
                         return  # no or wrong token: drop silently
                     raw = lines[1]
+                if self._stop.is_set() or self._scope.cancelled:
+                    return
                 reply = (local_api.error("bad_request", "Request too large or incomplete.")
                          if raw is None else handle_line(raw, self._handler))
                 conn.sendall(_encode(reply))
