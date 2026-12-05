@@ -213,6 +213,10 @@ def shutdown(owner, hosted, server, core, checkpoint) -> None:
             close_idle = getattr(port, "close_idle", None)
             if close_idle is not None:
                 close_idle()
-    server.close()
     core.stop()
+    # Record the clean exit BEFORE releasing the per-user singleton: closing the server
+    # frees the lock, and a successor (restart-for-update, service restart) that claims it
+    # and calls begin() while this ledger still says 'running' would count this finished
+    # exit as unclean, then have its own 'running' mark overwritten by our late 'clean'.
     host.record_clean()
+    server.close()
