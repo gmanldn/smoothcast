@@ -32,8 +32,12 @@ CHECKS = {
     "wheel-linux": ("Artifact", "Linux installed wheel", True, False),
     "wheel-macos": ("Artifact", "macOS installed wheel", True, False),
     "wheel-windows": ("Artifact", "Windows installed wheel", True, False),
-    # Required only for a MAJOR transition over main (MAJOR_ONLY, #2354/#2423).
+    # Also required for the 2.7 release series (owner policy, #4377).
     "browser-journeys": ("Web", "Real-browser journeys (major_browser_smoke.py)", False, False),
+    "regression-linux": ("CI", "Full Linux automated regression suite", False, False),
+    "regression-macos": ("CI", "Full macOS automated regression suite", False, False),
+    "regression-windows": ("CI", "Full Windows automated regression suite", False, False),
+    "simulated-receivers": ("Receiver", "Simulated receiver reliability and continuity", False, False),
     "cast-chromecast": ("Receiver", "Chromecast playback, seek, stop", True, True),
     "dlna-lg": ("Receiver", "LG DLNA MediaRenderer", False, True),
     "dlna-samsung": ("Receiver", "Samsung DLNA MediaRenderer", False, True),
@@ -41,9 +45,12 @@ CHECKS = {
     "airplay-apple-tv": ("Receiver", "Apple TV AirPlay", False, True),
     "roku": ("Receiver", "Roku receiver", False, True),
 }
-# Mandatory only when the release raises MAJOR above main's; pass evidence must quote
-# the runner's clean-run PASS line for the exact commit (exit 0, never UNQUALIFIED).
+# Browser pass evidence must quote the runner's clean-run PASS line for the
+# exact commit (exit 0, never UNQUALIFIED). For 2.7, missing physical hardware
+# is not a release blocker; the strict automated evidence replaces that gate.
 MAJOR_ONLY = frozenset({"browser-journeys"})
+STRICT_27 = frozenset({"browser-journeys", "regression-linux", "regression-macos",
+                       "regression-windows", "simulated-receivers"})
 STATUSES = frozenset({"pending", "pass", "fail", "unsupported"})
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
@@ -128,7 +135,7 @@ def validate_entry(release: str, entry: object) -> None:
         if not isinstance(item, dict) or item.get("status") not in STATUSES:
             raise QualificationError(f"{release}/{key}: invalid status")
         status = item["status"]
-        if status == "unsupported" and CHECKS[key][2]:
+        if status == "unsupported" and is_required(key, False, release):
             raise QualificationError(f"{release}/{key}: a mandatory gate cannot be unsupported")
         if status in {"pass", "fail"}:
             if not _is_https_url(item.get("evidence")) or not _dated(item.get("checked_at")):
@@ -156,7 +163,13 @@ def validate_entry(release: str, entry: object) -> None:
             raise QualificationError(f"{release}: failure requires an HTTPS issue URL")
 
 
-def is_required(key: str, major_transition: bool) -> bool:
+def is_required(key: str, major_transition: bool, release: str = "") -> bool:
+    """Owner-approved 2.7 automated release gates, without changing historical policy."""
+    if release.split(".")[:2] == ["2", "7"]:
+        if key == "cast-chromecast":
+            return False
+        if key in STRICT_27:
+            return True
     return CHECKS[key][2] or (major_transition and key in MAJOR_ONLY)
 
 
@@ -174,7 +187,7 @@ def major_transition(release: str, main_ref: str = "origin/main") -> bool:
 
 
 def summary(manifest: dict, release: str, *, major_transition: bool = False) -> dict:
-    required = {key: is_required(key, major_transition) for key in CHECKS}
+    required = {key: is_required(key, major_transition, release) for key in CHECKS}
     entry = manifest["releases"].get(release)
     if entry is None:
         statuses = {key: "pending" for key in CHECKS}
@@ -229,6 +242,9 @@ def markdown(result: dict) -> str:
             lines.append(f"- {label} — [issue]({failure['issue']})")
         lines.append("")
     lines.append("Physical receiver checks require named hardware and recorded results; CI cannot replace them.")
+    if result["release"].split(".")[:2] == ["2", "7"]:
+        lines.append("2.7 requires strict automated three-platform, browser and simulated-receiver evidence. "
+                     "Missing physical hardware evidence is not a release blocker; track it separately in #208.")
     return "\n".join(lines) + "\n"
 
 

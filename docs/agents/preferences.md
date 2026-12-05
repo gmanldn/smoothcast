@@ -33,6 +33,23 @@ plumbing must remain elegant, fast and largely invisible to the user.
   distinguish expected gains from measured gains. Never launch a real receiver
   or the normal desktop app for routine tests.
 
+## Owner decisions — 2.7 release (5 December 2026, #4377)
+
+- Prioritise all work by severity and release impact: correctness, data/media
+  continuity, recovery, security, GTK-free launch and qualification before
+  discretionary polish. Do not starve product reliability to chase CI counts.
+- Automatically activate buffer-protected selective service updates only when
+  measured continuity is demonstrated under the owner-fenced preparation,
+  exact-candidate acknowledgement and rollback contract in
+  [update architecture](../UPDATE_ARCHITECTURE.md). Never bounce the active
+  media owner, guess buffer duration or interrupt transfers or the healthy UI.
+- 2.7 release acceptance requires strict automated Linux, macOS and Windows
+  qualification, real headless browser journeys and simulated receivers at the
+  exact candidate SHA. No baseline-red, missing, stale or skipped applicable
+  tests count as acceptance. Physical hardware evidence remains separate (#208).
+  This is not an additional gate on normal source integration or installed
+  develop updates. See [release flow](../RELEASE_FLOW.md).
+
 ## Media-first presentation
 
 `panel_ui.PanelMixin` builds the window (player beside a tabbed side panel) and

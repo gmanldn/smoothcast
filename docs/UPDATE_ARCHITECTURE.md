@@ -153,6 +153,14 @@ a cast, or imply the present monolithic daemon has been split.
   playback ends. Roll back only the failed service; never issue STOP/LOAD
   merely to update.
 
+**Owner reconfirmation (5 December 2026, #4377):** automatic buffer-protected
+activation is required, not merely manual activation or idle-only control-plane
+updates. Demonstrated continuity is the admission criterion; buffering is
+measured, not inferred. Unknown, stale or insufficient evidence defers the
+affected service without interrupting playback or uploads. This ruling does
+not authorise bouncing the active casting owner, bypassing consent, reloading
+the healthy browser or reporting a newer build before exact acknowledgement.
+
 The casting owner participates in a cooperative handshake: PREPARE names
 the exact candidate, affected service and unique operation reservation;
 the worker continues serving and grows a bounded playable buffer. READY
