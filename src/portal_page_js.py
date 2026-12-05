@@ -866,7 +866,7 @@ function renderLinkJobs(state){
     const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value};
     setText(heading,job.title||"Download");
     const sourceLabel=job.kind==="youtube"?"YouTube":job.kind==="magnet"?"BitTorrent magnet":"Link";
-    setText(detail,sourceLabel+" · "+(stages[job.stage]||"State unavailable")+" · "+(job.executor||"Executor unknown"));
+    setText(detail,sourceLabel+" · "+(job.interrupted?"Interrupted":stages[job.stage]||"State unavailable")+" · "+(job.executor||"Executor unknown"));
     const received=Number.isSafeInteger(job.received)&&job.received>=0?job.received:null;
     const total=Number.isSafeInteger(job.total)&&job.total>0?job.total:null;
     const progressing=job.stage==="downloading"||job.stage==="resolving";
