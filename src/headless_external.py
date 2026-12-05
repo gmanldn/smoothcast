@@ -38,6 +38,16 @@ EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
 OWN_GRACE = 4.0          # seconds a content-less sample after our own playback stays ours
 ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
 IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
+# #4000: after a transport command, read sooner and follow the receiver while it settles
+# (a bounded burst: these are real reads); near a track's end, read just after it ends.
+COMMAND_SETTLE = 0.25
+FOLLOW_INTERVAL = 0.5
+FOLLOW_READS = 6
+# A new cast or track change: about 4 Hz for its first 5 s, so the name, length and
+# playhead settle quickly; then back to ACTIVE_INTERVAL.
+NEW_MEDIA_INTERVAL = 0.25
+NEW_MEDIA_READS = 20
+END_MARGIN = 0.25
 CMD_PAUSE, CMD_SEEK = 1, 2  # Cast supportedMediaCommands bits
 
 CONTRACT_KEYS = ("title", "app", "art", "position", "duration", "duration_label",
@@ -147,6 +157,22 @@ class ExternalPlayback:
         """The observed receiver's key (port name) while external media plays."""
         with self._lock:
             return self._receiver if self._info is not None else None
+
+    def remaining(self) -> float | None:
+        """Seconds of source time left at the playing rate, or None when unknown or not playing."""
+        with self._lock:
+            if self._info is None or self._state != "PLAYING" or self._tracker is None or self._total <= 0:
+                return None
+            position = self._tracker.value()
+            rate = self._tracker.rate if isinstance(self._tracker.rate, (int, float)) and self._tracker.rate > 0 else 1.0
+            return None if position is None else max(0.0, (self._total - position) / rate)
+
+    def media_key(self) -> tuple | None:
+        """Which external media is showing (receiver, content, receiver session), or None."""
+        with self._lock:
+            if self._info is None:
+                return None
+            return (self._receiver, self._info.get("content_id"), self._info.get("media_session_id"))
 
     def muted(self) -> bool | None:
         with self._lock:
@@ -323,6 +349,8 @@ class ExternalWatch:
         self._observers: dict[str, tuple[object, str]] = {}  # key -> (port, label)
         self._lock = threading.Lock()
         self._wake = threading.Event()
+        self._follow = 0  # quick reads left after the last transport command or new media
+        self._follow_interval = FOLLOW_INTERVAL
         self._scope = None
 
     @staticmethod
@@ -337,6 +365,17 @@ class ExternalWatch:
 
     def tick(self) -> bool:
         """One observation; returns whether it published."""
+        before = self.model.media_key()
+        changed, ours = self._observe()
+        after = self.model.media_key()
+        if after is not None and after != before:
+            self._follow, self._follow_interval = NEW_MEDIA_READS, NEW_MEDIA_INTERVAL
+        if changed or ours or self.model.playing():
+            self._publish()
+            return True
+        return False
+
+    def _observe(self) -> tuple[bool, bool]:
         port = self._port()
         ours = False
         if port is not None:
@@ -346,13 +385,8 @@ class ExternalWatch:
             # our stream's content id; a DLNA renderer is already polled by its own poller.
             info = (None if ours and not getattr(port, "EXTERNAL_READ_IS_CACHED", False)
                     else self._read(port))
-            changed = self.model.observe(str(getattr(port, "name", "") or ""), info, ours=ours)
-        else:
-            changed = self._observe_discovered()
-        if changed or ours or self.model.playing():
-            self._publish()
-            return True
-        return False
+            return self.model.observe(str(getattr(port, "name", "") or ""), info, ours=ours), ours
+        return self._observe_discovered(), False
 
     def _observe_discovered(self) -> bool:
         observers = self._sync_observers()
@@ -411,7 +445,23 @@ class ExternalWatch:
 
     def poke(self) -> None:
         """Observe again soon (after a transport command), not at the idle cadence."""
+        if self._follow_interval != NEW_MEDIA_INTERVAL or self._follow <= 0:
+            self._follow, self._follow_interval = FOLLOW_READS, FOLLOW_INTERVAL
         self._wake.set()
+
+    def next_interval(self) -> float:
+        """Seconds to the next observation: a short burst after a command, a read just
+        after a playing track's end, the active cadence while media shows, else idle."""
+        if not (self.model.active() or self._ours()):
+            self._follow = 0  # nothing to follow: idle polling stays cheap
+            return IDLE_INTERVAL
+        if self._follow > 0:
+            self._follow -= 1
+            return self._follow_interval
+        remaining = self.model.remaining()
+        if remaining is not None and 0 < remaining < ACTIVE_INTERVAL:
+            return remaining + END_MARGIN
+        return ACTIVE_INTERVAL
 
     def start(self) -> None:
         import error_log
@@ -428,10 +478,9 @@ class ExternalWatch:
                 except Exception:  # noqa: BLE001 - observation must never end the daemon
                     error_log.log_throttled("external-watch", "External playback observation failed",
                                             code="runtime.background_job_failed")
-                interval = ACTIVE_INTERVAL if self.model.active() or self._ours() else IDLE_INTERVAL
-                if self._wake.wait(interval):
+                if self._wake.wait(self.next_interval()):
                     self._wake.clear()
-                    if active_scope.wait(0.4):  # let the receiver apply the command first
+                    if active_scope.wait(COMMAND_SETTLE):  # let the receiver apply the command first
                         break
             self._close_observers()
 
