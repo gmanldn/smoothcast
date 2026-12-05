@@ -12,6 +12,13 @@ NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to
 class HeadlessTransportMixin:
     """Receiver-owner transport commands."""
 
+    def _after_portal_command(self) -> None:
+        """Publish at once, then follow the receiver closely while it applies the command
+        (#4000); with nothing playing, no extra receiver reads."""
+        self._publish_portal_status()
+        if self.owner.own_playback() or self.owner.external.active():
+            self.external_watch.poke()
+
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
         status = self.owner.room.snapshot()["playback"]["status"]

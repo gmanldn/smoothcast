@@ -103,6 +103,10 @@ EVENT_STREAMS_PER_PARTICIPANT = 4
 EVENT_POLL_SECONDS = 0.25
 EVENT_PING_SECONDS = 15.0
 EVENT_RESEND_SECONDS = 10.0
+# #4000: transport changes reach each open page at once, coalesced to at most ten
+# state frames a second; a playhead off its projection by more than this is a seek.
+EVENT_MIN_FRAME_SECONDS = 0.1
+EVENT_SEEK_TOLERANCE_SECONDS = 1.0
 QUEUE_COMMAND_TTL = 120.0
 QUEUE_COMMAND_CAPACITY = 512
 CLIENT_SCHEMA = 1
@@ -302,6 +306,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.pin_required = bool(pin_required)
         self.status_snapshot = status_snapshot
         self.status_peek: Callable[[], tuple[int, dict] | None] | None = None
+        # Optional ``PublishedStatus.wait_newer``: wakes event streams on a new revision.
+        self.status_wait: Callable[[int, float], int] | None = None
         # Republishes the status after a command rotated the fence (headless host), so the next
         # status read carries the new session id and revision, not the pre-command ones.
         self.after_command: Callable[[], object] | None = None
@@ -856,6 +862,38 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             return False
 
 
+def _playhead_motion(state: object, sent_at: float) -> tuple[float, float, float] | None:
+    """(position, rate, anchor time) of a sent frame's playhead; rate 0 while it stands still.
+
+    The anchor is when the published position was read, so the snapshot's age is
+    taken off the send time; another app's cast moves only while neither paused
+    nor buffering."""
+    if not isinstance(state, dict):
+        return None
+    position = state.get("position")
+    if not isinstance(position, (int, float)) or isinstance(position, bool) or not math.isfinite(position):
+        return None
+    external = state.get("external") if state.get("state") == "EXTERNAL" else None
+    moving = (state.get("state") == "PLAYING" if external is None else
+              isinstance(external, dict) and not external.get("paused") and not external.get("buffering"))
+    rate = state.get("rate") if external is None else (external.get("rate") if isinstance(external, dict) else None)
+    speed = rate if isinstance(rate, (int, float)) and 0.05 <= rate <= 4 else 1.0
+    age = state.get("snapshot_age_ms")
+    age = age / 1000 if isinstance(age, (int, float)) and age >= 0 else 0.0
+    return float(position), (float(speed) if moving else 0.0), sent_at - age
+
+
+def _playhead_jumped(motion: tuple[float, float, float] | None, state: object, now: float) -> bool:
+    """True when the published playhead left the sent frame's projection: a seek,
+    a restart or a receiver correcting the clock, not ordinary playback."""
+    current = _playhead_motion(state, now)
+    if motion is None or current is None:
+        return False
+    position, rate, at = motion
+    expected = position + max(0.0, now - at) * rate
+    return abs(current[0] - expected) > EVENT_SEEK_TOLERANCE_SECONDS
+
+
 def _secret_equal(supplied: str, expected: str) -> bool:
     """Constant-time text compare that tolerates lone surrogates from JSON ``\\ud800`` escapes."""
     return hmac.compare_digest(supplied.encode("utf-8", "surrogatepass"),
@@ -1113,6 +1151,14 @@ class _Handler(BaseHTTPRequestHandler):
         return {"ok": True, "state": state, "build": page_build(),
                 "client_schema": CLIENT_SCHEMA, "stream_epoch": self.server.room_events.epoch}
 
+    def _peeked_state(self) -> dict | None:
+        peeked = self.server.status_peek() if self.server.status_peek is not None else None
+        return peeked[1] if peeked is not None else None
+
+    def _status_version(self) -> int | None:
+        peeked = self.server.status_peek() if self.server.status_peek is not None else None
+        return peeked[0] if peeked is not None else None
+
     def _event_key(self) -> tuple | None:
         """Cheap change detector over the published snapshot; ignores the moving playhead."""
         peeked = self.server.status_peek() if self.server.status_peek is not None else None
@@ -1134,6 +1180,13 @@ class _Handler(BaseHTTPRequestHandler):
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
             "can_select_subtitle_track", "picture", "picture_bounds",
             "can_adjust_picture", "accent"))
+        # Rate and another app's transport (paused, buffering, seekable...) are
+        # transport changes too; only the moving playhead itself is left out.
+        rate = state.get("rate")
+        external = state.get("external")
+        fields += (round(rate, 2) if isinstance(rate, (int, float)) else rate,
+                   {k: v for k, v in external.items() if k != "position"}
+                   if isinstance(external, dict) else external)
         rec = state.get("recovery")
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
@@ -1180,6 +1233,9 @@ class _Handler(BaseHTTPRequestHandler):
         clock, server = self.server.clock, self.server
         last_write = last_state = clock()
         payload = first
+        wait = getattr(server, "status_wait", None)
+        version = self._status_version()
+        motion = None
         try:
             for frame in replay:
                 self.wfile.write(frame)
@@ -1192,14 +1248,29 @@ class _Handler(BaseHTTPRequestHandler):
                     resync = None
                     self.wfile.flush()
                     last_write = last_state = clock()
+                    motion = _playhead_motion(payload.get("state"), last_state)
                     payload = None
-                if server.stopping.wait(EVENT_POLL_SECONDS):
+                if wait is not None and version is not None:
+                    # A new published revision wakes this stream at once (#4000).
+                    wait(version, EVENT_POLL_SECONDS)
+                    if server.stopping.is_set():
+                        return
+                elif server.stopping.wait(EVENT_POLL_SECONDS):
                     return
                 if server.session_participant(self._cookie_token()) is None:
                     return
                 now = clock()
                 current = self._event_key()
-                if current != key or now - last_state >= EVENT_RESEND_SECONDS:
+                seen, version = version, self._status_version()
+                moved = seen != version and _playhead_jumped(motion, self._peeked_state(), now)
+                if current != key or moved or now - last_state >= EVENT_RESEND_SECONDS:
+                    # Coalesce bursts: never more than one state frame per
+                    # EVENT_MIN_FRAME_SECONDS; the frame then carries the latest state.
+                    gap = EVENT_MIN_FRAME_SECONDS - (now - last_state)
+                    if gap > 0:
+                        if server.stopping.wait(gap):
+                            return
+                        current, version = self._event_key(), self._status_version()
                     try:
                         payload = self._room_payload(participant_id, host=is_host)
                         key = current
