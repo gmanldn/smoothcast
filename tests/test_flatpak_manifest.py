@@ -164,7 +164,10 @@ def load_launcher():
 class LauncherTests(unittest.TestCase):
     def run_launcher(self, argv, env, xdg_open):
         launcher, calls = load_launcher(), []
-        which = lambda name, path=None: "/usr/bin/xdg-open" if xdg_open else None
+
+        def which(name, path=None):
+            return "/usr/bin/xdg-open" if xdg_open else None
+
         code = launcher.main(argv, env=env, which=which,
                              execvpe=lambda f, a, e: calls.append((f, a, e)))
         return code, calls
