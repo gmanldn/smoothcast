@@ -15,6 +15,7 @@ the catalogue code the desktop path surfaces (``cast.no_supported_format``,
 """
 from __future__ import annotations
 
+import math
 import pathlib
 import threading
 from collections.abc import Callable
@@ -191,6 +192,34 @@ class DlnaReceiverPort:
                 "volume": int(round(level * 100)) if isinstance(level, (int, float)) else self._audio["volume"],
                 "muted": muted if muted is not None else self._audio["muted"]}
         return info
+
+    # -- another controller's playback (#3920) -------------------------------------
+    def external_info(self, *, now: float | None = None) -> dict | None:
+        """One transport sample for external observation, or None while a LOAD is
+        settling or the renderer is unreachable. The observer decides ownership from the
+        room (a retired-but-kept session must not blind it after our item finished).
+        ``dlna.info`` falls back to the renderer's own name as ``title``: that is not a
+        media title, so it is dropped here."""
+        if not self._loaded.is_set():
+            return None
+        info = self.poll()
+        if isinstance(info, dict) and info.get("title") == self.renderer.name:
+            info = {key: value for key, value in info.items() if key != "title"}
+        return info
+
+    def control_external(self, command: str, value: object = None) -> bool:
+        """pause / resume / stop / seek / volume (0..1) / mute the renderer directly: the
+        media was set by another control point, so there is no local session to stop."""
+        if command in ("seek", "volume"):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
+                return False
+            return (self._command(dlna.seek, float(value)) if command == "seek"
+                    else self.set_volume(float(value)))
+        if command == "mute":
+            return isinstance(value, bool) and self.set_muted(value)
+        action = {"pause": dlna.pause, "resume": dlna.play, "stop": dlna.stop}.get(command)
+        return action is not None and self._command(action)
 
     def view(self) -> dict:
         """Host, state, has_info and active, as ``portal_host_ops.upload_target`` reads them."""

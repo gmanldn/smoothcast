@@ -1,0 +1,447 @@
+"""Another app's cast on the bound receiver, for the windowless core (#3920). GTK-free.
+
+The GTK cutover (9843da856) removed the desktop's external-playback observation
+(``cast_discovery._detect_external``) with no daemon replacement, so the web Live
+screen could not see YouTube, Netflix or another phone casting to the receiver.
+This module re-hosts it from the pure pieces that survived the cutover:
+``playback_state.external_*`` (title, details, display clock, duration and its
+provenance) and ``external_duration_observation`` (the optional duration lookups,
+gated by the ``external_duration_lookup`` / ``external_title_duration_lookup``
+room settings, both on by default).
+
+``ExternalPlayback`` is fed one receiver sample at a time and publishes the
+``status["external"]`` contract::
+
+    {"title", "app", "art", "position", "duration", "duration_label",
+     "duration_provenance", "paused", "can_pause", "can_seek", "can_stop",
+     "volume", "receiver", "details"}
+
+(``None`` for unknown). Ownership is never inferred from the app id (the default
+media receiver is shared by many senders) or a matching title: playback is ours
+only while the core owns the room; a sample still showing our last stream right
+after our own stop/finish is ours too, never someone else's. ``ExternalWatch``
+is the bounded observation loop the hosted portal runs on the task runtime.
+"""
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections.abc import Callable
+
+import castctl
+import external_duration_observation as observation
+import playback_state
+from config_defaults import DEFAULTS
+
+EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
+OWN_GRACE = 4.0          # seconds a content-less sample after our own playback stays ours
+ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
+IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
+CMD_PAUSE, CMD_SEEK = 1, 2  # Cast supportedMediaCommands bits
+
+CONTRACT_KEYS = ("title", "app", "art", "position", "duration", "duration_label",
+                 "duration_provenance", "paused", "can_pause", "can_seek", "can_stop",
+                 "volume", "receiver")
+
+
+def _public_https(url: object) -> str | None:
+    """Artwork goes to every guest's browser: only an https URL on a public DNS name,
+    never a LAN address, an IP literal, a ``.local`` name or embedded credentials."""
+    if not isinstance(url, str) or len(url) > 2048 or not url.startswith("https://"):
+        return None
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018 - raises ValueError on a malformed port
+    except ValueError:
+        return None
+    if (not host or "." not in host or parts.username or parts.password
+            or host.endswith((".local", ".lan", ".home", ".internal", ".localhost"))
+            or host.replace(".", "").isdigit() or ":" in host):
+        return None
+    return url
+
+
+def _art(info: dict) -> str | None:
+    meta = info.get("media_metadata")
+    images = meta.get("images") if isinstance(meta, dict) else None
+    for image in images if isinstance(images, list) else ():
+        url = _public_https(image.get("url") if isinstance(image, dict) else None)
+        if url:
+            return url
+    return None
+
+
+def _reported_seconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    seconds = float(value)
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
+    """``(can_pause, can_seek)`` from receiver evidence only.
+
+    Cast reports ``supportedMediaCommands``; without it pause is offered (as the
+    desktop did) and seek needs a receiver-reported length and position. A provider
+    or estimated length never makes another app's stream seekable."""
+    live = str(info.get("stream_type") or "").upper() == "LIVE"
+    position = _reported_seconds(info.get("current_time"))
+    seekable = (provenance == "receiver" and position is not None and not live)
+    commands = info.get("supported_media_commands")
+    if type(commands) is int:
+        return bool(commands & CMD_PAUSE), bool(commands & CMD_SEEK) and seekable
+    return True, seekable
+
+
+class ExternalPlayback:
+    """Pure-ish model: samples in, contract out. Duration lookups run on ``submit``."""
+
+    def __init__(self, *, cfg: Callable[[], dict] = dict,
+                 provider: Callable[[], object] = lambda: None,
+                 indexer: Callable[[], object] = lambda: None,
+                 submit: Callable[..., object] | None = None,
+                 on_change: Callable[[], None] | None = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.cfg, self.provider, self.indexer = cfg, provider, indexer
+        self._submit = submit or _submit_background
+        self.on_change = on_change
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._observer: observation.Observation | None = None
+        self._wrapper = None
+        self._own_content: str | None = None
+        self._own_until = -math.inf
+        self._reset()
+
+    def _reset(self) -> None:
+        self._info: dict | None = None
+        self._receiver = ""
+        self._receiver_label = ""
+        self._state = ""
+        self._tracker = None
+        self._sample_key: tuple | None = None
+        self._total, self._provenance, self._label = 0.0, "unknown", None
+
+    # -- observation ------------------------------------------------------------
+    def active(self, receiver: str | None = None) -> bool:
+        with self._lock:
+            return self._info is not None and (receiver is None or receiver == self._receiver)
+
+    def playing(self) -> bool:
+        with self._lock:
+            return self._info is not None and self._state in {"PLAYING", "BUFFERING"}
+
+    def clear(self) -> bool:
+        """Forget external playback; True when that changed what is published."""
+        with self._lock:
+            was = self._info is not None
+            self._reset()
+            if self._observer is not None:
+                self._observer.reset()
+            return was
+
+    def receiver(self) -> str | None:
+        """The observed receiver's key (port name) while external media plays."""
+        with self._lock:
+            return self._receiver if self._info is not None else None
+
+    def muted(self) -> bool | None:
+        with self._lock:
+            muted = (self._info or {}).get("volume_muted")
+            return muted if isinstance(muted, bool) else None
+
+    def observe(self, receiver: str, info: dict | None, *, ours: bool, label: str = "") -> bool:
+        """Feed one sample of the bound receiver; True when the published contract changed."""
+        now = self._clock()
+        with self._lock:
+            if ours:
+                content = info.get("content_id") if isinstance(info, dict) else None
+                if isinstance(content, str) and content:
+                    self._own_content = content
+                self._own_until = now + OWN_GRACE
+                return self.clear()
+            state = castctl.player_state(info)
+            if state == "IDLE":
+                self._own_content = None  # our last stream is over on the receiver
+            if state not in EXTERNAL_STATES or not isinstance(info, dict):
+                return self.clear()
+            content = info.get("content_id")
+            content = content if isinstance(content, str) and content else None
+            if (self._own_content is not None and content == self._own_content) or (
+                    content is None and now < self._own_until):
+                return self.clear()  # still our stream, seen after our own stop or finish
+            self._own_content = None
+            before = self.snapshot()
+            metadata, generation = self._lookup(info, receiver)
+            # A pushed status cache repeats one sample until the receiver reports again:
+            # keep the running display clock instead of snapping back to that sample.
+            key = (receiver, state, info.get("current_time"), info.get("media_session_id"),
+                   content, info.get("duration"))
+            fresh = key != self._sample_key or self._tracker is None
+            self._info, self._receiver, self._state = dict(info), receiver, state
+            self._receiver_label = label or receiver
+            self._sample_key = key
+            self._total, self._provenance = playback_state.external_display_duration(
+                info, metadata, generation=generation)
+            if fresh:
+                self._tracker = playback_state.external_display_clock(
+                    info, state, metadata, generation=generation)
+            else:
+                self._tracker.duration = self._total
+            self._label = observation.label(info, self._total, self._provenance)
+            after = self.snapshot()
+        return _stable(before) != _stable(after)
+
+    def _lookup(self, info: dict, receiver: str):
+        """The desktop's ``observe_window`` without a window: never blocks on a provider."""
+        cfg = self.cfg() or {}
+        enabled = cfg.get(observation.LOOKUP_KEY, DEFAULTS[observation.LOOKUP_KEY]) is True
+        title_enabled = cfg.get(observation.TITLE_LOOKUP_KEY,
+                                DEFAULTS[observation.TITLE_LOOKUP_KEY]) is True
+        base = self.provider()
+        local = callable(getattr(self.indexer(), "search_rows", None))
+        if not ((enabled and callable(getattr(base, "youtube_duration", None)))
+                or (title_enabled and callable(getattr(base, "title_duration", None))) or local):
+            if self._observer is not None:
+                self._observer.reset()
+            return None, None
+        if self._wrapper is None or self._wrapper.base is not base:
+            from library_runtime import LibraryDurationProvider
+            self._wrapper = LibraryDurationProvider(base, self.indexer)
+        if self._observer is None or self._observer.provider is not self._wrapper:
+            def start(work):
+                return self._submit(work, done=self._refresh)
+            self._observer = observation.Observation(self._wrapper, start)
+        return self._observer.observe(info, receiver, enabled=enabled, title_enabled=title_enabled)
+
+    def _refresh(self) -> None:
+        """A lookup finished: apply its length without moving the observed playhead."""
+        with self._lock:
+            info, observer, tracker = self._info, self._observer, self._tracker
+            if info is None or observer is None or tracker is None:
+                return
+            cfg = self.cfg() or {}
+            metadata, generation = observer.observe(
+                info, self._receiver,
+                enabled=cfg.get(observation.LOOKUP_KEY, DEFAULTS[observation.LOOKUP_KEY]) is True,
+                title_enabled=cfg.get(observation.TITLE_LOOKUP_KEY,
+                                      DEFAULTS[observation.TITLE_LOOKUP_KEY]) is True,
+                request=False)
+            total, provenance = playback_state.external_display_duration(
+                info, metadata, generation=generation)
+            position = tracker.value()
+            if provenance in {"provider", "estimate"} and position is not None and position > total:
+                return  # a stale provider length cannot move the playhead backwards
+            if (total, provenance) == (self._total, self._provenance):
+                return
+            tracker.duration = total
+            self._total, self._provenance = total, provenance
+            self._label = observation.label(info, total, provenance)
+        if self.on_change is not None:
+            self.on_change()
+
+    # -- the published contract ----------------------------------------------------
+    def snapshot(self) -> dict | None:
+        """``status["external"]``, or None when nothing external plays. Position comes
+        from the smooth display clock, read now; no receiver I/O."""
+        with self._lock:
+            info = self._info
+            if info is None:
+                return None
+            title, _size = playback_state.external_media_labels(info)
+            reported = playback_state._external_title(info)
+            app = info.get("display_name")
+            can_pause, can_seek = capabilities(info, self._provenance)
+            position = self._tracker.value() if self._tracker is not None else None
+            volume = castctl.volume_percent(info) if "volume_level" in info else None
+            return {
+                "title": title if reported else None,
+                "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
+                "art": _art(info),
+                "position": round(position, 3) if position is not None else None,
+                "duration": self._total if self._total > 0 else None,
+                "duration_label": self._label,
+                "duration_provenance": self._provenance,
+                "paused": self._state == "PAUSED",
+                "can_pause": can_pause,
+                "can_seek": can_seek,
+                "can_stop": True,
+                "volume": volume,
+                "receiver": self._receiver_label or None,
+                "details": playback_state.external_details(info, length_label=self._label) or None,
+            }
+
+
+def _stable(snapshot: dict | None) -> dict | None:
+    """The snapshot without the moving playhead: a clock tick is not a change."""
+    return None if snapshot is None else {k: v for k, v in snapshot.items() if k != "position"}
+
+
+def _submit_background(work: Callable[[], None], *, done: Callable[[], None]) -> bool:
+    """Run one bounded lookup on the shared runtime's network pool, then ``done``."""
+    import task_runtime
+    runtime = task_runtime.shared()
+    future = runtime.submit("network", runtime.scope(deadline=60.0), lambda _scope: work(),
+                            lambda _result, _error: done())
+    return future is not None
+
+
+class ExternalWatch:
+    """The hosted room's observation loop: one task-runtime daemon, bounded cadence.
+
+    With a receiver bound, ``port()`` is it and ``ours()`` says whether the core's own
+    playback holds it (including a LOAD still preparing). With none bound (the daemon's
+    default: no receiver configured) the receivers discovery found are observed
+    instead, through passive observer ports from ``observer(kind, device)`` (``None``
+    to skip one), at most ``MAX_OBSERVED`` of them; the receiver already showing
+    external media is read first and alone while it keeps playing. Reads go through
+    each port's ``external_info`` (never launches an app). ``publish`` runs when the
+    contract changed, or while external media plays so the page's position moves."""
+
+    MAX_OBSERVED = 8
+
+    def __init__(self, model: ExternalPlayback, port: Callable[[], object],
+                 ours: Callable[[], bool], publish: Callable[[], None], *,
+                 discovered: Callable[[], tuple] | None = None,
+                 observer: Callable[[str, object], object] | None = None) -> None:
+        self.model, self._port, self._ours, self._publish = model, port, ours, publish
+        self._discovered = discovered or (lambda: ((), ()))
+        self._observer = observer
+        self._observers: dict[str, tuple[object, str]] = {}  # key -> (port, label)
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._scope = None
+
+    @staticmethod
+    def _read(port) -> dict | None:
+        read = getattr(port, "external_info", None)
+        if read is None:
+            return None
+        try:
+            return read()
+        except Exception:  # noqa: BLE001 - one bad read must not end observation
+            return None
+
+    def tick(self) -> bool:
+        """One observation; returns whether it published."""
+        port = self._port()
+        if port is not None:
+            self._close_observers()  # the bound receiver is observed through its own port
+            ours = self._ours()
+            # While our own media plays, read only a cheap cached status (Cast) to learn
+            # our stream's content id; a DLNA renderer is already polled by its own poller.
+            info = (None if ours and not getattr(port, "EXTERNAL_READ_IS_CACHED", False)
+                    else self._read(port))
+            changed = self.model.observe(str(getattr(port, "name", "") or ""), info, ours=ours)
+        else:
+            changed = self._observe_discovered()
+        if changed or self.model.playing():
+            self._publish()
+            return True
+        return False
+
+    def _observe_discovered(self) -> bool:
+        observers = self._sync_observers()
+        current = self.model.receiver()
+        for key in sorted(observers, key=lambda k: k != current):
+            port, label = observers[key]
+            info = self._read(port)
+            if castctl.player_state(info) in EXTERNAL_STATES:
+                return self.model.observe(key, info, ours=False, label=label)
+        return self.model.clear()
+
+    def _sync_observers(self) -> dict[str, tuple[object, str]]:
+        """Observer ports for the discovered receivers, created and retired as they come and go."""
+        wanted: dict[str, tuple[str, object, str]] = {}
+        if self._observer is not None:
+            cast, renderers = self._discovered()
+            for device in cast or ():
+                host = getattr(device, "host", "")
+                if host:
+                    key = f"{host}:{getattr(device, 'port', 0) or 8009}"
+                    wanted.setdefault(key, ("cast", device, getattr(device, "name", "") or host))
+            for renderer in renderers or ():
+                key = getattr(renderer, "key", "")
+                if key:
+                    wanted.setdefault(key, ("dlna", renderer, getattr(renderer, "name", "") or key))
+        wanted = dict(list(wanted.items())[:self.MAX_OBSERVED])
+        retired = []
+        with self._lock:
+            for key in list(self._observers):
+                if key not in wanted:
+                    retired.append(self._observers.pop(key)[0])
+            for key, (kind, device, label) in wanted.items():
+                if key not in self._observers:
+                    try:
+                        port = self._observer(kind, device)
+                    except Exception:  # noqa: BLE001 - one bad receiver must not stop the rest
+                        port = None
+                    if port is not None:
+                        self._observers[key] = (port, label)
+            current = dict(self._observers)
+        for port in retired:
+            _release(port)
+        return current
+
+    def port_for(self, receiver: str | None) -> object | None:
+        """The observer port of an unbound receiver showing external media, for transport."""
+        with self._lock:
+            entry = self._observers.get(receiver or "")
+        return entry[0] if entry is not None else None
+
+    def _close_observers(self) -> None:
+        with self._lock:
+            retired, self._observers = [entry[0] for entry in self._observers.values()], {}
+        for port in retired:
+            _release(port)
+
+    def poke(self) -> None:
+        """Observe again soon (after a transport command), not at the idle cadence."""
+        self._wake.set()
+
+    def start(self) -> None:
+        import error_log
+        import task_runtime
+        if self._scope is not None:
+            return
+        runtime = task_runtime.shared()
+        scope = self._scope = runtime.scope()
+
+        def run(active_scope) -> None:
+            while not active_scope.cancelled:
+                try:
+                    self.tick()
+                except Exception:  # noqa: BLE001 - observation must never end the daemon
+                    error_log.log_throttled("external-watch", "External playback observation failed",
+                                            code="runtime.background_job_failed")
+                interval = ACTIVE_INTERVAL if self.model.active() else IDLE_INTERVAL
+                if self._wake.wait(interval):
+                    self._wake.clear()
+                    if active_scope.wait(0.4):  # let the receiver apply the command first
+                        break
+            self._close_observers()
+
+        if runtime.spawn_daemon("external-watch", scope, run, thread_name="sc-external-watch") is None:
+            scope.cancel()
+            self._scope = None
+
+    def close(self) -> None:
+        scope, self._scope = self._scope, None
+        if scope is not None:
+            scope.cancel()
+        self._wake.set()
+        self._close_observers()
+
+
+def _release(port) -> None:
+    """Drop an observer without touching the receiver's playback (no STOP)."""
+    close = getattr(port, "close_idle", None) or getattr(port, "close_observer", None)
+    if close is None:
+        return
+    try:
+        close()
+    except Exception:  # noqa: BLE001 - cleanup of an observer is best effort
+        pass
