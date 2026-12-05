@@ -97,6 +97,7 @@ class EventSource{
   tick();assert.equal(pending.length,4,"new session can retry");
   document.hidden=true;vis();
   assert.equal(pending[3].signal.aborted,true,"tab hide aborts discovery");
+  for(let i=0;i<5;i++)await Promise.resolve();
   document.hidden=false;vis();assert.equal(pending.length,5);
   const deadline=[...timers.values()].find(t=>t.ms===10000);
   assert.ok(deadline,"snapshot has a bounded deadline");deadline.fn();
