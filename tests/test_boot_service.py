@@ -197,3 +197,29 @@ def test_service_bounce_attempt_is_durable_and_rate_limited(world, monkeypatch, 
     enabled[0] = True
     assert updater.claim_service_bounce(root, stage, next_tip)
     assert not updater.claim_service_bounce(root, stage, next_tip)
+
+
+def test_supervisor_lock_proof_requires_both_exact_inodes_and_owner(tmp_path):
+    import os
+    import install_location
+    if os.name != "posix":
+        pytest.skip("POSIX flock proof")
+    root = tmp_path / "installed"
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    lock = install_location._lock_path(root)
+    update = lock.with_name(lock.name + ".update")
+    lock.touch()
+    update.touch()
+    def row(path, pid):
+        info = path.stat()
+        return (f"1: FLOCK ADVISORY WRITE {pid} "
+                f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino} 0 EOF\n")
+    (proc / "locks").write_text(row(lock, 42) + row(update, 99))
+    assert not install_location.supervisor_holds_boot_locks(root, 42, proc_root=proc)
+    (proc / "locks").write_text(row(lock, 42) + row(update, 42))
+    assert install_location.supervisor_holds_boot_locks(root, 42, proc_root=proc)
+    assert not install_location.supervisor_holds_boot_locks(root, 99, proc_root=proc)
+    update.unlink()
+    update.symlink_to(lock)
+    assert not install_location.supervisor_holds_boot_locks(root, 42, proc_root=proc)
