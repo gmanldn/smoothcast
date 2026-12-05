@@ -84,7 +84,7 @@ code update takes effect at that user-initiated restart (or the next launch).
 native installer must offer explicit opt-in to an unattended, boot-start,
 self-updating node. Ordinary installation is the default. The installer must
 explain continued LAN availability, background resource use, automatic
-qualified updates, safe restart behaviour and the means to disable/uninstall.
+locally verified develop updates, safe restart behaviour and the means to disable/uninstall.
 Never silently opt in during upgrade or noninteractive installation. Preserve
 the existing explicit choice on upgrade and make unsupported functionality
 clear rather than offering a nonfunctional checkbox.
@@ -371,6 +371,6 @@ refused. The git clone path remains only as a fallback inside `auto_update.stage
 See the section at the top for the full no-checkout rule.
 
 Not yet proven: activation on Windows and macOS (`auto_update.main` and
-`installed_update.refresh` are still Linux-gated), and `latest_qualified_tip`'s history walk
+`installed_update.refresh` are still Linux-gated), and the historical `latest_qualified_tip` diagnostic history walk
 still wants a git cache (it degrades to the plain tip without one). Needs a native
 two-consecutive-update run on each platform.
