@@ -1,56 +1,67 @@
-"""Small, deterministic, locally rendered brand scene; no network or bitmap dependency."""
+"""Canonical London-at-dusk brand artwork, local, scalable and deterministic."""
 from __future__ import annotations
 
 import random
 
 
 def city_svg(scope: str) -> str:
-    """Decorative skyline with per-instance paint IDs; scope is an internal constant."""
-    if scope not in {"boot", "idle"}:
+    """An atmospheric riverfront; unique paint IDs for every inline instance."""
+    if scope not in {"boot", "idle", "header", "manual-cover", "manual-back"}:
         raise ValueError("unknown brand scene")
     p = "sc-city-" + scope
-    rng = random.Random(2076)
+    rng = random.Random(2026)
     layers = []
-    for depth, base, count, palette in ((0, 290, 33, ("#162d4d", "#12243e", "#203555")),
-                                        (1, 324, 24, ("#0b192f", "#10243a", "#132943"))):
-        x = -24
+    for depth, base, count, palette in (
+        (0, 309, 42, ("#344453", "#2A3947", "#3C4654")),
+        (1, 334, 31, ("#182936", "#20303C", "#273641")),
+    ):
+        x = -20
         for i in range(count):
-            w = rng.randint(18, 49) if depth else rng.randint(14, 36)
-            h = rng.randint(40, 154) if depth else rng.randint(25, 98)
-            if depth and i in (4, 8, 17, 20):
-                h += 55
+            w = rng.randint(16, 39) if depth else rng.randint(12, 29)
+            h = rng.randint(28, 112) if depth else rng.randint(18, 70)
+            if 320 < x < 650:
+                h = min(h, 48)
             y = base - h
-            color = palette[i % len(palette)]
-            layers.append(f'<path fill="{color}" d="M{x} {base}V{y+12}h{w//3}v-12h{w-w//3}v{h}Z"/>')
-            if depth and i in (4, 8, 17, 20):
-                layers.append(f'<path stroke="#49b6e5" opacity=".65" d="M{x+w-8} {y}v-24"/>')
-            for yy in range(y + 21, base - 8, 13):
-                for xx in range(x + 6, x + w - 3, 8):
-                    if rng.random() < .35:
-                        glow = "#4fcbf4" if rng.random() < .7 else "#a357a3"
-                        layers.append(f'<rect x="{xx}" y="{yy}" width="2" height="3" fill="{glow}" opacity=".5"/>')
-            x += w + rng.randint(3, 10)
-            if x > 970:
+            colour = palette[i % len(palette)]
+            layers.append(f'<path fill="{colour}" d="M{x} {base}V{y+7}h{w//3}v-7h{w-w//3}V{base}Z"/>')
+            for yy in range(y+14, base-6, 12):
+                for xx in range(x+5, x+w-3, 8):
+                    if rng.random() < .25:
+                        light = "#D5B18B" if rng.random() < .72 else "#77A9B4"
+                        layers.append(f'<rect x="{xx}" y="{yy}" width="2" height="2.5" fill="{light}" opacity=".55"/>')
+            x += w + rng.randint(2, 7)
+            if x > 980:
                 break
     buildings = "".join(layers)
+    reflections = []
+    for _ in range(90):
+        x = rng.randint(0, 960)
+        y = rng.randint(340, 525)
+        w = rng.randint(5, 65)
+        colour = rng.choice(("#A78A78", "#5F8796", "#B47C77", "#314C5C"))
+        reflections.append(f'<path d="M{x} {y}h{w}" stroke="{colour}" stroke-width="1" opacity="{rng.uniform(.025,.15):.3f}"/>')
     return f'''<svg class="sc-cityscape" data-sc-scene="{scope}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
 <defs>
- <linearGradient id="{p}-sky" x2="0" y2="1"><stop stop-color="#050b19"/><stop offset=".53" stop-color="#173956"/><stop offset="1" stop-color="#080f24"/></linearGradient>
- <radialGradient id="{p}-haze"><stop stop-color="#226da0" stop-opacity=".46"/><stop offset="1" stop-color="#112c49" stop-opacity="0"/></radialGradient>
- <linearGradient id="{p}-water" x2="0" y2="1"><stop stop-color="#132944"/><stop offset="1" stop-color="#050c18"/></linearGradient>
- <linearGradient id="{p}-shade" x2="0" y2="1"><stop stop-color="#030a16" stop-opacity=".35"/><stop offset=".5" stop-color="#030a16" stop-opacity=".08"/><stop offset="1" stop-color="#030a16" stop-opacity=".72"/></linearGradient>
+ <linearGradient id="{p}-sky" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#101A27"/><stop offset=".34" stop-color="#2B4053"/><stop offset=".58" stop-color="#846B78"/><stop offset=".66" stop-color="#B38B80"/><stop offset="1" stop-color="#1C2E3C"/></linearGradient>
+ <radialGradient id="{p}-haze" cx="74%" cy="63%" r="56%"><stop stop-color="#D0A08C" stop-opacity=".42"/><stop offset="1" stop-color="#D0A08C" stop-opacity="0"/></radialGradient>
+ <linearGradient id="{p}-water" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#45505C"/><stop offset=".28" stop-color="#293D4B"/><stop offset="1" stop-color="#101C27"/></linearGradient>
+ <linearGradient id="{p}-shade" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#0B141D" stop-opacity=".20"/><stop offset=".53" stop-color="#0B141D" stop-opacity=".06"/><stop offset="1" stop-color="#0B141D" stop-opacity=".44"/></linearGradient>
+ <radialGradient id="{p}-centre" cx="50%" cy="42%" r="61%"><stop stop-color="#101B26" stop-opacity=".64"/><stop offset=".72" stop-color="#101B26" stop-opacity=".05"/><stop offset="1" stop-color="#101B26" stop-opacity="0"/></radialGradient>
 </defs>
 <rect width="960" height="540" fill="url(#{p}-sky)"/>
-<ellipse cx="310" cy="225" rx="420" ry="190" fill="url(#{p}-haze)"/>
-<ellipse cx="760" cy="270" rx="245" ry="100" fill="#7c356e" opacity=".09"/>
-<path d="M0 105Q300 60 580 120T960 103M-50 156Q310 110 560 165T1030 150" fill="none" stroke="#577a9a" stroke-width="16" opacity=".05"/>
+<rect width="960" height="334" fill="url(#{p}-haze)"/>
+<path d="M-40 92Q135 51 290 100T645 84T1000 106M-30 154Q170 113 365 159T730 146T1000 151" fill="none" stroke="#C2B4BA" stroke-width="13" opacity=".055"/>
 {buildings}
-<rect y="324" width="960" height="216" fill="url(#{p}-water)"/>
-<path d="M0 324H960" stroke="#5dcfff" stroke-opacity=".26" stroke-width="2"/>
-<path d="M0 356L960 327M0 405L960 365M0 471L960 420" stroke="#316687" stroke-opacity=".13" stroke-width="2"/>
-<g opacity=".18" fill="none" stroke-linecap="round"><path stroke="#56c7ee" stroke-width="3" d="M95 333l-8 60m12 9-9 32m216-105 7 54m-5 9 6 34m414-89 8 70m-4 12 8 33"/><path stroke="#bf60b6" stroke-width="4" d="M177 331l-12 39m8 11-13 45m649-95 11 57m-2 10 7 25"/></g>
-<path d="M640 319Q790 290 960 289L960 300Q790 301 640 330Z" fill="#091426"/>
-<path d="M640 319Q790 290 960 289" stroke="#4fa9cf" stroke-opacity=".53" fill="none" stroke-width="1.5"/>
-<path d="M722 315v47m118-60v57m95-65v59" stroke="#0b182b" stroke-width="8"/>
+<!-- London silhouettes, original vector geometry. -->
+<path fill="#182733" d="M700 334L738 124 762 334Z"/><path d="M738 124L739 334M728 180L752 334" stroke="#8FA5AE" stroke-width="1" opacity=".62"/>
+<path fill="#263744" d="M128 334v-134l14-15h24l14 15v134zM205 334v-109l8-10h27l7 10v109z"/>
+<g fill="none" stroke="#C3A591" stroke-width="1.2" opacity=".72"><circle cx="590" cy="285" r="39"/><path d="M590 246v78m-39-39h78m-67-28 56 56m0-56-56 56M590 285l-20 49m20-49 20 49"/></g>
+<path fill="#172731" d="M810 334v-79l9-12 9 12v79zm86 0v-79l9-12 9 12v79zM824 273h78v7h-78z"/>
+<path d="M783 311Q813 310 819 264Q857 301 905 264Q913 310 951 311M783 319h168" fill="none" stroke="#A5A5A0" stroke-width="1.4" opacity=".75"/>
+<rect y="334" width="960" height="206" fill="url(#{p}-water)"/>
+<path d="M0 334H960" stroke="#C6AA94" stroke-opacity=".42" stroke-width="1.2"/>
+{''.join(reflections)}
+<g opacity=".18" fill="none" stroke-linecap="round"><path stroke="#D3A583" stroke-width="2" d="M138 339l2 55m-2 9 4 28m449-91-6 53m9 12-1 26m310-92 5 67"/><path stroke="#7EAAB7" stroke-width="2" d="M226 340l-4 70m515-69 4 85m-2 8 3 22"/></g>
 <rect width="960" height="540" fill="url(#{p}-shade)"/>
+<rect width="960" height="540" fill="url(#{p}-centre)"/>
 </svg>'''

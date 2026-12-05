@@ -83,6 +83,9 @@ def test_web_nav_orders_room_third_find_fourth_with_settings_last():
         "screensPanel", "advancedPanel",
     ]
     assert nav in portal._HTML
+    assert nav.count('class="sc-nav-icon"') == 8
+    assert nav.count('aria-hidden="true" focusable="false"') == 8
+    assert "ui-rounded" not in ui_tokens.FONT_FAMILY
     # Live and Queue remain first; Room third, Find fourth, Settings last.
     assert nav.index(">Queue</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
     assert nav.endswith(">Settings</a></nav>")
