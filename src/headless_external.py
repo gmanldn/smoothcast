@@ -237,7 +237,9 @@ class ExternalPlayback:
                     info, state, metadata, generation=generation)
             else:
                 self._tracker.duration = self._total
-            self._label = observation.label(info, self._total, self._provenance)
+            self._label = observation.label(
+                info, self._total, self._provenance,
+                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
             after = self.snapshot()
         # A paused/buffering receiver can seek from another controller. Unlike
         # playing, paused observations are not periodically pushed to the portal.
@@ -287,11 +289,14 @@ class ExternalPlayback:
             position = tracker.value()
             if provenance in {"provider", "estimate"} and position is not None and position > total:
                 return  # a stale provider length cannot move the playhead backwards
-            if (total, provenance) == (self._total, self._provenance):
+            label = observation.label(
+                info, total, provenance,
+                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
+            if (total, provenance, label) == (self._total, self._provenance, self._label):
                 return
             tracker.duration = total
             self._total, self._provenance = total, provenance
-            self._label = observation.label(info, total, provenance)
+            self._label = label
         if self.on_change is not None:
             self.on_change()
 
@@ -309,6 +314,10 @@ class ExternalPlayback:
             title = cast_first_paint.choose_title(
                 None, playback_state._external_title(info), own=False,
                 names=(app, self._receiver_label))
+            if playback_state.external_is_mirroring(info) and playback_state.external_title_query(info):
+                meta = info.get("media_metadata") or {}
+                title = cast_first_paint.choose_title(None, meta.get("title"), own=False,
+                                                      names=(app, self._receiver_label)) or title
             can_pause, can_seek = capabilities(info, self._provenance)
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
