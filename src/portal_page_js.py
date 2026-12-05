@@ -1649,9 +1649,10 @@ function makeRoomCard(){
   body.append(name,hint);
   const role=document.createElement("span");role.className="room-role chip";
   const dot=document.createElement("span");dot.className="presence";
+  // The spoken presence is the card's sibling, never inside the coloured dot: text in the
+  // dot is measured against the dot's own fill (1.5:1 dark, 3.47:1 light; #3982).
   const state=document.createElement("span");state.className="sr-only";
-  dot.append(state);
-  card.append(avatar,body,role,dot);
+  card.append(avatar,body,role,dot,state);
   card._p={avatar,name,hint,role,dot,state};
   return card;
 }
