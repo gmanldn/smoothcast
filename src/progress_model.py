@@ -35,6 +35,7 @@ class ReceiverInfo(TypedDict, total=False):
     # Another sender's media (#3920); each absent when the receiver did not report it.
     receiver_session_id: str  # Cast app session, distinct from media session
     display_name: str  # the running Cast app's name
+    status_text: str  # bounded sender-provided app status
     stream_type: str
     content_type: str
     supported_media_commands: int
