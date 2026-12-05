@@ -29,7 +29,9 @@ import error_log
 from portal_errors import PortalRequestError
 
 DEFAULT_CAST_PORT = 8009
-STALE_AFTER = 60.0  # seconds before a ``list`` request triggers a fresh scan
+STALE_AFTER = 30.0  # maximum age before a background refresh
+REFRESH_TICK = 5.0
+EMPTY_GRACE = 90.0  # a brief multicast miss is not evidence of departure
 OPS = frozenset({"list", "select"})
 
 ScanSource = Callable[[], Any]  # returns (cast_devices | None, dlna_renderers | None)
@@ -125,6 +127,9 @@ class ReceiverDirectory:
         self._cast: list = []
         self._dlna: list = []
         self._scanned_at: float | None = None
+        self._cast_seen_at: float | None = None
+        self._dlna_seen_at: float | None = None
+        self._periodic_scope = None
         # State contract of device_discovery_core.ScanScheduler.
         self.scan_busy = False
         self._scan_again = False
@@ -132,33 +137,101 @@ class ReceiverDirectory:
 
     # -- scanning (background; never the owner thread) --------------------------
     def refresh(self) -> None:
-        device_discovery_core.ScanScheduler(
-            self, self._run, self._source, lambda: None, self._scan_done,
-            self._scan_failed, self.refresh).scan()
+        """Explicit scan: reserve one worker and at most one follow-up under lock."""
+        self._request_scan(force=True)
 
     def refresh_if_stale(self) -> None:
+        """Automatic refresh never queues behind an active probe or storms after failure."""
+        self._request_scan(force=False)
+
+    def _request_scan(self, *, force: bool) -> None:
         with self._lock:
-            fresh = self._scanned_at is not None and self._clock() - self._scanned_at < STALE_AFTER
-        if not fresh:
-            self.refresh()
+            if self._closing:
+                return
+            if self.scan_busy:
+                if force:
+                    self._scan_again = True
+                return
+            if not force and self._scanned_at is not None and self._clock() - self._scanned_at < STALE_AFTER:
+                return
+            self.scan_busy = True
+        self._launch_scan()
+
+    def _launch_scan(self) -> None:
+        # The runner may complete synchronously in tests, so do not hold the
+        # catalogue lock across the worker invocation.
+        try:
+            self._run(self._source, done=self._scan_done, failed=self._scan_failed, domain="discovery")
+        except Exception as exc:  # noqa: BLE001 - preserve catalogue on dispatch failure
+            self._scan_failed(type(exc).__name__)
+
+    def _finish_scan(self, devices=None, *, failure: str | None = None) -> None:
+        with self._lock:
+            if self._closing:
+                self.scan_busy = self._scan_again = False
+                return
+            now = self._clock()
+            self._scanned_at = now  # back off even after a failed probe
+            if failure is None:
+                merged = device_discovery_core.merge_scan_result(devices, self._cast, self._dlna)
+                for key, fresh, rows in (("cast", merged.cast_fresh, merged.cast_devices),
+                                         ("dlna", merged.dlna_fresh, merged.dlna_devices)):
+                    if not fresh:
+                        continue
+                    seen = getattr(self, f"_{key}_seen_at")
+                    if rows:
+                        setattr(self, f"_{key}_seen_at", now)
+                    if rows or seen is None or now - seen >= EMPTY_GRACE:
+                        setattr(self, f"_{key}", list(rows))
+            again, self._scan_again = self._scan_again, False
+            self.scan_busy = again  # reserve queued work before releasing the lock
+        try:
+            if failure is not None:
+                error_log.log("Headless receiver scan failed", code="discovery.failed")
+            else:
+                self._restore()
+            self._changed()
+        finally:
+            if again:
+                with self._lock:
+                    if self._closing:
+                        self.scan_busy = False
+                        return
+                self._launch_scan()
 
     def _scan_done(self, devices) -> None:
-        with self._lock:
-            self.scan_busy = False
-            merged = device_discovery_core.merge_scan_result(devices, self._cast, self._dlna)
-            self._cast, self._dlna = list(merged.cast_devices), list(merged.dlna_devices)
-            self._scanned_at = self._clock()
-        self._restore()
-        self._changed()
+        self._finish_scan(devices)
 
     def _scan_failed(self, message: str) -> None:
+        self._finish_scan(failure=message)
+
+    def start_periodic(self) -> None:
+        """A single bounded, cancellation-aware refresh loop for the served room."""
+        import task_runtime
+        runtime = task_runtime.shared()
         with self._lock:
-            self.scan_busy = False  # keep the last known rows; the next scan may succeed
-        error_log.log(f"Headless receiver scan failed: {message}", code="discovery.failed")
-        self._changed()
+            if self._closing or self._periodic_scope is not None:
+                return
+            scope = runtime.scope()
+            self._periodic_scope = scope
+
+        def tick(active_scope):
+            while not active_scope.wait(REFRESH_TICK):
+                self.refresh_if_stale()
+
+        if runtime.spawn_daemon("receiver-discovery-refresh", scope, tick) is None:
+            scope.cancel()
+            with self._lock:
+                if self._periodic_scope is scope:
+                    self._periodic_scope = None
 
     def close(self) -> None:
-        self._closing = True
+        with self._lock:
+            self._closing = True
+            self._scan_again = False
+            scope, self._periodic_scope = self._periodic_scope, None
+        if scope is not None:
+            scope.cancel()
 
     def _changed(self) -> None:
         if self._on_change is not None and not self._closing:
@@ -263,11 +336,11 @@ class ReceiverDirectory:
     # -- restart reconnect -----------------------------------------------------------------
     def restore(self) -> None:
         """At start: reconnect the saved receiver (an IPv4 target now, a named one after a scan)."""
-        if self.owner.has_receiver:
-            return
-        host = _private_ipv4(str(self.cfg.get("device") or ""))
-        if host is not None:
-            self.owner.attach(self._make_port(cast_address(host, DEFAULT_CAST_PORT)))
+        if not self.owner.has_receiver:
+            host = _private_ipv4(str(self.cfg.get("device") or ""))
+            if host is not None:
+                self.owner.attach(self._make_port(cast_address(host, DEFAULT_CAST_PORT)))
+        # An attached receiver does not imply a populated catalogue.
         self.refresh()
 
     def _restore(self) -> None:
