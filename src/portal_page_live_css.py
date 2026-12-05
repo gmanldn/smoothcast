@@ -159,6 +159,21 @@ LIVE_CSS += r"""
 #scBoot>.sc-cityscape,#livePoster[data-idle="true"] .sc-cityscape{filter:saturate(.76) brightness(.9)}
 #scBoot>svg:not(.sc-cityscape),#livePoster[data-idle="true"] .lp-brand-mark{filter:none}
 #scBoot>strong,#scBoot>span,#scBootHint{text-shadow:0 2px 8px #030a18}
+/* Reconnection is a normal lifecycle state; diagnostic controls are secondary. */
+#scBoot{overflow:auto;padding:24px 16px}
+#scBoot>strong{font-weight:680;letter-spacing:-.045em}
+#scBoot>.sc-boot-status{width:min(78vw,22rem);margin:30px auto 0;display:grid;gap:10px;text-align:center}
+#scBoot .sc-boot-track{height:3px;overflow:hidden;background:#b8d8fa30;border-radius:2px}
+#scBoot .sc-boot-track i{display:block;width:38%;height:100%;background:linear-gradient(90deg,transparent,#6ad6f2,#a0c2ff,transparent);animation:sc-boot-flow 1.65s ease-in-out infinite}
+@keyframes sc-boot-flow{from{transform:translateX(-100%)}to{transform:translateX(365%)}}
+#scBootState{margin:0;color:#eef5ff;font-size:clamp(.95rem,2.5vw,1.12rem);font-weight:600;letter-spacing:.01em}
+#scBoot #scBootHint{margin:0;color:#b8cde3;font-size:.82rem;font-variant-numeric:tabular-nums;line-height:1.5}
+#scBoot #scBootRetry{background:#12273c;color:#e5f0ff;border:1px solid #7ba6cd88;border-radius:6px;padding:0 18px;min-height:44px;font-size:.85rem}
+#scBoot:not(.sc-boot-late) .recovery-strip{display:none}
+#scBoot .recovery-strip{width:min(88vw,26rem);border:1px solid #91b5d544;border-radius:8px;background:#0b1b2de8;color:#d4e3f4;margin:12px auto 0;padding:10px 14px}
+#scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:#d4e3f4}
+#scBoot .recovery-strip button,#scBoot .recovery-strip a{color:#a7d9fb}
+@media(prefers-reduced-motion:reduce){#scBoot .sc-boot-track i{animation:none;transform:translateX(82%)}}
 #appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-color:var(--warn);color:var(--warn)}
 #appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
 @media(prefers-contrast:more){
