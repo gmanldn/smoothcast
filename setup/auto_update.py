@@ -248,6 +248,8 @@ def scope_for_stage(installed: Path, stage: Path) -> dict:
     if old_error is not None:
         result["reason"] = "oversized" if old_error == "oversized" else "unreadable_running_tree"
         return result
+    if running_root.parent.name == "releases":
+        old_manifest.pop("stage-manifest.json", None)  # generated, not candidate source
     new_manifest, new_error = _tree_manifest(Path(stage))
     if new_error is not None:
         result["reason"] = "oversized" if new_error == "oversized" else "unreadable_stage"
@@ -896,7 +898,7 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_installed, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
-             resume_launch=None, refresh_units=None, scope_fn=None, log=print) -> str:
+             resume_launch=None, refresh_units=None, scope_fn=None, settle_fn=None, log=print) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -929,7 +931,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             and f.get("activation_target") == tip):
         log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
         return "none"
-    if tip == f.get("running_commit"):
+    if tip == f.get("running_commit") or tip == f.get("applied_commit"):
         log(f"SmoothCast update: build {tip[:12]} is current.")
         return "none"
     if automatic_retry_blocked(installed, tip):
@@ -981,6 +983,16 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             and f.get("activation_target") == tip):
         log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
         return "none"
+    if (settle_fn is not None and qualified and validate_fn is not None
+            and f.get("primaries") == 1 and f.get("transfers") is False):
+        # The callback independently proves exact loaded and selected identities.
+        # A failed/unknown silent path never authorises a disruptive update.
+        try:
+            if settle_fn(stage, tip) is True:
+                log(f"SmoothCast update: {tip[:12]} applied without restarting.")
+                return "settle"
+        except Exception as exc:  # noqa: BLE001 - fail closed at the update boundary
+            log(f"SmoothCast update: silent activation deferred ({type(exc).__name__}).")
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
@@ -1137,6 +1149,13 @@ def gather_facts(installed: Path) -> dict:
             out["running_commit"] = managed_running_commit(installed) or checkout_refresh.installed_revision(installed)
         elif len(pids) == 1 and pids == selected:
             out["running_commit"] = version.live_revision(paths.cache_dir(), pids[0], installed)
+        elif len(pids) == 1:
+            # A silent switch can leave the live primary more than one generation behind.
+            identity = _silent_primary(installed)
+            if identity is not None and identity[0] == pids[0]:
+                out["running_commit"] = identity[2]
+            else:
+                out["primaries"] = 2
         else:
             # Never request a restart of an unrelated installation.
             out["primaries"] = max(2, len(pids))
@@ -1147,9 +1166,114 @@ def gather_facts(installed: Path) -> dict:
             out["handoff_ok"] = False
         import portal_uploads
         out["transfers"] = transfers_busy([portal_uploads.default_upload_root()])
+        if len(pids) == 1 and out["running_commit"] and out["primaries"] == 1:
+            out["applied_commit"] = _silent_applied_commit(installed, pids[0])
     except Exception:  # noqa: BLE001 - unreadable facts stay conservative (busy)
         pass
     return out
+
+
+def _silent_primary(installed: Path) -> tuple[int, str, str] | None:
+    """Identify exactly one live primary of an immutable managed generation."""
+    import launch
+    import paths
+    import version
+
+    pids = launch.gui_instances(all_installations=True)
+    if len(pids) != 1:
+        return None
+    pid = pids[0]
+    birth = version._linux_birth(pid, Path("/proc"))
+    loaded = version.live_revision(paths.cache_dir(), pid, installed)
+    if not birth or not isinstance(loaded, str) or not _SHA.fullmatch(loaded):
+        return None
+    target = installed / "releases" / loaded / "src" / "cast_control.py"
+    if (launch.gui_instances(target=target) != [pid]
+            or version._linux_birth(pid, Path("/proc")) != birth
+            or version.live_revision(paths.cache_dir(), pid, installed) != loaded):
+        return None
+    return pid, birth, loaded
+
+
+def _silent_applied_commit(installed: Path, pid: int) -> str | None:
+    """A settled journal plus a process-bound receipt, never merely staged bytes."""
+    import applied_identity
+    import managed_activation
+    import paths
+
+    try:
+        active = managed_activation.read_active(installed)["current"]
+        state, target = managed_activation.activation_outcome(installed)
+        if state != "settled" or not active or target != active:
+            return None
+        receipt = applied_identity._read(paths.cache_dir() / applied_identity.RECEIPT,
+                                         pid, installed, Path("/proc"))
+        return active if receipt == active else None
+    except (OSError, ValueError, managed_activation.ActivationError):
+        return None
+
+
+def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
+    """Ordinary Linux timer only, under its install-wide update lock (#1976).
+
+    No process is killed, signalled, replaced or reloaded. The active managed
+    pointer and displayed receipt may advance only after verified equivalence.
+    """
+    import applied_identity
+    import managed_activation as ma
+    import managed_probe
+    import paths
+
+    installed = Path(installed)
+    if not _SHA.fullmatch(tip or "") or not setting_enabled(installed):
+        return False
+    identity = _silent_primary(installed)
+    if identity is None:
+        return False
+    pid, _birth, loaded = identity
+    try:
+        active = ma.read_active(installed)
+        baseline = active["current"]
+        runtime = managed_probe.install_runtime(installed)
+        if (not baseline or runtime is None or not ma.runtime_matches(installed, active["runtime"])
+                or ma.runtime_reference(installed, runtime) != active["runtime"]
+                or ma.generation_shadowed(installed) or ma.pending_transaction(installed) is not None):
+            return False
+        if baseline != loaded:
+            # For successive silent switches prove the original loaded release,
+            # not just the last selected release. Do not trust a display receipt.
+            state, target = ma.activation_outcome(installed)
+            if state != "settled" or target != baseline or not ma._equivalent_release(installed, loaded, baseline):
+                return False
+        if tip == baseline:
+            if baseline == loaded or _silent_primary(installed) != identity:
+                return False
+            # Recover a receipt lost after the durable pointer switch.
+            return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
+        scope = scope_for_stage(installed, stage)
+        if (scope.get("scope") != "none" or scope.get("scope_for") != tip
+                or scope.get("scope_against") != baseline):
+            return False
+        if not validate_staged(stage, tip, baseline) or not prepare_generation(installed, stage, tip, log=log):
+            return False
+
+        def probe(release):
+            if not managed_probe.default_probe(release, fallback_python=runtime):
+                return False
+            if not ma._equivalent_release(installed, loaded, tip):
+                return False
+            fresh = gather_facts(installed)
+            return (setting_enabled(installed) and fresh.get("transfers") is False
+                    and fresh.get("primaries") == 1 and fresh.get("running_commit") == loaded
+                    and _silent_primary(installed) == identity)
+
+        ma.activate(installed, tip, probe=probe, runtime=runtime, equivalent_to=baseline)
+        if ma.activation_outcome(installed) != ("settled", tip) or _silent_primary(installed) != identity:
+            return False
+        return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
+    except (OSError, ValueError, RuntimeError, ma.ActivationError) as exc:
+        log(f"SmoothCast update: equivalent generation not applied ({type(exc).__name__}).")
+        return False
 
 
 def target_name() -> str | None:
@@ -2441,7 +2565,8 @@ def main(argv: list[str] | None = None) -> int:
                              refresh_units=lambda: maybe_refresh_timer(installed, log=print),
                              scope_fn=lambda stage, tip: _record_stage_scope(
                                  stage_root, tip, stage, installed),
-                             resume_launch=resume_pending_launch)
+                             resume_launch=resume_pending_launch,
+                             settle_fn=lambda s, t: settle_generation(installed, s, t))
                     return 0
         except OSError as exc:
             if args.apply:

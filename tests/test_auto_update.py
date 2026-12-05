@@ -2421,3 +2421,31 @@ def test_installer_text_matches_update_interval():
     bootstrap = (Path(A.__file__).parent / "bootstrap.py").read_text(encoding="utf-8")
     seconds = int(A.INTERVAL_S)
     assert f"checking develop about every {seconds} seconds" in bootstrap
+
+
+@pytest.mark.parametrize("qualified,transfers,primaries,expected", [
+    (True, False, 1, "settle"), (False, False, 1, "wait"),
+    (True, True, 1, "wait"), (True, None, 1, "wait"),
+    (True, False, 2, "wait"),
+])
+def test_run_once_dispatches_only_qualified_non_disruptive_candidate(
+        tmp_path, monkeypatch, qualified, transfers, primaries, expected):
+    monkeypatch.setattr(A, "prune", lambda *a, **k: None)
+    monkeypatch.setattr(A, "retire_old_releases", lambda *a: None)
+    calls = []
+    result = A.run_once(tmp_path, stage_root=tmp_path / "stage",
+        facts=lambda _: {"running_commit": "a" * 40, "primaries": primaries,
+                         "playback": True, "transfers": transfers},
+        tip_fn=lambda: TIP, stage_fn=lambda *_: tmp_path / "stage",
+        probe_fn=lambda _: True, verdict_fn=lambda _: qualified,
+        validate_fn=lambda *_: True, settle_fn=lambda *_: calls.append("settle") or True,
+        flip=lambda *_: pytest.fail("must not hand off"), apply=lambda *_: pytest.fail("must not restart"))
+    assert result == expected
+    assert calls == (["settle"] if expected == "settle" else [])
+
+
+def test_already_silently_applied_tip_does_not_stage_again(tmp_path):
+    assert A.run_once(tmp_path, stage_root=tmp_path / "stage",
+        facts=lambda _: {"running_commit": "a" * 40, "applied_commit": TIP},
+        tip_fn=lambda: TIP, stage_fn=lambda *_: pytest.fail("must not stage"),
+        flip=lambda *_: False, apply=lambda *_: False) == "none"
