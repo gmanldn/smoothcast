@@ -77,6 +77,50 @@ staged build waits for the user's Update press, which uses the manual
 inside the process restart themselves; that does not load changed code, so a
 code update takes effect at that user-initiated restart (or the next launch).
 
+## Persistent pnode installation and service-owned updates (#3788)
+
+**Owner ruling, 5 December 2026; required target, not yet shipped.** Every
+native installer must offer explicit opt-in to an unattended, boot-start,
+self-updating node. Ordinary installation is the default. The installer must
+explain continued LAN availability, background resource use, automatic
+qualified updates, safe restart behaviour and the means to disable/uninstall.
+Never silently opt in during upgrade or noninteractive installation. Preserve
+the existing explicit choice on upgrade and make unsupported functionality
+clear rather than offering a nonfunctional checkbox.
+
+Platform service ownership must use native facilities: Linux systemd user
+service with verified linger; macOS launchd with an appropriate least-privilege
+identity; Windows service manager or equivalent boot task with the same
+installation identity. Login-only startup does not satisfy boot-before-login.
+The supervisor must select a verified managed generation, expose truthful
+readiness, never open a browser, and refuse a second owner. Do not promise
+native boot parity until verified on each platform.
+
+The existing Linux boot service (#3728) deliberately fences installation
+updates while registered, including during restart gaps. Keep that safety
+interlock until the service-owned update transaction replaces it:
+
+1. Discover and stage the exact official candidate without mutating live code.
+2. Qualify the exact SHA and verify local stage integrity and runtime health.
+3. Reserve idle ownership atomically, including pending LOADs, receiver
+   transitions and transfers. Active work defers restart; no silent interruption.
+4. Under a durable service-owned activation transaction, stop the old owner,
+   select the verified immutable generation and restart through the supervisor,
+   not through a competing detached launcher.
+5. Confirm the new exact running SHA and usable endpoint before committing
+   success. On failure, restore the verified previous generation and restart
+   under the same supervisor. Bound retries and expose actionable diagnostics.
+
+Only one installation transaction and one primary may exist at a time.
+The WebUI reports the real running/staged/qualified/activating/rollback state.
+Manual update actions must use the same service authority, not bypass its
+maintenance fence. Persistent-node updates must not depend on an open browser,
+a desktop login or a local development checkout. Native acceptance requires
+two consecutive updates, failed-candidate rollback, reboot before login,
+live-playback deferral, explicit decline, upgrade consent preservation and
+disable/uninstall on each supported platform. Routine tests use fake managers,
+isolated roots and no real service registration.
+
 ## Regression qualification (P0, 28 November 2026)
 
 A new trusted stage rejects incomplete or invalid committer date/time before
