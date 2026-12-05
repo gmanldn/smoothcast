@@ -38,8 +38,9 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 - `refresh()` only acts on Linux (`target == "linux"` and `/proc`) and returns
   without updating when a SmoothCast GUI is already running.
 
-**Staging flow (current).** `auto_update.latest_qualified_tip` selects the newest
-develop commit whose exact-SHA regression verdict is green;
+**Staging flow (owner ruling #3829, 5 December 2026).** `auto_update.latest_tip`
+selects the exact official remote develop tip, independently of hosted CI and
+test promotion;
 `auto_update.stage_installed` stages it under
 `paths.cache_dir()/staged-develop/<sha12>`, preferring the pinned HTTPS archive
 (`managed_fetch.fetch_stage`: no `git` needed) and cloning only as a fallback
@@ -101,7 +102,7 @@ updates while registered, including during restart gaps. Keep that safety
 interlock until the service-owned update transaction replaces it:
 
 1. Discover and stage the exact official candidate without mutating live code.
-2. Qualify the exact SHA and verify local stage integrity and runtime health.
+2. Verify the exact official develop SHA, local stage integrity and runtime health.
 3. Reserve idle ownership atomically, including pending LOADs, receiver
    transitions and transfers. Active work defers restart; no silent interruption.
 4. Under a durable service-owned activation transaction, stop the old owner,
@@ -121,32 +122,23 @@ live-playback deferral, explicit decline, upgrade consent preservation and
 disable/uninstall on each supported platform. Routine tests use fake managers,
 isolated roots and no real service registration.
 
-## Regression qualification (P0, 28 November 2026)
+## Separate deployment and release qualification (P0, 5 December 2026, #3829)
 
-A new trusted stage rejects incomplete or invalid committer date/time before
-exporting files. Automatic activation requires the candidate's exact SHA to have
-a successful Linux/macOS/Windows regression verdict alongside trust, health and
-rollback checks. `setup/auto_update.py:qualified_regression` reads the
-push-triggered `develop-regressions.yml` verdict or the exact completed
-`qualify-test.yml` batch from the public Actions API. A batch must contain
-successful required portable regression, verdict and promotion jobs; green
-idle plans do not qualify. Pending, failed, missing, rate-limited or
-unreadable evidence fails closed. Legacy clients still use the per-push
-verdict; a green PATCH after full qualification provides their migration
-path.
-The installed runner (`src/update_installed.py`) applies the same verdict before
-it advertises a staged build as ready, and the detached `--apply` helper checks
-it again before touching the install. Before any switch the updater also runs
-`setup/auto_update.py:health_probe`: every staged source must parse and the
-runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
-build keeps running. The last verdict is mirrored into an owner-only
-`staged.json` beside the stage so Preferences can say "staged, waiting for its
-safety check" offline; that marker never authorises activation. A successful
-install that does not acknowledge first paint is restored from an owner-only
-pre-update source snapshot and relaunched, unless a live GUI is still running.
-Wiring the managed generation activation/rollback path and native launcher
-evidence remain open under #580–#582. Portable tests alone do not prove
-zero-downtime playback.
+Installed updates follow the official develop tip. No lookup of test, no
+fallback to an older green candidate, and no hosted Actions verdict can delay
+activation. Explicit automatic-update consent still applies. The installed
+runner and detached apply helper repeat local health and exact staged revision
+and forward ancestry checks; failure preserves the current generation. Keep
+the playback/transfer fences, atomic activation, exact new-build acknowledgement
+and rollback. The staged marker is advisory, never authority to activate.
+Older managed updater generations must not regain control of the timer unless
+they implement this policy. Older already-installed clients may require the
+official installer to migrate.
+
+Full three-OS hosted regression qualification continues independently to
+advance test for owner-reviewed main integration. Its evidence remains
+mandatory for release acceptance, not a dependency of installed develop
+updates. Native package and service parity remain unverified.
 
 ## Non-negotiable contracts
 
