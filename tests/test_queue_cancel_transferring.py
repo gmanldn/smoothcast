@@ -46,6 +46,7 @@ const queueElement=queue;
 let paints=0,cancelUpload=false,batchTotal=0,posts=[],uploadClicks=0;
 const requestAnimationFrame=f=>{f();return 0};
 const fileUnits=n=>n+"B",clock=n=>String(n);
+const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"";
 function showError(id,msg){$(id).textContent=msg}
 async function refresh(){}
 let postImpl=async()=>({message:"Cancellation requested"});
@@ -242,3 +243,61 @@ def test_cancel_reaps_the_worker_and_its_grandchildren(tmp_path, monkeypatch):
         except OSError:
             return True
     _wait_for(dead, 10)
+
+
+FULL_PAGE = r"""
+const vm=require("node:vm"),assert=require("node:assert/strict");
+class El{
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
+    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
+  get firstChild(){return this.children[0]||null}
+  append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
+  replaceChildren(...n){this.children=[];this.append(...n)}
+  addEventListener(k,f){this.listeners[k]=f}
+  setAttribute(k,v){this.attributes[k]=String(v)}
+  getAttribute(k){return this.attributes[k]??null}
+  remove(){if(this.parent)this.parent.children=this.parent.children.filter(c=>c!==this)}
+  insertBefore(n,ref){n.remove();n.parent=this;const i=ref?this.children.indexOf(ref):-1;if(i<0)this.children.push(n);else this.children.splice(i,0,n)}
+  querySelector(){return this.children.find(c=>c.className.includes("empty"))||null}
+  querySelectorAll(){return this.children.filter(c=>c.className.includes("pinned"))}
+}
+const lenient=o=>new Proxy(o,{
+  get(t,k){if(k in t||typeof k==="symbol"||k==="then")return t[k];const f=function(){return lenient(new El("x"))};
+    return new Proxy(f,{get:(_,p)=>p===Symbol.toPrimitive?()=>"":p==="length"?0:undefined,apply:()=>undefined})},
+  set(t,k,v){t[k]=v;return true}});
+const els={};
+const document={getElementById:id=>els[id]||(els[id]=lenient(new El("x"))),createElement:t=>lenient(new El(t)),
+  querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){},body:lenient(new El("body")),documentElement:lenient(new El("html"))};
+const errors=[];
+const ctx={console:{log(){},warn(){},error:(...a)=>errors.push(a.join(" "))},document,
+  setTimeout:()=>0,setInterval:()=>0,clearTimeout(){},clearInterval(){},requestAnimationFrame:f=>{f();return 1},cancelAnimationFrame(){},
+  fetch:async()=>({ok:true,status:200,json:async()=>({}),text:async()=>"",headers:{get:()=>null}}),
+  localStorage:{getItem:()=>null,setItem(){},removeItem(){}},sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+  navigator:{},location:{href:"http://x/",search:"",hash:"",origin:"http://x",pathname:"/"},history:{replaceState(){}},
+  EventSource:function(){this.addEventListener=()=>{};this.close=()=>{}},performance:{now:()=>Date.now()},
+  addEventListener(){},removeEventListener(){},matchMedia:()=>({matches:false,addEventListener(){}}),
+  URL,URLSearchParams,Promise,Map,Set,Math,Date,JSON,Array,Object,Number,String,Error,Symbol,Intl,TextEncoder,AbortController};
+ctx.window=ctx;vm.createContext(ctx);
+process.on("unhandledRejection",e=>errors.push("rejection "+e));
+vm.runInContext(SOURCE,ctx);
+const run=code=>vm.runInContext(code,ctx);
+(async()=>{
+  await new Promise(r=>setImmediate(r));
+  assert.equal(run("typeof transferMeters"),"object");
+  run("serverTransfers=[{id:'t1',title:'Mesh clip',stage:'receiving',received:5,size:10}];paintIncoming()");
+  run("serverTransfers=[{id:'t1',title:'Mesh clip',stage:'receiving',received:8,size:10}];paintIncoming()");
+  assert.equal(run("queueElement.children.length"),1);
+  run("serverTransfers=[];paintIncoming()");
+  assert.equal(run("queueElement.children.length"),0);
+  assert.equal(run("transferMeters.size"),0);
+  assert.deepEqual(errors,[]);
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+
+
+def test_full_page_script_paints_an_incoming_row_then_its_completion_without_error():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    program = "const SOURCE=" + __import__("json").dumps(source) + ";\n" + FULL_PAGE
+    subprocess.run(["node", "-"], input=program, check=True, timeout=60, text=True)
