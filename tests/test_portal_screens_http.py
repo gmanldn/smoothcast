@@ -803,6 +803,37 @@ def test_join_qr_falls_back_to_the_bound_ip_without_an_entry_name(rig, monkeypat
     assert seen == [f"http://127.0.0.1:{rig.port}/"]
 
 
+def test_live_invitation_and_qr_are_fenced_to_the_same_address(rig, monkeypatch):
+    from urllib.parse import urlencode
+
+    stable = "http://smoothcast.local/"
+    rig.server.join_url = lambda: stable
+    status, body, headers = rig.request("GET", "/join-info.json")
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert json.loads(body)["url"] == stable and PIN not in body.decode()
+    assert rig.request("GET", "/join-info.json", host="evil.example")[0] == 400
+    old_qr = "/join-qr.png?" + urlencode({"url": stable})
+    monkeypatch.setattr(portal_join, "qr_png", lambda url: url.encode())
+    assert rig.request("GET", old_qr)[:2] == (200, stable.encode())
+    stable = "http://smoothcast-2.local:8081/"
+    assert rig.request("GET", old_qr)[0] == 409
+    assert json.loads(rig.request("GET", "/join-info.json")[1])["url"] == stable
+    assert rig.request("GET", "/join-qr.png?" + urlencode({"url": stable}))[:2] == (200, stable.encode())
+    assert rig.request("GET", "/join-qr.png?url=http://evil.example/")[0] == 409
+
+
+def test_invitation_direct_fallback_and_loopback_only():
+    from types import SimpleNamespace
+    from portal_screens_http import _invite_addresses
+
+    server = SimpleNamespace(server_address=("192.168.1.5", 8080), join_url=lambda: "http://smoothcast.local/")
+    assert _invite_addresses(server) == {"url": "http://smoothcast.local/", "direct_url": "http://192.168.1.5:8080/"}
+    server.join_url = lambda: "http://evil.example/"
+    assert _invite_addresses(server) == {"url": "http://192.168.1.5:8080/", "direct_url": "http://192.168.1.5:8080/"}
+    server.server_address = ("127.0.0.1", 8080)
+    assert _invite_addresses(server) == {"url": None, "direct_url": None}
+
+
 def test_join_qr_invalid_binding_fails_closed_without_secret(rig, monkeypatch):
     def invalid(_url):
         raise ValueError("invalid internal address")

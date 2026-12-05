@@ -8,6 +8,7 @@ media and poll reads need the cookie only.
 from __future__ import annotations
 
 from collections import OrderedDict
+from ipaddress import IPv4Address
 import re
 import threading
 import time
@@ -69,17 +70,39 @@ def _room_url(server) -> str:
             url = getter()
         except Exception:  # noqa: BLE001 - a URL getter failure means no URL
             url = None
-        if isinstance(url, str) and url:
+        if portal_join.is_join_url(url):
             return url
     ip, port = server.server_address[:2]
     return f"http://{ip}:{port}/"
 
 
+def _invite_addresses(server) -> dict:
+    """Current shareable addresses; a loopback-only room cannot invite LAN guests."""
+    ip, port = server.server_address[:2]
+    direct = f"http://{ip}:{port}/"
+    url = _room_url(server)
+    try:
+        lan = not IPv4Address(ip).is_loopback and portal_join.is_room_url(direct)
+    except ValueError:
+        lan = False
+    # A real named entry is only established by LAN presence, never by Host input.
+    return {"url": url if lan or (url != direct and portal_join.is_join_url(url)) else None,
+            "direct_url": direct if lan else None}
+
+
 def route(handler, method: str, path: str) -> bool:
+    if path == "/join-info.json" and method == "GET":
+        handler._send(200, _invite_addresses(handler.server))
+        return True
     if path == "/join-qr.png" and method == "GET":
-        # The stable entry name when claimed, else the bound IPv4 endpoint; never a PIN.
+        # The QR and copy link must use the same snapshot. Never encode client input.
+        url = _room_url(handler.server)
+        expected = parse_qs(urlsplit(handler.path).query, keep_blank_values=True).get("url")
+        if expected is not None and expected != [url]:
+            handler._error(409, "Room address changed; refresh the invitation")
+            return True
         try:
-            png = portal_join.qr_png(_room_url(handler.server))
+            png = portal_join.qr_png(url)
         except (ValueError, ImportError):
             handler._error(503, "Room join QR unavailable on this network")
         else:
