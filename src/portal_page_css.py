@@ -891,3 +891,54 @@ CSS += """
 .update-status[data-tone=warn]::before,.update-status[data-tone=bad]::before{background:var(--warn)}
 .update-status[data-tone=warn],.update-status[data-tone=bad]{color:var(--text)}
 """
+
+
+# Canonical premium graphite finish; common to every room pane.
+CSS += r"""
+body{background-color:var(--bg);background-image:none}
+header.app-bar{background:var(--bg);border-bottom:var(--hair);isolation:isolate;backdrop-filter:none;-webkit-backdrop-filter:none}
+header.app-bar::after{display:none}
+#appBar>.sc-cityscape{position:absolute;inset:0 0 0 auto;width:46%;height:100%;pointer-events:none;z-index:-1;opacity:.34;mask-image:linear-gradient(90deg,transparent,black 34%,black 84%,transparent)}
+#appBar .brand .site-mark{background:var(--media-surface);box-shadow:none}
+#appBar .brand h1{font-weight:800;letter-spacing:-.035em}
+#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
+#dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs);gap:var(--sc-space-xs);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
+#dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid transparent;border-radius:var(--sc-radius-sm);background:transparent;color:var(--text)}
+#dashboard nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
+#dashboard nav a:hover{background:var(--nav-hover);color:var(--text)}
+#dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 14%,var(--card));border-color:color-mix(in srgb,var(--accent) 48%,var(--border));color:var(--text);box-shadow:inset 0 -2px var(--accent)}
+#dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
+#dashboard>section:not(#homePanel){background:var(--card);border-color:var(--line)}
+#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2,#queuePanel #queueHeading{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--text)}
+#dashboard #homePanel #playback .room-heading h2{font-size:1rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;color:var(--text)}
+#dashboard #homePanel #playback #quickCastHeading,#dashboard section h3{font-size:1.05rem;font-weight:750;color:var(--text)}
+#dashboard>section section,#dashboard .room-card,#dashboard .home-action,#dashboard .glance-tile,#dashboard .queue-item{box-shadow:none}
+#dashboard details.help>summary,#dashboard details.tech-details>summary{font-weight:750}
+#dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{background-image:none;box-shadow:none}
+#dashboard #homePanel #playback #title.big{font-weight:780;letter-spacing:-.035em}
+#dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,32%,440px))}
+#dashboard #homePanel #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:440px;max-height:248px}
+#dashboard #homePanel #playback #quickCastCard .actions button,#dashboard #homePanel #playback #quickCastCard .actions a{font-weight:750;font-size:.9rem}
+#livePoster[data-idle="true"] .lp-card>.sc-cityscape,#scBoot>.sc-cityscape{filter:none}
+#livePoster[data-idle="true"] .lp-card::before{background:radial-gradient(ellipse at center,color-mix(in srgb,var(--scene-ink) 66%,transparent),transparent 95%)}
+#playback #livePoster[data-idle="true"]{border-color:var(--header-line)}
+#scBoot{font-family:var(--sc-font-family);background:var(--scene-bg);isolation:isolate}
+#scBoot::before{background:radial-gradient(ellipse at 50% 44%,color-mix(in srgb,var(--scene-ink) 86%,transparent),transparent 76%)}
+#scBoot>strong{font-weight:800;letter-spacing:-.04em}
+#scBoot>span{font-weight:500;font-size:clamp(.92rem,2vw,1.15rem)}
+#scBoot .sc-boot-track{height:3px;border-radius:2px}
+#scBoot .sc-boot-track i{background:linear-gradient(90deg,transparent,var(--scene-accent),transparent)}
+@media(prefers-color-scheme:light){#appBar>.sc-cityscape{display:none}}
+@media(max-width:760px){#appBar>.sc-cityscape{display:none}#dashboard nav a{font-size:1rem;padding-inline:var(--sc-space-md)}}
+@media(max-width:480px){
+ #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px))}
+ #dashboard #homePanel #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+ #dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:112px}
+}
+@media(prefers-contrast:more),(forced-colors:active){
+ #appBar>.sc-cityscape,#scBoot::before,#livePoster[data-idle="true"] .lp-card::before{display:none}
+ #dashboard nav a[aria-current="page"]{border:2px solid var(--text);color:var(--text);box-shadow:none}
+ #scBoot .sc-boot-track i{background:var(--scene-accent)}
+}
+"""

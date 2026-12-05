@@ -59,10 +59,19 @@ def test_browser_embeds_all_marks_without_external_asset():
 def test_inline_cityscapes_use_unique_ids_without_external_urls():
     from portal_brand_scene import city_svg
 
-    for scope in ("boot", "idle"):
+    for scope in ("boot", "idle", "header"):
         scene = city_svg(scope)
         assert "http://" not in scene and "https://" not in scene
         mark = ET.fromstring(scene)
         ids = {element.get("id") for element in mark.iter() if element.get("id")}
         assert ids and all(name.startswith("sc-city-" + scope + "-") for name in ids)
         assert scene in portal._page().decode("utf-8")
+
+
+def test_standalone_pages_use_canonical_marks():
+    import portal_screen_page
+
+    screen = portal_screen_page.screen_page().decode()
+    for scope in ("scScreenJoin", "scScreenStart"):
+        assert screen.count(smoothcast_assets.brand_svg(scope)) == 1
+    assert "__SC_SCREEN_" not in screen

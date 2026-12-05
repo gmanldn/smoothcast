@@ -22,8 +22,8 @@ def test_schemes_define_the_same_tokens():
 
 
 def test_dark_values_match_smoothcast_brand():
-    golden = {"bg": "#0B1220", "card": "#151F30", "accent": "#76C7FF", "muted": "#B7C4D6",
-              "text": "#F4F7FB", "input": "#101A2A", "danger": "#FFB4A9", "focus": "#FFD166"}
+    golden = {"bg": "#141A21", "card": "#202830", "accent": "#32CFDB", "muted": "#BEC9D3",
+              "text": "#F4F7FB", "input": "#171F27", "danger": "#FFB4A9", "focus": "#FFD166"}
     assert {k: dt.DARK[k] for k in golden} == golden
 
 
@@ -83,8 +83,8 @@ def test_dark_gtk_and_web_tokens_golden_parity():
     """#525 acceptance: golden parity test connecting dark GTK colors and web tokens."""
     import accent
     import ui_theme
-    assert dt.DARK["bg"] == "#0B1220"
-    assert dt.DARK["card"] == "#151F30"
+    assert dt.DARK["bg"] == "#141A21"
+    assert dt.DARK["card"] == "#202830"
     assert dt.DARK["text"] == "#F4F7FB"
     default_accent = accent.accent_hex(accent.DEFAULT_ID)
     assert default_accent == "#79baff"

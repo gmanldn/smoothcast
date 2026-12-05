@@ -1129,6 +1129,7 @@ class _Handler(BaseHTTPRequestHandler):
             for n in nodes if isinstance(n, dict) and str(n.get("url", "")).startswith("http://"))
         mine = html.escape(self.server.hostname_label or "This computer")
         body = (_NODES_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                .replace("__SC_NODES_BRAND__", smoothcast_assets.brand_svg("scNodes"))
                 .replace("__MINE__", mine).replace("__ROWS__", rows)
                 .replace("__SC_VERSION__", _display_version())
                 .replace("<!--SC_DEMO-->", _demo_badge()))
@@ -2388,7 +2389,7 @@ def _demo_badge() -> str:
 
 
 _NODES_HTML = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark"><title>SmoothCast computers</title>
 <style>/*TOKENS*/
 :root{font:16px ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
@@ -2397,7 +2398,10 @@ _NODES_HTML = r"""<!doctype html>
 .app-bar{position:sticky;top:0;display:flex;align-items:center;gap:12px;height:64px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--bg)}
 .home-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px 0 13px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none}
 .home-btn svg{width:22px;height:22px;fill:currentColor}
-.app-bar strong{font-size:1.1rem;letter-spacing:-.02em}
+.app-bar strong{font-size:1.2rem;letter-spacing:-.02em;font-weight:800}
+.nodes-mark{display:grid;place-items:center;width:38px;height:38px;flex:none;background:var(--media-surface);border-radius:var(--sc-radius-sm)}
+.nodes-mark svg{width:28px;height:28px}
+@media(max-width:360px){.nodes-mark{display:none}}
 .sc-version{font-size:.74rem;font-weight:650;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:normal;line-height:1.2;text-align:center}
 main{max-width:640px;margin:auto;padding:24px 16px}
 h1{font-size:clamp(1.5rem,5vw,2rem);letter-spacing:-.025em;margin:8px 0}p{color:var(--muted);line-height:1.5}
@@ -2408,13 +2412,13 @@ li a:hover{border-color:var(--accent)}
 @media(max-width:560px){.app-bar{gap:8px;padding:0 12px}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
 @media(forced-colors:active){.home-btn{border:2px solid ButtonText}}
 </style></head><body>
-<header class="app-bar"><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
+<header class="app-bar"><span class="nodes-mark" aria-hidden="true">__SC_NODES_BRAND__</span><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
 <main><h1>SmoothCast in this house</h1><p>Open any computer to join its room.</p>
 <ul><li><a href="/">__MINE__ (this one)</a></li>__ROWS__</ul></main></body></html>"""
 
 
 _HTML = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark"><title>SmoothCast</title>
 <style>
 __SC_PAGE_CSS__
@@ -2481,7 +2485,7 @@ __SC_PAGE_CSS__
   };
   window.scBootShow();
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -2707,5 +2711,6 @@ _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
          .replace("__SC_BOOT_SCENE__", portal_brand_scene.city_svg("boot"))
+         .replace("__SC_HEADER_SCENE__", portal_brand_scene.city_svg("header"))
          .replace("__SC_BOOT_BRAND__", smoothcast_assets.brand_svg("scBoot"))
          .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
