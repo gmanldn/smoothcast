@@ -104,3 +104,72 @@ def test_festival_and_commercial_release_years_resolve_same_film():
     assert len(calls) == 3
     assert film_duration(title, 2022, fetch, lambda: False) == 5400
     assert film_duration(title, 2023, fetch, lambda: False) is None
+
+
+@pytest.mark.parametrize("apple", ["offline", "empty", "invalid"])
+def test_bare_external_film_survives_independent_catalogue_failure(apple):
+    from link_acquisition import _title_duration_result
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "tvmaze.com" in url:
+            raise TimeoutError("TV catalogue unavailable")
+        if "itunes.apple.com" in url:
+            if apple == "offline":
+                raise OSError("film catalogue unavailable")
+            return {"results": []} if apple == "empty" else None
+        if "wbsearchentities" in url:
+            return {"search": [{"id": "Q1", "label": "Deadpool"}]}
+        assert "wbgetentities" in url
+        return {"entities": {"Q1": entity()}}
+
+    assert _title_duration_result(("programme", "deadpool", 0, 0), fetch,
+                                  lambda: False, film_fallback=film_duration) == 6480
+    assert len(calls) == 4
+
+
+def test_bare_wikidata_does_not_guess_between_same_name_releases():
+    entities = {"Q1": entity(), "Q2": entity(2024)}
+
+    def fetch(url):
+        if "wbsearchentities" in url:
+            return {"search": [{"id": qid, "label": "Deadpool"} for qid in entities]}
+        return {"entities": entities}
+
+    assert film_duration("deadpool", None, fetch, lambda: False) is None
+    del entities["Q2"]
+    assert film_duration("deadpool", None, fetch, lambda: False) == 6480
+
+
+def test_external_cast_bare_runtime_is_cached_without_mesh_membership(tmp_path, monkeypatch):
+    from external_duration_observation import Observation
+    from link_acquisition import CommandProvider
+    from media_knowledge import MediaKnowledge
+    import catalogue_https
+
+    calls = []
+
+    def fetch(url, cancelled, deadline):
+        calls.append(url)
+        if "tvmaze.com" in url:
+            return []
+        if "itunes.apple.com" in url:
+            return {"results": []}
+        if "wbsearchentities" in url:
+            return {"search": [{"id": "Q1", "label": "Deadpool"}]}
+        return {"entities": {"Q1": entity()}}
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(catalogue_https, "fetch_json", fetch)
+    provider = CommandProvider(())
+    monkeypatch.setattr(provider, "_read_only_verified", lambda *args: False)
+    monkeypatch.setattr(provider, "_platform_supported", lambda: True)
+    sample = {"title": "Deadpool", "stream_type": "LIVE", "current_time": 120}
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    observer = Observation(provider, lambda work: work(), knowledge=cache)
+    result, _ = observer.observe(sample, "external-receiver", enabled=True, title_enabled=True)
+    assert result.seconds == 6480 and len(calls) == 4
+    observer = Observation(object(), lambda work: work(), knowledge=MediaKnowledge(cache.path))
+    result, _ = observer.observe(sample, "external-receiver", enabled=False, title_enabled=False)
+    assert result.seconds == 6480 and len(calls) == 4

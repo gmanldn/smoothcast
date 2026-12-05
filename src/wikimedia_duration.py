@@ -65,7 +65,8 @@ def _runtime(value):
 def film_duration(name, year, fetch, cancelled):
     """Return a unique identified film's unambiguous runtime, otherwise None."""
     if (not isinstance(name, str) or not 1 <= len(name) <= 200
-            or type(year) is not int or not 1920 <= year <= 2049 or cancelled()):
+            or (year is not None and (type(year) is not int or not 1920 <= year <= 2049))
+            or cancelled()):
         return None
     normalized = _norm(name)
     if not normalized:
@@ -115,7 +116,7 @@ def film_duration(name, year, fetch, cancelled):
             return None  # a same-title film with unknown year could be this film
         # Festival premieres, theatrical releases and territory dates can
         # differ. Require an explicitly documented year on the same entity.
-        if year not in years:
+        if year is not None and year not in years:
             continue
         durations = {_runtime(v) for v in _values(claims, "P2047")}
         matches.append(next(iter(durations)) if len(durations) == 1 else None)
