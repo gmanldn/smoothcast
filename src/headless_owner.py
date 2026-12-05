@@ -146,6 +146,23 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._detaching = False
         return installed
 
+    def update_busy(self) -> bool:
+        """Treat an in-flight load or receiver replacement as busy, even before playback."""
+        with self._lock:
+            return self._update_busy_locked()
+
+    def _update_busy_locked(self) -> bool:
+        return (self._closing or self._detaching or not self._load_idle.is_set()
+                or self.room.snapshot()["playback"]["status"] != "idle")
+
+    def reserve_idle_update_shutdown(self) -> bool:
+        """Atomically fence new commands before the verified update helper requests exit."""
+        with self._lock:
+            if self._update_busy_locked():
+                return False
+            self._closing = True
+            return True
+
     def begin_shutdown(self) -> None:
         """Close admission and invalidate undispatched LOADs before saving state."""
         with self._lock:
