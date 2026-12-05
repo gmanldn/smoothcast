@@ -628,3 +628,25 @@ def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_medi
     expect(poster.locator(".lp-brand-mark")).to_be_hidden()
     expect(poster.locator(".lp-card strong")).to_have_text("Actual film")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_refined_cinematic_live_geometry_preserves_controls(external_page):
+    page = external_page.page
+    page.wait_for_function("() => !document.getElementById('dashboard').hidden")
+    geometry = page.evaluate("""() => {
+      const card=document.getElementById('playback');
+      const action=document.getElementById('uploadCastNow');
+      const nav=document.querySelector('#dashboard nav');
+      const css=el=>getComputedStyle(el);
+      return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
+        buttonRadius:parseFloat(css(action).borderTopLeftRadius),
+        navRadius:parseFloat(css(nav).borderTopLeftRadius),
+        shadow:css(card).boxShadow,
+        height:action.getBoundingClientRect().height,
+        sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+    }""")
+    assert geometry["cardRadius"] <= 8 and geometry["buttonRadius"] <= 6, geometry
+    assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", geometry
+    assert geometry["height"] >= 44 and geometry["sideways"] <= 0, geometry
+    assert page.locator("#identifyExternal").is_visible()
+    assert page.locator("#scBoot > .sc-cityscape").count() == 1
