@@ -41,6 +41,11 @@ def start() -> bool:
         return False
 
 
+def started() -> bool:
+    """True once this process's start is counted and its recorder runs."""
+    return _started
+
+
 def stop() -> None:
     """Flush queued events and record the stop owed by a counted start; never raises."""
     if not _started:
