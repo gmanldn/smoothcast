@@ -403,6 +403,15 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
                 page.wait_for_timeout(200)
                 checked = _contrast(page, "body", f"{scheme} {viewport} {panel}", problems, used)
                 assert checked > 5, f"{panel}: only {checked} text runs measured"
+                if panel == "mediaPanel":
+                    # A selected count must keep the selected text/background
+                    # contrast, not lose it to a foreground-colour tint.
+                    for kind in ("Music", "Pictures", "Other", "Video"):
+                        tab = page.locator(f"#mediaTab{kind}")
+                        tab.click()
+                        assert tab.get_attribute("aria-selected") == "true"
+                        assert _contrast(page, f"#mediaTab{kind}",
+                                         f"{scheme} {viewport} selected {kind}", problems, used) >= 2
 
             # Populated and pressed states: Find groups with seed text, a pressed chip, status text.
             ann.open("findPanel")
