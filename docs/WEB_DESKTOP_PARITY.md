@@ -149,6 +149,15 @@ don't keep the preview window updated; on load look up the file and show cover a
 a smoothcast border; clicking the scrubber shows a still; playing keeps playing, stopped
 stays stopped."
 
+Owner ruling (2026-12-05, #4155): "the preview and transport front and centre of the
+design". The preview is a small 16:9 window (R1, 100-400px wide) that LEADS the Now
+Playing card, centred above the title, with timeline and transport directly below and
+on screen without scrolling. "Compact" applies to chrome, onboarding and title; it never
+means shrinking the preview to a side thumbnail. Pinned by
+`test_idle_preview_stays_visible_and_playback_precedes_onboarding` and
+`tests/test_portal_live_external.py::test_live_keeps_primary_actions_visible_and_discloses_fine_controls`;
+changing those bounds needs an explicit owner ruling.
+
 - R1 `test_R1_live_pane_has_preview_window_start_end_and_playhead`
 - R2 `test_R2_playhead_moves_live_for_local_files`, `test_R2_playhead_moves_live_on_external_streams` (end time reads "Live", bar indeterminate)
 - R3 `test_R3_preview_window_is_not_kept_updated_while_playing`

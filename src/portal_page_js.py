@@ -277,8 +277,9 @@ function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Ma
 function nowPlayingTitle(title){const text=String(title||"");
   const episode=/^(.+?)\.S(\d{2,3})E(\d{2,3})((?:\.[^.]+){0,6}?)\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
   if(episode&&episode[1].includes(".")){const name=episode[4].slice(1).replace(/\./g," ");return episode[1].replace(/\./g," ")+" · S"+episode[2]+" E"+episode[3]+(name?" · "+name:"")}
-  const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
-  return film&&film[1].includes(".")?film[1].replace(/\./g," ")+" ("+film[2]+")":text}
+  // Films: "Name.YEAR[.tags].quality" (e.g. Deadpool.2016.RERIP.PROPER.1080p...), one-word names too (#4155).
+  const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?((?:\.[A-Za-z][^.]*){0,4}?)\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER|RERIP|UHD)(?:[.\s-]|$)/i.exec(text);
+  return film&&/^[^.\s]/.test(film[1])?film[1].replace(/\./g," ")+" ("+film[2]+")":text}
 // Live card view (#2076): an EXTERNAL cast (another app on the receiver) drives the same
 // card, clock and transport as SmoothCast playback, gated by what the receiver allows.
 // status.external fields may be null; a missing block still names the cast honestly.

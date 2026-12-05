@@ -338,11 +338,16 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
         layout = pane.page.evaluate("""() => {
           const rect = id => document.getElementById(id).getBoundingClientRect();
           const p = rect('playback'), art = rect('livePoster'), first = rect('getStarted');
-          return {player:p.top, art:art.top, artBottom:art.bottom, setup:first.top,
+          const t = rect('title');
+          return {player:p.top, art:art.top, artBottom:art.bottom, setup:first.top, titleTop:t.top,
+                  artCentre:(art.left + art.right) / 2, cardCentre:(p.left + p.right) / 2,
                   width:art.width, pageWidth:document.documentElement.scrollWidth, inner:innerWidth,
                   timeline:document.querySelector('#playback .np-timeline').getBoundingClientRect().top};
         }""")
-        assert 100 < layout["width"] <= 240
+        # Owner rule (#4155): a small window (R1) that is front and centre, never a side thumbnail.
+        assert 100 < layout["width"] <= 400
+        assert layout["art"] < layout["titleTop"], layout  # preview leads the card
+        assert abs(layout["artCentre"] - layout["cardCentre"]) <= 2, layout  # centred
         assert layout["pageWidth"] <= layout["inner"]
         assert layout["player"] < layout["setup"]
         assert layout["artBottom"] <= layout["timeline"]

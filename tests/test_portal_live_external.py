@@ -231,13 +231,22 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
 
 def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
     page = external_page.page
-    for width, max_preview_height in ((320, 64), (1280, 104)):
+    for width in (320, 390, 1280):
         page.set_viewport_size({"width": width, "height": 850})
         assert page.locator("#title").is_visible()
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
-        assert preview and preview["height"] <= max_preview_height
-        assert abs(preview["y"] - title["y"]) < 65
+        card = page.locator("#playback").bounding_box()
+        transport = page.locator('#playback [data-action="play_pause"]').bounding_box()
+        # Owner rule (#4155): the preview window and transport are front and centre. The preview
+        # is a small 16:9 window (R1: 100-400px) leading the card, centred, above the title; it is
+        # never shrunk to a side thumbnail, and the transport stays on screen without scrolling.
+        assert preview and 100 < preview["width"] <= 400, preview
+        assert min(card["width"] - 40, 300) <= preview["width"], (preview, card)
+        assert abs(preview["height"] - preview["width"] * 9 / 16) <= 2, preview
+        assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
+        assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
+        assert transport and transport["y"] + transport["height"] <= 850, transport
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()

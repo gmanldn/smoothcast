@@ -12,19 +12,13 @@ LIVE_CSS = r"""
 #dashboard #homePanel #glance .glance-tile{padding:7px 12px}
 #dashboard #homePanel #playback{padding:14px;min-width:0}
 #playback .room-heading{margin-bottom:8px}
-#playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
 #playback .np-description{min-width:0}
-#playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
 #dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
 #playback .np-timeline{margin:9px 0 8px}
 #dashboard #homePanel #playback .np-transport button{min-height:44px}
 #playback .np-audio{margin-top:8px;padding-top:8px}
 #homePanel #getStarted{margin:0;padding:10px 14px}
 #homePanel .get-started-steps{margin:4px 0;gap:8px}
-@media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
-/* Live is the home screen: bounded preview height, and one column while there is no artwork (issue 3983). */
-#playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
-#playback .np-overview #livePoster,#playback .np-overview #nowArt{max-height:150px;object-fit:contain}
 """
 
 LIVE_CSS += r"""
@@ -66,24 +60,27 @@ LIVE_CSS += r"""
 }
 #dashboard #homePanel #quickCastCard .primary-action{box-shadow:0 6px 15px color-mix(in srgb,var(--accent) 23%,transparent)}
 #appBar #updateBtn[data-update-ready="queued"]:disabled{opacity:1;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 52%,var(--line))}
-#playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
-  grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,24%,184px));
-  gap:clamp(8px,1.2vw,16px);
-}
-#playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
-  max-width:184px;border-radius:var(--sc-radius-sm);
-}
 #playback #livePoster[data-external="true"][data-kind="placeholder"]{
   border:var(--hair);box-shadow:none;
 }
 #dashboard #homePanel .home-actions .home-action{min-height:44px;padding-block:6px}
 #dashboard #homePanel #quickCastCard .primary-action{min-height:46px}
 @media(max-width:480px){
-  #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
-    grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px));
-  }
   #playback #livePoster[data-external="true"] .lp-card{padding:4px}
   #playback .np-timeline{padding:8px}
   #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:4px}
 }
+"""
+
+LIVE_CSS += r"""
+/* OWNER RULE (#4155, docs/WEB_DESKTOP_PARITY.md "Live pane"): the preview window and the
+   transport are front and centre. The preview is a SMALL window (R1: 100-400px wide, 16:9)
+   at the top centre of Now Playing, never a side thumbnail; title, timeline and transport
+   follow directly below it. Compaction applies to chrome, onboarding and title, not to it. */
+#playback .np-overview{display:flex;flex-direction:column;align-items:center;gap:clamp(8px,1.2vw,12px);text-align:center}
+#playback .np-overview>#livePoster,#playback .np-overview>#nowArt{order:-1;width:min(100%,360px);max-width:360px;
+  aspect-ratio:16/9;height:auto;margin:0 auto;object-fit:contain}
+#playback .np-overview>.np-description{width:100%}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.15rem,2.2vw,1.5rem);line-height:1.2;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 """
