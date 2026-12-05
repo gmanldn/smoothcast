@@ -27,7 +27,7 @@ _PANEL = r"""
 #mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
 #mediaPanel .media-tabs button[aria-selected="true"]{background:var(--accent);color:var(--on-accent)}
 #mediaPanel .media-tabs .n{font-size:.74rem;font-variant-numeric:tabular-nums;padding:1px 7px;border-radius:var(--sc-radius-pill);background:var(--tint)}
-#mediaPanel .media-tabs button[aria-selected="true"] .n{background:color-mix(in srgb,var(--on-accent) 16%,transparent)}
+#mediaPanel .media-tabs button[aria-selected="true"] .n{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
 @media(max-width:480px){#mediaPanel .media-tabs button{padding:0 8px;gap:5px;font-size:.88rem}}
 #mediaPanel #mediaSearch{min-height:48px;margin:0}
 #mediaPanel .media-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}
