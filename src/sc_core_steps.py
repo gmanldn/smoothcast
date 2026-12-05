@@ -173,6 +173,9 @@ def initialize_install_store(_scope=None) -> None:
     (#2402); storage failures never delay playback. The GTK app did this in
     ``do_startup`` until the cutover (#2007).
     """
+    import daemon_telemetry
+    if daemon_telemetry.started():
+        return  # the daemon already counted this launch's start and runs the recorder: no second start row
     try:
         import install_store
         install_store.initialize()
