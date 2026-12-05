@@ -307,7 +307,9 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     expired = _fn("expireSession")
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
-    assert 'id="queueHeading" tabindex="-1"' in portal._HTML
+    assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
+    assert 'id="queueHeading" class="queue-sr-heading" tabindex="-1">Queue</h2>' in portal._HTML
+    assert 'id="homeHeading" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
         pytest.skip("Node.js required to test focus transitions")
     harness = r"""
