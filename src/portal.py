@@ -78,6 +78,7 @@ import portal_preview
 from browser_range_transport import RangeRegistry
 from growing_file import Stalled
 import settings_catalog
+import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_uploads
@@ -1045,7 +1046,8 @@ class _Handler(BaseHTTPRequestHandler):
             t0 = self._req_t0
             if t0 is not None:   # skip idle keep-alive timeouts; numbers only, no path/peer
                 name = "portal.stream" if self._is_stream else "portal.request"
-                latency_stats.shared().record(name, (time.monotonic() - t0) * 1000.0)
+                portal_route_label.record(latency_stats.shared(), name, getattr(self, "command", None),
+                                          getattr(self, "path", None), (time.monotonic() - t0) * 1000.0)
 
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
