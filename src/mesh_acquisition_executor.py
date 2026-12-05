@@ -51,6 +51,12 @@ class RemoteExecutor:
         self._last_reap = 0.0
         self.results: dict[str, tuple[int, Path, str, int]] = {}  # job -> (gen, file, sha256, size)
         self.sweep_orphans()  # nothing runs yet: a previous run's directories own nothing
+        update_admission.shared.register_probe(self.update_busy)
+
+    def update_busy(self) -> bool:
+        """Protect running workers and verified media awaiting remote collection."""
+        with self._lock:
+            return bool(self._threads or self._cancel or self.results)
 
     def sweep_orphans(self) -> int:
         """Delete working directories no live job or verified result owns (e.g. left by
