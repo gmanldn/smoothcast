@@ -10,7 +10,7 @@ import threading
 import time
 
 _CHECK_LOCK = threading.Lock()
-_CHECK_INTERVAL = {"idle": 60, "waiting": 60, "failed": 60, "current": 60, "available": 300}
+_CHECK_INTERVAL = {"idle": 60, "waiting": 60, "failed": 60, "current": 60, "available": 300, "paused": 60, "deferred": 120}
 
 # state -> (headline, tone, action). Detail comes from the runner's own message.
 _STATES = {
@@ -23,6 +23,8 @@ _STATES = {
     "restarting": ("Restarting. This page reconnects by itself.", "busy", None),
     "failed": ("Update did not finish", "warn", "check"),
     "blocked": ("Updates need attention", "warn", None),
+    "paused": ("Automatic updates off", "info", None),
+    "deferred": ("Update prepared", "info", "check"),
 }
 _ACTION_LABELS = {"check": "Check for updates"}
 # No updater attached (the headless daemon, #3412): say so plainly, neutral tone, no action.
@@ -54,6 +56,8 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
     # ``restart_scope`` is advisory: only an explicit "none" promises no restart.
     restarts = snap.get("restart_scope") != "none"
     label = _clean(snap.get("candidate_label")) or _clean(snap.get("target_version"))
+    if state == "deferred" and label:
+        headline = f"Update {label} prepared"
     if state == "available" and label:
         headline = f"Update {label} is ready"
     if action == "update":
@@ -78,7 +82,7 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
     restart recommendation with the live runner's actual blocking reason.
     """
     state = snapshot.get("state")
-    if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable", "waiting"):
+    if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable", "waiting", "paused", "deferred"):
         return install
     return {**install, "state": "fault", "restart_needed": False, "tone": "warn",
             "headline": "Update staged, but activation is unavailable",
