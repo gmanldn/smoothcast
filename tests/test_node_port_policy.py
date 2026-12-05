@@ -13,8 +13,10 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _no_preferred_wait(monkeypatch):
-    # Mocked scans must not sleep; the retry has its own real-socket tests below.
-    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 0)
+    # Mocked scans must not sleep; the retry has its own real-socket tests below,
+    # which set their own wait strictly. raising=False keeps a renamed constant
+    # from erroring every test at setup and hiding the real regression.
+    monkeypatch.setattr(portal, "PREFERRED_PORT_WAIT_S", 0, raising=False)
 
 
 def test_default_allocation_skips_occupied_ports(monkeypatch):
