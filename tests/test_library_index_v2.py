@@ -208,3 +208,51 @@ def test_non_utf8_filename_is_skipped_without_aborting_the_scan(tmp_path):
     (lib / "z.mkv").write_bytes(b"z" * 10)
     result = idx.scan_all()
     assert result["added"] == 2 and result["skipped"] == 1 and idx.count() == 2
+
+
+def test_technical_facts_persist_without_duration_and_backfill_once(tmp_path, monkeypatch):
+    calls = []
+
+    def probe(path):
+        calls.append(path)
+        return {"format": {"size": "50", "filename": "/private/path"},
+                "streams": [{"codec_type": "video", "codec_name": "hevc", "width": 1920}]}
+
+    idx, folder, lib = make(tmp_path, probe=probe)
+    (lib / "sample.mkv").write_bytes(b"x" * 50)
+    idx.scan_all()
+    key = fingerprint.quick_hash(lib / "sample.mkv")
+    expected = {"size": 50, "streams": [{"codec_type": "video", "codec_name": "hevc", "width": 1920}]}
+    assert idx.technical_facts(key) == expected
+    assert "technical_facts" not in idx.entry(key)
+    idx.scan_all()
+    assert len(calls) == 1
+    idx._conn.execute("UPDATE entries SET technical_facts=NULL")
+    idx._conn.commit()
+    before = idx.generation()
+    idx._conn.close()
+    idx, folder, lib = make(tmp_path, probe=probe)
+
+    def no_hash(_):
+        pytest.fail("unchanged file must not be rehashed")
+
+    monkeypatch.setattr(fingerprint, "quick_hash", no_hash)
+    idx.scan_all()
+    assert idx.technical_facts(key) == expected
+    assert idx.generation() == before
+    idx.scan_all()
+    assert len(calls) == 2
+    (lib / "sample.mkv").unlink()
+    idx.scan_all()
+    assert idx.technical_facts(key) == {}
+
+
+def test_changed_during_probe_does_not_publish_evidence(tmp_path):
+    def probe(path):
+        path.write_bytes(b"modified")
+        return {"format": {"size": "50"}}
+
+    idx, _folder, lib = make(tmp_path, probe=probe)
+    (lib / "sample.mkv").write_bytes(b"x" * 50)
+    idx.scan_all()
+    assert idx.count() == 0
