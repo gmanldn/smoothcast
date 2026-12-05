@@ -1112,6 +1112,10 @@ class CommandProvider:
             # First download only metadata, authenticate and inspect it.
             policy = magnet_sources.Policy().read()
             book = tracker_book.Book()
+            # A direct magnet may be the first request on a fresh installation.
+            # Use bundled endpoints immediately and refresh only via qualified curl.
+            if book.enabled() and self._read_only_verified("curl", self.archive_curl):
+                self._refresh_trackers()
             ranked = book.ordered(policy["trackers"]) if book.enabled() else list(policy["trackers"])
             book.record_use([u for u in ranked if u not in policy["trackers"]])
             common = [
