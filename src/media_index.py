@@ -212,9 +212,16 @@ class MediaIndexStore:
                 return False
         return True
 
+    def _facts_file(self, key: str) -> Path | None:
+        target = self._file(key)
+        return target.with_suffix(".facts.json") if target is not None else None
+
     def get_facts(self, key: str) -> dict:
         """Technical evidence can exist even without a finite timeline."""
-        target = self._file(key)
+        summary = self.get(key)
+        if summary is not None and summary.facts:
+            return summary.facts
+        target = self._facts_file(key)
         if target is None:
             return {}
         try:
@@ -225,15 +232,15 @@ class MediaIndexStore:
             return {}
 
     def put_facts(self, key: str, facts: dict) -> bool:
-        """Never replace a known finite timeline with a metadata-only record."""
-        target = self._file(key)
+        """A technical-only sidecar cannot overwrite a concurrent finite timeline."""
+        target = self._facts_file(key)
         if target is None or not isinstance(facts, dict):
             return False
         clean = media_probe_facts.extract({"format": facts, "streams": facts.get("streams")})
         if not clean:
             return False
         with self._lock:
-            if self.get(key) is not None or self.get_facts(key) == clean:
+            if self.get_facts(key) == clean:
                 return True
             try:
                 import cache_privacy
@@ -246,12 +253,12 @@ class MediaIndexStore:
                 return False
 
     def delete(self, key: str) -> None:
-        target = self._file(key)
-        if target is not None:
-            try:
-                target.unlink()
-            except OSError:
-                pass
+        for target in (self._file(key), self._facts_file(key)):
+            if target is not None:
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
 
     def _evict(self) -> None:
         files = []
