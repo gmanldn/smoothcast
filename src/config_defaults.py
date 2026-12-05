@@ -44,6 +44,7 @@ DEFAULTS: dict = {
     "mesh_remote_acquisition": True,
     "mesh_accept_acquisition": True,
     "library_indexer": True,
+    "survey_scan": True,  # Room site survey light LAN sweep (#710); passive reads always run
     "library_folders": [],
     "keep_streaming": True,
     "color_scheme": "prefer-dark",

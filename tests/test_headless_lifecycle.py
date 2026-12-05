@@ -186,3 +186,45 @@ def test_shutdown_signals_inflight_preparation_without_waiting_for_load():
         thread.join(4)
     assert not thread.is_alive()
     assert rx.calls == ["load", "stop"]
+
+
+def test_clean_exit_is_recorded_before_the_singleton_is_released(tmp_path, monkeypatch):
+    """A successor that claims the core the moment the server closes must see 'clean'."""
+    import sc_core_steps
+    import shutdown_plan
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ledger = shutdown_plan.ShutdownLedger()
+    ledger.begin()
+    owner, _rx = _playing()
+    seen = []
+
+    class Server:
+        def close(self):
+            seen.append(ledger.begin())  # the successor's start-up classification
+
+    class Core:
+        def stop(self):
+            pass
+
+    class Checkpoint:
+        def save(self):
+            pass
+
+    monkeypatch.setattr(sc_core_steps.daemon_launch, "clear_endpoint", lambda: None)
+    monkeypatch.setattr(sc_core_steps.mpris_service, "stop", lambda: None)
+    sc_core_steps.shutdown(owner, [], Server(), Core(), Checkpoint())
+    assert seen == ["clean"]
+
+
+def test_failed_exit_save_is_reported_not_passed_as_saved(capsys):
+    owner = headless_owner.HeadlessOwner()
+    headless_lifecycle.shutdown(owner, save_state=lambda: False, stop_core=lambda: None,
+                                reason="signal")
+    assert "Queue checkpoint was not saved at exit" in capsys.readouterr().err
+
+
+def test_successful_exit_save_stays_quiet(capsys):
+    owner = headless_owner.HeadlessOwner()
+    headless_lifecycle.shutdown(owner, save_state=lambda: True, stop_core=lambda: None,
+                                reason="signal")
+    assert "not saved at exit" not in capsys.readouterr().err

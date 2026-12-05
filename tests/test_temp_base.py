@@ -53,7 +53,13 @@ def test_activate_redirects_tempfile_and_restores(monkeypatch, tmp_path):
 
 
 def test_activate_pins_the_base_so_a_later_home_swap_cannot_move_it(monkeypatch, tmp_path):
-    monkeypatch.delenv("SMOOTHCAST_TMPDIR", raising=False)
+    # activate() pins SMOOTHCAST_TMPDIR/TMPDIR in os.environ. Register both with
+    # monkeypatch first so they are restored (to *unset*, on CI) after the test;
+    # delenv alone records nothing for a variable that is not set, and the leaked
+    # pin made later tests on the same xdist worker see a stale base.
+    monkeypatch.setenv("SMOOTHCAST_TMPDIR", "")
+    monkeypatch.setenv("TMPDIR", tempfile.gettempdir())
+    monkeypatch.delenv("SMOOTHCAST_TMPDIR")
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "h1"))

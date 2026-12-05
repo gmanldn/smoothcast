@@ -13,7 +13,7 @@ BANNED = {"gi", "subprocess", "socket", "socketserver", "http", "urllib", "async
 CORE = [
     "action_state", "api_spec", "audio_delay", "core_liveness", "hw_encoder_state", "paths",
     "picture_adjustments",
-    "playback_state", "room_layout", "store", "settings", "stream_health", "subtitle_style",
+    "external_identity", "playback_state", "room_layout", "store", "settings", "stream_health", "subtitle_style",
     "ui_tokens", "shutdown_plan", "errors", "settings_catalog",
     "capability_plan", "cast_recovery", "ffmpeg_version", "mesh_ports", "progress_model", "room_events",
     # Mesh core: import-time GTK/subprocess/socket-free (VISION principle 6, #352). Modules
@@ -24,6 +24,7 @@ CORE = [
     "mesh_diagram", "node_profile", "mesh_heartbeat", "mesh_membership", "mesh_model", "mesh_policy",
     "mesh_roles", "mesh_rpc", "mesh_rpc_timing", "mesh_state", "mesh_sync", "mesh_vote_protocol",
     "lan_address", "peer_protocol", "task_runtime", "ui_dispatcher",
+    "update_admission",  # stdlib-only import-time process-local admission barrier
 ]
 
 

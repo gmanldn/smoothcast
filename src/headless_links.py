@@ -27,6 +27,7 @@ from typing import Any, Callable
 import link_acquisition
 import settings
 import task_runtime
+from config_defaults import DEFAULTS
 
 KINDS = ("youtube", "magnet")
 
@@ -78,11 +79,14 @@ class DaemonLinks:
         prepare = self._prepare
         if prepare is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
             return
-        if not provider.kinds:
+        metadata = any(self.cfg.get(key, DEFAULTS[key]) is True for key in
+                       ("external_duration_lookup", "external_title_duration_lookup"))
+        if not provider.kinds and not metadata:
             return
         if prepare is None:
+            from functools import partial
             from link_setup import prepare_room
-            prepare = prepare_room
+            prepare = partial(prepare_room, metadata=metadata)
 
         def work() -> None:
             try:

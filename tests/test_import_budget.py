@@ -147,3 +147,27 @@ def test_diagnostics_report_the_startup_timeline_without_private_data():
     assert payload["startup"]["budget_ms"] == 800.0 and "interactive" in payload["startup"]["marks_ms"]
     assert all(isinstance(v, float) for v in payload["startup"]["marks_ms"].values())
     st.reset()
+
+
+def test_cache_first_does_not_load_house_fetch_until_a_candidate(tmp_path):
+    # A fresh interpreter avoids test-order effects from sys.modules.
+    import textwrap
+
+    script = textwrap.dedent("""
+        import sys
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        import cache_first
+        assert "house_fetch" not in sys.modules
+        mesh = SimpleNamespace(cache_dir=Path(sys.argv[1]))
+        key = "qh:" + "a" * 32
+        assert cache_first.cached_copy(mesh, "bad key") is None
+        assert cache_first.cached_copy(mesh, key) is None
+        (mesh.cache_dir / (key[3:] + ".part")).touch()
+        assert cache_first.cached_copy(mesh, key) is None
+        assert "house_fetch" not in sys.modules
+    """)
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path)],
+                            cwd=ROOT / "src", capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr

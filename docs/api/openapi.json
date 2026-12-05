@@ -371,6 +371,18 @@
         ],
         "type": "object"
       },
+      "SurveyPrefs": {
+        "additionalProperties": false,
+        "properties": {
+          "scan": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scan"
+        ],
+        "type": "object"
+      },
       "UploadAnnounce": {
         "properties": {
           "files": {
@@ -397,8 +409,33 @@
         ],
         "type": "object"
       },
+      "UploadProbe": {
+        "properties": {
+          "key": {
+            "pattern": "^qh:[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "size"
+        ],
+        "type": "object"
+      },
       "UploadStart": {
         "properties": {
+          "duration": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{16}$",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -2343,6 +2380,79 @@
         ]
       }
     },
+    "/api/survey": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Site survey of other devices on the local network; addresses, models and non-SmoothCast devices are host only",
+        "tags": [
+          "mesh"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SurveyPrefs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Turn the light local-network scan on or off (host only)",
+        "tags": [
+          "mesh"
+        ]
+      }
+    },
     "/api/update": {
       "get": {
         "responses": {
@@ -2489,6 +2599,50 @@
           }
         ],
         "summary": "Announce a browser file batch before its bytes upload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/api/uploads/probe": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadProbe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Ask whether a file is already in this computer's library, cache, the house or your earlier uploads before sending its bytes (answers from indexes only; never a path)",
         "tags": [
           "uploads"
         ]

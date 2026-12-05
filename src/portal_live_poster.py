@@ -15,6 +15,9 @@ it room snapshots through ``window.scLivePoster.update`` and scrub positions thr
 """
 from __future__ import annotations
 
+import portal_brand_scene
+import smoothcast_assets
+
 SETTLE_MS = 250
 RETRY_MS = 500
 MAX_TRIES = 8
@@ -32,7 +35,8 @@ transition:opacity __FADE__ms ease}
 gap:4px;padding:12px;text-align:center;color:#eef3fa;background:linear-gradient(160deg,#16243a,#0b111a)}
 #livePoster .lp-card[hidden]{display:none}
 #livePoster .lp-card strong{font-size:1.05rem;overflow-wrap:anywhere}
-#livePoster .lp-card span{font-size:.8rem;opacity:.75}
+#livePoster .lp-card strong:empty{display:none}
+#livePoster .lp-card span{font-size:.8rem;color:#bac8da}
 #livePoster figcaption{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;align-items:center;
 padding:3px 9px;border-radius:var(--sc-radius-pill);background:rgba(8,12,18,.7);color:#eef3fa;font-size:.74rem;
 font-variant-numeric:tabular-nums}
@@ -49,14 +53,17 @@ fig.setAttribute("role","img");fig.setAttribute("aria-label","Preview");
 const layers=[document.createElement("canvas"),document.createElement("canvas")];
 const card=document.createElement("div"),cardTitle=document.createElement("strong"),cardNote=document.createElement("span");
 const caption=document.createElement("figcaption");
-card.className="lp-card";card.append(cardTitle,cardNote);
+card.className="lp-card";
+const brand=document.getElementById("scIdleBrand")?.content?.cloneNode(true);
+if(brand)card.append(brand);
+card.append(cardTitle,cardNote);
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
 let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
     frameFlight=null,retryTimer=null,settleTimer=null,front=0,coverTries=0;
 function lpMount(){
   const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
-  if(fig.parentNode!==host)host.insertBefore(fig,line);
+  if(!host.contains(fig))host.insertBefore(fig,line);
   observed=true;return true;
 }
 function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
@@ -66,8 +73,9 @@ function lpKind(kind,label){
   card.hidden=kind!=="placeholder";
   if(kind!=="placeholder")layers[1-front].classList.remove("on");
   if(kind==="placeholder")layers.forEach(c=>c.classList.remove("on"));
+  caption.hidden=false;
   caption.textContent=kind==="frame"?label:"SmoothCast · cover art";
-  fig.setAttribute("aria-label",kind==="frame"?"Video frame at "+label:"Cover art for "+cardTitle.textContent);
+  fig.setAttribute("aria-label",kind==="frame"?"Video frame at "+label:"Cover art for "+(fig.dataset.title||cardTitle.textContent));
 }
 function lpPaint(bitmap,maxWidth){
   const back=layers[1-front],w=Math.min(maxWidth,bitmap.width);
@@ -83,6 +91,11 @@ function lpPost(url,body,controller){
   return fetch(url,{method:"POST",credentials:"same-origin",signal:controller.signal,
     headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":csrf},headers),body:JSON.stringify(body)});
 }
+function lpMissingCover(){
+  if(fig.dataset.kind==="placeholder"&&cardNote.textContent==="Finding artwork…"){
+    cardNote.textContent="Artwork unavailable";fig.setAttribute("aria-label","External source artwork unavailable");
+  }
+}
 async function lpFetchCover(){
   const tk=coverToken,session=csrf;if(!tk||!session||coverFlight)return;
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
@@ -92,17 +105,18 @@ async function lpFetchCover(){
   try{
     const r=await lpPost("/api/cover",{cover_id:tk},controller);
     if(!current())return;
-    if(r.status===202){again=++coverTries<MAX_TRIES;return}
+    if(r.status===202){again=++coverTries<MAX_TRIES;if(!again)lpMissingCover();return}
     const type=r.headers.get("Content-Type");
-    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png"))return; // 404 none, 409 stale: keep the placeholder
+    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png")){lpMissingCover();return} // keep the placeholder
     const blob=await r.blob();
-    if(!current()||blob.size>MAX_ART||typeof createImageBitmap!=="function")return;
+    if(!current())return;
+    if(blob.size>MAX_ART||typeof createImageBitmap!=="function"){lpMissingCover();return}
     const bitmap=await createImageBitmap(blob);
     try{
       if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
       lpPaint(bitmap,480);lpKind("art");
     }finally{bitmap.close()}
-  }catch(_){}
+  }catch(_){if(coverFlight===controller&&tk===coverToken&&session===csrf)lpMissingCover()}
   finally{
     clearTimeout(deadline);if(coverFlight===controller)coverFlight=null;
     if(again&&current())retryTimer=setTimeout(()=>{retryTimer=null;void lpFetchCover()},RETRY*coverTries);
@@ -130,10 +144,11 @@ async function lpFetchFrame(){
       if(wanted===want)wanted=null;return}
     const bitmap=await createImageBitmap(blob);
     try{
-      if(!current())return;
+      if(!current()||!wanted)return;
+      if(Math.abs(stamp-wanted.position)>6){if(wanted===want&&++want.tries>=MAX_TRIES)wanted=null;return}
       lpPaint(bitmap,320);lpKind("frame",lpClock(stamp));
-      if(want.exact||wanted===want&&Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
-      if(wanted===want&&(want.exact||Math.abs(stamp-want.position)<=0.05))wanted=null;
+      if(Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
+      if(wanted===want){if(Math.abs(stamp-want.position)<=0.05||!want.exact)wanted=null;else if(++want.tries>=MAX_TRIES)wanted=null}
     }finally{bitmap.close()}
   }catch(_){if(current()&&wanted===want)wanted=null}
   finally{
@@ -144,7 +159,7 @@ async function lpFetchFrame(){
 function lpReset(s){
   lpAbort();
   layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
-  cardTitle.textContent=String((s&&(s.cover_title||s.title))||"");
+  cardTitle.textContent=fig.dataset.title=String((s&&(s.cover_title||s.title))||"");
   cardNote.textContent=s&&s.cover_year?String(s.cover_year):"";
   lpKind("placeholder");
 }
@@ -155,11 +170,19 @@ window.scLivePoster={
     const active=!!(s&&s.active);
     const nextCover=active&&typeof s.cover_id==="string"?s.cover_id:null;
     frameToken=active&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
-    const next=active?(nextCover||frameToken||"t:"+String(s.title||"")):null;
+    const external=!!(s&&s.external&&s.title);
+    const next=active?JSON.stringify([s.session_id||"",s.title||"",nextCover,frameToken]):
+      external?"external:"+String(s.title):"idle";
     if(next===key)return; // the same media: never repaint, whatever the status says
-    key=next;coverToken=nextCover;
-    if(next===null){lpAbort();fig.hidden=true;fig.dataset.kind="";return}
-    fig.hidden=false;lpReset(s);
+    key=next;coverToken=nextCover;fig.dataset.external=String(external);
+    fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s);
+    if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
+    else if(external){
+      cardTitle.textContent="";
+      cardNote.textContent=coverToken?"Finding artwork…":"Preview unavailable";
+      fig.setAttribute("aria-label",coverToken?"External source artwork pending":"External source preview unavailable");
+    }
+    caption.hidden=external||!active;
     if(coverToken)void lpFetchCover();
   },
   // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).
@@ -178,4 +201,7 @@ window.scLivePoster={
 
 def panel_html() -> str:
     """Style and script; the script moves its figure into the Now Playing card."""
-    return f"<style>{CSS}</style><script type=\"text/javascript\">{SCRIPT}</script>"
+    scene = portal_brand_scene.city_svg("idle")
+    mark = smoothcast_assets.brand_svg("scIdle")
+    return (f'<template id="scIdleBrand">{scene}<div class="lp-brand-mark">{mark}</div></template>'
+            f'<style>{CSS}</style><script type="text/javascript">{SCRIPT}</script>')

@@ -57,18 +57,33 @@ def _admin(command: list[str]) -> None:
     subprocess.run(command, check=True, timeout=120)
 
 
+def helper_status() -> str:
+    """Read-only, fixed-path diagnostic; never execute the helper or elevate."""
+    if not sys.platform.startswith("linux"):
+        return "unsupported_platform"
+    if not (HELPER.exists() or HELPER.is_symlink()):
+        return "missing_helper"
+    if not _safe_ancestors(HELPER) or not _root_owned(HELPER, directory=False):
+        return "untrusted_helper"
+    if not os.access(HELPER, os.X_OK):
+        return "not_executable"
+    try:
+        getcap = _tool("getcap")
+    except (OSError, RuntimeError):
+        return "capability_tool_unavailable"
+    try:
+        result = subprocess.run([getcap, str(HELPER)], capture_output=True,
+                                text=True, encoding="utf-8", errors="replace",
+                                check=True, timeout=5)
+        return ("ready" if result.stdout.strip() == f"{HELPER} cap_net_bind_service=ep"
+                else "capability_mismatch")
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return "capability_check_failed"
+
+
 def ready() -> bool:
     """Verify the fixed helper's owner, directory trust and exact capability."""
-    if not sys.platform.startswith("linux"):
-        return False
-    if not _safe_ancestors(HELPER) or not _root_owned(HELPER, directory=False):
-        return False
-    try:
-        result = subprocess.run([_tool("getcap"), str(HELPER)], capture_output=True,
-                                text=True, check=True, timeout=5)
-        return result.stdout.strip() == f"{HELPER} cap_net_bind_service=ep"
-    except (OSError, RuntimeError, subprocess.SubprocessError):
-        return False
+    return helper_status() == "ready"
 
 
 def provision(source: Path) -> None:
@@ -101,6 +116,7 @@ def provision(source: Path) -> None:
             # Apply the sole capability only to the now root-owned binary.
             _admin([setcap, "cap_net_bind_service=ep", str(staged)])
             result = subprocess.run([getcap, str(staged)], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace",
                                     check=True, timeout=5)
             if result.stdout.strip() != f"{staged} cap_net_bind_service=ep":
                 raise RuntimeError("Staged helper capability is not verified")
@@ -159,8 +175,13 @@ def offer(root: Path, *, interactive=None, ask=None, retry_declined=False) -> No
 if __name__ == "__main__":
     # Manual recovery after a declined offer. This still requires explicit consent.
     root = Path(__file__).resolve().parents[1]
-    if len(sys.argv) != 1 or not (sys.stdin and sys.stdin.isatty()):
-        raise SystemExit("Run this installed script interactively to authorise port-80 provisioning.")
-    (root / CHOICE).unlink(missing_ok=True)
-    offer(root)
+    if sys.argv[1:] == ["--status"]:
+        status = helper_status()
+        print(f"SmoothCast LAN helper: {status}")
+        if status == "capability_tool_unavailable":
+            print("Install libcap2-bin on Debian/Ubuntu, then retry this read-only check.")
+        raise SystemExit(0 if status == "ready" else 1)
+    if sys.argv[1:] not in ([], ["--offer"]) or not (sys.stdin and sys.stdin.isatty()):
+        raise SystemExit("Run this installed script interactively to authorise LAN listener provisioning.")
+    offer(root, retry_declined=True)
     raise SystemExit(0 if ready() else 1)

@@ -262,12 +262,12 @@ const listeners = new Map(), timers = new Map();
 const elements = new Map();
 function element(id) {
   if(!elements.has(id)){
-    elements.set(id, {files: [], hidden: false, textContent: "", className: "", dataset: {},
+    elements.set(id, {files: [], value: "", options: [], hidden: false, textContent: "", className: "", dataset: {},
                       addEventListener(){}, focus(){this.focused=true},
                       getAttribute(){return null}, setAttribute(){}, removeAttribute(){},
-                      contains(){return false}, querySelectorAll(){return []},
+                      contains(){return false}, closest(){return null}, querySelectorAll(){return []},
                       getContext(){return {clearRect(){}, drawImage(){}}},
-                      classList: {add(){}, remove(){}, toggle(){}},
+                      classList: {add(){}, remove(){}, toggle(){}, contains(){return false}},
                       querySelector(){return element("loginButton")}});
   }
   return elements.get(id);
@@ -469,7 +469,7 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert 'id="musicAutogain"' in page
     assert 'id="name"' in page and 'id="people"' in page and 'id="activity"' in page
     assert 'id="peers"' in page and "renderPeers(s.peers" in page
-    assert 'id="queue" aria-label="Shared Up Next queue" tabindex="-1"' in page
+    assert 'id="queue" aria-label="Playback queue" tabindex="-1"' in page
     assert 'id="removeSelectedQueue"' in page and "Remove selected (0)" in page
     assert "function renderQueue(items,revision=queueRevision)" in page and "renderQueue(s.queue,revision)" in page
     assert 'attr(button,"aria-label",labels[i])' in page
@@ -1865,6 +1865,7 @@ let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,
 let statusRequest=null;
 let release=null,refreshes=0;
 const refresh=()=>refreshes++;
+const optimisticTransport=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const post=async (url,body)=>{requests.push(body);return await new Promise(resolve=>{release=resolve})};
 """
     scenario = r"""
@@ -2195,6 +2196,7 @@ let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,
 let statusRequest=null,refreshes=0,sequence=0,respond=null;
 const clientHeaders={},showError=(_id,value)=>messages.push(value),$=()=>({textContent:""});
 const refresh=()=>refreshes++;
+const optimisticTransport=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence};
 const clearTimeout=id=>timers.delete(id);
 const fetch=(url,options)=>{
@@ -2355,7 +2357,8 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
         rows = state["room_transfers"]
         assert [(row["title"], row["received"], row["media_kind"]) for row in rows] == [
             ("film.mkv", 0, "video"), ("music.mp3", 0, "audio")]
-        assert all(set(row) == {"id", "title", "media_kind", "received", "size", "intent", "stage"} for row in rows)
+        assert all(set(row) == {"id", "title", "media_kind", "received", "committed", "size", "intent", "stage"} for row in rows)
+        assert [row["committed"] for row in rows] == [0, 0]
         assert all(upload_id not in json.dumps(rows) for upload_id in ids)
         status, _, _ = rig.request("PUT", f"/api/uploads/{ids[0]}", b"abcd",
             cookie=a, csrf=first["csrf"], origin=origin, content_type="application/octet-stream",
@@ -2363,7 +2366,10 @@ def test_concurrent_guest_uploads_visible_before_completion_without_private_hand
         assert status == 200
         status, raw, _ = rig.request("GET", "/api/status", cookie=b)
         assert status == 200
-        assert [row["received"] for row in decode(raw)["state"]["room_transfers"]] == [4, 0]
+        rows = decode(raw)["state"]["room_transfers"]
+        assert [row["received"] for row in rows] == [4, 0]
+        assert all(type(row["committed"]) is int and 0 <= row["committed"] <= row["received"] for row in rows)
+        assert all(upload_id not in json.dumps(rows) for upload_id in ids)
         status, _, _ = rig.request("GET", f"/api/uploads/{ids[0]}", cookie=b)
         assert status == 404
         status, _, _ = rig.request("DELETE", f"/api/uploads/{ids[0]}",
@@ -2400,7 +2406,8 @@ mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestinat
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
 showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
-scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null;
+scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null,
+liveView=s=>s,renderExternalCast=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop;
 """
     scenario = r"""
 const assert=require("node:assert/strict");
@@ -2479,6 +2486,19 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
     assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+    # The dedicated host route accepts the entire bounded tracker list, even
+    # when its JSON exceeds the generic action body limit.
+    many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
+    full = {**policy, "trackers": many}
+    status, body, _ = rig.request("POST", path, full, cookie=host_cookie,
+                                  csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(body)["policy"] == full
+    assert decode(body)["tracker_limit"] == 32
+    status, _, _ = rig.request("POST", path, {**full, "trackers": many + ["https://extra.example.org/announce"]},
+                               cookie=host_cookie, csrf=host_csrf, origin=origin)
+    assert status == 400
+    status, body, _ = rig.request("GET", path, cookie=host_cookie)
+    assert status == 200 and decode(body)["policy"] == full
 
 
 def test_qualified_discovery_without_download_jobs(rig):

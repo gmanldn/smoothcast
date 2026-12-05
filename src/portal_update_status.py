@@ -118,7 +118,10 @@ def schedule_check(runner, snapshot: dict, *, manual: bool = False,
             started, future = previous
             if not future.done():
                 return False
-            if not manual and now - started < _CHECK_INTERVAL[state]:
+            # An idle verified candidate can advance at the service tick; do not
+            # repeatedly stage while a cast/transfer is still holding the fence.
+            interval = 10 if state == "deferred" and snapshot.get("casting") is False else _CHECK_INTERVAL.get(state, 60)
+            if not manual and now - started < interval:
                 return False
         future = runtime.submit("network", runtime.scope(deadline=120.0),
                                 lambda _s: runner.check())

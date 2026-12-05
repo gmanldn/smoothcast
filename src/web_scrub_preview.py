@@ -32,6 +32,8 @@ class Source:
     path: Path
     duration: float
     video_stream: int
+    # Opaque content key for the on-disk still index (#423); None = no index.
+    key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,8 +53,11 @@ def decode(source: Source, position: float) -> bytes:
 class ScrubPreview:
     """At most one decode in flight, with bounded memory and no request queue."""
 
-    def __init__(self, start: Callable, *, decoder=decode, clock=time.monotonic):
+    def __init__(self, start: Callable, *, decoder=decode, clock=time.monotonic,
+                 still_lookup: Callable | None = None):
         self._start = start
+        # (key, position) -> (actual position, JPEG) from the crawled index.
+        self._still_lookup = still_lookup
         self._decoder = decoder
         self._clock = clock
         self._lock = Lock()
@@ -93,6 +98,7 @@ class ScrubPreview:
         if (type(position) not in (int, float) or not math.isfinite(position)
                 or position < 0):
             return None
+        indexed = self._indexed(session_id, position)
         with self._lock:
             source = self._source
             if source is None or session_id != source.session_id or position > source.duration:
@@ -108,6 +114,11 @@ class ScrubPreview:
             if nearest is not None and abs(nearest - target) <= NEARBY_SECONDS:
                 fallback = self._frames[nearest]
                 self._frames.move_to_end(nearest)
+            if indexed is not None and (fallback is None or not exact
+                    or abs(indexed.position - target) < abs(fallback.position - target)):
+                fallback = indexed
+            if indexed is not None and not exact:
+                return indexed          # instant answer from the crawl; no decode
             if not allow_decode or self._busy or self._clock() < self._retry_at:
                 return fallback
             self._busy = True
@@ -121,6 +132,25 @@ class ScrubPreview:
                     self._retry_at = self._clock() + FAILURE_BACKOFF
         with self._lock:
             return fallback if generation == self._generation else None
+
+    def _indexed(self, session_id: str, position: float) -> Frame | None:
+        """Nearest still from the on-disk crawl index (never decodes, never raises)."""
+        with self._lock:
+            source = self._source
+            lookup = self._still_lookup
+            valid = (lookup is not None and source is not None and source.key
+                     and session_id == source.session_id and position <= source.duration)
+            key = source.key if valid else None
+        if key is None:
+            return None
+        try:
+            hit = lookup(key, position)
+        except Exception:  # noqa: BLE001 - an index failure falls back to decoding
+            return None
+        if (not hit or len(hit) != 2 or not isinstance(hit[1], bytes)
+                or not 4 <= len(hit[1]) <= MAX_JPEG_BYTES):
+            return None
+        return Frame(float(hit[0]), hit[1])
 
     def prefetch(self, position: float = 0.0) -> None:
         """Backfill coarse stills in the background from ``position`` onwards.
@@ -181,7 +211,9 @@ class ScrubPreview:
                     return
             image = self._decoder(source, target)
         except Exception:  # noqa: BLE001 - a preview decode failure must never affect casting
-            pass
+            import error_log
+            error_log.log_throttled("scrub-decode", "Scrub still decode failed",
+                                    code="runtime.background_job_failed")
         finally:
             with self._lock:
                 self._busy = False

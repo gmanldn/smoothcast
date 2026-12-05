@@ -151,9 +151,13 @@ class MeshLoop:
                     self.timers_refused += 1
                     timer.cancel()
                     return timer
-            heapq.heappush(self._heap, (time.monotonic() + max(0.0, delay),
-                                        next(self._counter), timer, callback))
-        self._wake()
+            when = time.monotonic() + max(0.0, delay)
+            # Only a new earliest deadline can shorten a blocked select().
+            # The loop itself will recompute the timeout before selecting again.
+            wake = not self._heap or when < self._heap[0][0]
+            heapq.heappush(self._heap, (when, next(self._counter), timer, callback))
+        if wake and threading.current_thread() is not self._thread:
+            self._wake()
         return timer
 
     def call_soon_threadsafe(self, callback: Callable[[], None]) -> bool:

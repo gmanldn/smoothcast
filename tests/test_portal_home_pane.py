@@ -130,8 +130,11 @@ def test_home_glance_names_online_people_and_omits_offline_guests():
     # snapshot, so exercise that live wiring alongside renderGlance.
     monitor = html[html.index("function monitorText(id,value){"):
                    html.index("\n", html.index("function monitorText(id,value){"))]
+    # Only applyStatus: paintLiveSnapshot (#3980) repeats these lines for the cached first paint.
+    status_start = html.index("function applyStatus(d){")
+    status = html[status_start:html.index("\nfunction ", status_start + 1)]
     snapshot = "\n".join(
-        line for line in html.splitlines()
+        line for line in status.splitlines()
         if ("const titleCopy=" in line
             or 'monitorText("glanceTitle"' in line
             or "const receiverCopy=" in line
@@ -173,7 +176,7 @@ def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
 def test_default_view_is_home_and_every_panel_is_a_blade():
     html = portal._HTML
     assert ("#dashboard:not([data-room-blade])>:not(nav):not(#errorDash)"
-            ":not(#homePanel){display:none}") in html
+            ":not(#homePanel){display:none!important}") in html
     for panel in ("homePanel", "queuePanel", "peoplePanel",
                   "screensPanel", "meshPanel", "findPanel",
                   "advancedPanel"):
@@ -197,11 +200,11 @@ def test_sync_home_blades_and_clears_back_to_home():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for blade navigation checks")
     html = portal._HTML
-    router = html[html.index("  function syncRoomBlade("):
+    router = html[html.index("  let lastNavigatedHash=null;"):
                   html.index('  window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
     harness = r"""
-const location={hash:""},window={},document={activeElement:null};
-const make=(id,blade=null)=>({id,attrs:{},scrolls:0,focuses:0,closest(){return blade||null},contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
+const location={hash:""},window={scrolls:0,scrollTo(){this.scrolls++}},document={activeElement:null};
+const make=(id,blade=null)=>({id,attrs:{},scrolls:0,focuses:0,closest(){return blade||null},contains(x){return x===this||x?.parent===this},getClientRects(){return [{}]},scrollIntoView(){this.scrolls++},focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const home=make("homePanel"),queue=make("queuePanel"),upload=make("uploadCard"),people=make("peoplePanel"),mesh=make("meshPanel"),find=make("findPanel");
 home.closest=()=>home;queue.closest=()=>queue;upload.closest=()=>queue;upload.parent=queue;people.closest=()=>people;mesh.closest=()=>mesh;find.closest=()=>find;
 const playback=make("playback");playback.closest=()=>home;playback.parent=home;
@@ -211,7 +214,7 @@ const uploadHeading=make("uploadHeading");uploadHeading.parent=upload;
 const elements={homePanel:home,playback,localLivePanel:live,queuePanel:queue,uploadCard:upload,peoplePanel:people,meshPanel:mesh,findPanel:find,homeHeading,uploadHeading};
 const $=id=>elements[id]||null;
 const links=["homePanel","queuePanel","peoplePanel","meshPanel","findPanel"].map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
-const dash=make("dashboard");dash.hidden=false;dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
+const dash=make("dashboard");dash.hidden=false;for(const panel of [home,queue,people,mesh,find])panel.parentElement=dash;dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 """
     checks = r"""

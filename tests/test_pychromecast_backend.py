@@ -1217,3 +1217,43 @@ def test_retired_connection_callbacks_cannot_overwrite_replacement():
         assert backend.info("Living Room")["player_state"] == "PAUSED"
     finally:
         backend.close()
+
+
+def test_mirror_title_only_metadata_is_retained():
+    media = SimpleNamespace(player_state="PLAYING", media_metadata={"title": "Deadpool (2016)"})
+    cast = SimpleNamespace(display_name="Chrome Mirroring")
+    status = PyChromecastBackend._status_dict(None, media, cast)
+    assert status["media_metadata"] == {"title": "Deadpool (2016)"}
+
+
+def test_exited_cast_app_cannot_keep_external_playback_busy():
+    from headless_external import ExternalPlayback
+
+    cast = FakeCast()
+    cast.status.app_id = "233637DE"
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    model = ExternalPlayback()
+    try:
+        model.observe("tv", backend.info("Living Room"), ours=False)
+        assert model.active()
+        # App exit arrives before a media status update; the controller
+        # still contains the old PLAYING sample.
+        cast.status.app_id = None
+        cast.status_listener.new_cast_status(cast.status)
+        sample = backend.info("Living Room")
+        assert sample["player_state"] == "UNKNOWN"
+        assert "content_id" not in sample and "title" not in sample
+        model.observe("tv", sample, ours=False)
+        assert not model.active()
+        cast.media_controller.listener.new_media_status(cast.media_controller.status)
+        assert backend.info("Living Room")["player_state"] == "UNKNOWN"
+        # Launching another app is not evidence that its predecessor resumed.
+        cast.status.app_id = "NEW"
+        cast.status_listener.new_cast_status(cast.status)
+        assert backend.info("Living Room")["player_state"] == "UNKNOWN"
+        cast.media_controller.listener.new_media_status(cast.media_controller.status)
+        model.observe("tv", backend.info("Living Room"), ours=False)
+        assert model.active()
+    finally:
+        backend.close()

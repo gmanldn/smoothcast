@@ -1,0 +1,201 @@
+"""#4014: "Upload and cast" reuses the requester's verified stored copy.
+
+Headless loopback HTTP only: no GTK, no receiver.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import portal_upload_reuse
+import portal_uploads
+from test_portal import PortalRig, decode, login
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+DATA = bytes(range(256)) * 1031 + b"tail"  # > 192 KiB so all three samples differ
+FP = portal_uploads.sampled_fingerprint
+
+
+def _fingerprint(data: bytes, tmp_path: Path) -> str:
+    path = tmp_path / "probe.bin"
+    path.write_bytes(data)
+    return FP(path, len(data))
+
+
+@pytest.fixture
+def rig(tmp_path):
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    harness = PortalRig(uploads)
+    harness.auth = _auth(harness, "Owner")
+    harness.uploads = uploads
+    yield harness
+    harness.close()
+    uploads.close()
+
+
+def _auth(harness, name):
+    _, result, cookie = login(harness, name=name)
+    return {"cookie": cookie, "csrf": result["csrf"], "origin": f"http://{harness.host}"}
+
+
+def start(rig, auth, *, name="film.mkv", size=len(DATA), fingerprint=None, queue=False):
+    body = {"name": name, "size": size, "queue": queue}
+    if fingerprint is not None:
+        body["fingerprint"] = fingerprint
+    status, raw, _ = rig.request("POST", "/api/uploads", body, **auth)
+    return status, decode(raw)
+
+
+def upload_and_cast(rig, auth, data=DATA, name="film.mkv"):
+    status, created = start(rig, auth, name=name, size=len(data))
+    assert status == 201
+    headers = {"Content-Range": f"bytes 0-{len(data) - 1}/{len(data)}"}
+    assert rig.request("PUT", f"/api/uploads/{created['id']}", data, **auth,
+                       extra_headers=headers, content_type="application/octet-stream")[0] == 200
+    assert rig.request("POST", f"/api/uploads/{created['id']}/complete", {"queue": False}, **auth)[0] == 202
+    return created["id"]
+
+
+def casts(rig):
+    return [(a, p) for a, p in rig.calls if a in ("cast_upload", "queue_add")]
+
+
+def partials(rig):
+    return sorted(rig.uploads.root.glob("*.partial"))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_python_fingerprint_matches_the_browser_v3_hash(tmp_path):
+    source = (SRC / "portal_page_js.py").read_text("utf-8")
+    marker = "const UPLOAD_FINGERPRINT_BYTES=64*1024;"
+    js = marker + source.split(marker, 1)[1].split("async function matchesPendingFile", 1)[0]
+    samples = [b"x", bytes(range(256)) * 100, DATA, os.urandom(3 * 64 * 1024 + 17)]
+    script = js + "\n(async()=>{const out=[];for(const hex of " + json.dumps(
+        [s.hex() for s in samples]) + r"""){
+  const data=Buffer.from(hex,"hex");
+  const file={size:data.length,slice:(a,b)=>new Blob([data.subarray(a,b)])};
+  out.push(await firstChunkHash(file,8*1024*1024));
+}console.log(JSON.stringify(out));})().catch(e=>{console.error(e);process.exitCode=1});"""
+    runner = tmp_path / "fingerprint.js"  # samples exceed the argv size limit
+    runner.write_text(script, encoding="utf-8")
+    result = subprocess.run(["node", str(runner)], capture_output=True, text=True,
+                            timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [_fingerprint(s, tmp_path) for s in samples]
+
+
+def test_match_sends_no_bytes_and_starts_the_cast(rig, tmp_path):
+    first = upload_and_cast(rig, rig.auth)
+    before = partials(rig)
+    rig.calls.clear()
+    status, body = start(rig, rig.auth, fingerprint=_fingerprint(DATA, tmp_path))
+    assert status == 200 and body["existing"] == first and body["queue_only"] is False
+    assert body["message"] == portal_upload_reuse.EXISTING_CAST_MESSAGE
+    assert "id" not in body and "chunk_size" not in body  # nothing to transfer
+    (action, payload), = casts(rig)
+    assert action == "cast_upload" and payload["upload_id"] is None
+    assert Path(payload["path"]).read_bytes() == DATA
+    assert partials(rig) == before  # no new reservation was created
+    # Casting the same file again is a new request, not a swallowed duplicate.
+    assert start(rig, rig.auth, fingerprint=_fingerprint(DATA, tmp_path))[0] == 200
+    assert len(casts(rig)) == 2
+
+
+def test_queue_request_reuses_the_copy_as_an_up_next_addition(rig, tmp_path):
+    upload_and_cast(rig, rig.auth)
+    rig.calls.clear()
+    status, body = start(rig, rig.auth, fingerprint=_fingerprint(DATA, tmp_path), queue=True)
+    assert status == 200 and body["queue_only"] is True
+    assert [a for a, _ in casts(rig)] == ["queue_add"]
+
+
+@pytest.mark.parametrize("change", ["size", "fingerprint", "name", "malformed"])
+def test_mismatch_uploads_normally(rig, tmp_path, change):
+    upload_and_cast(rig, rig.auth)
+    rig.calls.clear()
+    fingerprint = _fingerprint(DATA, tmp_path)
+    kwargs = {"fingerprint": fingerprint}
+    if change == "size":
+        kwargs["size"] = len(DATA) + 1
+    elif change == "fingerprint":
+        changed = bytearray(DATA)
+        changed[len(DATA) // 2] ^= 1  # same name and size, different middle block
+        kwargs["fingerprint"] = _fingerprint(bytes(changed), tmp_path)
+        assert kwargs["fingerprint"] != fingerprint
+    elif change == "name":
+        kwargs["name"] = "other.mkv"
+    else:
+        kwargs["fingerprint"] = "../" + fingerprint
+    status, body = start(rig, rig.auth, **kwargs)
+    assert status == 201 and "existing" not in body and body["received"] == 0
+    assert casts(rig) == []
+
+
+def test_another_owners_file_is_never_matched(rig, tmp_path):
+    upload_and_cast(rig, rig.auth)
+    other = _auth(rig, "Other")
+    rig.calls.clear()
+    status, body = start(rig, other, fingerprint=_fingerprint(DATA, tmp_path))
+    assert status == 201 and "existing" not in body
+    assert casts(rig) == []
+
+
+def test_batch_skips_only_the_matching_file(rig, tmp_path):
+    upload_and_cast(rig, rig.auth)
+    rig.calls.clear()
+    new = DATA[::-1]
+    matched = start(rig, rig.auth, fingerprint=_fingerprint(DATA, tmp_path))
+    fresh = start(rig, rig.auth, name="second.mkv", size=len(new),
+                  fingerprint=_fingerprint(new, tmp_path), queue=True)
+    assert matched[0] == 200 and matched[1]["existing"]
+    assert fresh[0] == 201 and "existing" not in fresh[1]
+    js = (SRC / "portal_page_js.py").read_text("utf-8")
+    branch = js.split('if(typeof state.existing==="string"){', 1)[1].split("const {id,chunk_size", 1)[0]
+    # The loop advances past this one file and keeps going with the rest.
+    assert "batchIndex++;" in branch and "continue;" in branch and "pendingUpload" not in branch
+
+
+def test_modified_stored_copy_is_not_reused(rig, tmp_path):
+    first = upload_and_cast(rig, rig.auth)
+    path = next(p for p in rig.uploads.root.iterdir() if p.name.startswith(first) and p.suffix == ".mkv")
+    path.write_bytes(DATA)  # same bytes, but no longer the identity whose SHA-256 was verified
+    os.utime(path, ns=(1, 1))
+    status, body = start(rig, rig.auth, fingerprint=_fingerprint(DATA, tmp_path))
+    assert status == 201 and "existing" not in body
+
+
+def test_recovered_receipt_is_rehashed_off_thread_before_reuse(tmp_path):
+    root = tmp_path / "uploads"
+    uploads = portal_uploads.UploadManager(root)
+    upload_id = uploads.create("owner", "film.mkv", len(DATA))["id"]
+    uploads.append("owner", upload_id, f"bytes 0-{len(DATA) - 1}/{len(DATA)}", len(DATA),
+                   __import__("io").BytesIO(DATA))
+    uploads.finalize("owner", upload_id, queue_only=False)
+    uploads.finish_dispatch("owner", upload_id, accepted=True)
+    meta = root / f"{upload_id}.upload.json"
+    saved = json.loads(meta.read_text())
+    assert saved["content"]["sha256"]  # identity cached next to the receipt
+    del saved["content"]
+    meta.write_text(json.dumps(saved))
+    uploads.close()
+
+    restarted = portal_uploads.UploadManager(root)
+    try:
+        fingerprint = _fingerprint(DATA, tmp_path)
+        # Unverified in this process: upload normally and verify in the background.
+        assert restarted.find_existing("owner", "film.mkv", len(DATA), fingerprint) is None
+        assert restarted.wait_for_verification(10)
+        match = restarted.find_existing("owner", "film.mkv", len(DATA), fingerprint)
+        assert match is not None and match["id"] == upload_id
+        assert "content" in json.loads(meta.read_text())
+        assert restarted.find_existing("intruder", "film.mkv", len(DATA), fingerprint) is None
+    finally:
+        restarted.close()

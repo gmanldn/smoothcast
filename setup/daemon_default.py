@@ -42,7 +42,7 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
     # work (#2100): the URL is still printed and the daemon serves as usual.
     quiet = (BOOT_FLAG in args or start_minimised.requested(args)
              or bool((os.environ if env is None else env).get(daemon_launch.BROWSER_FREE_ENV)))
-    opener = None if quiet else browser_open.make_opener()
+    opener = None if quiet else browser_open.launch_opener()
     environment = dict(os.environ if env is None else env)
     # Foreground: an OS service manager owns this process. The marker never reaches the child.
     foreground = (BOOT_FLAG in args and (FOREGROUND_FLAG in args or bool(

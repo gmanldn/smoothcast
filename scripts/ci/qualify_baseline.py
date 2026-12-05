@@ -38,7 +38,7 @@ AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
 ADVISORY_JOBS = frozenset({
     "Plan qualification", "Close verified tickets (advisory)",
     "Browser journeys (advisory evidence)", "Promote test or record red",
-    "Mark covered tickets tested", "Verify / Startup import budget (GTK, non-blocking)",
+    "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
 })
 
 
@@ -49,6 +49,9 @@ _SUITE = re.compile(r"Regression suite \((.+)\)\Z")
 # Verify's two full-suite lanes (verify.yml portable-tests) upload JUnit too.
 _FOCUSED = "Verify / Focused behavioural contracts"
 _PORTABLE = re.compile(r"Verify / Portable regressions \(Python (\d+\.\d+)\)\Z")
+# Setup contract lanes upload JUnit even when red, so failures are attributed (#3763).
+_SETUP = re.compile(r"Verify / Setup contract \((.+)\)\Z")
+_SEARCH = "Verify / Search performance gates"
 _FAILED = "failure"
 _PASSING = ("success", "skipped")
 MAX_IDS = 20_000
@@ -74,9 +77,14 @@ def artifact_name(job: str, sha: str) -> Optional[str]:
     """Upload name of a job's JUnit (develop-regressions.yml, verify.yml), or None."""
     if job == _FOCUSED:
         return f"verify-{sha}-focused-contracts"
+    if job == _SEARCH:
+        return f"verify-{sha}-search-performance"
     portable = _PORTABLE.match(job)
     if portable:
         return f"verify-{sha}-py{portable.group(1)}"
+    setup = _SETUP.match(job)
+    if setup:
+        return f"verify-{sha}-setup-{setup.group(1)}"
     match = _SUITE.search(job)
     if not match:
         return None

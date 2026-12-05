@@ -447,3 +447,110 @@ def test_saved_uuid_never_falls_back_to_different_same_named_receiver():
     d._source = lambda: ([TV, renamed], [])
     d.refresh()
     assert owner.snapshot()["receiver"] == "192.168.1.21:8009"
+
+
+def test_saved_device_address_is_a_manual_row_only_without_a_bound_uuid():
+    d, *_ = make(devices=((), ()), cfg={"device": "192.168.1.50", "device_uuid": ""})
+    d.restore()
+    assert [row["id"] for row in d.rows()] == ["cast:192.168.1.50:8009"]
+    bound, *_ = make(devices=((), ()), cfg={"device": "192.168.1.50", "device_uuid": "u-9"})
+    bound.restore()
+    assert bound.rows() == []
+
+
+def test_manual_selection_persists_address_with_no_uuid():
+    cfg = {"device": "", "device_uuid": "stale-uuid", "cast_targets": ["192.168.1.40"]}
+    d, owner, cfg, saved, _ports = make(devices=((), ()), cfg=cfg)
+    assert d.select("cast:192.168.1.40:8009") == {"selected": "192.168.1.40"}
+    assert saved[-1]["device"] == "192.168.1.40" and saved[-1]["device_uuid"] == ""
+    assert owner.snapshot()["receiver"] == "192.168.1.40:8009"
+
+
+def test_empty_scans_never_extend_the_grace_for_a_missing_receiver():
+    now = [1000.0]
+    scans = [([TV], []), ([], []), ([], []), ([], [])]
+    d, *_ = make(clock=lambda: now[0])
+    d._source = lambda: scans.pop(0)
+    d.refresh()
+    assert d.rows()[0]["name"] == "Living Room"
+    for _ in range(2):
+        now[0] += hd.STALE_AFTER
+        d.refresh_if_stale()
+        assert d.rows()[0]["name"] == "Living Room"
+    now[0] += hd.STALE_AFTER  # EMPTY_GRACE after the last sighting
+    d.refresh_if_stale()
+    assert d.rows() == []
+
+
+def test_failed_protocol_scans_are_not_evidence_for_or_against_a_receiver():
+    now = [1000.0]
+    scans = [([TV], []), (None, []), (None, []), (None, []), (None, []), ([], [])]
+    d, *_ = make(clock=lambda: now[0])
+    d._source = lambda: scans.pop(0)
+    d.refresh()
+    for _ in range(4):
+        now[0] += hd.STALE_AFTER
+        d.refresh_if_stale()
+        assert d.rows()[0]["name"] == "Living Room"  # outage keeps the last rows
+    now[0] += hd.STALE_AFTER
+    d.refresh_if_stale()  # first real empty answer, long after the last sighting
+    assert d.rows() == []
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_old_scan_callback_cannot_release_or_replace_new_reservation(late):
+    d, *_ = make()
+    jobs = []
+    d._run = lambda work, done, failed, domain: jobs.append((done, failed))
+    d.refresh()
+    d.refresh()
+    assert len(jobs) == 1
+    jobs[0][0](([TV], []))
+    assert len(jobs) == 2 and d.scan_busy
+    newer = cast_contract.Device("New TV", "192.168.1.21", 8009)
+    if late == "success":
+        jobs[0][0](([newer], []))
+    else:
+        jobs[0][1]("late failure")
+    assert d.scan_busy and len(jobs) == 2
+    assert d.rows()[0]["name"] == "Living Room"
+    jobs[1][0](([newer], []))
+    jobs[0][0](([TV], []))
+    assert not d.scan_busy and d.rows()[0]["name"] == "New TV"
+
+
+def test_dispatch_exception_after_callback_cannot_complete_next_scan():
+    d, *_ = make()
+    jobs = []
+
+    def dispatch(work, done, failed, domain):
+        jobs.append((done, failed))
+        if len(jobs) == 1:
+            d.refresh()
+            done(([TV], []))
+            raise RuntimeError("dispatch raised after delivery")
+
+    d._run = dispatch
+    d.refresh()
+    assert len(jobs) == 2 and d.scan_busy
+    jobs[1][0](([TV], []))
+    assert not d.scan_busy
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_close_invalidates_pending_discovery_and_queued_refresh(late):
+    d, *_ = make()
+    jobs = []
+    published = []
+    d._on_change = lambda: published.append(True)
+    d._run = lambda work, done, failed, domain: jobs.append((done, failed))
+    d.refresh()
+    d.refresh()
+    d.close()
+    assert not d.scan_busy
+    if late == "success":
+        jobs[0][0](([TV], []))
+    else:
+        jobs[0][1]("late failure")
+    d.refresh()
+    assert len(jobs) == 1 and d.rows() == [] and not published

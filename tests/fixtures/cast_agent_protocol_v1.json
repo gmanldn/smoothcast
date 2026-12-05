@@ -1,0 +1,754 @@
+{
+ "protocol": "sc-cast-agent",
+ "version": 1,
+ "max_message_bytes": 65536,
+ "limits": {
+  "max_text": 4096,
+  "max_id_bytes": 256,
+  "event_ring": 512,
+  "up_next_max_items": 100,
+  "up_next_max_bytes": 16384
+ },
+ "commands": {
+  "hello": {
+   "proto_min": [
+    "int",
+    false
+   ],
+   "proto_max": [
+    "int",
+    true
+   ],
+   "client_pid": [
+    "int",
+    true
+   ],
+   "client_start": [
+    "num",
+    true
+   ]
+  },
+  "sessions": {},
+  "subscribe": {
+   "since": [
+    "int",
+    false
+   ]
+  },
+  "status": {
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "events_since": {
+   "seq": [
+    "int",
+    true
+   ]
+  },
+  "open": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "receiver": [
+    "str",
+    true
+   ],
+   "cfg": [
+    "obj",
+    false
+   ]
+  },
+  "load": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "media": [
+    "str",
+    true
+   ],
+   "start": [
+    "num",
+    false
+   ],
+   "options": [
+    "obj",
+    false
+   ]
+  },
+  "pause": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "resume": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "seek": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "position": [
+    "num",
+    true
+   ]
+  },
+  "set_volume": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "level": [
+    "num",
+    true
+   ]
+  },
+  "set_muted": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "muted": [
+    "bool",
+    true
+   ]
+  },
+  "restart_at": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "position": [
+    "num",
+    true
+   ],
+   "options": [
+    "obj",
+    false
+   ]
+  },
+  "stop": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "send_stop": [
+    "bool",
+    true
+   ]
+  },
+  "close": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "set_up_next": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "session": [
+    "str",
+    true
+   ],
+   "up_next": [
+    "up_next",
+    true
+   ]
+  },
+  "drain": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "deadline": [
+    "num",
+    false
+   ]
+  },
+  "exit_when_idle": {
+   "op_id": [
+    "str",
+    true
+   ]
+  },
+  "prepare": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "handoff": [
+    "handoff",
+    true
+   ],
+   "peer_id": [
+    "str",
+    false
+   ]
+  },
+  "handoff_done": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "operation": [
+    "str",
+    true
+   ]
+  },
+  "handoff_aborted": {
+   "op_id": [
+    "str",
+    true
+   ],
+   "operation": [
+    "str",
+    true
+   ],
+   "reason": [
+    "str",
+    false
+   ]
+  }
+ },
+ "events": {
+  "sample": {
+   "session": [
+    "str",
+    true
+   ],
+   "state": [
+    "str",
+    false
+   ],
+   "position": [
+    "num",
+    false
+   ],
+   "duration": [
+    "num",
+    false
+   ]
+  },
+  "loaded": {
+   "session": [
+    "str",
+    true
+   ],
+   "generation": [
+    "int",
+    true
+   ],
+   "stream_url": [
+    "str",
+    true
+   ]
+  },
+  "load_failed": {
+   "session": [
+    "str",
+    true
+   ],
+   "error": [
+    "str",
+    true
+   ]
+  },
+  "paused": {
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "resumed": {
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "finished": {
+   "session": [
+    "str",
+    true
+   ],
+   "generation": [
+    "int",
+    true
+   ]
+  },
+  "advanced": {
+   "session": [
+    "str",
+    true
+   ],
+   "item_id": [
+    "str",
+    true
+   ],
+   "revision": [
+    "int",
+    true
+   ],
+   "generation": [
+    "int",
+    true
+   ]
+  },
+  "lost": {
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "foreign": {
+   "session": [
+    "str",
+    true
+   ]
+  },
+  "ended": {
+   "session": [
+    "str",
+    true
+   ],
+   "reason": [
+    "str",
+    true
+   ]
+  },
+  "helper_died": {
+   "session": [
+    "str",
+    true
+   ],
+   "role": [
+    "str",
+    true
+   ]
+  },
+  "draining": {
+   "deadline": [
+    "num",
+    false
+   ]
+  },
+  "resync": {}
+ },
+ "errors": [
+  "bad_arguments",
+  "bad_request",
+  "busy",
+  "draining",
+  "internal_error",
+  "timeout",
+  "unauthorized",
+  "unknown_command",
+  "unknown_session",
+  "unsupported_version"
+ ],
+ "ended_reasons": [
+  "agent_restart_unrecoverable",
+  "agent_stopped",
+  "finished",
+  "foreign",
+  "lost",
+  "stopped",
+  "up_next_empty"
+ ],
+ "hello_result": {
+  "proto": [
+   "int",
+   true
+  ],
+  "min": [
+   "int",
+   true
+  ],
+  "max": [
+   "int",
+   true
+  ],
+  "build": [
+   "str",
+   true
+  ],
+  "agent_pid": [
+   "int",
+   true
+  ],
+  "started_at": [
+   "num",
+   true
+  ],
+  "seq": [
+   "int",
+   true
+  ]
+ },
+ "session_snapshot": {
+  "session": [
+   "str",
+   true
+  ],
+  "receiver": [
+   "str",
+   true
+  ],
+  "state": [
+   "str",
+   true
+  ],
+  "generation": [
+   "int",
+   true
+  ],
+  "position": [
+   "num",
+   false
+  ],
+  "duration": [
+   "num",
+   false
+  ],
+  "stream_url": [
+   "str",
+   false
+  ],
+  "helper_pids": [
+   "obj",
+   false
+  ],
+  "up_next": [
+   "up_next",
+   false
+  ]
+ },
+ "up_next_item": {
+  "item_id": [
+   "str",
+   true
+  ],
+  "media": [
+   "str",
+   true
+  ],
+  "start": [
+   "num",
+   false
+  ],
+  "title": [
+   "str",
+   false
+  ],
+  "options": [
+   "obj",
+   false
+  ]
+ },
+ "media_handoff": {
+  "candidate_sha": [
+   "sha",
+   true
+  ],
+  "operation": [
+   "id",
+   true
+  ],
+  "service": [
+   "id",
+   true
+  ],
+  "media_epoch": [
+   "id",
+   true
+  ],
+  "worker_instance": [
+   "id",
+   true
+  ]
+ },
+ "media_ready": {
+  "handoff": [
+   "handoff",
+   true
+  ],
+  "ready": [
+   "bool",
+   true
+  ],
+  "sampled_at": [
+   "num",
+   true
+  ],
+  "expires_at": [
+   "num",
+   true
+  ],
+  "buffered_s": [
+   "num",
+   true
+  ]
+ },
+ "messages": [
+  {
+   "kind": "request",
+   "name": "hello",
+   "line": "{\"args\":{\"client_pid\":4242,\"client_start\":1796457000.25,\"proto_max\":1,\"proto_min\":1},\"cmd\":\"hello\",\"id\":1,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "sessions",
+   "line": "{\"args\":{},\"cmd\":\"sessions\",\"id\":2,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "subscribe",
+   "line": "{\"args\":{\"since\":17},\"cmd\":\"subscribe\",\"id\":3,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "status",
+   "line": "{\"args\":{\"session\":\"s1\"},\"cmd\":\"status\",\"id\":4,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "events_since",
+   "line": "{\"args\":{\"seq\":17},\"cmd\":\"events_since\",\"id\":5,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "open",
+   "line": "{\"args\":{\"cfg\":{\"quality\":\"auto\"},\"op_id\":\"op-1\",\"receiver\":\"192.168.1.20:8009\"},\"cmd\":\"open\",\"id\":6,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "load",
+   "line": "{\"args\":{\"media\":\"/media/a.mkv\",\"op_id\":\"op-2\",\"options\":{\"audio_track\":1},\"session\":\"s1\",\"start\":0.0},\"cmd\":\"load\",\"id\":7,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "pause",
+   "line": "{\"args\":{\"op_id\":\"op-3\",\"session\":\"s1\"},\"cmd\":\"pause\",\"id\":8,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "resume",
+   "line": "{\"args\":{\"op_id\":\"op-4\",\"session\":\"s1\"},\"cmd\":\"resume\",\"id\":9,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "seek",
+   "line": "{\"args\":{\"op_id\":\"op-5\",\"position\":61.0,\"session\":\"s1\"},\"cmd\":\"seek\",\"id\":10,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "set_volume",
+   "line": "{\"args\":{\"level\":0.4,\"op_id\":\"op-6\",\"session\":\"s1\"},\"cmd\":\"set_volume\",\"id\":11,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "set_muted",
+   "line": "{\"args\":{\"muted\":true,\"op_id\":\"op-7\",\"session\":\"s1\"},\"cmd\":\"set_muted\",\"id\":12,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "restart_at",
+   "line": "{\"args\":{\"op_id\":\"op-8\",\"options\":{\"subtitle_track\":2},\"position\":61.0,\"session\":\"s1\"},\"cmd\":\"restart_at\",\"id\":13,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "stop",
+   "line": "{\"args\":{\"op_id\":\"op-9\",\"send_stop\":false,\"session\":\"s1\"},\"cmd\":\"stop\",\"id\":14,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "close",
+   "line": "{\"args\":{\"op_id\":\"op-10\",\"session\":\"s1\"},\"cmd\":\"close\",\"id\":15,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "set_up_next",
+   "line": "{\"args\":{\"op_id\":\"op-11\",\"session\":\"s1\",\"up_next\":{\"items\":[{\"item_id\":\"q-7\",\"media\":\"/media/b.mkv\",\"title\":\"B\"},{\"item_id\":\"q-8\",\"media\":\"/media/c.mp4\",\"start\":12.5}],\"revision\":3}},\"cmd\":\"set_up_next\",\"id\":16,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "drain",
+   "line": "{\"args\":{\"deadline\":1796460000.0,\"op_id\":\"op-12\"},\"cmd\":\"drain\",\"id\":17,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "exit_when_idle",
+   "line": "{\"args\":{\"op_id\":\"op-13\"},\"cmd\":\"exit_when_idle\",\"id\":18,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "prepare",
+   "line": "{\"args\":{\"handoff\":{\"candidate_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"media_epoch\":\"load-7-seek-2\",\"operation\":\"nonce-1\",\"service\":\"control\",\"worker_instance\":\"worker-42\"},\"op_id\":\"op-14\"},\"cmd\":\"prepare\",\"id\":19,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "handoff_done",
+   "line": "{\"args\":{\"op_id\":\"op-15\",\"operation\":\"nonce-1\"},\"cmd\":\"handoff_done\",\"id\":20,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "handoff_aborted",
+   "line": "{\"args\":{\"op_id\":\"op-16\",\"operation\":\"nonce-2\",\"reason\":\"handoff_expired\"},\"cmd\":\"handoff_aborted\",\"id\":21,\"v\":1}\n"
+  },
+  {
+   "kind": "request",
+   "name": "prepare:mesh_peer",
+   "line": "{\"args\":{\"handoff\":{\"candidate_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"media_epoch\":\"load-7-seek-2\",\"operation\":\"nonce-3\",\"service\":\"mesh\",\"worker_instance\":\"worker-42\"},\"op_id\":\"op-17\",\"peer_id\":\"node-b\"},\"cmd\":\"prepare\",\"id\":17,\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "hello",
+   "line": "{\"id\":1,\"ok\":true,\"result\":{\"agent_pid\":3000,\"build\":\"2.7.0+abc1234\",\"max\":1,\"min\":1,\"proto\":1,\"seq\":17,\"started_at\":1796456000.5},\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "sessions",
+   "line": "{\"id\":2,\"ok\":true,\"result\":{\"sessions\":[{\"duration\":1440.0,\"generation\":2,\"helper_pids\":{\"encoder\":3101,\"server\":3100},\"position\":61.0,\"receiver\":\"192.168.1.20:8009\",\"session\":\"s1\",\"state\":\"playing\",\"stream_url\":\"http://192.168.1.5:8000/g2/index.m3u8\",\"up_next\":{\"items\":[{\"item_id\":\"q-7\",\"media\":\"/media/b.mkv\",\"title\":\"B\"},{\"item_id\":\"q-8\",\"media\":\"/media/c.mp4\",\"start\":12.5}],\"revision\":3}}]},\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "load",
+   "line": "{\"id\":7,\"ok\":true,\"result\":{\"generation\":2,\"stream_url\":\"http://192.168.1.5:8000/g2/index.m3u8\"},\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "busy",
+   "line": "{\"error\":{\"code\":\"busy\",\"message\":\"Another command is in flight for this session.\"},\"id\":9,\"ok\":false,\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "draining",
+   "line": "{\"error\":{\"code\":\"draining\",\"message\":\"Agent is draining for an update.\"},\"id\":6,\"ok\":false,\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "unknown_command",
+   "line": "{\"error\":{\"code\":\"unknown_command\",\"message\":\"Unknown command.\"},\"id\":99,\"ok\":false,\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "ready",
+   "line": "{\"id\":14,\"ok\":true,\"result\":{\"buffered_s\":20.0,\"expires_at\":120.0,\"handoff\":{\"candidate_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"media_epoch\":\"load-7-seek-2\",\"operation\":\"nonce-1\",\"service\":\"control\",\"worker_instance\":\"worker-42\"},\"ready\":true,\"sampled_at\":100.0},\"v\":1}\n"
+  },
+  {
+   "kind": "reply",
+   "name": "ready:not_ready",
+   "line": "{\"id\":17,\"ok\":true,\"result\":{\"buffered_s\":0.0,\"expires_at\":100.0,\"handoff\":{\"candidate_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"media_epoch\":\"load-7-seek-2\",\"operation\":\"nonce-3\",\"service\":\"mesh\",\"worker_instance\":\"worker-42\"},\"ready\":false,\"sampled_at\":100.0},\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "sample",
+   "line": "{\"data\":{\"duration\":1440.0,\"position\":62.0,\"session\":\"s1\",\"state\":\"playing\"},\"event\":\"sample\",\"seq\":18,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "loaded",
+   "line": "{\"data\":{\"generation\":2,\"session\":\"s1\",\"stream_url\":\"http://192.168.1.5:8000/g2/index.m3u8\"},\"event\":\"loaded\",\"seq\":19,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "load_failed",
+   "line": "{\"data\":{\"error\":\"receiver_rejected\",\"session\":\"s1\"},\"event\":\"load_failed\",\"seq\":20,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "paused",
+   "line": "{\"data\":{\"session\":\"s1\"},\"event\":\"paused\",\"seq\":21,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "resumed",
+   "line": "{\"data\":{\"session\":\"s1\"},\"event\":\"resumed\",\"seq\":22,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "finished",
+   "line": "{\"data\":{\"generation\":2,\"session\":\"s1\"},\"event\":\"finished\",\"seq\":23,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "advanced",
+   "line": "{\"data\":{\"generation\":3,\"item_id\":\"q-7\",\"revision\":3,\"session\":\"s1\"},\"event\":\"advanced\",\"seq\":24,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "lost",
+   "line": "{\"data\":{\"session\":\"s1\"},\"event\":\"lost\",\"seq\":25,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "foreign",
+   "line": "{\"data\":{\"session\":\"s1\"},\"event\":\"foreign\",\"seq\":26,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "ended",
+   "line": "{\"data\":{\"reason\":\"stopped\",\"session\":\"s1\"},\"event\":\"ended\",\"seq\":27,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "helper_died",
+   "line": "{\"data\":{\"role\":\"encoder\",\"session\":\"s1\"},\"event\":\"helper_died\",\"seq\":28,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "draining",
+   "line": "{\"data\":{\"deadline\":1796460000.0},\"event\":\"draining\",\"seq\":29,\"v\":1}\n"
+  },
+  {
+   "kind": "event",
+   "name": "resync",
+   "line": "{\"data\":{},\"event\":\"resync\",\"seq\":30,\"v\":1}\n"
+  }
+ ]
+}

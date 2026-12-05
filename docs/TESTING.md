@@ -132,21 +132,13 @@ importable rather than the CI flag: where PyGObject loads, the skip is disabled,
 install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
 import in its own step, so a machine without GTK can never silently report GTK tests as passed.
 
-## Optional isolated public GTK lane
+## No GTK lane
 
 The required hosted regression suite uses Python 3.13 without PyGObject on
-Linux, macOS and Windows. The optional full GTK lane is disabled by default.
-Enable it only with a dedicated, disposable, isolated public CI worker carrying
-the `smoothcast-public-isolated` label. Never register a
-private development runner with this public repository, or share its host
-account, credentials, home directory or caches. Event filters alone are not
-a security boundary.
-
-The repository variable `SELFHOSTED_GTK=1` enables the additional lane. Once
-enabled its failure fails the exact-SHA verdict. Public customers do not need
-private infrastructure to build, test or use SmoothCast. Private reviewed
-native verification may provide early feedback but cannot qualify a public
-deployment; the hosted Linux, macOS and Windows verdict remains authoritative.
+Linux, macOS and Windows, and asserts `gi` is absent. There is no isolated GTK
+lane, private runner or `SELFHOSTED_GTK` variable (removed with #3813). Public
+customers do not need private infrastructure to build, test or use SmoothCast;
+the hosted Linux, macOS and Windows verdict is authoritative.
 
 ## Per-feature test notes
 
@@ -189,11 +181,31 @@ paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
 
+## Ship slots (#3271)
+
+`agent.py ship` takes one of `SMOOTHCAST_SHIP_SLOTS` (default 3) host-wide slots, FIFO; `--urgent` or `SMOOTHCAST_SHIP_URGENT=1` goes next. It prints `ship queued: position N of M` every 15 s and exits 4 `ship queue timeout: UNVERIFIED` after `SMOOTHCAST_SHIP_WAIT` (default 1200 s); `--dry-run` takes none.
+
 ## Host test permits (#3271, #3444)
 
 - A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
   `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
 - Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
+- The opt-out is a host-gated courtesy for nested runs, not a bypass: when load1 is above
+  `SMOOTHCAST_PYTEST_GATE_LOAD` (default 12) or MemAvailable is below
+  `SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB` (default 1024) the run takes a permit anyway (or exits 3
+  UNVERIFIED after `SMOOTHCAST_PYTEST_PERMIT_WAIT`). `SMOOTHCAST_PYTEST_GATE=0` disables the gate.
+  A parent-held permit (`SMOOTHCAST_PERMIT_HELD`) is never gated, so nested runs and the micro lane are unchanged.
+- Weight: named test files whose source mentions `sc_core_daemon`, `daemon_isolation`, `headless_e2e`,
+  `mark.e2e`/`mark.major_browser` or `playwright` start real daemons or browsers. They add
+  `SMOOTHCAST_PYTEST_DAEMON_WEIGHT` (default 1) slots to the permit weight and never take the micro lane.
+  Directory and testpaths runs are not scanned (their weight is the worker count).
+- Identical runs: a run with explicit arguments takes an advisory lock keyed on HEAD, the uncommitted
+  diff, untracked names and the pytest arguments (`<budget dir>/identical-<key>.lock`). A second
+  identical run prints "identical test run already running" and waits (serialized, never a reused
+  result) before taking its permit, so it never doubles the load.
+- Ship's local checks run the impact-selected files with `-x` (stop at the first failure) and a
+  `SMOOTHCAST_SHIP_CHECK_SECONDS` cap (default 90). Files not finished are UNVERIFIED and deferred to
+  batch_certify / hosted CI (#3539); never a pass.
 - Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
   static, because any conftest change makes `impact_select` run the full suite.
 

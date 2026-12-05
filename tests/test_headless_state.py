@@ -90,3 +90,72 @@ def test_portal_queue_edits_trigger_the_save_hook(tmp_path):
     host._enqueue(_media(tmp_path, "a.wav"))
     assert saves == [1]
     assert host.clear_queue() is True and saves == [1, 1]
+
+
+def test_queue_delivery_retry_requires_actual_durable_checkpoint(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    import headless_portal
+    from portal_errors import PortalRequestError
+
+    owner = headless_owner.HeadlessOwner()
+    host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
+    path = tmp_path / "room.json"
+    (item,) = _media(tmp_path, "upload.wav")
+    host._portal = SimpleNamespace(server=SimpleNamespace(
+        uploads=SimpleNamespace(root=tmp_path)))
+    checkpoint = headless_state.QueueCheckpoint(owner, path)
+    checkpoint.bind_portal(host)
+    write = room_checkpoint.write_checkpoint
+    def disk_full(*args, **kwargs):
+        raise OSError("simulated full disk")
+    monkeypatch.setattr(room_checkpoint, "write_checkpoint", disk_full)
+    payload = {"path": item, "name": "original.wav", "upload_id": "synthetic"}
+    with pytest.raises(PortalRequestError, match="queue recovery is not saved"):
+        host._portal_handle("queue_add", payload)
+    assert host.queue == [item]
+    assert not path.exists()
+    monkeypatch.setattr(room_checkpoint, "write_checkpoint", write)
+    assert host._portal_handle("queue_add", payload) == "Added to the queue."
+    assert host.queue == [item]
+    assert room_checkpoint.load_checkpoint(path).items == (item,)
+    fresh = headless_owner.HeadlessOwner()
+    headless_state.QueueCheckpoint(fresh, path).restore()
+    assert [row["item"] for row in fresh.room.snapshot()["queue"]["items"]] == [item]
+
+
+def test_unowned_profile_refuses_queue_delivery_before_mutation(tmp_path):
+    import pytest
+    import headless_portal
+    import sc_core_steps
+    from portal_errors import PortalRequestError
+
+    owner = headless_owner.HeadlessOwner()
+    host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
+    checkpoint = sc_core_steps.ProfileCheckpoint(
+        headless_state.QueueCheckpoint(owner, tmp_path / "room.json"))
+    checkpoint.bind_portal(host)
+    with pytest.raises(PortalRequestError, match="does not own"):
+        host._portal_handle("queue_add", {"path": "/synthetic.wav"})
+    assert host.queue == []
+
+
+def test_profile_checkpoint_save_reports_the_durability_result(tmp_path, monkeypatch):
+    import sc_core_steps
+
+    owner = headless_owner.HeadlessOwner()
+    assert owner.handle("queue.add", {"media": _media(tmp_path, "a.wav")[0]})["accepted"] is True
+    inner = headless_state.QueueCheckpoint(owner, tmp_path / "room.json")
+    checkpoint = sc_core_steps.ProfileCheckpoint(inner)
+    assert checkpoint.save() is True            # unowned: nothing owed, nothing written
+    assert not (tmp_path / "room.json").exists()
+    checkpoint.owned = True
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(room_checkpoint, "write_checkpoint", refuse)
+    assert checkpoint.save() is False           # a failed write must not read as saved
+    monkeypatch.undo()
+    assert checkpoint.save() is True
+    assert (tmp_path / "room.json").exists()

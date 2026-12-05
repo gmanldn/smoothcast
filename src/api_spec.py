@@ -128,6 +128,11 @@ PATHS: dict[str, dict] = {
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
+    "/api/survey": {
+        "get": _op("Site survey of other devices on the local network; addresses, models and non-SmoothCast devices are host only",
+                   tag="mesh"),
+        "post": _op("Turn the light local-network scan on or off (host only)", csrf=True,
+                    method_body="SurveyPrefs", tag="mesh")},
     "/api/export": {"get": _op("Download queue, history, rooms and preferences as plain files (host only, no secrets)", tag="settings")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
                     "post": _op("Start the one-click update, or stash a dirty checkout and update (host only)", csrf=True)},
@@ -139,6 +144,10 @@ PATHS: dict[str, dict] = {
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
     "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
+    "/api/uploads/probe": {"post": _op(
+        "Ask whether a file is already in this computer's library, cache, the house or your earlier "
+        "uploads before sending its bytes (answers from indexes only; never a path)",
+        csrf=True, method_body="UploadProbe", tag="uploads")},
     "/api/uploads/announce": {"post": _op("Announce a browser file batch before its bytes upload",
                                           csrf=True, method_body="UploadAnnounce", tag="uploads")},
     "/api/uploads/{id}": {
@@ -226,6 +235,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/update", "get"): "room:read",
     ("/api/pool", "get"): "room:read",
     ("/api/network", "get"): "mesh:read",
+    ("/api/survey", "get"): "mesh:read",
+    ("/api/survey", "post"): "room:host",
     ("/api/screens", "get"): "room:read",
     ("/api/screens/{id}", "get"): "room:read",
     ("/api/screens/{id}/poll", "get"): "room:read",
@@ -253,6 +264,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/uploads", "post"): "uploads:create",
     ("/api/uploads/target", "post"): "uploads:create",
     ("/api/uploads/announce", "post"): "uploads:create",
+    ("/api/uploads/probe", "post"): "uploads:create",
     ("/api/uploads/{id}", "put"): "uploads:manage",
     ("/api/uploads/{id}", "delete"): "uploads:manage",
     ("/api/uploads/{id}/complete", "post"): "uploads:manage",
@@ -314,6 +326,8 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film", "list", "select"]},
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
+    "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
+                    "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
         "op": {"type": "string", "enum": ["remove", "sign_out_all", "lock", "unlock", "status"]},
         "participant_id": {"type": "string", "maxLength": 64},
@@ -336,7 +350,7 @@ SCHEMAS = {
         "required": ["archive", "webtorrent", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
-            "trackers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}},
+            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
@@ -351,8 +365,17 @@ SCHEMAS = {
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
         "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
         "id": {"type": "string"}}},
+    "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
+        "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
-        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"}}},
+        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"},
+        # Browser v3 sampled fingerprint: when the requester's own verified copy
+        # is already stored, the host casts/queues it and answers 200
+        # {existing: id} instead of 201 with a new upload (#4014).
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        # Seconds read by the browser from the media header: a provisional length
+        # for Now Playing until the host's ffprobe confirms it (#4000).
+        "duration": {"type": "number", "exclusiveMinimum": 0}}},
 }
 
 

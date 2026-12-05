@@ -100,8 +100,6 @@ jobs:
         run: python -m pytest -q tests/test_agent_pickup_brief.py
       - name: Verify exact-head CI verdict does not trust stale checks
         run: python -m unittest discover -s tests -p test_head_verdict.py
-      - name: Verify GTK dependency bootstrap never bypasses import gate
-        run: python -m unittest discover -s tests -p test_gtk_ci_deps.py
       - name: Enforce owner-controlled main and lazy CI
         run: python -m unittest discover -s tests -p test_owner_ci_policy.py
       - name: Validate fail-closed Flatpak packaging inputs
@@ -188,8 +186,6 @@ jobs:
         run: python -m pytest -q tests/test_mesh_files.py tests/test_mesh_file_wire_bounds.py tests/test_mesh_range_resume.py tests/test_mesh_acquisition_assignment.py tests/test_mesh_acquisition_store.py
       - name: Verify source-second playheads and lock-screen controls
         run: python -m pytest -q tests/test_playhead_projection.py tests/test_media_session_portal.py
-      - name: Verify private queue tooltips and filtered selection
-        run: python -m pytest -q tests/test_queue_row_path_privacy.py
       - name: Verify browser upload resumability and bounded chunks
         run: python -m pytest -q tests/test_portal_uploads.py tests/test_portal_upload_fingerprint.py tests/test_portal_upload_retry.py tests/test_portal_upload_faults.py
       - name: Verify bounded federated search cursors
@@ -316,24 +312,36 @@ jobs:
         env:
           SMOOTHCAST_PERF: '1'
           SMOOTHCAST_PERF_SLACK: '3'
-        run: python -m pytest -q tests/perf -s -p no:cacheprovider
+        run: python -m pytest -q tests/perf -s -p no:cacheprovider --junitxml=search-performance.xml
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ github.sha }}-search-performance
+          path: search-performance.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
-  # GTK LANE (#961): non-blocking; DELETE or retarget to sc_core_daemon at cutover
-  # (docs/GTK_DELETION_MANIFEST.md C2, step 8).
+  # Measures the GTK-free sc_core_daemon entry; non-blocking.
   import-budget:
-    name: Startup import budget (GTK, non-blocking)
+    name: Startup import budget (non-blocking)
     needs: [scope]
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install GTK bindings (system Python)
-        run: python3 scripts/ci/install_gtk_import_deps.py
-      - name: Heavy modules stay off the GUI startup path (no window is opened)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install runtime dependencies (no GTK)
+        run: python -m pip install -e .
+      - name: Heavy modules stay off the daemon startup path
         env:
           SMOOTHCAST_IMPORT_SLACK: '2'
-        run: /usr/bin/python3 scripts/ci/import_budget.py
+        run: python scripts/ci/import_budget.py
 
   lint:
     name: Ruff lint
@@ -450,6 +458,11 @@ jobs:
         # just below it and may only be raised.
         run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto --junitxml=verify-results.xml
 
+      - name: Per-module coverage ratchet for the Settings catalogue
+        if: matrix.python-version == '3.13'
+        # Measured 98% (focused run) on 5 Dec 2026 for #3148; floor may only be raised.
+        run: python -m coverage report --include="src/settings_catalog.py" --fail-under=97
+
       - name: Preserve JUnit evidence for baseline-relative qualification
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -555,15 +568,33 @@ jobs:
           python -m py_compile sc.py smoothcast
       - name: Exercise Python-only setup contracts without installing packages
         run: python -m unittest discover -s tests -p "test_setup_bootstrap.py" -v
+      # Every later step runs even after an earlier red one, so a failed job
+      # always names its failing test ids in JUnit (qualification blocks a
+      # failed job with no JUnit evidence; #3763).
       - name: Install portable test dependencies
+        id: deps
+        if: ${{ !cancelled() }}
         run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10'
+      - name: Record the stdlib-only setup contracts as JUnit evidence
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest -q tests/test_setup_bootstrap.py --junitxml=setup-junit/bootstrap.xml
       - name: Verify persisted native runtime and canonical launcher routing
-        run: python -m pytest -q tests/test_native_runtime_manifest.py tests/test_portable_install_routing.py tests/test_block_gui_launch.py
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest -q tests/test_native_runtime_manifest.py tests/test_portable_install_routing.py tests/test_block_gui_launch.py --junitxml=setup-junit/routing.xml
       - name: Verify Linux checkout refresh without launching a GUI
-        if: runner.os == 'Linux'
-        run: python -m pytest -q tests/test_checkout_refresh.py
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && runner.os == 'Linux' }}
+        run: python -m pytest -q tests/test_checkout_refresh.py --junitxml=setup-junit/checkout-refresh.xml
       - name: Verify pinned Homebrew installer rejection and execution gating
-        run: python -m pytest -q tests/test_homebrew_verify.py
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest -q tests/test_homebrew_verify.py --junitxml=setup-junit/homebrew.xml
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ github.sha }}-setup-${{ matrix.os }}
+          path: setup-junit/*.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
   installed-artifact:
     name: Installed wheel contract (${{ matrix.os }})

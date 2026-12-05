@@ -21,6 +21,7 @@ push to `develop`.
    distinct tickets. Retry definite contention in the assigned lane at most
    three times; stop on uncertainty. Work leases default 30/45/60 minutes;
    `--ttl` permits 30–180.
+   Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
@@ -56,9 +57,9 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Never hold leases to poll CI. Half-hour qualification sweeps deferred closure
-receipts against the prior completed `test` tip. Merged PRs, lightweight PATCH
-checks and red runs are not acceptance. On idle cycles use
+Never hold leases to poll CI. Each qualification sweeps receipts against its
+own snapshot (#3766): named tests passing on every platform close, despite
+unrelated reds. Merged PRs and PATCH checks are not acceptance. On idle cycles use
 `agent.py reconcile --close-tested --limit 30`.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
@@ -92,11 +93,17 @@ Windows JUnit; missing, skipped or failed cases block closure. Sweep order, sele
 
 ## Versions and changelog
 
-Canonical SemVer lives in `src/version.py`; each integrated ticket PR advances
-exactly one PATCH. Source work never edits release metadata. The serial
-coordinator alone generates the final source-bound PATCH using
-`shipment_source(old, source_SHA)` and requests integration. Never regenerate
-the tracked changelog in a ticket PR.
+Canonical SemVer lives in `src/version.py`; `scripts/ci/sync_pyproject.py`
+mirrors it into packaging. Every ticket PR advances exactly one PATCH relative
+to current develop; private work-in-progress commits allocate no public version
+and source work never edits release metadata. `ship` rebases, runs optional
+checks, then appends one version-only commit with subject
+`chore(version): advance shipment PATCH [sc-auto-patch]`
+(`scripts/ci/ship_patch.py:shipment_source`), bound to the preceding source SHA
+by BUILD_ALLOCATION; same-PATCH candidates conflict, never merge silently.
+Recover only a provably generated unmerged tail. Every slice gets a fresh PATCH. Never regenerate the tracked
+changelog in a ticket PR; generate the journal with
+`python3 scripts/ci/changelog.py --revision origin/develop`.
 
 ### Serial integration and required identity
 

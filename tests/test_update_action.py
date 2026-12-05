@@ -117,7 +117,9 @@ def test_spawn_relaunch_detaches_through_canonical_launcher(tmp_path, monkeypatc
     assert ua.spawn_relaunch(tmp_path, delay=0.25)
     assert len(calls) == 1
     args, options = calls[0]
-    assert args[0] == ["sh", "-c", 'sleep 0.25; exec "$0" "$1"', sys.executable, str(launcher)]
+    assert args[0] == ["sh", "-c", 'sleep 0.25; exec "$0" "$1" "$2"', sys.executable,
+                       str(launcher), "--minimised"]
+    assert options["env"]["SMOOTHCAST_NO_BROWSER"] == "1"
     assert options["cwd"] == Path(tmp_path)
     assert options["start_new_session"] is True
     assert options["stdin"] is ua.subprocess.DEVNULL

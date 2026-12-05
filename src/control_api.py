@@ -49,11 +49,12 @@ from pathlib import Path
 import secrets
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import cli_control
+from http_listener import ThreadingHTTPServer
 import store
 import command_trace
 import version

@@ -275,3 +275,79 @@ def test_status_says_starting_until_the_receiver_load_settles():
     work.pop()()  # the receiver accepted the LOAD
     settled = h.status()
     assert settled["state"] == "PLAYING" and settled["state_label"] == "Playing"
+
+
+def test_headless_status_publishes_and_revokes_real_preview_capabilities(tmp_path):
+    from types import SimpleNamespace
+    import portal_cover
+    import portal_preview
+    import streamer
+
+    h = host()
+    path = tmp_path / "Film.2001.mkv"
+    info = streamer.MediaInfo(path=path, duration=90.0, vcodec="h264", video_stream_index=2)
+    work = []
+    preview = portal_preview.PreviewBridge(work.append)
+    cover = portal_cover.CoverBridge(work.append)
+    h._portal = SimpleNamespace(server=SimpleNamespace(preview_bridge=preview, cover_bridge=cover))
+    selected = [("1", info)]
+    h.owner.preview_media = lambda item: selected[0] if item == str(path) else None
+    def publish(item):
+        doc = dict(duration=90.0, state="PLAYING", busy=False, can_seek=True)
+        h._publish_preview(doc, item)
+        return doc
+    first = publish(str(path))
+    assert first["can_preview"] and preview.current(first["preview_id"])
+    assert first["cover_title"] == "Film" and first["cover_year"] == 2001
+    assert cover.current(first["cover_id"])
+    assert len(work) == 1  # only artwork; no decoder on status
+    assert publish(str(path)) == first and len(work) == 1
+    selected[0] = ("2", info)
+    second = publish(str(path))
+    assert second["preview_id"] != first["preview_id"]
+    assert not preview.current(first["preview_id"])
+    idle = publish(None)
+    assert not idle["can_preview"] and idle["cover_id"] is None
+    assert not preview.current(second["preview_id"])
+
+
+def test_owned_live_status_preserves_original_upload_title_and_source_clock(monkeypatch):
+    import headless_position
+    from types import SimpleNamespace
+
+    now = [100.0]
+    monkeypatch.setattr(headless_position.time, "monotonic", lambda: now[0])
+    path = "/uploads/gkva5cCF18DLhigVn8TVSJGq9IRBSqbN.mp4"
+    clock = headless_position.StreamClock()
+    clock.start(30, 4538, 1.5)
+    h = host()
+    port = SimpleNamespace(name="TV", load=lambda *_: True,
+                           duration_for=lambda _: 4538,
+                           playback_display=lambda item: clock.display() if item == path else None)
+    h.owner.attach(port)
+    h._portal_note_display_name(path, "The Iron Giant (1999).mp4")
+    h._enqueue([path])
+    assert h.owner.handle("play", {"media": path})["accepted"]
+    assert "Iron Giant" in h.status()["title"]
+    assert "gkva5" not in h.status()["title"]
+    assert h.status()["position"] == 30
+    now[0] += 2
+    h._publish_portal_status()
+    snap = h._portal_status.read()
+    assert snap["position"] == pytest.approx(33)
+    assert snap["duration"] == 4538 and snap["rate"] == 1.5
+    now[0] += 2
+    h._publish_portal_status()
+    assert h._portal_status.read()["position"] == pytest.approx(36)
+    clock.observe({"player_state": "BUFFERING", "current_time": 4}, True)
+    h._publish_portal_status()
+    assert h._portal_status.read()["state"] == "BUFFERING"
+    now[0] += 5
+    assert h.status()["position"] == pytest.approx(36)
+    clock.transport("PLAYING", 120)
+    now[0] += 2
+    assert h.status()["position"] == pytest.approx(123)
+    clock.transport("PAUSED")
+    now[0] += 3
+    assert h.status()["position"] == pytest.approx(123)
+    assert h.status()["state"] == "PAUSED"

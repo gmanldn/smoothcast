@@ -191,7 +191,7 @@ def test_completed_media_is_enumerable_after_manager_restart(tmp_path):
         entries = recovered.completed_media()
         assert entries == [{"id": upload_id, "name": "film.mkv", "size": 3,
                             "path": tmp_path / f"{upload_id}.mkv"}]
-        assert recovered._uploads == {}  # Inventory does not recreate playback intent.
+        assert recovered.status("owner", upload_id)["dispatch_state"] == "not_submitted"  # No playback replay.
     finally:
         recovered.close()
 
@@ -301,7 +301,7 @@ def _transfer_100mib(root, monkeypatch, checkpoint_bytes):
     total = 100 * 1024 * 1024
     monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", checkpoint_bytes)
     monkeypatch.setattr(portal_uploads, "CHECKPOINT_SECONDS", 1e9)
-    manager = portal_uploads.UploadManager(root)
+    manager = portal_uploads.UploadManager(root, clock=lambda: 100.0)
     try:
         upload_id = manager.create("owner", "film.mkv", total)["id"]
         real_sync = os.fsync
@@ -378,3 +378,377 @@ def test_checkpoint_temp_from_shared_writer_is_swept_on_restart(tmp_path):
     portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0).close()
     assert not temp.exists()
     first.close()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_restart_after_rename_before_catalogue_publish(tmp_path, monkeypatch, changed):
+    from types import SimpleNamespace
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    previous, replacement = "p" * 43, "n" * 43
+    uid = first.create(previous, "film.mkv", 3)["id"]
+    first.append(previous, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    original_put = MediaCatalogue.put
+
+    def fail_publish(catalogue, record):
+        if record.state == "published":
+            raise sqlite3.OperationalError("simulated interrupted publish")
+        original_put(catalogue, record)
+
+    monkeypatch.setattr(MediaCatalogue, "put", fail_publish)
+    with pytest.raises(portal_uploads.UploadError):
+        first.finalize(previous, uid)
+    final = tmp_path / f"{uid}.mkv"
+    assert final.read_bytes() == b"abc"
+    assert not (tmp_path / f"{uid}.partial").exists()
+    assert (tmp_path / f"{uid}.upload.json").exists()
+    first.close()
+    if changed:
+        final.write_bytes(b"bad")
+    monkeypatch.setattr(MediaCatalogue, "put", original_put)
+    monkeypatch.setattr("streamer.ffprobe", lambda _: SimpleNamespace(
+        duration=10.0, audio_streams=[], has_video=True))
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.rebind_recovered_owner(previous, replacement) == 1
+        with pytest.raises(portal_uploads.UploadError):
+            second.status(previous, uid)
+        status = second.status(replacement, uid)
+        assert status["received"] == status["committed"] == 3
+        assert not status["complete"] and status["queue_only"]
+        assert second.room_transfers()[0]["committed"] == 3
+        if changed:
+            with pytest.raises(portal_uploads.UploadError, match="checksum"):
+                second.finalize(replacement, uid)
+            assert not second.status(replacement, uid)["complete"]
+            assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "verified"
+        else:
+            path, name, dispatch = second.finalize(replacement, uid)
+            assert path == final and name == "film.mkv" and dispatch
+            assert second.status(replacement, uid)["complete"]
+            assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "published"
+    finally:
+        second.close()
+
+
+def test_orderly_bounce_preserves_identity_and_committed_bytes(tmp_path, monkeypatch):
+    now = [100.0]
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
+    previous, replacement = "p" * 43, "n" * 43
+    uid = first.create(previous, "film.mkv", 9)["id"]
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    first.append(previous, uid, "bytes 0-2/9", 3, BytesIO(b"abc"))
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 100)
+    first.append(previous, uid, "bytes 3-5/9", 3, BytesIO(b"def"))
+    first.close()
+    now[0] += 6 * 24 * 60 * 60
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
+    assert second.rebind_recovered_owner(previous, replacement) == 1
+    status = second.status(replacement, uid)
+    assert status["id"] == uid
+    assert (status["received"], status["committed"]) == (3, 3)
+    assert status["queue_only"] and not status["complete"]
+    assert (tmp_path / f"{uid}.partial").read_bytes() == b"abc"
+    with pytest.raises(portal_uploads.UploadError):
+        second.status(previous, uid)
+    second.append(replacement, uid, "bytes 3-8/9", 6, BytesIO(b"defghi"))
+    assert (tmp_path / f"{uid}.partial").read_bytes() == b"abcdefghi"
+    second.close()
+
+
+def test_published_catalogue_media_is_not_evicted_by_age_alone(tmp_path):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    uid = first.create("owner", "film.mkv", 3)["id"]
+    first.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = first.finalize("owner", uid)
+    first.finish_dispatch("owner", uid, accepted=True)
+    first.close()
+    os.utime(final, (100, 100))
+    second = portal_uploads.UploadManager(
+        tmp_path, clock=lambda: 101 + portal_uploads.COMPLETED_TTL_SECONDS)
+    try:
+        assert final.read_bytes() == b"abc"
+        assert second.completed_media()[0]["id"] == uid
+    finally:
+        second.close()
+
+
+def test_cancel_is_not_undone_by_graceful_bounce(tmp_path):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    uid = first.create("owner", "film.mkv", 6, queue_only=True)["id"]
+    first.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    first.cancel("owner", uid)
+    first.close()
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        with pytest.raises(portal_uploads.UploadError):
+            second.status("owner", uid)
+        assert not (tmp_path / f"{uid}.partial").exists()
+    finally:
+        second.close()
+
+
+def test_accepted_receipt_survives_restart_and_does_not_redispatch(tmp_path, monkeypatch):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    old, new = "p" * 43, "n" * 43
+    uid = first.create(old, "film.mkv", 3)["id"]
+    first.append(old, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    path, _, dispatch = first.finalize(old, uid)
+    assert dispatch
+    first.finish_dispatch(old, uid, accepted=True)
+    assert first.status(old, uid)["receipt_saved"]
+    first.close()
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.rebind_recovered_owner(old, new) == 1
+        with pytest.raises(portal_uploads.UploadError):
+            second.status(old, uid)
+        status = second.status(new, uid)
+        assert status["complete"] and status["receipt_saved"]
+        assert status["dispatch_state"] == "accepted"
+        assert second.finalize(new, uid) == (path, "film.mkv", False)
+        assert path.read_bytes() == b"abc"
+    finally:
+        second.close()
+
+
+def test_receipt_write_failure_retries_storage_not_room_action(tmp_path, monkeypatch):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    uid = first.create("owner", "film.mkv", 3)["id"]
+    first.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    assert first.finalize("owner", uid)[2]
+    write = first._write_metadata
+
+    def fail(_upload):
+        raise OSError("simulated disk full")
+
+    monkeypatch.setattr(first, "_write_metadata", fail)
+    with pytest.raises(portal_uploads.UploadError, match="receipt"):
+        first.finish_dispatch("owner", uid, accepted=True)
+    assert not first.status("owner", uid)["receipt_saved"]
+    monkeypatch.setattr(first, "_write_metadata", write)
+    assert first.finalize("owner", uid)[2] is False
+    assert first.status("owner", uid)["receipt_saved"]
+    first.close()
+
+
+def test_queue_receipt_revocation_preserves_media_but_not_access(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import hashlib
+
+    monkeypatch.setattr("streamer.ffprobe", lambda _: SimpleNamespace(
+        duration=10.0, audio_streams=[], has_video=True))
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    old, new = "p" * 43, "n" * 43
+    uid = first.create(old, "film.mkv", 3)["id"]
+    first.append(old, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    path, _, _ = first.finalize(old, uid, queue_only=True)
+    first.finish_dispatch(old, uid, accepted=True)
+    assert first.status(old, uid)["queue_only"]
+    first.revoke_owner_keys({hashlib.sha256(old.encode()).hexdigest()})
+    first.close()
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.rebind_recovered_owner(old, new) == 0
+        with pytest.raises(portal_uploads.UploadError):
+            second.status(new, uid)
+        assert path.read_bytes() == b"abc"
+        assert second.completed_media()[0]["id"] == uid
+    finally:
+        second.close()
+
+
+def test_unsaved_receipt_remains_visible_and_fences_update(upload, monkeypatch):
+    manager, now = upload
+    uid = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    assert manager.finalize("owner", uid)[2]
+    assert manager.transfers_active()
+    original = manager._write_metadata
+    def full_disk(_upload):
+        raise OSError("disk full")
+    monkeypatch.setattr(manager, "_write_metadata", full_disk)
+    with pytest.raises(portal_uploads.UploadError, match="receipt"):
+        manager.finish_dispatch("owner", uid, accepted=True)
+    assert manager.transfers_active()
+    row, = manager.room_transfers()
+    assert row["stage"] == "receipt_pending"
+    assert row["received"] == row["committed"] == 3
+    monkeypatch.setattr(manager, "_write_metadata", original)
+    assert manager.finalize("owner", uid)[2] is False
+    assert not manager.transfers_active()
+    assert manager.room_transfers() == []
+
+
+def test_receipt_expiry_in_live_daemon_does_not_evict_media(upload):
+    manager, now = upload
+    uid = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = manager.finalize("owner", uid)
+    manager.finish_dispatch("owner", uid, accepted=True)
+    now[0] += portal_uploads.PARTIAL_TTL_SECONDS - 1
+    assert manager.status("owner", uid)["receipt_saved"]
+    now[0] += 1
+    with pytest.raises(portal_uploads.UploadError):
+        manager.status("owner", uid)
+    manager.sweep_stale(force=True)
+    assert uid not in manager._uploads
+    assert not (manager.root / f"{uid}.upload.json").exists()
+    assert final.read_bytes() == b"abc"
+    assert manager.completed_media()[0]["id"] == uid
+
+
+def test_revoking_unaccepted_published_upload_preserves_catalogue_media(upload):
+    import hashlib
+    manager, _ = upload
+    uid = manager.create("owner", "film.mkv", 3)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = manager.finalize("owner", uid)
+    manager.finish_dispatch("owner", uid, accepted=False)
+    manager.revoke_owner_keys({hashlib.sha256(b"owner").hexdigest()})
+    assert final.read_bytes() == b"abc"
+    assert manager.completed_media()[0]["id"] == uid
+    with pytest.raises(portal_uploads.UploadError):
+        manager.status("owner", uid)
+
+
+DAY = 24 * 60 * 60
+
+
+def _catalogue(root):
+    manager = portal_uploads.UploadManager(root, clock=lambda: 100.0)
+    try:
+        return manager._media_catalogue()
+    finally:
+        manager.close()
+
+
+def _checkpointed(tmp_path, clock, name="song.mp3", data=b"abc"):
+    manager = portal_uploads.UploadManager(tmp_path, clock=clock)
+    uid = manager.create("owner", name, len(data), queue_only=True)["id"]
+    manager.append("owner", uid, f"bytes 0-{len(data) - 1}/{len(data)}", len(data), BytesIO(data))
+    manager._uploads[uid].committed = len(data)
+    manager._write_metadata(manager._uploads[uid])
+    manager.close()
+    return uid
+
+
+def test_restart_recovers_checkpoint_when_clock_stepped_backwards(tmp_path):
+    uid = _checkpointed(tmp_path, lambda: 10_000.0)
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 4_000.0)
+    try:
+        assert second.status("owner", uid)["committed"] == 3
+        assert (tmp_path / f"{uid}.upload.json").exists()
+        # Retention restarts from the (earlier) recovery clock, not the future stamp.
+        second._clock = lambda: 4_000.0 + portal_uploads.PARTIAL_TTL_SECONDS - 1
+        second.sweep_stale(force=True)
+        assert (tmp_path / f"{uid}.partial").read_bytes() == b"abc"
+    finally:
+        second.close()
+
+
+@pytest.mark.parametrize("created,last", [(5.0, 2.0), (1.0, float("inf")), (1.0, float("nan"))])
+def test_malformed_checkpoint_timestamps_are_still_rejected(tmp_path, created, last):
+    uid = _checkpointed(tmp_path, lambda: 10.0)
+    meta = tmp_path / f"{uid}.upload.json"
+    text = meta.read_text(encoding="ascii")
+    import json
+    data = json.loads(text)
+    data["created_at"], data["last_at"] = created, last
+    meta.write_text(json.dumps(data), encoding="ascii")
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 20.0)
+    try:
+        with pytest.raises(portal_uploads.UploadError):
+            second.status("owner", uid)
+        assert not meta.exists()
+    finally:
+        second.close()
+
+
+def test_recovery_retention_boundary_is_exactly_seven_days(tmp_path):
+    uid = _checkpointed(tmp_path, lambda: 100.0)
+    ttl = portal_uploads.PARTIAL_TTL_SECONDS
+    assert ttl == 7 * DAY
+    inside = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0 + ttl)
+    try:
+        assert inside.status("owner", uid)["committed"] == 3
+    finally:
+        inside.close()
+    outside = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0 + ttl + 1)
+    try:
+        with pytest.raises(portal_uploads.UploadError):
+            outside.status("owner", uid)
+    finally:
+        outside.close()
+
+
+def _promoted_by_hand(tmp_path, state="verified", size_on_disk=3, display="film.mkv"):
+    import hashlib
+    from media_catalogue import MediaRecord
+    uid = _checkpointed(tmp_path, lambda: 100.0, name="film.mkv")
+    (tmp_path / f"{uid}.partial").rename(tmp_path / f"{uid}.mkv")
+    (tmp_path / f"{uid}.mkv").write_bytes(b"abc"[:size_on_disk] + b"x" * (size_on_disk - 3))
+    _catalogue(tmp_path).put(MediaRecord(
+        uid, hashlib.sha256(b"abc").hexdigest(), 3, display, state, uid))
+    return uid
+
+
+def test_promoted_recovery_accepts_verified_matching_record(tmp_path):
+    uid = _promoted_by_hand(tmp_path)
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.status("owner", uid)["committed"] == 3
+    finally:
+        second.close()
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"size_on_disk": 2}, {"size_on_disk": 4}, {"state": "receiving"},
+    {"state": "unavailable"}, {"display": "other.mkv"}])
+def test_promoted_recovery_rejects_wrong_size_or_catalogue_identity(tmp_path, kwargs):
+    uid = _promoted_by_hand(tmp_path, **kwargs)
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        with pytest.raises(portal_uploads.UploadError):
+            second.status("owner", uid)
+        assert (tmp_path / f"{uid}.mkv").exists()  # ambiguous bytes are preserved
+    finally:
+        second.close()
+
+
+def test_sweep_protects_verified_untracked_partial_and_expires_unprotected(tmp_path):
+    import hashlib
+    from media_catalogue import MediaRecord
+    protected, orphan, recent = "a" * 32, "b" * 32, "c" * 32
+    for name in (protected, orphan, recent):
+        (tmp_path / f"{name}.partial").write_bytes(b"abc")
+    _catalogue(tmp_path).put(MediaRecord(
+        protected, hashlib.sha256(b"abc").hexdigest(), 3, "film.mkv", "verified", protected))
+    now = 10_000_000.0
+    old = now - portal_uploads.PARTIAL_TTL_SECONDS - 10
+    for name in (protected, orphan):
+        os.utime(tmp_path / f"{name}.partial", (old, old))
+    os.utime(tmp_path / f"{recent}.partial", (now - 10, now - 10))
+    manager = portal_uploads.UploadManager(tmp_path, clock=lambda: now, disk_usage=lambda p: None)
+    try:
+        manager.sweep_stale(force=True)
+        assert (tmp_path / f"{protected}.partial").exists()
+        assert not (tmp_path / f"{orphan}.partial").exists()
+        assert (tmp_path / f"{recent}.partial").exists()
+    finally:
+        manager.close()
+
+
+def test_verified_tracked_upload_is_not_expired_by_age(tmp_path):
+    now = [100.0]
+    manager = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
+    uid = manager.create("owner", "song.mp3", 3, queue_only=True)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    upload = manager._uploads[uid]
+    upload.media_digest = "0" * 64  # verified, promotion still pending
+    now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 10
+    try:
+        with manager._lock:
+            manager._expire_uploads()
+        assert uid in manager._uploads and upload.partial_path.exists()
+    finally:
+        manager.close()

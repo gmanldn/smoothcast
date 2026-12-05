@@ -3,13 +3,17 @@ name: PR identity integrity
 on:
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  # Merge queue (#3889): the same required check runs on the queue's combined
+  # commit. Keep pull_request above; both events report this one check name.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-identity-${{ github.event.pull_request.number }}
+  group: pr-identity-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -18,15 +22,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
+      # Legacy ticket clients must not independently integrate. This is a
+      # handoff gate, not proof of coordinator identity; strict required
+      # exact-head checks remain mandatory.
+      - name: Require serial coordinator handoff for ticket PRs
+        if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'sc/issue-') && !contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')
+        run: |
+          echo "Ticket must be handed to the serial integration coordinator (#3910)" >&2
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Validate the exact PR against the current develop base
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -34,12 +48,37 @@ jobs:
           # observation is enough to reject a stale base; don't fetch objects
           # for a candidate we must refuse anyway.
           remote_base="$(git ls-remote --exit-code --refs origin refs/heads/develop)"
-          test "$remote_base" = "$(printf '%s\trefs/heads/develop' "$BASE")" || {
-            echo "Develop advanced; refresh this PR and rerun the check" >&2
-            exit 1
-          }
-          test "$(git rev-parse HEAD^1)" = "$BASE"
-          test "$(git rev-parse HEAD^2)" = "$HEAD"
+          remote_sha="${remote_base%%$'\t'*}"
+          if [ "$EVENT" = merge_group ]; then
+            # The queue's combined commit must be a merge of the exact queue
+            # base and one PR head. The base may be an earlier queue entry, so
+            # require only that the current develop tip is contained in it;
+            # a develop that moved outside the queue still fails closed.
+            test "$(git rev-parse HEAD)" = "$QUEUE_HEAD"
+            test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
+            test "$(git rev-parse HEAD^1)" = "$BASE"
+            git merge-base --is-ancestor "$remote_sha" "$BASE" || {
+              echo "Develop advanced outside the queue; requeue this PR" >&2
+              exit 1
+            }
+            HEAD="$(git rev-parse HEAD^2)"
+            # The queue ref does not name the source branch. Treat every queued
+            # candidate as an ordinary ticket PR: release-branch rules are never
+            # relaxed, so a release PR fails the ticket rules rather than passing.
+            BRANCH=""
+          else
+            # github.event.pull_request.base.sha is only refreshed lazily when
+            # develop moves, so a PR the coordinator re-pushed just after a
+            # merge carries a stale value and could never pass (deadlock).
+            # The merge commit's first parent is the develop tip GitHub merged
+            # into; the exact-tip fence below still rejects a moved develop.
+            BASE="$(git rev-parse HEAD^1)"
+            test "$remote_base" = "$(printf '%s\trefs/heads/develop' "$BASE")" || {
+              echo "Develop advanced; refresh this PR and rerun the check" >&2
+              exit 1
+            }
+            test "$(git rev-parse HEAD^2)" = "$HEAD"
+          fi
           # Use the trusted base's guard, not the candidate's implementation.
           guard="$(mktemp -d)"
           for file in check_pr_identity.py check_version_history.py ship_patch.py; do

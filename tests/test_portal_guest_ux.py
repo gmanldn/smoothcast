@@ -307,7 +307,9 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     expired = _fn("expireSession")
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
-    assert 'id="queueHeading" tabindex="-1"' in portal._HTML
+    assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
+    assert 'id="queueHeading" class="queue-sr-heading" tabindex="-1">Queue</h2>' in portal._HTML
+    assert 'id="homeHeading" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
         pytest.skip("Node.js required to test focus transitions")
     harness = r"""
@@ -325,8 +327,9 @@ const location={hash:""};
 const window={};
 const loginButton=elements.loginButton;
 let csrf="paired",shortcutState={},statusFailures=3,uploading=false,activeUploadController=null,roomRenameEdit={session:"paired"};
-let playhead=null,playheadTimer=null;
+let playhead=null,playheadTimer=null,transportRollback={},forgotLive=0;
 function stopPlayhead(){}
+function forgetLiveSnapshot(){forgotLive++}
 const pendingControls={clear(){}};const roomEvents={stop(){}};
 function syncRemoteWakeLock(){}
 function resetUploadBatch(){}
@@ -345,6 +348,8 @@ assert.equal(elements.pin.focusCount,0);
 assert.match(elements.error.textContent,/name to rejoin/);
 assert.equal(elements.login.hidden,false);
 assert.equal(elements.dashboard.hidden,true);
+assert.equal(forgotLive,1,"an expired session forgets the cached Live card");
+assert.equal(transportRollback,null);
 """
     subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + scenario,
                    check=True, text=True, timeout=30)
@@ -738,6 +743,7 @@ def test_mesh_retry_timer_is_cancelled_on_room_exit_and_tab_resume():
     harness = r"""
 const assert = require("node:assert/strict");
 let retry = null,backoff=3000,tid=0;
+const meshRandom=()=>0;
 const document={hidden:false};
 const scheduled=new Map(),cancellations=[];
 function setTimeout(callback,ms){const id=++tid;scheduled.set(id,{callback,ms});return id}
@@ -1010,6 +1016,16 @@ class Node{
   remove(){const p=this.parent;if(p){p.children.splice(p.children.indexOf(this),1);this.parent=null}}
 }
 const queueElement=new Node(),document={createElement(){made++;return new Node()}};
+// Model the new persistent header as well as the existing queue DOM.
+// The badge counts attribute writes: an unchanged repaint must write nothing (MutationObserver loop class, #4041).
+let badgeWrites=0;
+class Badge extends Node{
+  get hidden(){return this._hidden}set hidden(v){badgeWrites++;this._hidden=v}
+  get title(){return this._title||""}set title(v){badgeWrites++;this._title=v}
+}
+const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,id==="barTransfers"?new Badge():new Node()]));
+const $=id=>header.get(id)||null;
+const monitorText=(id,text)=>{const node=$(id);if(node)node.textContent=String(text)};
 const requestAnimationFrame=f=>{f();return 0};
 const mediaKindLabel=x=>x,fileUnits=x=>String(x);
 const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"",clock=x=>String(x),performance={now:()=>0};
@@ -1022,10 +1038,17 @@ const q=queueElement;
 renderRoomTransfers({room_transfers:[a,b]});
 const first=q.children[0],second=q.children[1],count=made,initialMoves=moves;
 assert.equal(first.children[1].firstChild.textContent,"Uploading 0%");
+assert.equal($("barTransfers").hidden,false);
+assert.equal($("barTransferCount").textContent,"2 ↑");
+assert.equal($("barTransferProgress").textContent,"0%");
+const writes=badgeWrites;
+renderRoomTransfers({room_transfers:[a,b]});
+assert.equal(badgeWrites,writes,"an unchanged repaint must not rewrite the header badge");
 renderRoomTransfers({room_transfers:[{...a,received:60,stage:"receiving"},b]});
 assert.equal(made,count);assert.equal(moves,initialMoves);
 assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
 assert.equal(first.children[1].firstChild.textContent,"Uploading 60%");
+assert.equal($("barTransferProgress").textContent,"30%");
 renderRoomTransfers({room_transfers:[b]});
 assert.equal(q.children[0],second);assert.equal(q.children.length,1);assert.equal(made,count);
 // An optimistic local row shows at once and is replaced by the server row with the same public transfer id (#1812).
@@ -1044,6 +1067,7 @@ renderRoomTransfers({room_transfers:[],active:true,title:"Playing film",state:"B
 assert.equal(q.children[0].children[1].firstChild.textContent,"Buffering");
 renderRoomTransfers({room_transfers:[]});localUploadProgress("choose",0,0,"");
 assert.equal(q.children.length,0);
+assert.equal($("barTransfers").hidden,true);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
                    text=True, check=True, timeout=30)

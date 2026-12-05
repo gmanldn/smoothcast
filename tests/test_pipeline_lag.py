@@ -62,7 +62,7 @@ def test_gh_facts_three_calls_and_failures_named():
         return None if "pr" in cmd and "merged" in cmd else json.dumps([{"number": 1}])
 
     f = pl.gh_facts(fake)
-    assert len(seen) == 3 and f["unavailable"] == ["promotions"] and f["run"] == {"number": 1}
+    assert len([c for c in seen if c[2] != "view"]) == 3 and f["unavailable"] == ["promotions"] and f["run"] == {"number": 1}
 
 
 def test_gh_missing_is_offline_safe():
@@ -77,3 +77,52 @@ def test_gather_cache_skips_gh(tmp_path, monkeypatch):
     monkeypatch.setattr(pl, "_run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("gh called")) if a[0][0] == "gh" else None)
     out = pl.gather(Path(tmp_path), now=NOW)
     assert out["queue"] == []
+
+
+def test_last_qualify_skips_plan_only_ticks():
+    """#3766: every develop push ticks the planner; the board reports the last real qualification."""
+    tick = {"databaseId": 3, "status": "completed", "conclusion": "success",
+            "startedAt": "2026-12-05T08:00:00Z", "updatedAt": "2026-12-05T08:01:00Z"}
+    real = {"databaseId": 2, "status": "completed", "conclusion": "failure",
+            "startedAt": "2026-12-05T03:30:00Z", "updatedAt": "2026-12-05T04:40:00Z"}
+    assert pl.real_run([tick, dict(tick, databaseId=4), real]) == real
+    assert pl.real_run([tick]) == tick and pl.real_run([]) is None
+    f = pl.gh_facts(lambda cmd: json.dumps([tick, real]) if "run" in cmd else "[]")
+    assert f["run"] == real
+
+
+def test_queue_counts_only_actionable_prs_and_says_why():
+    q = [{"createdAt": iso(300), "headRefName": "sc/ship-slots-3271"},
+         {"createdAt": iso(200), "headRefName": "sc/issue-1-ab", "mergeStateStatus": "DIRTY"},
+         {"createdAt": iso(100), "headRefName": "sc/issue-2-ab", "statusCheckRollup": [{"description": "preserved; not handed off"}]},
+         {"createdAt": iso(4), "headRefName": "sc/issue-3-ab", "mergeStateStatus": "CLEAN"}]
+    r = pl.build_report(data(queue=q), NOW)
+    assert r["queue"]["ready"] == 1 and not r["queue"]["stalled"] and round(r["queue"]["oldest_min"]) == 4
+    assert r["queue"]["skipped"] == {"branch not sc/issue-N-": 1, "conflicting": 1, "preserved": 1}
+    text = "\n".join(pl.render(r))
+    assert "skipped 3 not actionable" in text and "1 conflicting" in text
+
+
+def job(name, started):
+    return {"name": name, "startedAt": started, "conclusion": "success" if started.startswith("2026") else None}
+
+
+def test_last_qualify_skips_never_started_and_plan_only_runs():
+    zero = {"databaseId": 9, "status": "completed", "conclusion": "cancelled",
+            "startedAt": "2026-12-05T09:00:00Z", "updatedAt": "2026-12-05T09:20:00Z"}
+    plan = dict(zero, databaseId=8)
+    real = dict(zero, databaseId=7, conclusion="success")
+    jobs = {9: [], 8: [job("Plan", "2026-12-05T08:00:00Z"), job("lane", "0001-01-01T00:00:00Z")],
+            7: [job("Plan", "2026-12-05T07:00:00Z"), job("lane unit", "2026-12-05T07:01:00Z")]}
+    assert pl.real_run([zero, plan, real], lambda r: jobs[r["databaseId"]]) == real
+    assert pl.real_run([zero, plan], lambda r: jobs[r["databaseId"]]) is None
+
+    def fake(cmd):
+        if cmd[2] == "view":
+            return json.dumps({"jobs": jobs[int(cmd[3])]})
+        return json.dumps([zero, plan, real]) if cmd[1] == "run" else "[]"
+
+    f = pl.gh_facts(fake)
+    assert f["run"] == real and f["newest_run"] == zero
+    r = pl.build_report(data(run=f["run"], newest_run=f["newest_run"]), NOW)
+    assert any(line.startswith("newest qualify run: cancelled") for line in pl.render(r))

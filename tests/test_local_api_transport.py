@@ -164,3 +164,160 @@ def test_non_socket_file_at_path_is_never_deleted(short_ipc_path):
         srv.start()
     srv.close()
     assert path.read_text() == "user data"
+
+
+
+def test_close_wakes_listener_before_join():
+    from unittest.mock import Mock
+
+    srv = transport.LocalApiServer("unused", lambda *_: None)
+    calls = []
+    srv._sock = Mock()
+    srv._sock.shutdown.side_effect = lambda *a: calls.append("wake")
+    srv._sock.close.side_effect = lambda: calls.append("close")
+    srv._thread = Mock()
+    srv._thread.join.side_effect = lambda **kw: calls.append("join")
+    srv.close()
+    assert calls == ["wake", "join", "close"]
+    assert srv._sock is None
+
+
+def test_failed_listener_worker_rolls_back_endpoint(short_ipc_path, monkeypatch):
+    runtime = transport.task_runtime.shared()
+    original = runtime.spawn_daemon
+    monkeypatch.setattr(runtime, "spawn_daemon", lambda *a, **kw: None)
+    path = short_ipc_path / "rollback" / "core.sock"
+    srv = transport.LocalApiServer(path, lambda *_: None)
+    with pytest.raises(RuntimeError, match="worker unavailable"):
+        srv.start()
+    assert not path.exists()
+    assert srv._sock is None and srv._lock_fd is None
+    monkeypatch.setattr(runtime, "spawn_daemon", original)
+    replacement = transport.LocalApiServer(path, lambda *_: 1).start()
+    try:
+        assert transport.request(path, "status")["result"] == 1
+    finally:
+        replacement.close()
+
+
+def test_cancelled_accepted_client_is_closed_without_dispatch():
+    from unittest.mock import Mock
+
+    handler = Mock()
+    srv = transport.LocalApiServer("unused", handler)
+    srv._scope.cancel()
+    client, remote = socket.socketpair()
+    try:
+        srv._client(client)
+        assert client.fileno() == -1
+        handler.assert_not_called()
+    finally:
+        remote.close()
+
+
+def test_accept_returning_after_stop_closes_connection(monkeypatch):
+    from unittest.mock import Mock
+
+    srv = transport.LocalApiServer("unused", lambda *_: None)
+    listener, conn = Mock(), Mock()
+    def accept():
+        srv._stop.set()
+        return conn, None
+    listener.accept.side_effect = accept
+    srv._sock = listener
+    runtime = transport.task_runtime.shared()
+    monkeypatch.setattr(runtime, "spawn_daemon", lambda *a, **kw: pytest.fail("late client spawned"))
+    srv._serve()
+    conn.close.assert_called_once_with()
+
+
+def test_close_cancels_the_client_scope_so_late_clients_are_dropped(short_ipc_path):
+    path = short_ipc_path / "scope" / "core.sock"
+    srv = transport.LocalApiServer(path, lambda *_: 1).start()
+    scope = srv._scope
+    assert not scope.cancelled
+    srv.close()
+    assert scope.cancelled
+
+
+def test_cancellation_during_read_never_dispatches_or_replies(monkeypatch):
+    from unittest.mock import Mock
+
+    handler = Mock()
+    srv = transport.LocalApiServer("unused", handler)
+    client, remote = socket.socketpair()
+    monkeypatch.setattr(transport, "_read_line", lambda conn: srv._scope.cancel() or b'{"op":"status"}')
+    try:
+        remote.settimeout(1)
+        srv._client(client)
+        handler.assert_not_called()
+        assert client.fileno() == -1
+        assert remote.recv(16) == b""  # closed without a reply
+    finally:
+        remote.close()
+
+
+@pytest.mark.parametrize("spawned", ["none", "raises"])
+def test_accepted_connection_is_closed_when_no_worker_takes_it(monkeypatch, spawned):
+    from unittest.mock import Mock
+
+    srv = transport.LocalApiServer("unused", lambda *_: None)
+    listener, conn = Mock(), Mock()
+    calls = []
+
+    def accept():
+        calls.append(1)
+        if len(calls) > 1:
+            srv._stop.set()
+            raise OSError("done")
+        return conn, None
+    listener.accept.side_effect = accept
+    srv._sock = listener
+
+    def spawn(*a, **kw):
+        if spawned == "raises":
+            raise RuntimeError("no workers")
+
+    monkeypatch.setattr(transport.task_runtime.shared(), "spawn_daemon", spawn)
+    if spawned == "raises":
+        with pytest.raises(RuntimeError):
+            srv._serve()
+    else:
+        srv._serve()
+    conn.close.assert_called_once_with()
+
+
+def test_cancelled_scope_still_runs_cleanup_of_an_accepted_client(monkeypatch):
+    """The worker must still run after cancellation, or the accepted socket would leak open."""
+    srv = transport.LocalApiServer("unused", lambda *_: None)
+    listener = type("L", (), {})()
+    client, remote = socket.socketpair()
+    seen = []
+    def accept():
+        srv._scope.cancel()  # cancellation wins before the worker's first instruction
+        seen.append(1)
+        if len(seen) > 1:
+            srv._stop.set()
+            raise OSError("done")
+        return client, None
+    listener.accept = accept
+    srv._sock = listener
+    try:
+        remote.settimeout(5)
+        srv._serve()
+        assert remote.recv(16) == b""  # worker ran, closed the accepted socket
+    finally:
+        remote.close()
+        client.close()
+
+
+def test_cancelled_client_never_reads_peer_input(monkeypatch):
+    srv = transport.LocalApiServer("unused", lambda *_: pytest.fail("dispatched"))
+    srv._scope.cancel()
+    monkeypatch.setattr(transport, "_read_line", lambda conn: pytest.fail("read after cancel"))
+    client, remote = socket.socketpair()
+    try:
+        srv._client(client)
+        assert client.fileno() == -1
+    finally:
+        remote.close()

@@ -1366,7 +1366,8 @@ def test_exact_youtube_duration_uses_only_canonical_video_metadata(monkeypatch):
     provider = acquisition.CommandProvider(("youtube",))
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
-    monkeypatch.setattr(provider, "_search_verified", lambda *_a, **_k: True)
+    monkeypatch.setattr(provider, "_read_only_verified",
+                        lambda name, tool: (name, tool) == ("yt-dlp", provider.tools["youtube"]))
     rows = iter([
         b'{"id":"abcdefghijk","title":"Example","duration":90}\n',
         b'{"id":"aaaaaaaaaaa","title":"Other","duration":90}\n',
@@ -1407,3 +1408,74 @@ def test_safe_media_rejects_nul_and_surrogate_paths(tmp_path):
     for name in ("x\x00.mp4", "\ud800.mp4"):
         with pytest.raises(acquisition.LinkError):
             acquisition._safe_media(tmp_path, tmp_path / name)
+
+
+def test_live_film_lookup_is_independent_of_busy_guest_search(monkeypatch):
+    import link_sandbox_probe
+
+    provider = acquisition.CommandProvider(())
+    provider.launcher = "/trusted/sandbox"
+    provider.archive_curl = "/trusted/curl"
+    monkeypatch.setattr(provider, "_platform_supported", lambda: True)
+    monkeypatch.setattr(link_sandbox_probe, "is_verified", lambda *_: True)
+    calls = []
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        assert launcher == provider.launcher and curl == provider.archive_curl
+        assert "itunes.apple.com/search?" in url and "term=deadpool" in url
+        calls.append(url)
+        return b'{"results":[{"kind":"feature-movie","trackName":"Deadpool","releaseDate":"2016-02-12","trackTimeMillis":6480000}]}'
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) == 6480
+        assert len(calls) == 1
+        # A busy video provider and one stale title lookup cannot starve a new film.
+        assert acquisition._DURATION_SLOT.acquire(blocking=False)
+        try:
+            assert acquisition._TITLE_DURATION_SLOT.acquire(blocking=False)
+            try:
+                assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) == 6480
+                assert len(calls) == 2
+                assert acquisition._TITLE_DURATION_SLOT.acquire(blocking=False)
+                try:
+                    assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) is None
+                    assert len(calls) == 2
+                finally:
+                    acquisition._TITLE_DURATION_SLOT.release()
+            finally:
+                acquisition._TITLE_DURATION_SLOT.release()
+        finally:
+            acquisition._DURATION_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()
+
+
+def test_exact_youtube_metadata_uses_independent_bounded_slot(monkeypatch):
+    from types import SimpleNamespace
+    def launch(command, **kwargs):
+        assert command[-1] == "https://www.youtube.com/watch?v=abcdefghijk"
+        kwargs["stdout"].write(b'{"id":"abcdefghijk","title":"Example","duration":90}\n')
+        kwargs["stdout"].flush()
+        return SimpleNamespace(poll=lambda: 0, returncode=0)
+    monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        assert acquisition._youtube_search_command("/trusted/sandbox", "/trusted/yt-dlp",
+                    "abcdefghijk", lambda: False, exact_video=True)[0]["duration"] == 90
+        assert acquisition._DURATION_SLOT.acquire(blocking=False)
+        try:
+            with pytest.raises(acquisition.LinkError) as exc:
+                acquisition._youtube_search_command("/trusted/sandbox", "/trusted/yt-dlp",
+                    "abcdefghijk", lambda: False, exact_video=True)
+            assert exc.value.status == 429
+        finally:
+            acquisition._DURATION_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()
+
+
+def test_publisher_film_catalogue_includes_cosmos_laundromat():
+    # Reviewed upstream identity from webtorrent/docs/free-torrents.md.
+    assert ("Cosmos Laundromat", "cosmos-laundromat",
+            "c9e15763f722f23e98a29decdfae341b98d53056") in acquisition._WEBTORRENT_FILMS
+    assert len({digest for _, _, digest in acquisition._WEBTORRENT_FILMS}) == len(acquisition._WEBTORRENT_FILMS)

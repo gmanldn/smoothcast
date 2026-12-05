@@ -25,9 +25,12 @@ import cache_privacy
 import early_cast_policy
 import growing_http
 import media_catalogue
+from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state  # noqa: F401
+from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
 import store
 import update_admission
+from portal_upload_activity import format_portal_activity, stale_early_casts  # noqa: F401 - re-exported
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -47,9 +50,9 @@ MAX_AUDIO_UPLOAD_BYTES = 512 * 1024 * 1024
 MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
 MIN_FREE_BYTES = 512 * 1024 * 1024
-PARTIAL_TTL_SECONDS = 24 * 60 * 60
-# Finished uploads neither written nor read (cast) for two weeks are stale and
-# reclaimed; without this the private upload folder grows without bound.
+PARTIAL_TTL_SECONDS = 7 * 24 * 60 * 60
+# Age-only cleanup applies to unregistered legacy/orphan files, never to
+# verified catalogue media. Published media requires an explicit storage policy.
 COMPLETED_TTL_SECONDS = 14 * 24 * 60 * 60
 # Long-running hosts never restart, so the TTL is evaluated while serving rather
 # than only at start-up. Checking hourly bounds work while expiring promptly.
@@ -57,6 +60,8 @@ SWEEP_INTERVAL_SECONDS = 60 * 60
 _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
 _UPLOAD_META_SUFFIX = ".upload.json"
 _UPLOAD_META_VERSION = 1
+
+
 ANNOUNCE_TTL_SECONDS = 15 * 60
 ANNOUNCE_MAX = 100
 VIDEO_SUFFIXES = frozenset({
@@ -81,84 +86,51 @@ _NO_HARDLINK_ERRNOS = frozenset(getattr(errno, name) for name in
                                 if hasattr(errno, name))
 _EARLY_CAST_SUFFIXES = frozenset({".mkv", ".ts", ".webm", ".mpeg", ".mpg"})
 _INDEXED_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
-_MP4_SCAN_LIMIT = 64 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})\Z")
 _UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
 _SESSION_OWNER_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+# Browser v3 recognition sample (``firstChunkHash``): first, middle and last
+# 64 KiB blocks. Not a content digest; a reuse match is confirmed against the
+# stored file's verified full SHA-256 identity (#4014).
+FINGERPRINT_SAMPLE_BYTES = 64 * 1024
+_SAMPLE_FINGERPRINT = re.compile(r"[0-9a-f]{16}\Z")
+# At most this many stored files wait for a background SHA-256 re-check.
+MAX_PENDING_VERIFICATIONS = 16
 
 
-@dataclass
-class _Mp4IndexCursor:
-    """Incremental front-index scan state for one growing upload."""
-    offset: int = 0
-    pending_end: int | None = None
-    pending_is_moov: bool = False
-    last_available: int = 0
-    headers_read: int = 0
+def sampled_fingerprint(path: Path, size: int) -> str:
+    """Python twin of the browser's v3 ``firstChunkHash``; reads at most 192 KiB."""
+    mask = 0xFFFFFFFF
+    width = min(size, FINGERPRINT_SAMPLE_BYTES)
+    offsets = list(dict.fromkeys((0, (size - width) // 2, size - width)))
+    a, b = 0x811C9DC5, 0x9E3779B9
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("fingerprint source must be a regular file")
+        for offset in offsets:
+            n = offset
+            while n > 0:
+                byte = n % 256
+                a = ((a ^ byte) * 0x01000193) & mask
+                b = ((b ^ byte) * 0x85EBCA6B) & mask
+                n //= 256
+            source.seek(offset)
+            block = source.read(width)
+            if len(block) != width:
+                raise ValueError("stored file is shorter than its recorded size")
+            for byte in block:
+                a = ((a ^ byte) * 0x01000193) & mask
+                b = ((b ^ byte) * 0x85EBCA6B) & mask
+    return f"{a:08x}{b:08x}"
 
 
-def _mp4_index_state(path: Path, cursor: _Mp4IndexCursor | None = None) -> bool | None:
-    """True for complete front index, False for nonprogressive, None for pending bytes."""
-    try:
-        with open(path, "rb") as handle:
-            available = os.fstat(handle.fileno()).st_size
-            if cursor is None:
-                cursor = _Mp4IndexCursor()
-            # A failed append can truncate the partial back to its prior offset.
-            # Cached boundaries past that point are no longer trustworthy.
-            if available < cursor.last_available:
-                cursor.offset = 0
-                cursor.pending_end = None
-                cursor.pending_is_moov = False
-                cursor.headers_read = 0
-            cursor.last_available = available
-            if cursor.pending_end is not None:
-                if cursor.pending_end > available:
-                    return None
-                cursor.offset = cursor.pending_end
-                cursor.pending_end = None
-                if cursor.pending_is_moov:
-                    cursor.pending_is_moov = False
-                    return True
-                cursor.pending_is_moov = False
-            scanned = cursor.offset
-            handle.seek(scanned)
-            while scanned < _MP4_SCAN_LIMIT:
-                header = handle.read(8)
-                cursor.headers_read += 1
-                if len(header) < 8:
-                    return None
-                size = int.from_bytes(header[:4], "big")
-                kind = header[4:8]
-                header_len = 8
-                if kind == b"mdat":
-                    return False
-                if size == 1:
-                    extended = handle.read(8)
-                    cursor.headers_read += 1
-                    if len(extended) < 8:
-                        return None
-                    size = int.from_bytes(extended, "big")
-                    header_len = 16
-                if size < header_len or scanned + size > _MP4_SCAN_LIMIT:
-                    return False
-                if scanned + size > available:
-                    cursor.pending_end = scanned + size
-                    cursor.pending_is_moov = kind == b"moov"
-                    return None
-                if kind == b"moov":
-                    return True
-                handle.seek(size - header_len, os.SEEK_CUR)
-                scanned += size
-                cursor.offset = scanned
-            return False
-    except OSError:
-        return False
-
-
-def _mp4_index_at_front(path: Path) -> bool:
-    """Only a fully received front index is safe for progressive playback."""
-    return _mp4_index_state(path) is True
+def _content_stat(path: Path) -> tuple[int, int, int]:
+    """Cheap identity of a stored regular file: size, mtime_ns and inode."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("stored media must be a regular file")
+    return (info.st_size, info.st_mtime_ns, info.st_ino)
 
 
 def is_progressively_castable(name: str, path: Path) -> bool:
@@ -174,51 +146,6 @@ def is_progressively_castable(name: str, path: Path) -> bool:
     if suffix in _INDEXED_SUFFIXES:
         return _mp4_index_at_front(path)
     return False
-
-
-def _human_rate(value: int) -> str:
-    rate = float(max(0, value))
-    for unit in ("B/s", "KB/s", "MB/s"):
-        if rate < 1024:
-            return f"{rate:.0f} {unit}" if unit == "B/s" else f"{rate:.1f} {unit}"
-        rate /= 1024
-    return f"{rate:.1f} GB/s"
-
-
-def format_portal_activity(uploads: list[dict]) -> str:
-    """One-line summary of LAN client activity for the desktop shared-room card."""
-    if not uploads:
-        return "No client activity"
-    parts = []
-    for item in uploads[-3:]:
-        name = item.get("name") or "video"
-        phase = item.get("phase") or "receiving"
-        client = item.get("client") or ""
-        prefix = f"{client} · " if client else ""
-        percent = int(item.get("percent") or 0)
-        if phase in {"complete", "finalizing"}:
-            parts.append(f"{prefix}{name}: received")
-        elif phase == "casting":
-            parts.append(f"{prefix}{name}: casting now ({percent}% received)")
-        else:
-            parts.append(f"{prefix}{name}: receiving {percent}% "
-                         f"({_human_rate(int(item.get('bytes_per_second') or 0))})")
-    return "  •  ".join(parts)
-
-
-def stale_early_casts(casting: dict, *, now: float, busy: bool,
-                      now_playing: str | None, grace: float) -> list[str]:
-    """Early casts that are neither still starting nor playing, past the grace.
-
-    ``casting`` maps upload id to ``(path, started_monotonic)``. A cast the GUI
-    never actually started is reported so the finished file can be cast instead.
-    """
-    stale = []
-    for upload_id, (path, started) in casting.items():
-        if busy or now_playing == path or now - started < grace:
-            continue
-        stale.append(upload_id)
-    return stale
 
 
 def _room_transfer_id(upload_id: str) -> str:
@@ -307,6 +234,7 @@ class _Upload:
     cast_submitted: bool = False
     dispatch_pending: bool = False
     dispatch_queue_only: bool | None = None
+    receipt_saved: bool = False
     # "idle" -> "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
     early_retry_at: float = 0.0
@@ -327,10 +255,29 @@ class _Upload:
     directory_synced: bool = False
     media_digest: str | None = None
     media_catalogued: bool = False
+    recovered_final_digest: str | None = None
+    # Stat identity taken when ``media_digest`` (full SHA-256) was verified
+    # against these exact bytes; reuse requires the file still matches it.
+    verified_stat: tuple[int, int, int] | None = None
+    verify_failed: bool = False
+    sample_fingerprint: str | None = None
     # Last monotonic time a durable checkpoint was taken; bounds staleness.
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
     progress_changed: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+
+def _cached_content_stat(value: object, digest: str, path: Path) -> tuple[int, int, int] | None:
+    """Trust a persisted SHA-256 identity only while the file's stat still matches."""
+    if (not isinstance(value, dict) or value.get("sha256") != digest
+            or not isinstance(value.get("stat"), list) or len(value["stat"]) != 3
+            or any(type(part) is not int for part in value["stat"])):
+        return None
+    cached = tuple(value["stat"])
+    try:
+        return cached if _content_stat(path) == cached else None
+    except (OSError, ValueError):
+        return None
 
 
 def _cancel_progress(upload: _Upload) -> None:
@@ -376,6 +323,12 @@ class UploadManager:
         # has chosen but not yet reserved, so the whole batch is visible.
         self._announced: dict[str, tuple[float, list[dict]]] = {}
         self._lock = threading.RLock()
+        # One background worker re-hashes stored files whose SHA-256 identity
+        # was not verified by this process (recovered receipts) (#4014).
+        self._verify_lock = threading.Condition()
+        self._verify_pending: list[str] = []
+        self._verify_thread: threading.Thread | None = None
+        self._closed = False
         self._media_catalogue_lock = threading.Lock()
         self._media_catalogue_instance: media_catalogue.MediaCatalogue | None = None
         self._last_sweep = 0.0
@@ -469,6 +422,27 @@ class UploadManager:
             })
         return completed
 
+    def reusable(self, owner: str, size: int) -> list[tuple[str, Path | None]]:
+        """The caller's own finished uploads of exactly ``size`` bytes (#1244).
+
+        Index-only: no disk or digest work, so the pre-upload existence check
+        stays fast. ``(upload_id, path)``; path is None for a receipt whose
+        final file is not recorded. Never lists another owner's uploads and
+        omits revoked (cancelled) ones.
+        """
+        if not isinstance(owner, str) or not owner or type(size) is not int:
+            return []
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        with self._lock:
+            rows = list(self._uploads.values())
+        found = []
+        for upload in rows:
+            if (upload.size != size or upload.cancelled or upload.complete_path is None
+                    or not hmac.compare_digest(upload.owner, owner_key)):
+                continue
+            found.append((upload.upload_id, upload.complete_path))
+        return found
+
     def sweep_stale(self, *, force: bool = False) -> None:
         """Reclaim finished uploads unused for two weeks and abandoned partials.
 
@@ -490,16 +464,40 @@ class UploadManager:
             # not filesystem timestamps (a paused decoder may not touch disk).
             self._expire_uploads()
             pinned = pinned | active | frozenset(self._pending_queue_pins)
-            self._remove_expired_partials(pinned)
-            self._remove_stale_completed(pinned)
+            # Verified and published catalogue records survive age-only sweeps,
+            # including a completed progressive source with no hard-link alias.
+            retained = self._catalogue_pins()
+            if retained is not None:
+                self._remove_expired_partials(pinned | retained)
+                self._remove_stale_completed(pinned | retained)
         finally:
             self._lock.release()
 
+    def _catalogue_pins(self) -> frozenset[str] | None:
+        """Fail closed on an unreadable catalogue; never rehash media in a sweep."""
+        path = self.root / ".media-catalogue.sqlite3"
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return frozenset()
+        except OSError:
+            return None
+        try:
+            catalogue = self._media_catalogue()
+            return frozenset(record.location_key
+                             for state in ("verified", "published")
+                             for record in catalogue.list(state=state)
+                             if record.location_key == record.media_id)
+        except (OSError, ValueError, sqlite3.Error, UploadError):
+            return None
+
     def transfers_active(self) -> bool:
-        """True while any browser upload is still receiving bytes (an update must wait)."""
+        """Fence activation during receive, dispatch or an uncommitted receipt."""
         with self._lock:
-            return any(not upload.cancelled and upload.complete_path is None
-                       for upload in self._uploads.values())
+            return any(not upload.cancelled and (
+                upload.complete_path is None or upload.dispatch_pending
+                or (upload.cast_submitted and not upload.receipt_saved))
+                for upload in self._uploads.values())
 
     def pin_queue_paths(self, paths: list[str]) -> bool:
         """Pin existing upload files before queue publication; reject vanished files."""
@@ -613,6 +611,11 @@ class UploadManager:
             "batch_index": upload.batch_index,
             "batch_total": upload.batch_total,
         }
+        if upload.cast_submitted and upload.media_catalogued:
+            metadata["accepted_queue"] = upload.dispatch_queue_only
+        if upload.verified_stat is not None and upload.media_digest is not None:
+            metadata["content"] = {"sha256": upload.media_digest,
+                                   "stat": list(upload.verified_stat)}
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         store.replace_bytes(self._metadata_path(upload.upload_id), raw)
         self._sync_directory()
@@ -632,8 +635,10 @@ class UploadManager:
             upload_id = meta_path.name[:-len(_UPLOAD_META_SUFFIX)]
             if not _UPLOAD_ID.fullmatch(upload_id):
                 continue
+            examined = None
             try:
                 meta_info = meta_path.lstat()
+                examined = sidecar_identity(meta_info)
                 if (not stat.S_ISREG(meta_info.st_mode) or meta_path.is_symlink()
                         or meta_info.st_size > 4096):
                     raise ValueError("unsafe upload metadata")
@@ -648,9 +653,11 @@ class UploadManager:
                 created_at, last_at = data.get("created_at"), data.get("last_at")
                 if (type(created_at) not in (int, float) or type(last_at) not in (int, float)
                         or not math.isfinite(created_at) or not math.isfinite(last_at)
-                        or created_at > last_at or last_at > now
-                        or now - last_at > PARTIAL_TTL_SECONDS):
+                        or created_at > last_at or now - last_at > PARTIAL_TTL_SECONDS):
                     raise ValueError("expired or invalid upload metadata timestamps")
+                # A host clock stepped backwards must not discard resumable bytes.
+                last_at = min(last_at, now)
+                created_at = min(created_at, last_at)
                 if (type(size) is not int or not 0 < size <= MAX_UPLOAD_BYTES
                         or type(committed) is not int or not 0 <= committed <= size
                         or suffix != data.get("suffix")
@@ -658,19 +665,75 @@ class UploadManager:
                         or type(data.get("audio_only")) is not bool
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
+                accepted = data.get("accepted_queue")
+                if "accepted_queue" in data:
+                    if type(accepted) is not bool or committed != size:
+                        raise ValueError("invalid delivery receipt")
                 partial = self.root / f"{upload_id}.partial"
-                info = partial.lstat()
-                if partial.is_symlink() or not stat.S_ISREG(info.st_mode):
-                    raise ValueError("unsafe partial upload")
-                if info.st_size < committed or info.st_size > size:
-                    raise ValueError("partial does not contain its committed prefix")
-                if info.st_size != committed:
-                    fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+                if accepted is not None:
+                    # A receipt records historical acceptance, not live playback.
+                    # Keep its identity separate from resumable partial slots.
                     try:
-                        os.ftruncate(fd, committed)
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
+                        record = self._media_catalogue().get(upload_id)
+                    except (OSError, ValueError, sqlite3.Error):
+                        continue
+                    if (record is None or record.state != "published"
+                            or (record.location_key, record.display_name, record.byte_length)
+                            != (upload_id, name, size)):
+                        continue
+                    final = self.root / f"{upload_id}{suffix}"
+                    if not final.exists():
+                        final = partial  # completed progressive source on non-link filesystem
+                    info = final.lstat()
+                    if final.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                        continue
+                    receipt = _Upload(
+                        upload_id, data["owner"], name, suffix, size, partial,
+                        created_at=float(created_at), last_at=float(last_at),
+                        received=size, committed=size, queue_only=accepted,
+                        audio_only=audio_only, recovered=True, complete_path=final,
+                        directory_synced=True, media_validated=True, media_catalogued=True,
+                        media_digest=record.digest, cast_submitted=True,
+                        dispatch_queue_only=accepted, receipt_saved=True,
+                        verified_stat=_cached_content_stat(data.get("content"), record.digest,
+                                                           final))
+                    with self._lock:
+                        self._uploads[upload_id] = receipt
+                    continue
+                promoted = None
+                recovered_digest = None
+                try:
+                    info = partial.lstat()
+                except FileNotFoundError:
+                    # Atomic rename may have succeeded just before power loss.
+                    # An existing final file alone is not proof of completion.
+                    if committed != size:
+                        raise
+                    candidate = self.root / f"{upload_id}{suffix}"
+                    info = candidate.lstat()
+                    if candidate.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                        raise ValueError("unsafe promoted upload")
+                    try:
+                        record = self._media_catalogue().get(upload_id)
+                    except (OSError, ValueError, sqlite3.Error):
+                        continue  # keep the sidecar for a later recovery attempt
+                    if (record is None or record.state not in {"verified", "published"}
+                            or (record.location_key, record.display_name, record.byte_length)
+                            != (upload_id, name, size)):
+                        continue  # preserve ambiguous bytes; do not authorize them
+                    promoted, recovered_digest = candidate, record.digest
+                else:
+                    if partial.is_symlink() or not stat.S_ISREG(info.st_mode):
+                        raise ValueError("unsafe partial upload")
+                    if info.st_size < committed or info.st_size > size:
+                        raise ValueError("partial does not contain its committed prefix")
+                    if info.st_size != committed:
+                        fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+                        try:
+                            os.ftruncate(fd, committed)
+                            os.fsync(fd)
+                        finally:
+                            os.close(fd)
                 # A previous receiver command is not valid after a restart.
                 # Preserve the media, but require a fresh explicit playback request.
                 upload = _Upload(
@@ -678,28 +741,178 @@ class UploadManager:
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
                     received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
-                    recovered=True,
+                    recovered=True, complete_path=promoted,
+                    recovered_final_digest=recovered_digest,
                     last_checkpoint=float(last_at),
                     batch_index=(data.get("batch_index") if type(data.get("batch_index")) is int else 0),
                     batch_total=(data.get("batch_total") if type(data.get("batch_total")) is int else 0),
                 )
                 with self._lock:
-                    if len(self._uploads) < MAX_ACTIVE_UPLOADS:
+                    if sum(row.complete_path is None for row in self._uploads.values()) < MAX_ACTIVE_UPLOADS:
                         self._uploads[upload_id] = upload
             except FileNotFoundError:
                 # A finalized or cancelled upload may have lost its partial
                 # before its sidecar cleanup; it is not a resumable transfer.
-                try:
-                    meta_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                discard_examined_sidecar(meta_path, examined)
             except (OSError, UnicodeError, ValueError, TypeError, UploadError):
                 # Torn or malformed metadata never authorizes an arbitrary path
                 # or byte range. Leave its file for the TTL sweep.
+                discard_examined_sidecar(meta_path, examined)
+
+    def _verify_worker(self) -> None:
+        while True:
+            with self._verify_lock:
+                while not self._verify_pending and not self._closed:
+                    self._verify_lock.wait()
+                if self._closed:
+                    self._verify_pending.clear()
+                    self._verify_thread = None
+                    self._verify_lock.notify_all()
+                    return
+                upload_id = self._verify_pending[0]
+            try:
+                self._verify_stored(upload_id)
+            finally:
+                with self._verify_lock:
+                    if self._verify_pending and self._verify_pending[0] == upload_id:
+                        self._verify_pending.pop(0)
+                    self._verify_lock.notify_all()
+
+    def _verify_stored(self, upload_id: str) -> None:
+        """Hash one stored file off the request thread; record its stat identity."""
+        with self._lock:
+            upload = self._uploads.get(upload_id)
+        if upload is None:
+            return
+        with upload.lock:
+            path, expected = upload.complete_path, upload.media_digest
+            if (upload.cancelled or path is None or expected is None
+                    or upload.verified_stat is not None or upload.verify_failed):
+                return
+        try:
+            before = _content_stat(path)
+            digest, length = media_catalogue.MediaCatalogue.digest_file(path)
+            after = _content_stat(path)
+        except (OSError, ValueError):
+            ok = False
+        else:
+            ok = before == after and (digest, length) == (expected, upload.size)
+        with upload.lock:
+            if upload.cancelled or upload.complete_path != path or upload.media_digest != expected:
+                return
+            if not ok:
+                upload.verify_failed = True
+                return
+            upload.verified_stat = after
+            if upload.receipt_saved:
                 try:
-                    meta_path.unlink(missing_ok=True)
+                    self._write_metadata(upload)
                 except OSError:
-                    pass
+                    pass  # The in-memory identity stays valid; persistence retries later.
+
+    def _schedule_verify(self, upload_id: str) -> None:
+        with self._verify_lock:
+            if (self._closed or upload_id in self._verify_pending
+                    or len(self._verify_pending) >= MAX_PENDING_VERIFICATIONS):
+                return
+            self._verify_pending.append(upload_id)
+            if self._verify_thread is None:
+                self._verify_thread = threading.Thread(
+                    target=self._verify_worker, name="upload-verify", daemon=True)
+                self._verify_thread.start()
+            self._verify_lock.notify_all()
+
+    def wait_for_verification(self, timeout: float = 5.0) -> bool:
+        """Test/diagnostic hook: wait until queued SHA-256 checks finish."""
+        deadline = time.monotonic() + timeout
+        with self._verify_lock:
+            while self._verify_pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._verify_lock.wait(remaining)
+        return True
+
+    def find_existing(self, owner: str, name_value: object, size_value: object,
+                      fingerprint: object) -> dict | None:
+        """Return this owner's verified stored copy of a file, if it holds one.
+
+        Quick check: name, size and the browser's v3 sampled fingerprint.
+        The stored copy must still match the stat identity recorded when its
+        full SHA-256 was verified; otherwise it is queued for a background
+        re-check and this request uploads normally. Other owners' files are
+        never considered, so a foreign file is indistinguishable from none.
+        """
+        if (not isinstance(owner, str) or not owner or not isinstance(fingerprint, str)
+                or not _SAMPLE_FINGERPRINT.fullmatch(fingerprint)
+                or type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES):
+            return None
+        try:
+            name, _, _ = _safe_name(name_value)
+        except UploadError:
+            return None
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        with self._lock:
+            candidates = [row for row in self._uploads.values()
+                          if row.size == size_value and row.name == name]
+        for upload in candidates:
+            if not hmac.compare_digest(upload.owner, owner_key):
+                continue
+            with upload.lock:
+                if (upload.cancelled or upload.complete_path is None
+                        or not upload.directory_synced or not upload.media_catalogued
+                        or upload.media_digest is None or upload.recovered_final_digest is not None
+                        or not upload.cast_submitted or upload.dispatch_pending
+                        or upload.verify_failed):
+                    continue
+                path, verified = upload.complete_path, upload.verified_stat
+                sample = upload.sample_fingerprint
+            try:
+                current = _content_stat(path)
+            except (OSError, ValueError):
+                continue
+            if verified is None:
+                self._schedule_verify(upload.upload_id)
+                continue
+            if current != verified:
+                continue  # Modified since its SHA-256 was verified: never reuse.
+            if sample is None:
+                try:
+                    sample = sampled_fingerprint(path, size_value)
+                    if _content_stat(path) != verified:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                with upload.lock:
+                    upload.sample_fingerprint = sample
+            if not hmac.compare_digest(sample, fingerprint):
+                continue
+            with self._lock:
+                held = self._announced.get(owner_key)
+                if held:
+                    for index, row in enumerate(held[1]):
+                        if row["name"] == name and row["size"] == size_value:
+                            del held[1][index]
+                            break
+                    if not held[1]:
+                        self._announced.pop(owner_key, None)
+            return {"id": upload.upload_id, "name": upload.name, "path": path,
+                    "audio_only": upload.audio_only}
+        return None
+
+    def cast_lane_busy(self) -> bool:
+        """Whether another upload holds the exclusive Play now lane (as in ``create``)."""
+        with self._lock:
+            return bool(self._cast_reservations(self._clock()))
+
+    def _cast_reservations(self, now: float) -> list[_Upload]:
+        return [row for row in self._uploads.values() if (
+            not row.cancelled and not row.queue_only
+            and not (row.cast_submitted and row.directory_synced)
+            and (row.early_cast in {"requested", "active"}
+                 or row.dispatch_pending
+                 or now - row.last_at <= PARTIAL_TTL_SECONDS)
+        )]
 
     def _remove_stale_completed(self, pinned: frozenset[str] = frozenset()) -> None:
         cutoff = self._clock() - COMPLETED_TTL_SECONDS
@@ -768,9 +981,16 @@ class UploadManager:
                     # dead records consume one of the three active slots.
                     self._uploads.pop(upload_id, None)
                     continue
+                if upload.receipt_saved and upload.last_at <= cutoff:
+                    # Expire historical acknowledgement access, not media.
+                    # Never unregister a live progressive reader here.
+                    self._remove_metadata(upload_id)
+                    self._uploads.pop(upload_id, None)
+                    continue
                 # A pending/active progressive cast still owns this path.
                 # Reclaim it only after the receiver outcome is reconciled.
                 if (upload.complete_path is None and upload.last_at <= cutoff
+                        and upload.media_digest is None
                         and upload.early_cast not in {"requested", "active"}):
                     try:
                         upload.partial_path.unlink(missing_ok=True)
@@ -801,13 +1021,7 @@ class UploadManager:
             # Keep the receiver lane exclusive. A newly confirmed request may
             # replace only an older, as-yet unsubmitted same-target reservation.
             now = self._clock()
-            reservations = [row for row in self._uploads.values() if (
-                not row.cancelled and not row.queue_only
-                and not (row.cast_submitted and row.directory_synced)
-                and (row.early_cast in {"requested", "active"}
-                     or row.dispatch_pending
-                     or now - row.last_at <= PARTIAL_TTL_SECONDS)
-            )]
+            reservations = self._cast_reservations(now)
             requested_queue = bool(queue_only or audio_only)
             queue_only = bool(requested_queue or reservations)
             pending = [upload for upload in self._uploads.values()
@@ -900,7 +1114,9 @@ class UploadManager:
         if upload is None:
             raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
         with upload.lock:
-            if upload.cancelled or not hmac.compare_digest(upload.owner, owner_key):
+            if (upload.cancelled or not hmac.compare_digest(upload.owner, owner_key)
+                    or (upload.receipt_saved
+                        and self._clock() - upload.last_at >= PARTIAL_TTL_SECONDS)):
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
         return upload
 
@@ -908,8 +1124,9 @@ class UploadManager:
         """Transfer durable resumable uploads after a fresh, successful room login.
 
         Possession of the browser's previous high-entropy HttpOnly token proves
-        the persisted owner identity. Only recovered queue-only uploads are
-        eligible; active casts and expired/cancelled records are never rebound.
+        the persisted owner identity. Recovered queue-only uploads and historical
+        accepted receipts are eligible; active casts and expired/cancelled
+        records are never rebound.
         Each owner change is fsynced before it becomes visible in memory.
         """
         if (not isinstance(previous_token, str) or not _SESSION_OWNER_TOKEN.fullmatch(previous_token)
@@ -924,8 +1141,10 @@ class UploadManager:
         rebound = 0
         for upload in uploads:
             with upload.lock:
-                if (upload.cancelled or not upload.recovered or not upload.queue_only
-                        or upload.complete_path is not None
+                if (upload.cancelled or not upload.recovered
+                        or (not upload.queue_only and not upload.receipt_saved)
+                        or (upload.complete_path is not None and upload.recovered_final_digest is None
+                            and not upload.receipt_saved)
                         or upload.last_at > now or now - upload.last_at > PARTIAL_TTL_SECONDS
                         or not hmac.compare_digest(upload.owner, previous_key)):
                     continue
@@ -941,8 +1160,10 @@ class UploadManager:
         return rebound
 
     def is_queue_only(self, owner: str, upload_id: str) -> bool:
-        """Whether this upload was created with early casting disabled."""
-        return self._get(owner, upload_id).queue_only
+        """Return the accepted action for a receipt, otherwise the reservation intent."""
+        upload = self._get(owner, upload_id)
+        return (upload.dispatch_queue_only is True if upload.cast_submitted
+                else upload.queue_only)
 
     def cast_target(self, owner: str, upload_id: str) -> str | None:
         """Immutable server-side destination consent, including resumed uploads."""
@@ -975,9 +1196,11 @@ class UploadManager:
                     "chunk_size": CHUNK_SIZE,
                     "complete": (upload.complete_path is not None and upload.directory_synced
                                  and upload.media_catalogued),
-                    "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
+                    "queue_only": (upload.dispatch_queue_only is True if upload.cast_submitted
+                                   else upload.queue_only), "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
+                    "receipt_saved": upload.receipt_saved,
                     "dispatch_state": ("accepted" if upload.cast_submitted else
                                        "pending" if upload.dispatch_pending else "not_submitted")}
 
@@ -1036,12 +1259,15 @@ class UploadManager:
         rows = []
         with self._lock:
             for upload in reversed(self._uploads.values()):
-                if upload.cancelled or (upload.cast_submitted and upload.directory_synced):
+                if upload.cancelled or (upload.cast_submitted and upload.receipt_saved):
                     continue
-                if now - upload.last_at > PARTIAL_TTL_SECONDS:
+                receipt_pending = upload.cast_submitted and not upload.receipt_saved
+                if now - upload.last_at > PARTIAL_TTL_SECONDS and not receipt_pending and not upload.dispatch_pending:
                     continue
                 received = upload.received
-                if upload.dispatch_pending:
+                if receipt_pending:
+                    stage = "receipt_pending"
+                elif upload.dispatch_pending:
                     stage = "submitting"
                 elif upload.early_cast in {"requested", "active"} and received < upload.size:
                     stage = "buffering"
@@ -1055,6 +1281,7 @@ class UploadManager:
                     "title": upload.name,
                     "media_kind": "audio" if upload.audio_only else "video",
                     "received": received,
+                    "committed": min(received, upload.committed),
                     "size": upload.size,
                     "intent": "queue" if upload.queue_only else "cast",
                     "stage": stage,
@@ -1311,6 +1538,23 @@ class UploadManager:
                 raise UploadError(409, "This upload already has a different accepted room action.")
             if upload.complete_path is None and upload.received != upload.size:
                 raise UploadError(409, f"Upload is incomplete at byte {upload.received}")
+            if upload.recovered_final_digest is not None:
+                # Hash only when the authenticated owner retries finalisation,
+                # not on startup or on the control/status publication path.
+                try:
+                    if upload.complete_path is None or upload.complete_path.is_symlink():
+                        raise ValueError("unsafe promoted source")
+                    digest, length = media_catalogue.MediaCatalogue.digest_file(upload.complete_path)
+                except (OSError, ValueError) as exc:
+                    raise UploadError(409, "Recovered upload could not be verified") from exc
+                if (digest, length) != (upload.recovered_final_digest, upload.size):
+                    raise UploadError(409, "Recovered upload checksum does not match")
+                upload.media_digest = digest
+                upload.recovered_final_digest = None
+                try:
+                    upload.verified_stat = _content_stat(upload.complete_path)
+                except (OSError, ValueError):
+                    upload.verified_stat = None
             if upload.complete_path is None:
                 # Ensure all received bytes are durable before completion.
                 if upload.received > upload.committed:
@@ -1344,6 +1588,10 @@ class UploadManager:
                     if length != upload.size:
                         raise UploadError(409, "The completed upload size did not match")
                     upload.media_digest = digest
+                    try:
+                        upload.verified_stat = _content_stat(upload.partial_path)
+                    except (OSError, ValueError):
+                        upload.verified_stat = None
                 self._persist_media_record(upload, "verified")
                 if upload.keep_partial:
                     # A progressive cast may still be reading this exact path
@@ -1427,13 +1675,28 @@ class UploadManager:
             if not upload.media_catalogued:
                 self._persist_media_record(upload, "published")
                 upload.media_catalogued = True
-            # Complete uploads no longer need a partial-transfer checkpoint.
-            self._remove_metadata(upload_id)
+            # Keep the owner-bound checkpoint until acceptance is persisted.
+            # A failed receipt write must retry the write, never the room action.
+            if upload.cast_submitted and not upload.receipt_saved:
+                self._save_receipt(upload)
             should_dispatch = not upload.cast_submitted
             if should_dispatch:
                 upload.dispatch_pending = True
                 upload.dispatch_queue_only = intent
             return upload.complete_path, upload.name, should_dispatch
+
+    def _save_receipt(self, upload: _Upload) -> None:
+        if not upload.media_catalogued or not upload.directory_synced:
+            raise UploadError(409, "Media storage is not committed")
+        try:
+            upload.last_at = self._clock()
+            self._write_metadata(upload)
+        except OSError as exc:
+            raise UploadError(507, "Media saved; delivery receipt could not be saved. Retry shortly.") from exc
+        if upload.cancelled:
+            self._remove_metadata(upload.upload_id)
+            raise UploadError(404, "Upload access was removed", code="upload.not_found")
+        upload.receipt_saved = True
 
     def finish_dispatch(self, owner: str, upload_id: str, *, accepted: bool) -> None:
         upload = self._get(owner, upload_id)
@@ -1445,6 +1708,8 @@ class UploadManager:
                 upload.cast_submitted = accepted
                 if not accepted:
                     upload.dispatch_queue_only = None
+            if accepted and upload.cast_submitted and not upload.receipt_saved:
+                self._save_receipt(upload)
 
     def cancel(self, owner: str, upload_id: str) -> None:
         upload = self._get(owner, upload_id)
@@ -1482,7 +1747,12 @@ class UploadManager:
                     targets.append(upload)
                     self._uploads.pop(upload_id, None)
         for upload in targets:
-            if upload.cast_submitted or upload.dispatch_pending or upload.keep_partial:
+            if upload.cast_submitted or upload.media_catalogued:
+                # Revoke the delivery handle, not already published media.
+                # A concurrent receipt writer also checks cancellation after save.
+                self._remove_metadata(upload.upload_id)
+                continue
+            if upload.dispatch_pending or upload.keep_partial:
                 continue  # May be in use by a locally owned receiver session.
             if not upload.lock.acquire(blocking=False):
                 continue
@@ -1497,20 +1767,20 @@ class UploadManager:
         return len(targets)
 
     def close(self) -> None:
-        """Discard unfinished transfers not owned by a progressive cast."""
+        """Detach live transfers without deleting their crash-safe checkpoints.
+
+        A graceful version bounce is not a user cancellation. Keep the partial
+        and last durable owner-bound sidecar exactly as written by append.
+        Recovery will truncate any volatile suffix; don't introduce a new
+        blocking fsync or rewrite a checkpoint during shutdown. Wake progressive
+        readers, but never replay their receiver command on the next start.
+        """
+        with self._verify_lock:
+            self._closed = True
+            self._verify_lock.notify_all()
         with self._lock:
             uploads = list(self._uploads.values())
             self._uploads.clear()
         for upload in uploads:
             with upload.lock:
                 _cancel_progress(upload)
-                if (upload.complete_path is None
-                        and upload.early_cast not in {"requested", "active"}):
-                    try:
-                        upload.partial_path.unlink()
-                    except OSError:
-                        # A locked or inaccessible partial must not prevent
-                        # cleanup of the remaining transfers. Startup expiry
-                        # can reclaim it once the filesystem permits removal.
-                        continue
-                    self._remove_metadata(upload.upload_id)

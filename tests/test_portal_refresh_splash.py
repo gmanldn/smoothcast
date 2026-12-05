@@ -134,6 +134,87 @@ const response=(status,data)=>({response:{status,ok:status===200},data});
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
 
+def test_login_deadline_releases_stalled_request():
+    start = JS.index("async function post(")
+    source = JS[start:JS.index("const keepScreenOn=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const stalePage=false,csrf="",clientHeaders={};
+let expire, delay, cleared=false;
+function setTimeout(fn,ms){expire=fn;delay=ms;return 1}
+function clearTimeout(id){assert.equal(id,1);cleared=true}
+function fetch(path,options){
+  assert.equal(path,"/api/login");
+  return new Promise((resolve,reject)=>{
+    options.signal?.addEventListener("abort",()=>reject(options.signal.reason),{once:true});
+  });
+}
+"""
+    checks = r"""
+(async()=>{
+  const pending=post("/api/login",{pin:"",name:"Guest"});
+  assert.equal(delay,5000);
+  expire();
+  await assert.rejects(pending,/Joining timed out/);
+  assert(cleared);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
+def test_build_rollover_rejects_unproven_identity_and_reloads_once():
+    source = JS[JS.index("function showUpdateNotice(){"):JS.index("const clientHeaders=")]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="loaded-511",CLIENT_SCHEMA=1;
+let stalePage=false,uploading=false,casting=false,reloads=0,stops=0;
+const nodes={};
+const document={getElementById:id=>nodes[id]||(nodes[id]={hidden:true,files:[],addEventListener(){},focus(){}})};
+const location={reload(){reloads++}},window={scSaveDrafts(){},scBootShow(){},scHasDrafts:()=>false};
+const roomEvents={stop(){}};
+function stopPlayhead(){stops++}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+for(const bad of [null,{}, {display_identity:{version:"2.6.529"}}, {build:"new"}, {build:"new",client_schema:"1"}]){
+  assert.equal(reloadForChangedBuild(bad),false);
+}
+assert.equal(reloadForChangedBuild({build:PAGE_BUILD,client_schema:1,display_identity:{version:"2.6.529"}}),false);
+assert.equal(reloads,0);
+assert.equal(reloadForChangedBuild({build:"loaded-529",client_schema:1}),true);
+assert.equal(reloadForChangedBuild({build:"loaded-530",client_schema:1}),true);
+assert.equal(reloads,1);assert.equal(stops,1);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
+def test_header_update_control_contains_status_without_banner():
+    source = JS[JS.index("  function name(text,detail)"):JS.index("  async function load(){", JS.index("  function name(text,detail)"))]
+    harness = r"""
+const assert=require("node:assert/strict");
+const btn={hidden:true,disabled:false,dataset:{},title:"",textContent:"",
+ setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
+const line={hidden:true,dataset:{},textContent:""};
+const badge={textContent:"",setAttribute(){}};
+const document={getElementById:id=>id==="scVersion"?badge:null};
+const window={};
+let busy=false,stashFiles=[],timer=0,checkUntil=0;
+function rollOver(){}
+"""
+    checks = r"""
+show({ok:true,state:"current",can_start:true,home:{state:"current",action:"check",action_label:"Check for updates",headline:"Up to date",tone:"ok"}});
+assert.equal(btn.textContent,"Check for updates");assert.equal(btn.dataset.statusDetail,"Up to date");
+assert.equal(btn.dataset.updateAction,"check");assert.equal(line.hidden,true);
+show({ok:true,state:"deferred",needs_restart:true,auto_restart:true,message:"Restart automatically when safe",target_version:"2.6.553",home:{state:"deferred",headline:"Update ready",tone:"warn"}});
+assert.equal(btn.textContent,"Update ready");assert.equal(btn.disabled,true);assert.equal(btn.dataset.statusDetail,"2.6.553");
+assert.equal(line.hidden,true);assert.match(btn.title,/automatically when safe/);
+show(null);assert.equal(btn.hidden,false);assert.equal(btn.disabled,true);assert.equal(line.hidden,true);
+assert.equal(btn.dataset.statusDetail,"Reconnecting");assert.equal(btn.dataset.updateReady,undefined);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):
@@ -142,3 +223,24 @@ if __name__ == "__main__":
     for test in tests:
         test()
     print(f"Splash readiness: {len(tests)} regression checks passed")
+
+
+def test_update_restart_is_explained_with_elapsed_time_and_never_spins_forever():
+    _run(r"""
+Date.now=()=>now;
+window.scBootUpdate();
+assert(!nodes.scBootHint.hidden);
+assert(/restarting \(update\)\. 0 s elapsed/.test(nodes.scBootHint.textContent));
+tick(3000);assert(/restarting \(update\)\. 3 s elapsed/.test(nodes.scBootHint.textContent));
+tick(30000);assert(/30 s elapsed/.test(nodes.scBootHint.textContent));
+assert(!nodes.scBootRetry.hidden);assert(window.scBootPending());
+window.scBootUpdate();assert(timers.size>=1);
+window.scBootReady();assert(!window.scBootPending());
+tick(30500);assert.equal(timers.size,0);
+""")
+
+
+def test_roll_over_marks_the_splash_as_an_update_restart():
+    roll = JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
+    assert "window.scBootShow?.();window.scBootUpdate?.();" in roll
+    assert "scReloadWhenBack(back)" in roll

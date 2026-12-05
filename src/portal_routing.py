@@ -62,6 +62,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/login", "login", auth=False, csrf=False, body_schema="Login"),
     _post("/api/uploads/target", "upload_target", throttle="upload", body_schema="none"),
     _post("/api/uploads/announce", "upload_announce", throttle="upload", body_schema="UploadAnnounce"),
+    _post("/api/uploads/probe", "upload_probe", throttle="upload", body_schema="UploadProbe"),
     _post("/api/uploads", "upload", throttle="upload", body_schema="UploadStart"),
     _post("/api/search/magnets", "search_magnets", throttle="mutation", body_schema="MagnetSearch"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation", body_schema="YouTubeSearch"),
@@ -100,6 +101,8 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/pool", "pool", throttle="read"),
     _post("/api/pool", "pool_action", throttle="mutation", body_schema="PoolAction"),
     _get("/api/network", "network", throttle="read"),
+    _get("/api/survey", "survey", throttle="read"),
+    _post("/api/survey", "survey_prefs", throttle="mutation", body_schema="SurveyPrefs"),
     _get("/screen", "screen_page", auth=False),
 )
 

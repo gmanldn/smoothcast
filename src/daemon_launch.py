@@ -109,7 +109,7 @@ def portal_environment(cfg: dict, env: Mapping[str, str], *,
     portal = settings.PortalSettings.from_config(cfg)
     chosen = {
         "SMOOTHCAST_PORTAL_BIND": pick_ip() or "127.0.0.1",  # no LAN: still serve this machine
-        "SMOOTHCAST_PORTAL_PORT": str(portal.port if cfg.get("portal_port_custom") is True
+        "SMOOTHCAST_PORTAL_PORT": str(portal.port if portal.port_custom
                                       and 49152 <= portal.port <= 65535 else 666),
         "SMOOTHCAST_PORTAL_PIN_REQUIRED": "1" if portal.house_pin else "0",
     }
@@ -379,4 +379,4 @@ def main(args: list[str] | None = None, *, root: Path | None = None,
 
 if __name__ == "__main__":  # a managed generation's entry (managed_probe.APP_ENTRY)
     import browser_open
-    raise SystemExit(main(opener=browser_open.make_opener()))
+    raise SystemExit(main(opener=browser_open.launch_opener()))

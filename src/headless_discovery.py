@@ -132,6 +132,7 @@ class ReceiverDirectory:
         # Catalogue scan state is exclusively reserved under the directory lock.
         self.scan_busy = False
         self._scan_again = False
+        self._scan_ticket: object | None = None
         self._closing = False
 
     # -- scanning (background; never the owner thread) --------------------------
@@ -157,18 +158,24 @@ class ReceiverDirectory:
         self._launch_scan()
 
     def _launch_scan(self) -> None:
-        # The runner may complete synchronously in tests, so do not hold the
-        # catalogue lock across the worker invocation.
-        try:
-            self._run(self._source, done=self._scan_done, failed=self._scan_failed, domain="discovery")
-        except Exception as exc:  # noqa: BLE001 - preserve catalogue on dispatch failure
-            self._scan_failed(type(exc).__name__)
-
-    def _finish_scan(self, devices=None, *, failure: str | None = None) -> None:
+        # Bind callbacks to this exact reservation. Never hold the lock
+        # across dispatch: the runner may complete synchronously.
         with self._lock:
-            if self._closing:
-                self.scan_busy = self._scan_again = False
+            if self._closing or not self.scan_busy or self._scan_ticket is not None:
                 return
+            ticket = self._scan_ticket = object()
+        try:
+            self._run(self._source, done=lambda devices: self._finish_scan(ticket, devices),
+                      failed=lambda message: self._finish_scan(ticket, failure=message),
+                      domain="discovery")
+        except Exception as exc:  # noqa: BLE001 - preserve catalogue on dispatch failure
+            self._finish_scan(ticket, failure=type(exc).__name__)
+
+    def _finish_scan(self, ticket, devices=None, *, failure: str | None = None) -> None:
+        with self._lock:
+            if self._closing or ticket is not self._scan_ticket:
+                return
+            self._scan_ticket = None
             now = self._clock()
             self._scanned_at = now  # back off even after a failed probe
             if failure is None:
@@ -212,12 +219,6 @@ class ReceiverDirectory:
                 if launch_next:
                     self._launch_scan()
 
-    def _scan_done(self, devices) -> None:
-        self._finish_scan(devices)
-
-    def _scan_failed(self, message: str) -> None:
-        self._finish_scan(failure=message)
-
     def start_periodic(self) -> None:
         """A single bounded, cancellation-aware refresh loop for the served room."""
         import task_runtime
@@ -241,7 +242,8 @@ class ReceiverDirectory:
     def close(self) -> None:
         with self._lock:
             self._closing = True
-            self._scan_again = False
+            self.scan_busy = self._scan_again = False
+            self._scan_ticket = None
             scope, self._periodic_scope = self._periodic_scope, None
         if scope is not None:
             scope.cancel()
@@ -352,9 +354,12 @@ class ReceiverDirectory:
         self._changed()
         return {"selected": device.name}
 
+    def _targets(self) -> settings.TargetSettings:
+        return settings.TargetSettings.from_config(self.cfg)
+
     def sync_manual_target(self) -> None:
         """Follow ``cfg["device"]`` when the host added a private IPv4 target (Add receiver)."""
-        targets = settings.TargetSettings.from_config(self.cfg)
+        targets = self._targets()
         host = _private_ipv4(targets.device) if not targets.device_uuid else None
         if host is not None:
             self._switch(cast_address(host, DEFAULT_CAST_PORT), host, "")
@@ -370,7 +375,7 @@ class ReceiverDirectory:
     def restore(self) -> None:
         """At start: reconnect the saved receiver (an IPv4 target now, a named one after a scan)."""
         if not self.owner.has_receiver:
-            targets = settings.TargetSettings.from_config(self.cfg)
+            targets = self._targets()
             host = _private_ipv4(targets.device) if not targets.device_uuid else None
             if host is not None:
                 self.owner.attach(self._make_port(cast_address(host, DEFAULT_CAST_PORT)))
@@ -379,7 +384,8 @@ class ReceiverDirectory:
 
     def _restore(self) -> None:
         """After a scan: bind the saved receiver by uuid, else by a unique name."""
-        saved_uuid, saved = str(self.cfg.get("device_uuid") or ""), str(self.cfg.get("device") or "")
+        targets = self._targets()
+        saved_uuid, saved = targets.device_uuid, targets.device
         if self._closing or self.owner.has_receiver or not (saved_uuid or saved):
             return
         with self._lock:

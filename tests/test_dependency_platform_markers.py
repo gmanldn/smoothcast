@@ -10,9 +10,10 @@ import sys
 
 import pytest
 
-# tomllib is 3.11+; the declared markers do not depend on the interpreter, and the
-# 3.11+ jobs on every OS still evaluate them (same convention as test_gen_sbom).
-tomllib = pytest.importorskip("tomllib", reason="tomllib is 3.11+")
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # tomllib is 3.11+; pytest itself requires tomli below 3.11, so 3.10 runs these too
+    import tomli as tomllib
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]

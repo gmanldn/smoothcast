@@ -117,8 +117,10 @@ def test_version_label_reads_constants_without_executing_source():
 def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     text = workflow("qualify-test.yml")
     events = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+    # #3766: every develop push ticks (the cron proved 6-8 h apart); the cron stays as fallback.
     assert "    - cron: '7,37 * * * *'" in events
-    assert "push:" not in events and "pull_request" not in events and "paths" not in events
+    assert "  push:\n    branches: [develop]\n" in events
+    assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
     assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
@@ -162,7 +164,7 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
     assert 'test -n "$GH_TOKEN"' in promote
     assert "persist-credentials: false" in promote
-    assert "main" not in text.replace("# main is owner-controlled", "")
+    assert "main" not in "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     source = (ROOT / "scripts/ci/promote_test.py").read_text(encoding="utf-8")
     assert '"force": False' in source and "refs/heads/main" not in source
     assert "gh pr merge" not in text and "promote_release.py" not in text
@@ -261,6 +263,10 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
     ("schedule", False, 1800, True),
     ("workflow_dispatch", True, 3600, True),
     ("workflow_dispatch", True, 100, False),
+    # A develop push tick is automatic: same cooldown, never retries an attempted snapshot.
+    ("push", True, 3600, False),
+    ("push", False, 1799, False),
+    ("push", False, 1800, True),
 ])
 def test_half_hour_admission_and_unchanged_red_snapshot(event, same, seconds, expected):
     from datetime import datetime, timezone
@@ -305,3 +311,50 @@ def test_mark_dry_run_lists_tickets_and_writes_nothing(monkeypatch, capsys):
                     "--known-red", "3"]) == 0
     assert writes == []
     assert "would mark 2 ticket(s)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("event, ok", [("push", True), ("schedule", True), ("workflow_dispatch", True),
+                                       ("workflow_run", False), ("pull_request", False), ("", False)])
+def test_plan_cadence_admits_only_known_tick_events(monkeypatch, capsys, event, ok):
+    """#3766: push ticks go through the same half-hour budget; unknown events fail closed."""
+    sha = "a" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: sha if branch == pt.DEVELOP else "b" * 40)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old != sha or new == sha)
+    seen = []
+    monkeypatch.setattr(pt, "qualification_due",
+                        lambda repo, s, run_id, ev, now, get: (seen.append(ev), (False, "cooldown"))[1])
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    code = pt.main(["plan", "--sha", sha, "--cadence"])
+    out = capsys.readouterr().out
+    if ok:
+        assert code == 0 and seen == [event]
+        assert "qualify=false" in out and "reason=cooldown" in out
+    else:
+        assert code == 1 and not seen and "qualify=" not in out
+
+
+def _held(monkeypatch, capsys, scoped):
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: True)
+    monkeypatch.setattr(pt, "git", lambda *a: "fix (Refs #4)\nfeat (Refs #5 #6)")
+    monkeypatch.setattr(pt, "scoped_tickets", scoped)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    code = pt.main(["held", "--from", "2" * 40, "--sha", "1" * 40, "--lane", "regressions=failure",
+                    "--lane", "verify=success", "--run-id", "7", "--evidence-dir", "/nowhere"])
+    return code, capsys.readouterr().out
+
+
+def test_held_lists_tickets_a_new_failing_test_touches(monkeypatch, capsys):
+    """#3766: the snapshot closure sweep reuses mark --scoped scoping; held = covered minus clear."""
+    code, out = _held(monkeypatch, capsys, lambda args, sha, prev, tickets: ([4, 6], "note"))
+    assert code == 0 and out.strip().splitlines()[-1] == "held=5"
+    code, out = _held(monkeypatch, capsys, lambda args, sha, prev, tickets: (tickets, ""))
+    assert code == 0 and out.strip().splitlines()[-1] == "held="
+
+
+def test_held_is_all_when_evidence_cannot_be_scoped(monkeypatch, capsys):
+    def refuse(*a):
+        raise pt.PromoteError("scoped marking refused: lane crashed")
+    code, out = _held(monkeypatch, capsys, refuse)
+    assert code == 0 and out.strip().splitlines()[-1] == "held=all"

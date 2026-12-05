@@ -52,6 +52,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             _state_shows(ann, "Paused")
             toggle.filter(has_text="Resume").wait_for(timeout=8000)
 
+            ann.page.locator("#npFine > summary").click()
             forward = ann.page.locator("#seekForwardTen")
             forward.wait_for(state="visible")
             wait_until(forward.is_enabled, "+10 s to enable for a seekable session")
@@ -243,6 +244,7 @@ def test_a_second_guest_pauses_seeks_back_and_stops_and_the_first_guest_follows(
             for guest in (ann, ben):
                 guest.open("homePanel")
                 guest.page.locator("#title").filter(has_text="track0.mp3").wait_for(timeout=8000)
+            ben.page.locator("#npFine > summary").click()
             back = ben.page.locator("#seekBackTen")
             wait_until(back.is_enabled, "-10 s to enable", pump=ann.page)
 
@@ -359,7 +361,23 @@ def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ben = Guest(browser, room, "Ben", (390, 844))
             ben.open("queuePanel")
-            ann.page.locator("#quickQueueUpload").click()
+            from playwright.sync_api import expect
+            card = ann.page.locator("#quickCastCard")
+            expect(card.get_by_role("button", name="Add to Up Next", exact=True)).to_have_count(1)
+            expect(card.get_by_role("button", name="Add", exact=True)).to_have_count(0)
+            expect(card.locator("#quickQueueUpload")).to_have_count(0)
+            add = card.get_by_role("button", name="Add to Up Next", exact=True)
+            add.click()
+            expect(ann.page.locator("#homeActions")).to_be_visible()
+            expect(add).to_have_attribute("aria-expanded", "true")
+            for option in ("#homeUpload", "#homeYoutube", "#homeMagnet", "#homeFind"):
+                expect(ann.page.locator(option)).to_be_visible()
+            ann.page.keyboard.press("Escape")
+            expect(ann.page.locator("#homeActions")).to_be_hidden()
+            expect(add).to_be_focused()
+            add.click()
+            ann.page.locator("#homeUpload").click()
+            expect(ann.page.locator("#uploadQueue")).to_be_checked()
             ann.page.locator("#uploadCard").wait_for(state="visible")
             ann.page.locator("#videoFile").set_input_files(str(song))
             upload = ann.page.locator("#uploadButton")

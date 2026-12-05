@@ -54,6 +54,7 @@ class QueueCheckpoint:
         """Use the hosted portal's server (upload pins) and display names; save on its edits."""
         self._names_source = portal_host
         portal_host.on_queue_change = self.save
+        portal_host.on_queue_delivery = self.confirm_delivery
         self._portal = getattr(portal_host, "_portal", None) or self._portal
         if self._recovered_names:  # labels of restored uploads, as the desktop recovery keeps them
             names = getattr(portal_host, "_portal_queue_display_names", None) or {}
@@ -65,12 +66,21 @@ class QueueCheckpoint:
     def _console(self, message: str) -> None:
         print(f"smoothcast: {message}", file=sys.stderr)
 
-    def save(self) -> None:
-        """Write the queue if it changed (``save_checkpoint`` skips an unchanged queue)."""
+    def save(self) -> bool:
+        """Return the durability result; keep the existing checkpoint on failure."""
         if self.offer and self.offer["error"] and not self.queue:
-            return  # an unreadable checkpoint is kept for inspection, not replaced by nothing
+            return False  # keep the unreadable checkpoint for inspection
         with self._lock:
-            queue_core.save_checkpoint(self, self._room_checkpoint_file)
+            return queue_core.save_checkpoint(self, self._room_checkpoint_file)
+
+    def confirm_delivery(self, path: str) -> bool:
+        """Confirm that this specific upload occurs in a committed queue snapshot."""
+        with self._lock:
+            if path not in self.queue:
+                return False
+            if not queue_core.save_checkpoint(self, self._room_checkpoint_file):
+                return False
+            return path in getattr(self, "_room_checkpoint_last", ())
 
     def restore(self) -> dict | None:
         """Load the saved queue into an empty room; never starts playback."""

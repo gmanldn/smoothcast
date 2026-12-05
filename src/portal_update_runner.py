@@ -8,12 +8,15 @@ caller injects the checkout/installation ``root``, a ``busy`` probe and a
 from __future__ import annotations
 
 from pathlib import Path
+import threading
+import time
 from typing import Callable
 
 import link_acquisition
 import settings
 import update_action
 import update_admission
+from update_runner_wrappers import IdleDaemonRunner, RetryableInitRunner  # noqa: F401 - re-exported
 
 
 PORTABLE_UPDATE_MESSAGE = (
@@ -98,13 +101,21 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 preflight=lambda tip: (
                     auto_update.validate_staged(stage_root / tip[:12], tip, effective_revision())
                     and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
+                classify_scope=lambda tip: auto_update.scope_for_stage(install_root, stage_root / tip[:12]),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
             if persistent:
+                def restart_required(tip):
+                    return auto_update.service_restart_proof(install_root, stage_root / tip[:12], tip)
+
                 return PersistentStageRunner(
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
-                    busy=busy, quit_app=quit_app)
+                    prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
+                    baseline=lambda: auto_update.selected_revision(install_root),
+                    settle=lambda tip: auto_update.settle_generation(
+                        install_root, stage_root / tip[:12], tip, service_owner=True),
+                    busy=busy, quit_app=quit_app, restart_required=restart_required)
             return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
             import error_log
@@ -135,52 +146,6 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
         preserve=preserve, intent=intent, bounce=bounce)
 
 
-
-class RetryableInitRunner:
-    """Retry initialization explicitly; a staged marker never authorizes activation."""
-
-    def __init__(self, channel, reason, factory, *, service_owned=False):
-        import threading
-        self.channel, self.reason, self.factory = channel, reason, factory
-        self._runner = None
-        self._service_owned = service_owned
-        self._lock = threading.Lock()
-
-    @property
-    def service_owned(self):
-        # This flag only schedules checks; build_runner still enforces actual
-        # installation registration and supervisor ownership before staging.
-        runner = self._runner
-        return self._service_owned if runner is None else getattr(runner, "service_owned", False)
-
-    def snapshot(self):
-        runner = self._runner
-        if runner is not None:
-            return runner.snapshot()
-        return {"state": "failed", "message": f"Update service could not start ({self.reason}). Check again.",
-                "channel": self.channel, "behind": 0, "can_update": False,
-                "target_version": None, "candidate_label": None}
-
-    def check(self):
-        if not self._lock.acquire(blocking=False):
-            return self.snapshot()
-        try:
-            if self._runner is None:
-                result = self.factory()
-                if isinstance(result, RetryableInitRunner):
-                    self.reason = result.reason
-                    return self.snapshot()
-                self._runner = result
-            return self._runner.check()
-        finally:
-            self._lock.release()
-
-    def apply(self, *, confirmed=False):
-        if self._runner is None:
-            return {"ok": False, "message": "Check for updates first; nothing was changed."}
-        return self._runner.apply(confirmed=confirmed)
-
-
 class PersistentStageRunner:
     """Stage while running; request a voluntary idle exit for the supervisor.
 
@@ -188,71 +153,165 @@ class PersistentStageRunner:
     """
 
     service_owned = True
+    # Owner ruling 2026-12-05: at most one update bounce per 2 minutes. The claim
+    # receipt spaces claims; this spaces a bounce from the daemon's own start, so a
+    # freshly restarted service always stays up at least this long.
+    MIN_UPTIME_S = 120.0
 
-    def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None):
+    def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None,
+                 restart_required=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
-        self._restarting = False
+        # Staging, verification and the release export run here, while the previous
+        # generation still serves, so the restart window only switches (#4070).
+        self._prepare, self._prepared, self._baseline = prepare, None, baseline
+        self._settle, self._advance_lock = settle, threading.Lock()
+        self._restart_required = restart_required
+        # A click during a cast arms the restart for when casting stops (#3987).
+        self._restarting = self._armed = False
+        self._clock, self._min_uptime = clock, min_uptime
+        self._started, self._refuse = clock(), update_admission.RefusalLog(clock)  # last refusal (#4081)
+
+    def _casting(self) -> bool:
+        """Playback, a transfer or a watched session is live; an unreadable probe counts as busy."""
+        if self._busy is None:
+            return False
+        try:
+            return self._busy() is not False
+        except Exception:  # noqa: BLE001 - never report idle when unsure
+            return True
 
     def snapshot(self):
         result = dict(self.runner.snapshot())
+        # The supervisor activates a stage only across a service bounce, so
+        # only an explicit "none" scope means it can apply without one (#3987).
+        needs_restart = result.get("restart_scope") != "none"
         if self._restarting:
-            result.update(state="restarting", message="Restarting for the verified update.", can_update=False)
+            result.update(state="restarting", message="Restarting for the verified update.", can_update=False,
+                          needs_restart=True, casting=False)
         elif not self.enabled():
             result.update(state="paused", message="Enable automatic installed updates in Settings.",
-                          can_update=False, target_version=None, candidate_label=None, behind=0)
+                          can_update=False, target_version=None, candidate_label=None, behind=0,
+                          needs_restart=False, casting=False)
         elif result.get("state") == "available":
-            result.update(state="deferred", message="Installs automatically when playback and transfers are idle.",
-                          can_update=False)
+            casting = self._casting()
+            result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
+                          restart_armed=self._armed, bounce_blocked=self._refuse.reason,
+                          prepare_blocked=update_admission.prepare_refusal.reason,
+                          auto_restart=(self._bounce is not None and self._busy is not None
+                                        and self._quit is not None),
+                          message=("Restarts when casting and transfers finish; casting is never interrupted."
+                                   if casting else "Restarts automatically in a moment."))
+        else:
+            result.update(needs_restart=False, casting=False)
         return result
 
     def check(self):
-        if self.enabled() and not self._restarting:
-            self.runner.check()
-            if self.runner.snapshot().get("state") == "available":
-                self._try_bounce()
-        return self.snapshot()
-
-    def _try_bounce(self):
-        if self._bounce is None or self._busy is None or self._quit is None:
-            return
-        if not update_admission.shared.reserve(self._busy):
-            return
+        if not self._advance_lock.acquire(blocking=False):
+            return self.snapshot()
         try:
-            tip = self.runner.tip
-            if self.enabled() and tip and self._bounce(tip):
-                self._restarting = True
-                self._quit()
-                return  # admission remains closed until process exit
+            if self.enabled() and not self._restarting:
+                self.runner.check()
+                self._advance()
+            return self.snapshot()
+        finally:
+            self._advance_lock.release()
+
+    def _ready_tip(self, tip) -> bool:
+        return (bool(tip) and self.enabled() and not self._restarting
+                and self.runner.snapshot().get("state") == "available"
+                and self.runner.tip == tip)
+
+    def _advance(self) -> bool:
+        """With the operation lock held, settle or bounce the same candidate."""
+        tip = getattr(self.runner, "tip", None)
+        if not self._ready_tip(tip):
+            return False
+        try:
+            if self._settle is not None and self._settle(tip) is True:
+                return True
+            if not self._ready_tip(tip):
+                return self._refuse("candidate_changed")
+            if self.runner.snapshot().get("restart_scope") == "none":
+                return self._refuse("settlement_pending")
+            proof_key = update_admission.prepared_key(tip, self._baseline)
+            if self._restart_required is not None and self._restart_required(tip) is not True:
+                return self._refuse("restart_unproven")
+        except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
+            update_admission.log_failure("update_settle", exc)
+            return self._refuse("restart_unproven")
+        self._try_bounce(tip, proof_key)
+        return False
+
+    def _prepare_ahead(self, tip) -> bool:
+        """Run the pre-bounce work once per candidate and baseline; never while casting, never raising."""
+        key = update_admission.prepared_key(tip, self._baseline)
+        if self._prepare is None or self._prepared == key:
+            return True
+        if not tip or self._casting():  # idle-only: preparation must not compete with playback
+            return self._refuse("no_candidate" if not tip else "prepare_busy")
+        try:
+            if self._prepare(tip) is True:
+                self._prepared = key
+                return True
+        except Exception as exc:  # noqa: BLE001 - an unprepared candidate is simply not bounced
+            update_admission.log_failure("update_prepare", exc)
+        return self._refuse("prepare_refused")
+
+    def _preparation_current(self, tip, proof_key) -> bool:
+        return (self._ready_tip(tip)
+                and proof_key == update_admission.prepared_key(tip, self._baseline)
+                and (self._prepare is None or self._prepared == proof_key))
+
+    def _try_bounce(self, tip, proof_key):
+        if self._bounce is None or self._busy is None or self._quit is None:
+            return self._refuse("not_wired")
+        if (not self._ready_tip(tip)
+                or proof_key != update_admission.prepared_key(tip, self._baseline)):
+            return self._refuse("candidate_changed")
+        if not self._prepare_ahead(tip):
+            return
+        if not self._preparation_current(tip, proof_key):
+            return self._refuse("preparation_stale")
+        if self._clock() - self._started < self._min_uptime:
+            return self._refuse("uptime")
+        if not update_admission.shared.reserve(self._casting):
+            return self._refuse("admission_busy")
+        try:
+            if self._casting() or not self._preparation_current(tip, proof_key):
+                return self._refuse("admission_changed")
+            if not self._bounce(tip):
+                return self._refuse("claim_refused")
+            self._refuse.reason, self._restarting = None, True
+            self._quit()
         except Exception:  # noqa: BLE001 - do not force an unsafe or failed bounce
             self._restarting = False
-        update_admission.shared.release()
+            return self._refuse("bounce_error")
+        finally:
+            if not self._restarting:
+                update_admission.shared.release()
 
     def apply(self, *, confirmed=False):
-        return {"ok": False, "message": "The persistent service updates automatically when idle."}
-
-
-class IdleDaemonRunner:
-    """Installed updates only: never interrupt or promise handoff of an active cast."""
-
-    def __init__(self, runner):
-        self.runner = runner
-
-    @property
-    def service_owned(self):
-        return getattr(self.runner, "service_owned", False)
-
-    def snapshot(self):
-        return self.runner.snapshot()
-
-    def check(self):
-        return self.runner.check()
-
-    def apply(self, *, confirmed=False):
-        result = self.runner.apply(confirmed=False)
-        if result.get("needs_confirmation"):
-            return {"ok": False, "message": "Playback is active, or a download is in progress. Update after it finishes."}
-        return result
+        """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
+        if not self._advance_lock.acquire(blocking=False):
+            return {"ok": True, "restarted": False, "message": "Update check already in progress."}
+        try:
+            ready = self.enabled() and self.runner.snapshot().get("state") == "available"
+            if ready and not self._restarting and self._advance():
+                return {"ok": True, "restarted": False, "message": "Update applied without restarting."}
+            if self._restarting:
+                return {"ok": True, "restarted": True, "message": "Restarting SmoothCast for the update…"}
+            # While casting is still in-process (#3989 open) a click never bounces the
+            # daemon: it arms the restart, which the next idle check performs.
+            if not ready:
+                return {"ok": False, "restarted": False, "message": "No prepared update is waiting for a restart."}
+            self._armed = True
+            return {"ok": True, "restarted": False, "armed": True,
+                    "message": ("Restart armed: it happens automatically when casting stops."
+                                if self._casting() else "Restart armed: it happens automatically in a moment.")}
+        finally:
+            self._advance_lock.release()
 
 
 def room_transfers_active(server) -> bool:
@@ -287,10 +346,14 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
         runner = update_action.UnavailableRunner(channel, "Update this copy through its installer.")
     else:
         def busy():
-            return owner.update_busy() or room_transfers_active(hosted.server)
+            # Another sender's cast may survive a core exit, but the live
+            # WebUI/observation session would not. Do not bounce it speculatively.
+            external = getattr(owner, "external", None)
+            return (owner.update_busy() or (external is not None and external.active())
+                    or room_transfers_active(hosted.server))
 
         def quit_when_idle():
-            if room_transfers_active(hosted.server) or not owner.reserve_idle_update_shutdown():
+            if busy() or not owner.reserve_idle_update_shutdown():
                 raise RuntimeError("Playback started or owner is busy")
             stop.set()
 

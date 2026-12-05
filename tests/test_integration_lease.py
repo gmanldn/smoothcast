@@ -645,3 +645,110 @@ def test_runtime_refresh_rejects_non_descendant_tip(monkeypatch):
     monkeypatch.setattr(q, "git", lambda *a: loaded if a[-1] == "HEAD" else target)
     monkeypatch.setattr(q, "ancestor", lambda *a: False)
     assert not q.RuntimeRefresh().needed(clock=lambda: 0)
+
+
+
+def test_failed_conflict_notice_retried_without_remerging(monkeypatch, tmp_path):
+    memo_path = tmp_path / "conflicts.json"
+    monkeypatch.setattr(q, "_state_path", [memo_path])
+    monkeypatch.setattr(q, "path_blobs", lambda base, paths: {p: "a" * 40 for p in paths})
+    head = "b" * 40
+    branch = "sc/issue-42-work"
+    calls = []
+
+    def gh(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired("gh", 45)
+        return ""
+
+    monkeypatch.setattr(q, "gh", gh)
+    q.remember_conflict(42, branch, head, "c" * 40, ["src/example.py"], True)
+    assert not q.conflicts_load()["42"]["commented"]
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": branch, "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: True)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: pytest.fail("unnecessary merge preparation"))
+    for _ in range(2):
+        with pytest.raises(q.Unchanged):
+            q.integrate(42, True, "holder")
+    assert len(calls) == 2
+    assert q.conflicts_load()["42"]["commented"] == ["src/example.py"]
+
+
+def test_terminal_refusal_prefix_cannot_starve_ready_tickets(monkeypatch):
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    seen = []
+
+    def integrate(number, *args):
+        seen.append(number)
+        if number <= 25:
+            raise q.Refused("terminal refusal")
+        return True
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    assert q.sweep(True, 2, "holder", rows=list(range(1, 30)))
+    assert seen == list(range(1, 28))
+
+
+@pytest.mark.parametrize("stage", ["publish", "merge", "readback"])
+def test_uncertain_remote_mutation_pauses_entire_sweep(monkeypatch, stage):
+    base, source, candidate = "a" * 40, "b" * 40, "c" * 40
+    current = [source if stage == "publish" else candidate]
+    seen, mutations = [], []
+
+    def inspect(number):
+        seen.append(number)
+        return {"headRefName": f"sc/issue-{number}-work", "headRefOid": current[0]}
+
+    def git(*args):
+        assert args[0] == "push"
+        mutations.append("push")
+        raise subprocess.TimeoutExpired("git push", 45)
+
+    def gh(*args):
+        assert args[:2] == ("pr", "merge")
+        mutations.append("merge")
+        if stage == "merge":
+            raise subprocess.TimeoutExpired("gh pr merge", 45)
+        return ""
+
+    def refresh():
+        if stage == "readback":
+            raise q.Refused("readback unavailable")
+        return base
+
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "inspect", inspect)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: "pass")
+    monkeypatch.setattr(q, "ancestor", lambda *args: False)
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "gh", gh)
+    monkeypatch.setattr(q, "refresh", refresh)
+    assert q.sweep(True, 20, "holder", rows=[1, 2])
+    assert set(seen) == {1}
+    assert mutations == ["push" if stage == "publish" else "merge"]
+
+
+def test_merge_timeout_with_confirmed_ancestry_is_recovered(monkeypatch):
+    base, candidate = "a" * 40, "b" * 40
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-42-work", "headRefOid": candidate})
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda sha: "pass")
+    monkeypatch.setattr(q, "refresh", lambda: candidate)
+    monkeypatch.setattr(q, "ancestor", lambda a, b: a == b)
+
+    def timed_out(*args):
+        raise subprocess.TimeoutExpired("gh pr merge", 45)
+
+    monkeypatch.setattr(q, "gh", timed_out)
+    assert q.integrate(42, True, "holder")

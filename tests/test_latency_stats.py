@@ -127,3 +127,52 @@ def test_portal_request_latency_excludes_keepalive_idle_gap(monkeypatch):
         srv.server_close()
     assert stats.summary()["portal.request"]["count"] == 2
     assert stats.percentile("portal.request", 99) < 250.0
+
+
+def test_mesh_sse_is_recorded_as_portal_stream_not_request(monkeypatch):
+    import http.client
+    import threading
+    import time
+    from http.server import ThreadingHTTPServer
+
+    from src import portal, portal_mesh_http
+
+    stats = L.Stats()
+    monkeypatch.setattr(portal.latency_stats, "_SHARED", stats)
+
+    class Stream:
+        closed = False
+        key = "k"
+
+        def poll(self):
+            self.closed = True  # one frame, then the stream ends
+            return [b"data: {}\n\n"]
+
+        def wait(self, _timeout):
+            return True
+
+        def close(self):
+            self.closed = True
+
+    class H(portal._Handler):
+        def do_GET(self):  # noqa: N802
+            self.server.session_key_active = lambda _key: True
+            portal_mesh_http._serve(self, Stream())
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        c.request("GET", "/x")
+        resp = c.getresponse()
+        resp.read()
+        c.close()
+        deadline = time.monotonic() + 3
+        while not stats.summary().get("portal.stream") and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    summary = stats.summary()
+    assert summary.get("portal.stream", {}).get("count") == 1
+    assert not summary.get("portal.request")

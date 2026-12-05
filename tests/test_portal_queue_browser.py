@@ -214,7 +214,10 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
             assert all(page.locator("#queueFeedback").get_attribute("role") == "status"
                        and page.locator("#queueFeedback").get_attribute("aria-live") == "polite"
                        for page in pages)
-            assert "Position 3 of 5" in ann.locator("#queue .queue-item").nth(2).inner_text()
+            row = ann.locator("#queue .queue-item").nth(2)
+            assert row.locator(".queue-position").inner_text() == "03"
+            assert row.get_attribute("aria-posinset") == "3"
+            assert row.get_attribute("aria-setsize") == "5"
         finally:
             release.set()
             browser.close()
@@ -550,3 +553,142 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             assert not any(action in {"queue_add", "cast_upload"} for action, _ in rig.calls)
         finally:
             browser.close()
+
+
+def test_room_status_is_before_all_blades_in_document_order():
+    from html.parser import HTMLParser
+
+    class IDs(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.ids = []
+        def handle_starttag(self, tag, attrs):
+            self.ids.extend(value for key, value in attrs if key == "id")
+
+    parser = IDs()
+    parser.feed(portal._page().decode())
+    assert parser.ids.count("errorDash") == 1
+    assert (parser.ids.index("dashboard") < parser.ids.index("errorDash")
+            < parser.ids.index("homePanel") < parser.ids.index("queuePanel")
+            < parser.ids.index("peoplePanel"))
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width", [390, 820, 1440])
+def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(width):
+    from playwright.sync_api import sync_playwright
+
+    rig = PortalRig(queue=[{"id": "q1", "title": "Clip", "name": "clip.mp4"}])
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": width, "height": 800},
+                                          service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Layout test")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for()
+                from test_portal_pane_contract import PANES, REQUIRED
+                for blade in PANES:
+                    page.locator(f'nav a[href="#{blade}"]').click()
+                    page.wait_for_function("id => document.getElementById('dashboard').dataset.roomBlade===id", arg=blade)
+                    # Screen capability discovery is separate from routing.
+                    if blade == "screensPanel":
+                        page.evaluate("document.getElementById('screensPanel').hidden=false")
+                    page.locator(f"#{blade}").wait_for()
+                    for message in ("", "Example status message"):
+                        layout = page.evaluate("""message => {
+                          document.getElementById('errorDash').textContent = message;
+                          return {visible:[...document.querySelectorAll('#dashboard > section')]
+                            .filter(el => el.getClientRects().length && getComputedStyle(el).display!=='none')
+                            .map(el => el.id), width:document.documentElement.scrollWidth, inner:innerWidth};
+                        }""", message)
+                        assert layout["visible"] == [blade], (width, blade, layout)
+                        assert layout["width"] <= layout["inner"]
+                        inventory = page.evaluate("""required => Object.entries(required).flatMap(([owner, ids]) =>
+                          ids.map(id => {
+                            const el=document.getElementById(id);
+                            return {id, owner:el?.closest('#dashboard > section')?.id,
+                              expected:owner, count:document.querySelectorAll('#'+id).length,
+                              visible:!!el?.getClientRects().length};
+                          }))""", REQUIRED)
+                        assert all(row["count"] == 1 and row.get("owner") == row["expected"]
+                                   for row in inventory), inventory
+                        assert not any(row["visible"] and row["expected"] != blade for row in inventory)
+                    # Required controls that are not state/capability dependent
+                    # must actually be visible, not merely present in the DOM.
+                    essentials = {
+                        "homePanel": ("homeHeading", "playback", "title", "receiver"),
+                        "queuePanel": ("queueHeading", "queue", "clearQueue"),
+                        "findPanel": ("findHeading", "findInput", "findSubmit"),
+                        "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
+                        "meshPanel": ("meshTitle", "localLiveHeading"),
+                        "screensPanel": ("screensPanelHeading",),
+                        "peoplePanel": ("peopleHeading",),
+                        "advancedPanel": ("roomSettingsHeading", "displayName"),
+                    }
+                    for ident in essentials[blade]:
+                        assert page.locator(f"#{ident}").is_visible(), (blade, ident)
+                    assert page.locator('nav a[aria-current="page"]').count() == 1
+                    assert page.locator(f'nav a[href="#{blade}"]').get_attribute("aria-current") == "page"
+                page.go_back()
+                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='peoplePanel'")
+                page.go_forward()
+                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
+                page.evaluate("location.hash='#nonexistent-pane'")
+                page.wait_for_function("!document.getElementById('dashboard').dataset.roomBlade")
+                assert page.locator("#homePanel").is_visible()
+                assert not page.locator("#queuePanel").is_visible()
+                page.evaluate("document.getElementById('errorDash').textContent = ''")
+                page.locator('nav a[href="#queuePanel"]').click()
+                page.locator("#queuePanel").wait_for()
+                page.evaluate("location.hash = '#linkAcquisition'")
+                page.wait_for_function("""() => location.hash === '#linkAcquisition' &&
+                  document.getElementById('linkAcquisition').getBoundingClientRect().top >=
+                  document.querySelector('#dashboard nav').getBoundingClientRect().bottom - 1""")
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width", [320, 768, 1440])
+def test_global_transfer_badge_persists_on_other_blades(width):
+    from playwright.sync_api import sync_playwright
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                assert not page.locator("#barTransfers").is_visible()
+                page.locator("#name").fill("Transfer indicator")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for()
+                page.evaluate("""() => {
+                  renderRoomTransfers({room_transfers:[{id:'synthetic', title:'Clip', stage:'receiving',
+                    received:50, committed:40, size:100, intent:'queue'}]});
+                }""")
+                page.locator("#barTransfers").wait_for()
+                assert "50%" in page.locator("#barTransfers").get_attribute("aria-label")
+                page.locator('nav a[href="#findPanel"]').click()
+                assert page.locator("#barTransfers").is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.locator("#barTransfers").click()
+                page.locator("#queuePanel").wait_for()
+                assert page.locator("#queue").inner_text().find("Durably saved 40 B") >= 0
+            finally:
+                browser.close()
+    finally:
+        rig.close()

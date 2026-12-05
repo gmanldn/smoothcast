@@ -108,14 +108,15 @@ def test_reserves_space_caps_concurrency_and_cancels_partial(tmp_path):
     uploads.close()
 
 
-def test_close_discards_partials_but_keeps_completed_sources(tmp_path):
+def test_close_retains_partials_and_completed_sources(tmp_path):
     uploads = manager(tmp_path)
     partial = uploads.create("owner", "partial.mp4", 1, queue_only=True)
     complete = uploads.create("owner", "complete.mp4", 1)
     uploads.append("owner", complete["id"], "bytes 0-0/1", 1, BytesIO(b"x"))
     final, _, _ = uploads.finalize("owner", complete["id"])
     uploads.close()
-    assert not (uploads.root / f"{partial['id']}.partial").exists()
+    assert (uploads.root / f"{partial['id']}.partial").exists()
+    assert (uploads.root / f"{partial['id']}.upload.json").exists()
     assert final.read_bytes() == b"x"
 
 
@@ -861,7 +862,7 @@ def test_expiry_preserves_progressive_cast_until_declined(tmp_path, accepted):
 
 
 @pytest.mark.parametrize("accepted", [None, True, False])
-def test_close_preserves_only_live_progressive_source(tmp_path, accepted):
+def test_close_preserves_progressive_source_even_if_cast_declined(tmp_path, accepted):
     uploads = manager(tmp_path, early_cast_min_bytes=1)
     upload_id = uploads.create("owner", "movie.mkv", 6)["id"]
     receipt = uploads.append("owner", upload_id, "bytes 0-2/6", 3, BytesIO(b"abc"))
@@ -870,10 +871,7 @@ def test_close_preserves_only_live_progressive_source(tmp_path, accepted):
         uploads.mark_early_cast(upload_id, accepted=accepted)
     path = Path(receipt["cast_path"])
     uploads.close()
-    if accepted is False:
-        assert not path.exists()
-    else:
-        assert path.read_bytes() == b"abc"
+    assert path.read_bytes() == b"abc"
 
 @pytest.mark.parametrize("accepted", [None, True])
 def test_progressive_upload_cannot_switch_to_queue_during_finalize(tmp_path, accepted):
@@ -900,7 +898,7 @@ def test_progressive_upload_cannot_switch_to_queue_during_finalize(tmp_path, acc
     uploads.close()
 
 
-def test_close_continues_after_inaccessible_partial(tmp_path):
+def test_close_never_unlinks_resumable_partials(tmp_path):
     uploads = manager(tmp_path)
     first = uploads.create("owner", "locked.mp4", 1, queue_only=True)
     second = uploads.create("owner", "other.mp4", 1, queue_only=True)
@@ -916,7 +914,7 @@ def test_close_continues_after_inaccessible_partial(tmp_path):
     with patch.object(Path, "unlink", selective_unlink):
         uploads.close()
     assert blocked.exists()
-    assert not other.exists()
+    assert other.exists()
     assert uploads.snapshot() == []
 
 
@@ -1159,3 +1157,47 @@ def test_early_cast_stops_retrying_after_bounded_refusals(tmp_path):
         assert uploads.status("owner", uid)["early_cast_state"] == "declined"
     finally:
         uploads.close()
+
+
+def test_concurrent_recovery_never_drops_a_sidecar_written_after_it_was_read(tmp_path):
+    """A recovering manager must not delete a newer sidecar from a live peer (#4118)."""
+    import json
+    live = manager(tmp_path)
+    created = live.create("session-one", "clip.mp4", 6)
+    live.append("session-one", created["id"], "bytes 0-2/6", 3, BytesIO(b"abc"))
+    sidecar = live.root / f"{created['id']}{portal_uploads._UPLOAD_META_SUFFIX}"
+    assert sidecar.is_file()
+    stale = json.loads(sidecar.read_text(encoding="utf-8"))
+    advanced = dict(stale, committed=6)
+    fired = []
+
+    def peer_advances_after_read(text, *args, **kwargs):
+        parsed = json.loads(text, *args, **kwargs)
+        if not fired and parsed.get("id") == created["id"]:
+            fired.append(True)
+            # The live peer finishes the upload: new sidecar, partial promoted.
+            portal_uploads.store.replace_bytes(
+                sidecar, json.dumps(advanced, separators=(",", ":")).encode("ascii"))
+            os.replace(live.root / f"{created['id']}.partial",
+                       live.root / f"{created['id']}.mp4")
+        return parsed
+
+    hooked = SimpleNamespace(loads=peer_advances_after_read, dumps=json.dumps)
+    with patch.object(portal_uploads, "json", hooked):
+        second = manager(tmp_path)
+    assert fired
+    assert sidecar.is_file(), "recovery deleted the peer's newer sidecar"
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["committed"] == 6
+    second.close()
+    live.close()
+
+
+def test_recovery_still_discards_an_unchanged_invalid_sidecar(tmp_path):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    sidecar = root / f"{'a' * 32}{portal_uploads._UPLOAD_META_SUFFIX}"
+    sidecar.write_text("{not json", encoding="utf-8")
+    uploads = manager(tmp_path)
+    assert not sidecar.exists()
+    assert not [p for p in root.iterdir() if ".claim-" in p.name]
+    uploads.close()

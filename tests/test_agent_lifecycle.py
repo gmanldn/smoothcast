@@ -2190,11 +2190,95 @@ def test_automatic_closure_prefers_full_test_tip_over_identity_only_head(monkeyp
     assert ("close", 584) in calls
 
 
-def test_qualification_workflow_sweeps_prior_completed_run_only():
+def test_qualification_workflow_closes_from_its_own_snapshot_evidence():
+    """#3766: closure judges THIS run's JUnit at its snapshot, not the lagging test tip."""
     workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
-    assert "name: Close verified tickets (advisory)" in workflow
-    assert "PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}" in workflow
-    assert 'reconcile --close-tested --limit 30 --tested-sha "$PREVIOUS_TEST"' in workflow
+    job = workflow.split("\n  close-tested:\n", 1)[1].split("\n  # ", 1)[0]
+    assert "name: Close verified tickets (advisory)" in job and "continue-on-error: true" in job
+    assert "needs: [plan, regressions, verify]" in job
+    assert "contains(fromJSON('[\"success\",\"failure\"]'), needs.regressions.result)" in job
+    assert "pattern: '*-${{ github.sha }}-*'" in job
+    assert 'promote_test.py held --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in job
+    assert 'reconcile --close-tested --limit 30 --tested-sha "$GITHUB_SHA"' in job
+    assert '--run-id "$GITHUB_RUN_ID" --hold "$held"' in job
+    # Fail closed: the hold defaults to every ticket unless scoping printed a held= line.
+    assert job.index("held=all") < job.index("promote_test.py held")
+    assert '--tested-sha "$PREVIOUS_TEST"' not in workflow
+
+
+def _snapshot_gh(sha, states, *, run=None):
+    run = run or {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "push",
+                  "path": ".github/workflows/qualify-test.yml", "status": "in_progress"}
+
+    def gh(endpoint, *rest):
+        if endpoint == f"repos/{agent.REPO}/actions/runs/77":
+            return run
+        if endpoint.startswith(f"repos/{agent.REPO}/actions/runs/77/jobs"):
+            return {"jobs": [{"name": n, "status": s, "conclusion": c} for n, (s, c) in states.items()]}
+        return {}
+    return gh
+
+
+SNAPSHOT_SUITES = {f"Regressions / Regression suite ({r})": ("completed", "success")
+                   for r in agent.closure_evidence.PLATFORMS.values()}
+
+
+def test_snapshot_run_accepts_running_qualification_once_suites_finished(monkeypatch):
+    sha, url = "a" * 40, f"https://github.com/{agent.REPO}/actions/runs/77"
+    red = dict(SNAPSHOT_SUITES, **{"Regressions / Regression suite (macos-15)": ("completed", "failure"),
+                                   agent.QUALIFY_PROMOTE_JOB: ("in_progress", None)})
+    for states in (SNAPSHOT_SUITES, red):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, states))
+        assert agent.snapshot_run(sha, 77) == url
+    for bad in ({"Regressions / Regression suite (windows-2025)": ("completed", "cancelled")},
+                {"Regressions / Regression suite (windows-2025)": ("completed", "skipped")},
+                {"Regressions / Regression suite (ubuntu-24.04)": ("in_progress", None)}):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, dict(SNAPSHOT_SUITES, **bad)))
+        assert agent.snapshot_run(sha, 77) is None
+    missing = {k: v for k, v in SNAPSHOT_SUITES.items() if "windows" not in k}
+    monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, missing))
+    assert agent.snapshot_run(sha, 77) is None
+    base = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "push",
+            "path": ".github/workflows/qualify-test.yml"}
+    for change in ({"head_sha": "b" * 40}, {"head_branch": "test"}, {"event": "pull_request"},
+                   {"path": ".github/workflows/verify.yml"}, {"id": 78}):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, SNAPSHOT_SUITES, run=dict(base, **change)))
+        assert agent.snapshot_run(sha, 77) is None
+    assert agent.snapshot_run(sha, 0) is None
+
+
+def test_snapshot_closure_closes_on_own_tests_and_honours_holds(monkeypatch, capsys):
+    """A red snapshot still closes a ticket whose named tests passed everywhere; held ones wait."""
+    tested, source = "c" * 40, "a" * 40
+    ready = (source, "Required tests: tests/test_core.py")
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for={584: ready, 600: ready})
+    url = f"https://github.com/{agent.REPO}/actions/runs/91"
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: url if (s, rid) == (tested, 91) else None)
+    monkeypatch.setattr(agent, "regression_run", lambda s: None)
+    monkeypatch.setattr(agent, "qualification_run", lambda s: None)
+    args = agent.build_parser().parse_args(["reconcile", "584", "600", "--close-tested", "--tested-sha", tested,
+                                            "--run-id", "91", "--hold", "600"])
+    assert agent.cmd_reconcile(args) == 0
+    out = capsys.readouterr().out
+    assert ("reports", tested, 91) in calls and ("close", 584) in calls
+    assert ("close", 600) not in calls and "#600: HOLD" in out
+
+
+def test_snapshot_closure_refuses_without_scoping_or_identity(monkeypatch, capsys):
+    tested = "c" * 40
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested,
+                   ready_for={584: ("a" * 40, "Required tests: tests/test_core.py")})
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: None)
+    parse = agent.build_parser().parse_args
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--tested-sha", tested,
+                                      "--run-id", "91", "--hold", "all"])) == 0
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--tested-sha", tested,
+                                      "--run-id", "91"])) == 0
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--run-id", "91"])) == 2
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--tested-sha", tested,
+                                      "--run-id", "91", "--hold", "x"])) == 2
+    assert not any(c[0] == "close" for c in calls)
+    assert "#584: WAIT" in capsys.readouterr().out
 
 
 def test_unrun_ship_pytest_files_are_deferred_and_still_reported_unverified(monkeypatch, tmp_path, capsys):

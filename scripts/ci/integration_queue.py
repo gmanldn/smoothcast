@@ -57,6 +57,10 @@ class LeaseLost(Refused):
     """Stop the entire sweep when coordinator ownership is uncertain."""
 
 
+class MutationUncertain(Refused):
+    """A remote write may have landed; stop the sweep and reobserve."""
+
+
 class Conflict(Refused):
     """develop and the ticket source change the same lines; the owner must rebase."""
 
@@ -269,13 +273,16 @@ def inspect(number):
     if not isinstance(row, dict):
         raise Refused("gh returned a non-object PR payload")
     labels = row.get("labels")
-    names = {label.get("name") for label in labels if isinstance(label, dict)} \
-        if isinstance(labels, list) else set()
-    if (row.get("number") != number or row.get("state") != "OPEN"
+    names = {label["name"] for label in labels if isinstance(label, dict)
+             and isinstance(label.get("name"), str)} if isinstance(labels, list) else set()
+    branch = row.get("headRefName")
+    if (type(row.get("number")) is not int or row["number"] != number
+            or row.get("state") != "OPEN"
             or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
-            or row.get("isDraft") is not False or row.get("autoMergeRequest") is not None
+            or row.get("isDraft") is not False or "autoMergeRequest" not in row
+            or row["autoMergeRequest"] is not None
             or LABEL not in names
-            or not BRANCH.fullmatch(row.get("headRefName") or "")):
+            or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
         raise Refused("PR is not explicitly handed off, or still has independent auto-merge enabled")
     identity(row.get("headRefOid"))
     return row
@@ -416,6 +423,34 @@ def remembered_conflict(number, head, memo=None):
     return path_blobs(base, list(entry["blobs"])) == entry["blobs"]
 
 
+def post_conflict_notice(number, branch, head, entry):
+    """Retry an undelivered notice without repeating the expensive merge."""
+    paths = entry.get("paths")
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+        return False
+    signature = ",".join(sorted(paths))
+    commented = entry.get("commented")
+    if not isinstance(commented, list):
+        commented = []
+    if signature in commented:
+        return False
+    try:
+        gh("pr", "comment", str(number), "--body", rebase_comment(number, branch, head, paths))
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        print(f"PR #{number}: conflict comment not posted ({exc})", flush=True)
+        return False
+    entry["commented"] = sorted({item for item in commented if isinstance(item, str)} | {signature})
+    return True
+
+
+def retry_conflict_notice(number, branch, head):
+    memo = conflicts_load()
+    entry = memo.get(str(number))
+    if isinstance(entry, dict) and entry.get("head") == head:
+        if post_conflict_notice(number, branch, head, entry):
+            conflicts_store(memo)
+
+
 def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
     memo_path = memo_path or _conflicts_path()
     if memo_path is None:
@@ -427,13 +462,8 @@ def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
     since = old.get("since") if old.get("head") == head and old.get("since") else int(time.time())
     entry = {"head": head, "blobs": path_blobs(base, paths), "commented": commented,
              "since": since, "paths": sorted(paths)}
-    signature = ",".join(sorted(paths))
-    if apply and signature not in commented:
-        try:
-            gh("pr", "comment", str(number), "--body", rebase_comment(number, branch, head, paths))
-            entry["commented"] = sorted(set(commented) | {signature})
-        except Refused as exc:
-            print(f"PR #{number}: conflict comment not posted ({exc})", flush=True)
+    if apply:
+        post_conflict_notice(number, branch, head, entry)
     memo[key] = entry
     conflicts_store(memo, memo_path)
 
@@ -444,6 +474,8 @@ def integrate(number, apply, holder=None):
     row = inspect(number)
     branch, head = row["headRefName"], row["headRefOid"]
     if remembered_conflict(number, head):
+        if apply:
+            retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
     try:
@@ -461,8 +493,11 @@ def integrate(number, apply, holder=None):
             raise StaleBase("develop advanced before publication")
         # Object preparation and remote inspection may outlive the lease.
         require_lease(holder)
-        git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
-            "origin", f"{candidate}:refs/heads/{branch}")
+        try:
+            git("push", f"--force-with-lease=refs/heads/{branch}:{head}",
+                "origin", f"{candidate}:refs/heads/{branch}")
+        except (Refused, OSError, subprocess.SubprocessError) as exc:
+            raise MutationUncertain("candidate publication not confirmed; reobserve next sweep") from exc
     visible_head = inspect(number)["headRefOid"]
     if candidate != head and visible_head == head:
         # The push succeeded, but the PR API still shows the old head. Keep
@@ -484,13 +519,19 @@ def integrate(number, apply, holder=None):
     require_lease(holder)
     try:
         gh("pr", "merge", str(number), "--merge", "--match-head-commit", candidate)
-    except Refused:
-        current_base = refresh()
-        if ancestor(candidate, current_base):
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        try:
+            current_base = refresh()
+            integrated = ancestor(candidate, current_base)
+        except (Refused, OSError, subprocess.SubprocessError) as read_error:
+            raise MutationUncertain("merge outcome and readback uncertain; reobserve next sweep") from read_error
+        if integrated:
             print(f"PR #{number}: merged (acknowledgement recovered)", flush=True)
             return True
         if current_base != base:
             raise StaleBase("develop advanced during merge")
+        if not isinstance(exc, Refused):
+            raise MutationUncertain("merge transport interrupted; reobserve next sweep") from exc
         failed = required_check_failures(number, candidate)
         if failed:
             # Do not change the failed head or its handoff label. The next
@@ -499,8 +540,12 @@ def integrate(number, apply, holder=None):
                           + ", ".join(failed[:5]))
         print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return False
-    if not ancestor(candidate, refresh()):
-        raise Refused("merge outcome not yet confirmed")
+    try:
+        integrated = ancestor(candidate, refresh())
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
+    if not integrated:
+        raise MutationUncertain("merge outcome not yet confirmed; reobserve next sweep")
     print(f"PR #{number}: integrated {candidate[:12]}", flush=True)
     return True
 
@@ -658,8 +703,9 @@ def sweep(apply, limit, holder=None, rows=None):
     if any(key not in {str(n) for n in rows} for key in memo):
         conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
     attempted = 0
+    admitted = 0
     for number in rows:
-        if attempted >= limit:
+        if admitted >= limit:
             break
         reason = pressure()
         if reason:
@@ -669,6 +715,9 @@ def sweep(apply, limit, holder=None, rows=None):
             pending = not integrate_with_retry(number, apply, holder)
         except LeaseLost:
             raise  # do not continue publishing other PRs after losing ownership
+        except MutationUncertain as exc:
+            print(f"PR #{number}: {exc}; pausing integration sweep", flush=True)
+            return True
         except Unchanged:
             # Memoised conflicts are not delivery attempts. A blocked prefix
             # must not starve younger ready tickets or keep an idle queue hot.
@@ -678,6 +727,7 @@ def sweep(apply, limit, holder=None, rows=None):
             attempted += 1
         else:
             attempted += 1
+            admitted += 1
             if pending:
                 break  # keep the allocated head stable until readback and checks complete
     return attempted > 0

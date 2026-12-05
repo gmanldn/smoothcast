@@ -1,0 +1,167 @@
+"""Live front page stylesheet (#3983, #3985, #709): appended last to ``portal_page_css.CSS``.
+
+Split out of portal_page_css.py (#4123) to keep that module within its complexity budget.
+"""
+from __future__ import annotations
+
+# Compact Live layout: playback is the primary action, not a giant title or onboarding.
+LIVE_CSS = r"""
+#dashboard>#homePanel{gap:var(--sc-space-sm)}
+#homePanel>.room-heading{margin:2px 0 0;gap:6px}
+#dashboard #homePanel #homeHeading{font-size:clamp(1.15rem,2.4vw,1.55rem);line-height:1.2}
+#dashboard #homePanel #glance .glance-tile{padding:7px var(--sc-space-md)}
+#dashboard #homePanel #playback{padding:14px;min-width:0}
+#playback .room-heading{margin-bottom:var(--sc-space-sm)}
+#playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
+#playback .np-description{min-width:0}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
+#playback .np-timeline{margin:9px 0 var(--sc-space-sm)}
+#dashboard #homePanel #playback .np-transport button{min-height:44px}
+#playback .np-audio{margin-top:var(--sc-space-sm);padding-top:var(--sc-space-sm)}
+#homePanel #getStarted{margin:0;padding:10px 14px}
+#homePanel .get-started-steps{margin:var(--sc-space-xs) 0;gap:var(--sc-space-sm)}
+@media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
+/* Live is the home screen: bounded preview height, and one column while there is no artwork (issue 3983). */
+#playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{max-height:150px;object-fit:contain}
+"""
+
+LIVE_CSS += r"""
+/* Global transfer badge: existing status feed; no extra polling or extra row. */
+#barTransfers{order:2;display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 9px;border:var(--hair);border-radius:var(--sc-radius-pill);font-size:.78rem;font-weight:700;color:var(--text);background:var(--card);text-decoration:none;font-variant-numeric:tabular-nums}
+#barTransfers:hover{border-color:var(--accent)}
+#barTransferCount{color:var(--accent)}
+body:has(#dashboard[hidden]) #barTransfers{display:none}
+@media(max-width:560px){#barTransfers{gap:var(--sc-space-xs);padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:360px){#barTransferProgress{display:none}}
+"""
+
+LIVE_CSS += r"""
+#dashboard>section{grid-column:1/-1;min-width:0}
+"""
+
+LIVE_CSS += r"""
+/* Live front page: the existing room colours carry through the player, timeline and cast rail. */
+#dashboard>#homePanel{gap:clamp(var(--sc-space-sm),1vw,14px)}
+#homePanel .home-player-column{gap:clamp(var(--sc-space-sm),1vw,14px)}
+#dashboard #homePanel #playback{
+  padding:clamp(var(--sc-space-md),1.5vw,20px);
+  background:radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 65%),var(--card);
+  border-color:color-mix(in srgb,var(--accent) 30%,var(--line));
+  box-shadow:0 16px 38px color-mix(in srgb,var(--media-surface) 22%,transparent);
+}
+#playback .np-overview{gap:clamp(10px,2vw,20px);align-items:center}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.1rem,1.5vw,1.45rem);line-height:1.25;letter-spacing:-.018em}
+#playback .np-timeline{margin:10px 0 var(--sc-space-sm);padding:var(--sc-space-sm) 10px;border:var(--hair);border-radius:var(--r-md);background:color-mix(in srgb,var(--media-surface) 16%,transparent)}
+#playback .np-time-labels{font-size:.9rem;color:var(--text)}
+#playback #progress{margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
+#playback .np-fine{margin-top:10px;border:var(--hair);border-radius:var(--r-md);padding:0 10px;background:var(--tint)}
+#playback .np-fine>summary{min-height:44px;align-content:center;color:var(--text)}
+#playback .np-fine .help-body{padding-bottom:var(--sc-space-sm)}
+#dashboard #homePanel #quickCastCard{
+  padding:clamp(var(--sc-space-md),1.3vw,18px);
+  background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 10%,var(--card)),var(--card) 72%);
+  border-color:color-mix(in srgb,var(--accent) 23%,var(--line));
+}
+#dashboard #homePanel #quickCastCard .primary-action{box-shadow:0 6px 15px color-mix(in srgb,var(--accent) 23%,transparent)}
+#appBar #updateBtn[data-update-ready="queued"]:disabled{opacity:1;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 52%,var(--line))}
+#playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
+  grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,24%,184px));
+  gap:clamp(var(--sc-space-sm),1.2vw,var(--sc-space-lg));
+}
+#playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
+  max-width:184px;border-radius:var(--sc-radius-sm);
+}
+#playback #livePoster[data-external="true"][data-kind="placeholder"]{
+  border:var(--hair);box-shadow:none;
+}
+#dashboard #homePanel .home-actions .home-action{min-height:44px;padding-block:6px}
+#dashboard #homePanel #quickCastCard .primary-action{min-height:46px}
+@media(max-width:480px){
+  #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
+    grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px));
+  }
+  #playback #livePoster[data-external="true"] .lp-card{padding:var(--sc-space-xs)}
+  #playback .np-timeline{padding:var(--sc-space-sm)}
+  #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:var(--sc-space-xs)}
+}
+"""
+
+
+LIVE_CSS += r"""
+/* Desktop Live uses the available workspace; other blades keep their own layout. */
+@media(min-width:1100px){
+  main:has(#dashboard:not([hidden])[data-room-blade="homePanel"]),
+  main:has(#dashboard:not([hidden]):not([data-room-blade])){
+    max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px);
+  }
+  #homePanel .home-player-column{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr)}
+}
+"""
+
+
+LIVE_CSS += r"""
+/* Shared cinematic scene: decoration only, no external assets or loading delay. */
+#scBoot{overflow:hidden;isolation:isolate;background:#071326}
+#scBoot>.sc-cityscape{position:absolute;inset:0;width:100%;height:100%;margin:0;z-index:-2;pointer-events:none}
+#scBoot::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 43%,rgba(3,10,24,.82),rgba(3,10,24,.28) 48%,rgba(3,10,24,.14) 70%);pointer-events:none}
+#scBoot>strong,#scBoot>span,#scBootHint{position:relative;color:#f2f7ff;text-shadow:0 2px 16px #030a18}
+#scBoot>svg:not(.sc-cityscape){filter:drop-shadow(0 0 18px #168dcc66)}
+#scBoot>span{font-size:clamp(.86rem,2.5vw,1.12rem);letter-spacing:.08em}
+#scBoot #scBootHint{color:#d8e7f8}
+#livePoster .lp-card>.sc-cityscape,#livePoster .lp-brand-mark{display:none}
+#livePoster[data-idle="true"] .lp-card{isolation:isolate;gap:3px;background:#09172b;padding:8px;color:#f2f7ff}
+#livePoster[data-idle="true"] .lp-card>.sc-cityscape{display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-2;pointer-events:none}
+#livePoster[data-idle="true"] .lp-card::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at center,#030a18bd,transparent 90%)}
+#livePoster[data-idle="true"] .lp-brand-mark{display:block;width:clamp(28px,5vw,44px);line-height:0;filter:drop-shadow(0 0 8px #168dcc66)}
+#livePoster .lp-brand-mark svg{width:100%;height:auto}
+#livePoster[data-idle="true"] .lp-card strong{font-size:clamp(.85rem,1.4vw,1.1rem);letter-spacing:-.02em}
+#livePoster[data-idle="true"] .lp-card span{color:#d8e7f8;font-size:.72rem}
+#playback #livePoster[data-idle="true"]{border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));box-shadow:0 4px 18px #030a1833}
+#dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{padding:12px 14px;border-radius:var(--r-md)}
+#dashboard #homePanel #quickCastCard .actions{gap:6px}
+#dashboard #homePanel #quickCastCard #identifyExternal{grid-column:1/-1;min-height:44px;font-size:.84rem;text-wrap:balance}
+#dashboard #homePanel #quickCastCard .primary-action{min-height:44px}
+#playback .np-timeline{padding:6px 9px;margin:8px 0}
+#playback .np-audio{margin-top:6px;padding-top:6px}
+#playback .np-fine{margin-top:6px}
+#appBar #updateBtn{border-radius:var(--sc-radius-pill);min-height:44px;max-width:13rem;line-height:1.16}
+#appBar #updateBtn:not([hidden]){display:inline-block}
+#appBar #updateBtn[data-status-detail]:not([data-status-detail=""])::after{content:attr(data-status-detail);display:block;font-size:.67rem;font-weight:500;opacity:.85;margin-top:2px}
+#appBar #updateBtn[data-status-tone="warn"]{border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn[data-status-tone="ok"]{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));color:var(--text)}
+@media(max-width:560px){#appBar #updateBtn{max-width:34%}#appBar #updateBtn::after{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+"""
+
+
+LIVE_CSS += r"""
+/* Restrained cinematic refinement (#4305): geometry and light, not another theme. */
+#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:6px}
+#dashboard nav{border-radius:8px;gap:3px;padding:3px;background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
+#dashboard nav a{border-radius:5px;border:1px solid transparent}
+#dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+#dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{
+  border-radius:8px;background:var(--card);border-color:var(--line);box-shadow:none
+}
+#dashboard #homePanel #playback .np-transport button,
+#dashboard #homePanel #quickCastCard .actions button,
+#dashboard #homePanel #quickCastCard .actions a,
+#dashboard #homePanel .home-actions .home-action,
+#playback .np-timeline,#playback .np-fine{border-radius:6px;box-shadow:none}
+#dashboard #homePanel #quickCastCard .primary-action{box-shadow:none}
+#playback .np-timeline{background:var(--input)}
+#playback #livePoster,#playback #livePoster[data-idle="true"],
+#playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
+  border-radius:6px;box-shadow:none
+}
+#playback #livePoster[data-idle="true"]{border-color:color-mix(in srgb,var(--accent) 28%,var(--line))}
+#scBoot>.sc-cityscape,#livePoster[data-idle="true"] .sc-cityscape{filter:saturate(.76) brightness(.9)}
+#scBoot>svg:not(.sc-cityscape),#livePoster[data-idle="true"] .lp-brand-mark{filter:none}
+#scBoot>strong,#scBoot>span,#scBootHint{text-shadow:0 2px 8px #030a18}
+#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
+@media(prefers-contrast:more){
+  #dashboard nav a[aria-current="page"],#appBar #updateBtn[data-update-ready]:not(:disabled){border-width:2px;color:var(--text)}
+}
+"""

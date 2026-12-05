@@ -472,7 +472,7 @@ def _main(argv: list[str] | None = None) -> int:
     if daemon_mode:
         if installed == ROOT.resolve() and not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args) and os.environ.get("SMOOTHCAST_INSTALL_NONINTERACTIVE") != "1":
             import first_install
-            if target == "linux":
+            if target == "linux" and os.environ.pop("SMOOTHCAST_LAN_OFFER_DONE", "") != "1":
                 import lan80_install
                 if os.environ.get("SMOOTHCAST_OPERATOR_INSTALL") == "1":
                     lan80_install.offer(installed, retry_declined=True)

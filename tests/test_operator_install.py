@@ -130,3 +130,71 @@ def test_failed_install_restores_verified_previous_service(world, monkeypatch):
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
     assert world.events == ["verify", "--disable", "stop", "--enable"]
     assert registered[0]
+
+
+def test_persistent_interactive_offer_precedes_service_enable(world, monkeypatch):
+    registered = [True]
+    def service(root, action):
+        world.events.append(action)
+        registered[0] = action == "--enable"
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: registered[0])
+    monkeypatch.setattr(operator_install, "_service", service)
+    monkeypatch.setattr(operator_install, "_offer_lan_before_restore",
+                        lambda root, **kw: world.events.append("offer-lan") or True)
+    monkeypatch.setattr(auto_update, "await_live_build",
+                        lambda *a: world.events.append("verified-live") or True)
+    assert operator_install.run("linux", world.source, clean=True) == 0
+    assert world.events[:7] == ["verify", "--disable", "stop", ("install", True),
+                                "offer-lan", "--enable", "verified-live"]
+    assert world.events[7][2]["SMOOTHCAST_LAN_OFFER_DONE"] == "1"
+
+
+def test_pre_restore_offer_never_elevates_noninteractive(world, monkeypatch):
+    monkeypatch.setattr(operator_install.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert not operator_install._offer_lan_before_restore(world.root, yes=False)
+    monkeypatch.setattr(operator_install.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    assert not operator_install._offer_lan_before_restore(world.root, yes=True)
+    assert not world.events
+
+
+def test_optional_helper_failure_does_not_block_restore(world, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(operator_install.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    def failed(*a, **kw):
+        raise subprocess.TimeoutExpired("helper", 300)
+    monkeypatch.setattr(operator_install.subprocess, "run", failed)
+    assert operator_install._offer_lan_before_restore(world.root, yes=False)
+
+
+def test_prune_runtime_backups_removes_only_owned(tmp_path):
+    root = tmp_path / "install"
+    root.mkdir()
+    (root / ".venv").mkdir()
+    (root / ".venv" / "old").touch()
+    with explicit_launch._clean_runtime(root, True):
+        (root / ".venv").mkdir()
+    owned = list(tmp_path.glob(explicit_launch.BACKUP_PREFIX + "*"))
+    assert len(owned) == 1
+    other_root = tmp_path / "other"
+    other = tmp_path / (explicit_launch.BACKUP_PREFIX + "other")
+    other.mkdir()
+    (other / explicit_launch.BACKUP_OWNER).write_text(str(other_root), encoding="utf-8")
+    legacy = tmp_path / (explicit_launch.BACKUP_PREFIX + "legacy")
+    legacy.mkdir()
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").touch()
+    link = tmp_path / (explicit_launch.BACKUP_PREFIX + "link")
+    link.symlink_to(victim, target_is_directory=True)
+    assert explicit_launch.prune_runtime_backups(root) == owned
+    assert not owned[0].exists()
+    assert other.exists() and legacy.exists() and (victim / "keep").exists() and link.is_symlink()
+    assert (root / ".venv").is_dir()
+    assert explicit_launch.prune_runtime_backups(root) == []
+
+
+def test_launch_success_prunes_owned_backups(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(explicit_launch, "prune_runtime_backups", lambda r: seen.append(r) or [])
+    assert operator_install.run("linux", world.source, yes=True) == 0
+    assert seen == [world.root]

@@ -120,6 +120,13 @@ from unittest import mock  # noqa: E402
 
 import pytest  # noqa: E402
 
+from receiver_test_fence import install as _install_receiver_fence, install_child as _install_child_fence  # noqa: E402
+
+_install_receiver_fence()
+_FENCE_DIR = Path(_HOME) / "receiver-fence"
+_install_child_fence(_FENCE_DIR)
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_FENCE_DIR), os.environ.get("PYTHONPATH", ""))))
+
 # Put ``src`` on the path once. The fixtures below used to insert it on every
 # test; that grew ``sys.path`` by an entry per test, and ``test_demo_mode``
 # joins ``sys.path`` into ``PYTHONPATH`` for a child process, which then fails
@@ -127,6 +134,18 @@ import pytest  # noqa: E402
 _SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
+
+# Test helper servers (fake receivers, HLS/mesh fixtures) are stdlib
+# ``http.server`` classes whose bind does a reverse-DNS ``socket.getfqdn``. On hosted macOS
+# that stalls ~35 s per server and, because CPython serialises gethostbyname/gethostbyaddr
+# behind one process-wide lock on macOS, it also starves every other lookup in the worker
+# (the fake-DLNA e2e setup, background receiver scans). Nothing reads ``server_name``.
+# Product listeners already use ``http_listener`` (#4052); give the test fixtures the same bind.
+import http.server as _stdlib_http_server  # noqa: E402
+
+import http_listener as _http_listener  # noqa: E402
+
+_stdlib_http_server.HTTPServer.server_bind = _http_listener._NoLookupBind.server_bind  # type: ignore[method-assign]
 
 # Every run, not only ``agent.py ship``, yields CPU/I-O to the owner's desktop and
 # live casts (#2396). xdist workers inherit it; opt out with SMOOTHCAST_TEST_PRIORITY=normal.

@@ -632,6 +632,49 @@ ADVANCED_SETTING_REASONS = {
 }
 
 
+def page_anchor(page: str) -> str:
+    """Stable in-page anchor id for a Preferences page, e.g. ``settings-sound-subtitles``."""
+    return "settings-" + "-".join("".join(c if c.isalnum() else " " for c in page.lower()).split())
+
+
+# Jump targets for the Settings pane (#3148): (label, ((anchor id, ...))). The first anchor present
+# and visible wins at runtime; every id must exist in the rendered pane (tests enforce it).
+SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("You and this browser", ("settingsYou",)),
+    ("Playback and picture", ("settings-playback",)),
+    ("Sound and subtitles", ("settings-sound-subtitles",)),
+    ("Appearance and updates", ("settings-appearance",)),
+    ("Library and folders", ("hostFolders",)),
+    ("Room and network", ("roomAccessPanel", "hostReceiversPanel", "magnetSettingsPanel")),
+    ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
+    ("Kept on the computer", ("hostLocalSettings",)),
+)
+
+
+def settings_jump_html() -> str:
+    """Anchor navigation plus a filter box for the long Settings pane.
+
+    Links to sections the viewer cannot see (a guest, or a host panel still
+    loading) are hidden by the page script; the sections stay in the document.
+    """
+    links = "".join(
+        f'<a href="#{escape(targets[0])}" data-settings-jump="{escape(" ".join(targets))}">{escape(label)}</a>'
+        for label, targets in SETTINGS_JUMP_GROUPS
+    )
+    options = "".join(
+        f'<option value="{escape(targets[0])}">{escape(label)}</option>'
+        for label, targets in SETTINGS_JUMP_GROUPS
+    )
+    return ('<div id="settingsJump" class="settings-jump" role="navigation" aria-label="Settings sections">'
+            '<label for="settingsFilter">Find a setting</label>'
+            '<input id="settingsFilter" type="search" autocomplete="off" maxlength="60" '
+            'placeholder="Search settings" aria-describedby="settingsFilterStatus">'
+            '<span id="settingsFilterStatus" class="field-hint" role="status" aria-live="polite"></span>'
+            '<label for="settingsGroupSelect" class="settings-jump-select">Section</label>'
+            f'<select id="settingsGroupSelect" class="settings-jump-select">{options}</select>'
+            f'<span class="settings-jump-links">{links}</span></div>')
+
+
 def host_controls_html() -> str:
     """Host-only controls; values arrive only after host authorization.
 
@@ -697,7 +740,7 @@ def host_controls_html() -> str:
             for group, items in groups.items()
         )
         sections.append(
-            f'<section aria-label="{escape(page)} settings"><h4>{escape(page)}</h4>'
+            f'<section id="{page_anchor(page)}" aria-label="{escape(page)} settings"><h4>{escape(page)}</h4>'
             f'{group_sections}</section>'
         )
     return ('<section id="hostSettingsControls" class="preference-map" hidden '

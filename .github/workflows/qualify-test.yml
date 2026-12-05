@@ -7,9 +7,16 @@ name: Qualify develop and promote test
 # baseline-relative (#3697): lanes may be red only on test ids already listed in
 # docs/test-baseline.json at the test tip; any new failing id, crash, timeout or
 # missing JUnit blocks. Each open ticket the run covered is then marked tested.
-# Half-hourly ticks select immutable snapshots; unchanged heads cost no full run.
-# main is owner-controlled and is never read or written by this workflow.
+# Every develop push asks for a tick (#3766): GitHub fired the half-hourly cron
+# only every 6-8 hours, so the cron is now the fallback, not the clock. A tick
+# is a cheap plan job; promote_test.py plan --cadence still admits at most one
+# expensive qualification per 30 minutes, the concurrency group below keeps one
+# in flight and coalesces queued ticks to the newest push, and an unchanged
+# snapshot is never retried automatically. Immutable snapshots; unchanged heads
+# cost no full run. main is owner-controlled and never read or written here.
 on:
+  push:
+    branches: [develop]
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
@@ -56,32 +63,57 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
-  # Review the previous completed qualification, not this still-running run.
-  # This advisory job is independent of promotion and never writes a branch.
+  # Close finished tickets from THIS snapshot's own evidence (#3766), once its suites
+  # finished, instead of the last promoted test tip (which may lag thousands of
+  # commits). A deferred receipt closes only when its own named tests passed on
+  # every platform in this run's exact-SHA JUnit; tickets a new failing test
+  # touches are held (same scoping as mark --scoped), and unscopable evidence holds
+  # all. Unrelated reds never block. Advisory: never gates promotion or writes a branch.
   close-tested:
     name: Close verified tickets (advisory)
-    needs: plan
-    if: needs.plan.outputs.qualify == 'true'
+    needs: [plan, regressions, verify]
+    if: >-
+      always() && needs.plan.outputs.qualify == 'true' &&
+      contains(fromJSON('["success","failure"]'), needs.regressions.result) &&
+      contains(fromJSON('["success","failure"]'), needs.verify.result)
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Sweep deferred acceptance receipts against the prior test tip
+      - name: Download every lane's JUnit evidence for this exact commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}-*'
+          path: ${{ runner.temp }}/junit
+      - name: Sweep deferred acceptance receipts against this snapshot
         env:
           GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
           SC_AGENT: closure-${{ github.run_id }}-${{ github.run_attempt }}
           PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          EVIDENCE: ${{ runner.temp }}/junit
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; closure sweep skipped"; exit 0; }
+          # Fail closed: no readable held= line (or a scoping error) holds every ticket.
+          held=all
+          if scoped="$(python3 scripts/ci/promote_test.py held --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
+              --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+              --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE")"; then
+            printf '%s\n' "$scoped" >> "$GITHUB_STEP_SUMMARY"
+            if printf '%s\n' "$scoped" | grep -q '^held='; then
+              held="$(printf '%s\n' "$scoped" | sed -n 's/^held=//p' | tail -n 1)"
+            fi
+          fi
           status=0
-          python3 scripts/agent.py reconcile --close-tested --limit 30 --tested-sha "$PREVIOUS_TEST" \
-            | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          python3 scripts/agent.py reconcile --close-tested --limit 30 --tested-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --hold "$held" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           if [ "$status" != 0 ]; then echo "::warning::closure sweep incomplete (exit $status)"; fi
 
   # Exact-SHA evidence for the opt-in real-browser journeys (#3595, #2354). The portable
@@ -109,6 +141,14 @@ jobs:
         run: |
           python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' -e '.[dev]'
           python -m playwright install --with-deps chromium
+      - name: Install FFmpeg with bounded signed-mirror failover
+        # Guest upload journeys probe the uploaded file with the real ffprobe;
+        # without it every upload stalls at "Up Next requested" and the smoke
+        # asserts "Install FFmpeg first" (#3944, as #3604 for verify).
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
       - name: Run every browser journey (skips and failures are recorded, never passed)
         run: |
           set -euo pipefail

@@ -13,28 +13,7 @@ receiver, multi-voter quorum or verification fences.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
-from typing import Literal
-
-Code = Literal[
-    "allowed", "unknown_node", "node_unhealthy", "sha_not_verified",
-    "quorum_at_risk", "active_receiver_owned", "sole_source",
-    "writer_needs_transfer", "schema_regression", "invalid_mesh_view", "drain_in_progress",
-]
-_MESSAGES = {
-    "allowed": "The node may be drained and activated.",
-    "invalid_mesh_view": "The mesh membership view is invalid; refresh before updating.",
-    "unknown_node": "That node is not part of this mesh view.",
-    "drain_in_progress": "Wait for the current node to rejoin before updating another.",
-    "node_unhealthy": "Wait for the node to become healthy before updating it.",
-    "sha_not_verified": "The staged build has not been verified for this node.",
-    "quorum_at_risk": "Updating this node now would leave no committed majority.",
-    "active_receiver_owned": "This node owns the active receiver; hand playback over first.",
-    "sole_source": "This node is the only source for an active transfer.",
-    "writer_needs_transfer": "Transfer leadership to a healthy voter before updating the writer node.",
-    "schema_regression": "The staged build uses an older on-disk schema than the running build.",
-}
-
+from upgrade_contract import Admission as Admission, Code as Code, _MESSAGES, _valid_sha
 
 @dataclass(frozen=True)
 class NodeState:
@@ -65,10 +44,6 @@ def _valid_view(nodes: tuple[NodeState, ...]) -> bool:
     return sum(node.writer for node in nodes) <= 1
 
 
-def _valid_sha(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
-
-
 @dataclass(frozen=True)
 class Successor:
     node_id: str
@@ -93,13 +68,6 @@ def choose_successor(nodes: tuple[NodeState, ...], *, writer_id: str,
         return None
     best = min(eligible, key=lambda node: (-node.log_index, node.node_id))
     return Successor(best.node_id, best.log_index)
-
-
-@dataclass(frozen=True)
-class Admission:
-    allowed: bool
-    code: Code
-    message: str
 
 
 def _result(code: Code, *, allowed: bool = False) -> Admission:
@@ -149,28 +117,10 @@ def admit_step(nodes: tuple[NodeState, ...], target_id: str, *,
     return _result("allowed", allowed=True)
 
 
-@dataclass(frozen=True)
-class StagedBuild:
-    """A staged immutable build: its exact SHA and on-disk schema version."""
-
-    sha: str
-    schema: int
-
-
-def verify_staged(build: StagedBuild | None, *, expected_sha: str,
-                  committed_schema: int) -> Admission:
-    """Confirm a staged build before activation: exact SHA, then schema.
-
-    The staged build must match the exact qualified SHA and must not use an
-    older on-disk schema than the running build (which could not read forward
-    data). An equal or newer schema is allowed; migration happens on activation.
-    """
-    if (not _valid_sha(expected_sha)
-            or not isinstance(build, StagedBuild)
-            or not isinstance(build.sha, str) or build.sha != expected_sha
-            or type(build.schema) is not int or type(committed_schema) is not int
-            or build.schema < 0 or committed_schema < 0):
-        return _result("sha_not_verified")
-    if build.schema < committed_schema:
-        return _result("schema_regression")
-    return _result("allowed", allowed=True)
+def __getattr__(name: str):
+    """Service-step admission lives in ``upgrade_service_plan``; re-exported lazily."""
+    import upgrade_service_plan
+    try:
+        return getattr(upgrade_service_plan, name)
+    except AttributeError:
+        raise AttributeError(f"module 'upgrade_plan' has no attribute {name!r}") from None

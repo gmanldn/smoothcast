@@ -1,0 +1,29 @@
+name: Agent context budget
+
+# Fast pre-merge check (#3891): fail in the PR, never first on develop.
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - AGENTS.md
+      - docs/agents/efficiency.md
+      - scripts/ci/check_agent_context_budget.py
+      - .github/workflows/agent-context-budget.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-context-budget-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  budget:
+    name: AGENTS.md and efficiency.md size caps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/check_agent_context_budget.py

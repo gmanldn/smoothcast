@@ -14,6 +14,7 @@ import math
 import pathlib
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -28,9 +29,12 @@ from pychromecast_backend import PyChromecastBackend
 
 DEFAULT_APP = "CC1AD845"  # the default media receiver
 LOAD_SETTLE_TIMEOUT = 60.0  # longest a transport command waits for an accepted play's LOAD
+ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external observation
 
 
 class CastReceiverPort:
+    EXTERNAL_READ_IS_CACHED = True  # castctl.info on the pychromecast backend reads its push cache
+
     def __init__(self, address: str, *, cfg: dict | None = None,
                  backend_factory: Callable[[Callable], Any] | None = None,
                  session_factory: Callable[[], Any] = streamer.Session) -> None:
@@ -44,7 +48,12 @@ class CastReceiverPort:
         self._backend_factory = backend_factory
         self._backend: Any = None
         self._device = ""
+        self._cast: Any = None
+        self._app_started = False
+        self._passive = False  # attached for observation only: never installed process-wide routing
+        self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
+        self._loaded_media: streamer.MediaInfo | None = None
         self.clock = headless_position.StreamClock()  # source position of the current stream
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
@@ -53,7 +62,9 @@ class CastReceiverPort:
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
 
     # -- connection -------------------------------------------------------
-    def _connect(self) -> str:
+    def _attach(self) -> str:
+        """Connect and register the receiver without launching any app (#3920): an
+        observer must never replace another sender's cast with our receiver app."""
         with self._lock:
             if self._device:
                 return self._device
@@ -67,17 +78,40 @@ class CastReceiverPort:
                 return SimpleNamespace(stop_discovery=lambda: None)
 
             backend = (self._backend_factory or (lambda d: PyChromecastBackend(discover=d)))(discover)
-            castctl.set_backend(backend)
-            found = backend.scan(timeout=0)
-            if not found:
-                raise OSError(f"receiver {self.name} did not answer")
-            cast.wait(timeout=5)
-            cast.start_app(DEFAULT_APP)
-            castctl.set_cast_helper(lambda args: [
-                sys.executable, str(pathlib.Path(__file__).with_name("headless_cast_helper.py")),
-                self.name, *args])
-            self._backend, self._device = backend, found[0].name
+            try:
+                found = backend.scan(timeout=0)
+                if not found:
+                    raise OSError(f"receiver {self.name} did not answer")
+                cast.wait(timeout=5)
+            except BaseException:  # noqa: BLE001 - close the failed attach, then re-raise
+                # A failed attach (a TV that is off) recurs every ATTACH_RETRY while
+                # observing: never leave its connection behind.
+                try:
+                    backend.close()
+                except Exception:  # noqa: BLE001 - cleanup must not mask the failure
+                    error_log.log("Failed receiver attach could not close its backend",
+                                  exc_info=True, code="cast.backend_failure")
+                raise
+            self._cast, self._backend, self._device = cast, backend, found[0].name
+            self._passive = True
             return self._device
+
+    def _connect(self) -> str:
+        """Attach, then launch the default media receiver once: only our own LOAD path
+        (and its status subscription) takes the receiver over."""
+        with self._lock:
+            device = self._attach()
+            if not self._app_started:
+                # Process-wide engine routing follows the receiver we cast to; a passive
+                # observer (another discovered receiver, #3920) never takes it.
+                castctl.set_backend(self._backend)
+                castctl.set_cast_helper(lambda args: [
+                    sys.executable, str(pathlib.Path(__file__).with_name("headless_cast_helper.py")),
+                    self.name, *args])
+                self._passive = False
+                self._cast.start_app(DEFAULT_APP)
+                self._app_started = True
+            return device
 
     # -- ReceiverPort -------------------------------------------------------
     def begin_load(self) -> None:
@@ -124,6 +158,7 @@ class CastReceiverPort:
         # record), so stopping it after the new start reset the new stream (#3369).
         with self._lock:
             previous, self._session = self._session, None
+            self._loaded_media = None
             self.clock.clear()
         if previous is not None:
             self._stop_session(previous, send_stop=False)
@@ -135,7 +170,8 @@ class CastReceiverPort:
             cfg = self._cfg
             session.start_transcode(
                 info, start, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
-                subs_file=None, burn_subs=False, title=pathlib.Path(media).stem,
+                subs_file=None, burn_subs=False,
+                title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, **cancel_kw)
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
@@ -150,6 +186,7 @@ class CastReceiverPort:
         duration = getattr(info, "duration", None)
         with self._lock:
             self._session = session
+            self._loaded_media = info
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
                              speed if isinstance(speed, (int, float)) else 1.0)
@@ -162,16 +199,25 @@ class CastReceiverPort:
         return bool(castctl.command(self._device, *args)[0])
 
     def pause(self) -> bool:
-        return self._command("pause")
+        ok = self._command("pause")
+        if ok:
+            self.clock.transport("PAUSED")
+        return ok
 
     def resume(self) -> bool:
-        return self._command("play")
+        ok = self._command("play")
+        if ok:
+            self.clock.transport("PLAYING")
+        return ok
 
     def seek(self, position: float) -> bool:
         """``position`` is source time; the stream's clock began at its offset. Before
         that offset the desktop restarts the transcode at the target, and so do we."""
         stream = self.clock.stream_time(position)
-        return stream is not None and self._command("seek", str(stream))
+        ok = stream is not None and self._command("seek", str(stream))
+        if ok:
+            self.clock.transport(self.clock.display()[2], position)
+        return ok
 
     def reload_at_seek(self, position: float) -> bool:
         """The current HLS stream cannot seek before its source offset."""
@@ -185,6 +231,15 @@ class CastReceiverPort:
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""
         return self.clock.value()
+
+    def playback_display(self, media: str):
+        """Only expose the matching loaded generation's observational clock."""
+        with self._lock:
+            state = getattr(self._session, "state", None)
+            if (not self._loaded.is_set() or state is None
+                    or state.file != str(pathlib.Path(media))):
+                return None
+            return self.clock.display()
 
     def duration(self) -> float | None:
         """Source runtime of the current stream, or None."""
@@ -240,6 +295,7 @@ class CastReceiverPort:
         may already be playing, so the desktop never stops then either."""
         with self._lock:
             session, self._session = self._session, None
+            self._loaded_media = None
             self.clock.clear()
         if session is not None:
             self._stop_session(session, send_stop=False)
@@ -249,6 +305,7 @@ class CastReceiverPort:
             return False  # never clear a session while its LOAD is still preparing
         with self._lock:
             session, self._session = self._session, None
+            self._loaded_media = None
             self.clock.clear()
         if session is not None:
             # Session.stop already sends STOP and returns its actual verdict.
@@ -270,6 +327,21 @@ class CastReceiverPort:
             return False
 
     # -- status view ----------------------------------------------------------
+    def preview_media(self, media: str) -> streamer.MediaInfo | None:
+        """Read the verified loaded file, not a browser path or receiver URL."""
+        with self._lock:
+            info = self._loaded_media
+            session = self._session
+            state = getattr(session, "state", None)
+            if (not self._loaded.is_set() or info is None or state is None
+                    or not isinstance(getattr(info, "path", None), pathlib.Path) or not info.path.is_absolute()
+                    or str(info.path) != str(pathlib.Path(media))
+                    or getattr(state, "file", None) != str(info.path)
+                    or getattr(info, "browser_source", None) is not None
+                    or getattr(session, "_growing_input_path", None) is not None):
+                return None
+            return info
+
     def duration_for(self, media: str) -> float:
         """Duration of the matching loaded source, without querying the receiver."""
         state = getattr(self._session, "state", None)
@@ -280,19 +352,82 @@ class CastReceiverPort:
         info = None
         if self._device:
             try:
-                info = castctl.info(self._device, timeout=2)
+                info = self._own_backend("info")(self._device, timeout=2)
             except Exception:  # noqa: BLE001 - a status probe must not raise into the portal
                 info = None
         state = castctl.player_state(info) if info else ("OFFLINE" if not self._device else "UNKNOWN")
         return {"host": self.host, "state": state, "has_info": info is not None,
                 "active": bool(info) and castctl.is_playing(info)}
 
+    # -- another sender's playback (#3920) ----------------------------------------
+    def external_info(self, *, now: float | None = None) -> dict | None:
+        """One status sample for external-cast observation, or None when unreachable.
+
+        Attaches passively (never launches an app); a failed attach backs off
+        ``ATTACH_RETRY`` seconds so an unreachable TV is not dialled every tick. With
+        the pychromecast backend the read is its pushed cache, not receiver I/O."""
+        now = time.monotonic() if now is None else now
+        if not self._device:
+            if now < self._attach_retry_at:
+                return None
+            try:
+                self._attach()
+            except Exception:  # noqa: BLE001 - observation is best effort, never a daemon crash
+                self._attach_retry_at = now + ATTACH_RETRY
+                return None
+        try:
+            info = self._own_backend("info")(self._device, timeout=2)
+        except Exception:  # noqa: BLE001 - a status probe must not raise into the portal
+            return None
+        if info:
+            self._note_audio(info)
+        return info
+
+    def _own_backend(self, name: str):
+        """This receiver's own backend call (several receivers may be observed at once);
+        the process-wide ``castctl`` route only when the backend lacks it."""
+        method = getattr(self._backend, name, None)
+        return method if callable(method) else getattr(castctl, name)
+
+    def control_external(self, command: str, value: object = None) -> bool:
+        """pause / resume / stop / seek / volume (0..1) / mute the receiver's current media,
+        which another app started: raw receiver values, no local stream, clock or session."""
+        if not self._device:
+            return False
+        if command in ("seek", "volume"):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
+                return False
+            args = (("seek", str(float(value))) if command == "seek"
+                    else ("volume", str(max(0, min(100, round(value * 100))))))
+        elif command == "mute":
+            if not isinstance(value, bool):
+                return False
+            args = ("volumemute", "true" if value else "false")
+        else:
+            action = {"pause": "pause", "resume": "play", "stop": "stop"}.get(command)
+            if action is None:
+                return False
+            args = (action,)
+        if not self._loaded.wait(LOAD_SETTLE_TIMEOUT):
+            return False
+        try:
+            ok = bool(self._own_backend("command")(self._device, *args)[0])
+        except Exception:  # noqa: BLE001 - a refused command, never a daemon crash
+            return False
+        if ok and command == "volume":
+            self._audio = {**self._audio, "volume": int(args[1])}
+        elif ok and command == "mute":
+            self._audio = {**self._audio, "muted": value}
+        return ok
+
     def close_idle(self) -> None:
         """Release an idle target without STOPping another sender's media."""
         self.retire()
         backend, self._backend = self._backend, None
         if backend is not None:
-            castctl.set_cast_helper(None)
+            if not self._passive:  # a passive observer never installed the process-wide helper
+                castctl.set_cast_helper(None)
             backend.close()
 
     def close(self) -> None:

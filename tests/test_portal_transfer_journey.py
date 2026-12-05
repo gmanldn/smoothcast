@@ -166,6 +166,9 @@ def test_live_monitor_separates_sender_progress_from_host_ack_and_records_failur
                        script.index("function transferView(")]
     validator = script[script.index("function validUploadProgress("):
                        script.index("function validSavedUpload(")]
+    # uploadRequest reads Retry-After through the page-level 429 helpers.
+    retry = script[script.index("function retryAfterSeconds("):
+                   script.index("const STALE_PAGE_COPY=")]
     harness = """
 const assert=require("node:assert/strict");
 const elements={};
@@ -225,7 +228,7 @@ const fetch=async()=>({status:503,ok:false,headers:{get:()=>null},
   assert.equal(transferEvents.length,0);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=harness+formatter+validator+monitor+checks,
+    subprocess.run(["node", "-"], input=harness+retry+formatter+validator+monitor+checks,
                    check=True, timeout=30, text=True)
 
 
@@ -271,6 +274,7 @@ let applied=0,scheduled=0;
 const document={hidden:false};
 const roomEvents={start(){}};
 function scheduleRefresh(){scheduled++}
+function renderRecoveryStrip(){}  // refresh() only calls it from its failure path, not run here
 function applyStatus(d){assert.equal(d.state.queue_revision,17);applied++;return true}
 const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:17}})});
 """
@@ -395,3 +399,104 @@ async function fetch(path,options){
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=30, text=True)
+
+
+def test_fully_received_queue_upload_recovers_without_source_file():
+    """Run the real recovery helper; no file access and no receiver required."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    start = script.index("function savedUploadMatchesStatus(")
+    end = script.index("async function restoreUpload(", start)
+    progress = script[script.index("function validUploadProgress("):
+                      script.index("function validSavedUpload(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",calls=[],fail=false,change=false;
+const record={id:"A".repeat(32),name:"film.mkv",size:100};
+const state={id:record.id,name:record.name,size:100,received:100,committed:100,
+  queue_only:true,ready_to_cast:false,receipt_saved:false,dispatch_state:"not_submitted",complete:false};
+let result={...state,receipt_saved:true,dispatch_state:"accepted",complete:true};
+async function completeUpload(path,queue,headers,session){
+  calls.push(["complete",path,queue,session]);
+  if(fail)throw Error("disk full");
+  if(change)csrf="new-session";
+}
+async function uploadRequest(method,path){calls.push([method,path]);return result}
+"""
+    checks = r"""
+(async()=>{
+  assert.equal(await recoverFullQueueUpload(record,state,"session"),result);
+  assert.equal(calls.length,2); assert.equal(calls[0][2],true);
+  assert(savedUploadMatchesStatus({...record,name:"  cafe\u0301.mkv "},{...state,name:"café.mkv"}));
+  for(const invalid of [{received:99},{size:101},{id:"B".repeat(32)},
+      {name:"other.mkv"},{queue_only:false},{ready_to_cast:true},{receipt_saved:undefined}]){
+    calls=[];
+    assert.equal(await recoverFullQueueUpload(record,{...state,...invalid},"session"),null);
+    assert.equal(calls.length,0);
+  }
+  calls=[];fail=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/disk full/);
+  assert.equal(calls.length,1);fail=false;
+  result={...result,receipt_saved:false};calls=[];
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/not confirmed/);
+  assert.equal(calls.length,2);
+  calls=[];change=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/access changed/);
+  assert.equal(calls.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+progress+script[start:end]+checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_restore_keeps_checkpoint_when_current_node_cannot_find_it():
+    """A node-local miss must leave the checkpoint available for a later reconnect."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    restore = script[script.index("async function restoreUpload("):
+                     script.index("function updateUploadControls(", script.index("async function restoreUpload("))]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",uploading=false,pendingUpload=null,stalePage=false;
+const first={id:"A".repeat(32),name:"offline.mkv",size:100,started:2};
+const second={id:"B".repeat(32),name:"reachable.mkv",size:100,started:1};
+const records=[first,second], requested=[], deleted=[], messages=[];
+let originalNode=false;
+function updateUploadControls(){}
+function finishUpload(){uploading=false}
+function validSavedUpload(){return true}
+function savedUploadMatchesStatus(){return true}
+function savedUploadReceipt(){return false}
+function validUploadChunkSize(){return true}
+function initialUploadChunkSize(){return 1024}
+function monitorText(){}
+function transferEvent(){}
+function transferView(){}
+function setLocalUploads(){}
+function showError(field,message){messages.push(message)}
+const checkbox={};
+function $(){return checkbox}
+async function uploadStorage(mode,operation){
+  return operation({getAll:()=>records,delete:id=>deleted.push(id)});
+}
+async function uploadRequest(method,path){
+  requested.push(path);
+  if(path.endsWith(first.id)&&!originalNode)throw Object.assign(Error("Missing"),{status:404});
+  return {received:42,chunk_size:1024,queue_only:true};
+}
+(async()=>{
+  await restoreUpload();
+  assert.equal(requested.length,2);
+  assert.deepEqual(deleted,[]);
+  assert.equal(pendingUpload.id,second.id);
+  assert(!messages.some(message=>message.includes(first.name)));
+  originalNode=true;
+  pendingUpload=null;
+  await restoreUpload();
+  assert.equal(pendingUpload.id,first.id);
+  assert.equal(pendingUpload.received,42);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=restore+harness, text=True, check=True, timeout=30)

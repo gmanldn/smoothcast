@@ -5,6 +5,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 import math
+import shutil
 import stat
 import subprocess
 import uuid
@@ -235,9 +236,19 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
     return result.stdout
 
 
+def _niced(command: list[str], level: int) -> list[str]:
+    """Prefix ``nice`` so background crawls (Up Next stills) yield CPU to casting.
+
+    A prefix, not preexec_fn: forking with a hook is unsafe in a threaded process.
+    """
+    tool = shutil.which("nice") if level else None
+    return [tool, "-n", str(max(1, min(19, int(level)))), *command] if tool else command
+
+
 def preview_frame(source: Path, position: float, *, timeout: int = 12,
                   video_stream_index: int = 0, aspect_mode: str = "original",
-                  picture_config: dict | None = None, fast: bool = False) -> bytes:
+                  picture_config: dict | None = None, fast: bool = False,
+                  nice: int = 0) -> bytes:
     """Decode a small JPEG frame for the pre-cast scrubber, without writing files.
 
     This runs only in a worker thread. A bounded output resolution and timeout
@@ -268,8 +279,8 @@ def preview_frame(source: Path, position: float, *, timeout: int = 12,
         "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
     ]
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout,
-                                check=False)
+        result = subprocess.run(_niced(command, nice), capture_output=True,
+                                timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Frame preview timed out") from exc
     except OSError as exc:
@@ -278,3 +289,31 @@ def preview_frame(source: Path, position: float, *, timeout: int = 12,
         detail = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
         raise CaptureError((detail[-1] if detail else "No preview frame available")[-240:])
     return result.stdout
+
+
+def poster_frame(source: Path, *, timeout: float = 6.0) -> bytes:
+    """First sufficiently non-black frame in a bounded local opening scan.
+
+    Select the first real motion-video stream (never an attached picture);
+    one low-resolution JPEG, no network input, no continuous decode.
+    """
+    source = Path(source)
+    try:
+        if not source.is_absolute() or not stat.S_ISREG(source.stat().st_mode):
+            raise CaptureError("Poster source is not a local regular file")
+        result = subprocess.run([
+            media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
+            "-t", "30", "-i", str(source), "-map", "0:V:0", "-an", "-sn", "-dn",
+            "-vf", "scale=320:180:force_original_aspect_ratio=decrease,"
+                   "blackframe=amount=0:threshold=32,"
+                   "metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less",
+            "-frames:v", "1", "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+        ], capture_output=True, timeout=min(6.0, timeout), check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CaptureError("Poster frame unavailable") from exc
+    data = result.stdout
+    if result.returncode or not (4 <= len(data) <= 256 * 1024
+                                 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+        raise CaptureError("No non-black frame in the opening scan")
+    return data

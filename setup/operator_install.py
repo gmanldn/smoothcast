@@ -35,6 +35,26 @@ def _service(root: Path, action: str) -> None:
         raise RuntimeError(f"Persistent service operation {action} failed.")
 
 
+def _offer_lan_before_restore(root: Path, *, yes: bool) -> bool:
+    """Optional installed helper consent before the new daemon binds its port.
+
+    Do not hold the install lock across an operator prompt. The service is
+    already suspended by explicit maintenance consent; a failed optional
+    helper must not prevent restoration of the working numeric endpoint.
+    Return True only when the offer was attempted, to suppress a duplicate
+    prompt during the subsequent installed launcher handoff.
+    """
+    if yes or not (sys.stdin and sys.stdin.isatty()):
+        return False
+    try:
+        subprocess.run([sys.executable, str(root / "setup/lan80_install.py"), "--offer"],
+                       cwd=root, env=explicit_launch._env(), timeout=300, check=False)
+    except (OSError, subprocess.SubprocessError):
+        print("SmoothCast: LAN helper setup unavailable; restoring the service with safe fallback.",
+              file=sys.stderr, flush=True)
+    return True
+
+
 def _consent_bounce(clean: bool) -> bool:
     if clean:
         return True  # explicit clean maintenance may interrupt playback
@@ -57,6 +77,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         return 2
     launch_args = ["--web-daemon"] if launch_args is None else list(launch_args)
     suspended = False
+    lan_offer_done = False
     root = None
     previous = None
     try:
@@ -111,6 +132,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             if not existing and not explicit_launch._stop(root, stage):
                 raise RuntimeError("Application installed, but prior processes could not be safely cleaned; no launch attempted.")
         if suspended:
+            lan_offer_done = _offer_lan_before_restore(root, yes=yes)
             _service(root, "--enable")
             suspended = False
             if not auto_update.await_live_build(root, tip):
@@ -125,12 +147,17 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             env.pop(key, None)
         env.update(SMOOTHCAST_HANDOFF="1", SMOOTHCAST_UPDATE_APPLIED="1",
                    SMOOTHCAST_LATEST_DEVELOP_TIP=tip, SMOOTHCAST_OPERATOR_INSTALL="1")
+        env.pop("SMOOTHCAST_LAN_OFFER_DONE", None)
+        if lan_offer_done:
+            env["SMOOTHCAST_LAN_OFFER_DONE"] = "1"
         if yes:
             env["SMOOTHCAST_INSTALL_NONINTERACTIVE"] = "1"
         result = subprocess.run([sys.executable, str(root / "sc.py"), *launch_args],
                                 cwd=root, env=env, timeout=240, check=False)
         if result.returncode:
             raise RuntimeError("Application installed, but the WebUI did not start successfully.")
+        for old in explicit_launch.prune_runtime_backups(root):
+            print(f"SmoothCast: removed retired runtime backup {old.name}", flush=True)
         import install_summary
         print("\n=== SmoothCast startup report ===", flush=True)
         print(f"  Previous revision : {previous[:12] if previous else 'not verified'}")
