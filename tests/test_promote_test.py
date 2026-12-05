@@ -126,7 +126,7 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
     assert "ref: ${{ github.sha }}" in text
     # Only issue bookkeeping is advisory; qualification lanes cannot ignore red.
-    for lane in ("regressions", "verify", "promote"):
+    for lane in ("regressions", "verify", "browser-journeys", "strict-release", "promote"):
         section = text.split(f"\n  {lane}:\n", 1)[1].split("\n  #", 1)[0]
         assert "continue-on-error" not in section
 
@@ -358,3 +358,23 @@ def test_held_is_all_when_evidence_cannot_be_scoped(monkeypatch, capsys):
         raise pt.PromoteError("scoped marking refused: lane crashed")
     code, out = _held(monkeypatch, capsys, refuse)
     assert code == 0 and out.strip().splitlines()[-1] == "held=all"
+
+
+def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_receiver():
+    text = workflow("qualify-test.yml")
+    gate = text.split("\n  strict-release:\n", 1)[1].split("\n  promote:\n", 1)[0]
+    promote = text.split("\n  promote:\n", 1)[1].split("\n  mark:\n", 1)[0]
+    assert "needs: [plan, regressions, verify, browser-journeys]" in gate
+    assert "jobs = pt.run_jobs(repo, run_id)" in gate
+    assert "strict_required_failures(jobs)" in gate
+    assert "None, strict=True)" in gate
+    assert 'browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))' in gate
+    assert "browser.verdict(0, counts)" in gate
+    assert 'run.get("head_sha") != sha' in gate
+    assert 'run.get("run_attempt")' in gate
+    assert '("REGRESSIONS", "VERIFY", "BROWSER")' in gate
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
+    assert 'if [ "$series" = "2.7" ]; then STRICT=--strict; fi' in promote
+    assert promote.index('"$STRICT_RELEASE" != success') < promote.index('promote "${common[@]}"')
+    assert '--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE"' in promote
+    assert "strict qualification cannot seed a baseline" in promote

@@ -26,7 +26,7 @@ on:
         type: boolean
         default: false
       strict:
-        description: Require every lane green (use once the baseline is empty)
+        description: Require strict release qualification (automatic for 2.7.x)
         type: boolean
         default: false
 
@@ -117,13 +117,12 @@ jobs:
           if [ "$status" != 0 ]; then echo "::warning::closure sweep incomplete (exit $status)"; fi
 
   # Exact-SHA evidence for the opt-in real-browser journeys (#3595, #2354). The portable
-  # lanes always skip them; reconcile checks this JUnit only for receipts that scope a
-  # journey to linux:. Advisory: it never gates promotion or disqualifies the run.
+  # lanes always skip them; reconcile checks this JUnit for linux: receipts.
+  # Keep the real result: strict release qualification requires a clean pass.
   browser-journeys:
-    name: Browser journeys (advisory evidence)
+    name: Browser journeys (release evidence)
     needs: plan
     if: needs.plan.outputs.qualify == 'true'
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -164,7 +163,7 @@ jobs:
         with:
           name: browser-journeys-${{ github.sha }}
           path: ${{ runner.temp }}/browser-journeys.xml
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
   # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
@@ -189,9 +188,75 @@ jobs:
       lane: full
       skip_native_suite: true
 
+  # Separate strict sign-off from ordinary baseline-relative staging. The verdict
+  # is bound to this run and SHA; a skipped mandatory subjob is not a pass.
+  strict-release:
+    name: Strict release qualification verdict
+    needs: [plan, regressions, verify, browser-journeys]
+    if: always() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Download exact-SHA regression and Verify evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}-*'
+          path: ${{ runner.temp }}/strict-junit
+      - name: Download exact-SHA browser JUnit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/strict-browser
+      - name: Require exact-SHA three-platform, browser and fake receiver evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          EVIDENCE: ${{ runner.temp }}/strict-junit
+          BROWSER_JUNIT: ${{ runner.temp }}/strict-browser/browser-journeys.xml
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os
+          from pathlib import Path
+          from scripts.ci import promote_test as pt
+          from scripts.ci import major_browser_smoke as browser
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          run_id = int(os.environ["GITHUB_RUN_ID"])
+          run = pt.api(f"repos/{repo}/actions/runs/{run_id}")
+          if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
+                  or run.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
+              raise SystemExit("Strict release: run identity does not match candidate")
+          jobs = pt.run_jobs(repo, run_id)
+          failures = pt.qb.strict_required_failures(jobs)
+          verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"]),
+                                   None, strict=True)
+          failures.extend(verdict.reasons)
+          counts = browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))
+          ok, detail = browser.verdict(0, counts)
+          if not ok:
+              failures.append(f"Browser JUnit: {detail}")
+          failures += [f"{key}: {os.environ.get(key, 'missing')}"
+                       for key in ("REGRESSIONS", "VERIFY", "BROWSER")
+                       if os.environ.get(key) != "success"]
+          if failures:
+              print(f"Strict release BLOCKED sha={sha}")
+              print("\n".join(failures))
+              raise SystemExit(1)
+          print(f"Strict release PASS sha={sha}")
+          PY
+
   promote:
     name: Promote test or record red
-    needs: [plan, regressions, verify]
+    needs: [plan, regressions, verify, browser-journeys, strict-release]
     # Cancelled or skipped lanes prove nothing: neither promote nor report.
     if: >-
       always() && needs.plan.outputs.qualify == 'true' &&
@@ -230,15 +295,31 @@ jobs:
           EVIDENCE: ${{ runner.temp }}/junit
           SEED: ${{ inputs.seed_baseline == true && '--seed-baseline' || '' }}
           STRICT: ${{ inputs.strict == true && '--strict' || '' }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; test cannot be promoted or reported"; exit 1; }
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "Tested commit: $GITHUB_SHA; regressions=$REGRESSIONS verify=$VERIFY" >> "$GITHUB_STEP_SUMMARY"
-          # Lanes judged relative to the baseline: failure is judged, anything else
-          # (cancelled, skipped) never reaches here (job condition above).
+          # Owner 2.7 policy: release staging cannot inherit baseline-red debt.
+          # Read version from the checked-out candidate; parse failure fails closed.
+          series="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(".".join(canonical_version().split(".")[:2]))')"
+          if [ "$series" = "2.7" ]; then STRICT=--strict; fi
+          strict_lanes=()
+          if [ "$STRICT" = "--strict" ]; then
+            test -z "$SEED" || { echo "::error::strict qualification cannot seed a baseline"; exit 1; }
+            strict_lanes=(--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE")
+          fi
+          # Normal pre-2.7 staging retains the existing baseline-relative verdict.
           common=(--sha "$GITHUB_SHA" --run-url "$RUN_URL" --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
-                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT)
+                  --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT "${strict_lanes[@]}")
+          if [ "$STRICT" = "--strict" ] && { [ "$STRICT_RELEASE" != success ] ||
+               [ "$BROWSER" != success ] || [ "$REGRESSIONS" != success ] || [ "$VERIFY" != success ]; }; then
+            python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf 'promoted=false\nknown_red=0\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # The shrunken baseline rides develop-ward as a PR; test itself is never written to.
           status=0
           python3 scripts/ci/promote_test.py promote "${common[@]}" --baseline-pr $SEED | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
