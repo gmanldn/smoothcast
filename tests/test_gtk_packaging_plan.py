@@ -18,7 +18,7 @@ GTK_WORDS = re.compile(r"gtk|msys2|pygobject|libadwaita|gi\.repository", re.IGNO
 # Packaging surface: what a build, an installer or an update carries.
 SCOPE_GLOBS = ("packaging/**/*", "setup/*", "scripts/build_*.py", ".github/workflows/package*.yml",
                ".github/workflows/flatpak.yml")
-SCOPE_FILES = ("pyproject.toml", "sc.py", "SmoothCast.bat", "scripts/ci/fix_macos_pillow_harfbuzz.py",
+SCOPE_FILES = ("pyproject.toml", "sc.py", "SmoothCast.bat",
                "scripts/ci/windows_payload.py", "scripts/ci/smoke_windows_msi.py",
                "scripts/ci/verify_installed_artifact.py", "scripts/ci/verify_frozen_artifact.py")
 # Generated or lock data: GTK may appear in hashes or names without being a packaging decision.

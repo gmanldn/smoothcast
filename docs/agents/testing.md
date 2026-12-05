@@ -31,8 +31,7 @@ pre-coalescing anchor) and skipped runs cannot hide transitions. A routine PATCH
 needs only the lightweight identity verdict; a cumulative MINOR/MAJOR transition
 requires all three SHA-bound JUnit verdicts plus Windows artifact qualification.
 The hosted portable suite runs without PyGObject on all three platforms and
-reports GTK-dependent skips with a reason. Optional isolated public GTK uses
-`SELFHOSTED_GTK=1`, never the private runner. Manual
+reports GTK-dependent skips with a reason; no GTK lane exists. Manual
 Verify, packaging, physical receivers and owner-only main integration are separate.
 
 Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation)

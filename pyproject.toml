@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "smoothcast"
 dynamic = ["version"]
-description = "Chromecast companion app with web UI (optional GTK4/libadwaita native GUI)"
+description = "Chromecast companion app with web UI"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -30,12 +30,6 @@ dev = [
     "hypothesis",
     "PyYAML>=6,<7",
     "pillow>=11,<14",  # Exercise optional join-slate rendering in headless CI
-]
-
-gtk = [
-    # PyGObject needs system GTK4/libadwaita; install via the OS package manager
-    # (python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1). Optional legacy native GUI only.
-    "PyGObject>=3.46",
 ]
 
 mpris = [
