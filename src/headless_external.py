@@ -154,6 +154,18 @@ def _continuous_metadata(previous, current):
     return result
 
 
+def _acquisition_identity(info):
+    """Only validated public video IDs and parsed catalogue queries leave the owner."""
+    video = None if playback_state.external_is_mirroring(info) else playback_state.external_video_identity(info)
+    query = playback_state.external_title_query(info)
+    search = None
+    if query:
+        kind, name, first, second = query
+        search = (f"{name} ({first})" if kind == "film" else
+                  f"{name} S{first:02d}E{second:02d}" if kind == "episode" else name)
+    return {"youtube_id": video, "query": search}
+
+
 class ExternalPlayback:
     """Pure-ish model: samples in, contract out. Duration lookups run on ``submit``."""
 
@@ -394,6 +406,7 @@ class ExternalPlayback:
             from portal_cover import external_art_url
             view = {
                 "title": title or None,
+                "acquisition": _acquisition_identity(info),
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
