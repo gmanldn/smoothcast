@@ -1,4 +1,5 @@
 """Splash readiness contract: cold loads, stale recovery, no premature login."""
+import runpy
 import shutil
 import subprocess
 
@@ -8,6 +9,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "src/portal.py").read_text(encoding="utf-8")
 JS = (ROOT / "src/portal_page_js.py").read_text(encoding="utf-8")
+# The update asset is deliberately dependency-free. Load its exported payload,
+# not its Python wrapper or the full portal (the standalone gate needs no deps).
+UPDATE_JS = runpy.run_path(str(ROOT / "src/portal_page_update_js.py"))["JS"]
 
 HARNESS = r"""
 const assert=require("node:assert/strict");
@@ -190,7 +194,8 @@ assert.equal(reloads,1);assert.equal(stops,1);
 
 
 def test_header_update_control_contains_status_without_banner():
-    source = JS[JS.index("  function name(text,detail)"):JS.index("  async function load(){", JS.index("  function name(text,detail)"))]
+    start = UPDATE_JS.index("  function name(text,detail)")
+    source = UPDATE_JS[start:UPDATE_JS.index("  async function load(){", start)]
     harness = r"""
 const assert=require("node:assert/strict");
 const btn={hidden:true,disabled:false,dataset:{},title:"",textContent:"",
@@ -231,8 +236,15 @@ tick(30500);assert.equal(timers.size,0);
 """)
 
 
+def test_update_asset_is_included_in_the_room_script():
+    # The dependency-free check is paired with the assembled-asset regression
+    # in test_complexity_budget; do not silently test an unserved fragment.
+    assert "from portal_page_update_js import JS as UPDATE_JS" in JS
+    assert "JS += UPDATE_JS" in JS
+
+
 def test_roll_over_marks_the_splash_as_an_update_restart():
-    roll = JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
+    roll = UPDATE_JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
     assert "window.scBootShow?.();window.scBootUpdate?.();" in roll
     assert "scReloadWhenBack(back)" in roll
 
