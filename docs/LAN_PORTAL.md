@@ -78,6 +78,14 @@ contains only the address, never a PIN. You can also use **Copy link**. Because
 the QR prefers the stable entry name, a code printed for the wall keeps working
 after the machine's address changes.
 
+`http://smoothcast.local/` works when the primary room has a listener on
+TCP port 80 and the client resolves the name to that room. The listener
+redirects the browser to the room's actual port when necessary. The
+installation readiness check must use the native resolver and verify the
+portless URL, the room page and its build identity. A check from the installer
+host confirms its view of the LAN. Native qualification also opens the URL
+from a second device on the same network.
+
 The portal binds directly to a saved preferred port in the 49152–65535 range,
 chosen at random on first use, and falls back to another port only on a real
 collision. It does not check a port and bind later. It uses Python's
