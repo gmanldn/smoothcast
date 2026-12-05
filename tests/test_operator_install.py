@@ -38,7 +38,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(operator_install.subprocess, "run",
                         lambda *a, **k: events.append(("launch", a[0], k["env"])) or SimpleNamespace(returncode=0))
     import install_summary
-    monkeypatch.setattr(install_summary, "report", lambda *_: events.append("summary"))
+    monkeypatch.setattr(install_summary, "report", lambda *a, **kw: events.append("summary"))
     return SimpleNamespace(root=root, source=source, stage=stage, events=events)
 
 
@@ -85,3 +85,46 @@ def test_clean_runtime_restores_on_failure(tmp_path):
             raise RuntimeError("simulated failure")
     assert (venv / "old").read_text(encoding="utf-8") == "old"
     assert not (venv / "new").exists()
+
+
+def test_clean_install_preserves_existing_persistent_service(world, monkeypatch):
+    registered = [True]
+
+    def service(root, action):
+        assert root == world.root
+        world.events.append(action)
+        registered[0] = action == "--enable"
+
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: registered[0])
+    monkeypatch.setattr(operator_install, "_service", service)
+    monkeypatch.setattr(auto_update, "await_live_build",
+                        lambda *a: world.events.append("verified-live") or True)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
+    assert world.events[:6] == ["verify", "--disable", "stop", ("install", True),
+                                "--enable", "verified-live"]
+    assert registered[0]
+
+
+def test_declined_service_maintenance_does_not_stop(world, monkeypatch):
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: True)
+    monkeypatch.setattr(operator_install, "_consent_bounce", lambda _: False)
+    assert operator_install.run("linux", world.source, yes=True) == 1
+    assert world.events == ["verify"]
+
+
+def test_failed_install_restores_verified_previous_service(world, monkeypatch):
+    registered = [True]
+
+    def service(root, action):
+        world.events.append(action)
+        registered[0] = action == "--enable"
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("simulated failure")
+
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: registered[0])
+    monkeypatch.setattr(operator_install, "_service", service)
+    monkeypatch.setattr(explicit_launch, "_install", fail)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
+    assert world.events == ["verify", "--disable", "stop", "--enable"]
+    assert registered[0]
