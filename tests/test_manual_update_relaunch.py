@@ -13,12 +13,16 @@ def test_relaunch_is_minimised_only_when_quiet(tmp_path, monkeypatch):
     import launch
     monkeypatch.setattr(launch, "desktop_command", lambda command: command)
     monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
+    monkeypatch.delenv("SMOOTHCAST_NO_BROWSER", raising=False)  # would force --minimised
     calls = []
     monkeypatch.setattr(A.subprocess, "Popen", lambda args, **kw: calls.append(args))
     A.relaunch(tmp_path)
     A.relaunch(tmp_path, quiet=False)
-    assert calls[0][-1] == "--minimised"
-    assert "--minimised" not in calls[1] and calls[1][-1].endswith("sc.py")
+    # The successor is always the installed launcher as the daemon (#2007);
+    # only a quiet (timer) relaunch adds --minimised.
+    launcher = [str(tmp_path / "sc.py"), "--web-daemon"]
+    assert calls[0][1:] == [*launcher, "--minimised"]
+    assert calls[1][1:] == launcher
 
 
 def test_launch_after_install_defaults_quiet_and_honours_visible(tmp_path, monkeypatch):
