@@ -21,11 +21,14 @@ class _Tree(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.stack, self.parent, self.problems = [], {}, []
         self.ancestors, self.ids = {}, []
+        self.attrs, self.tags = {}, {}
 
     def handle_starttag(self, tag, attrs):
         ident = dict(attrs).get("id")
         if ident:
             self.ids.append(ident)
+            self.attrs[ident] = dict(attrs)
+            self.tags[ident] = tag
             self.parent[ident] = self.stack[-1][1] if self.stack else None
             self.ancestors[ident] = tuple(node for _, node in self.stack if node)
         if tag in TRACKED:
