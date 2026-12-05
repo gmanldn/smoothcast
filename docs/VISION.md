@@ -40,6 +40,30 @@ equipment they own, and whoever drops round for the evening.
   would add complication without a clear payoff, we defer it rather than ship
   it half-built.
 
+## Optional persistent node (owner ruling, 5 December 2026)
+
+Every supported native installation (Linux, macOS and Windows) must offer an
+explicit choice to make this machine a persistent SmoothCast node (pnode).
+The ordinary application remains fully functional when the choice is declined.
+The persistent option is opt-in, runs at boot without opening a browser or
+requiring an interactive login, joins the trusted home LAN automatically, and
+keeps itself on qualified builds of the chosen update channel. It is not an
+instruction to prevent system sleep or override OS power settings.
+
+The installer explains that the service runs while the machine is awake even
+when its browser is closed; it uses background CPU, disk and network resources,
+makes the configured media and casting controls available on the trusted LAN,
+and can perform safe, idle automatic restarts to install verified updates.
+The user must be told how to disable or uninstall it. Decline is the default;
+noninteractive installs require an explicit opt-in, and upgrades preserve
+existing consent rather than silently enabling the service.
+
+This is a product requirement, not a claim of current platform parity.
+Do not offer the self-updating option on a platform until registration,
+unattended boot, qualified activation, rollback, disable and uninstall are
+verified there. The Linux maintenance-only service (#3728) is not yet a
+self-updating pnode. See #3788 and [update architecture](UPDATE_ARCHITECTURE.md).
+
 ## The house we design for
 
 A concrete reference household. Every feature should make sense here.
