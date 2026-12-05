@@ -38,6 +38,7 @@ def test_registration_requires_linger_and_has_bounded_restart_policy(world):
     lines = unit.splitlines()
     assert "RestartSec=2s" in lines and "StartLimitIntervalSec=60" in lines
     assert "StartLimitBurst=8" in lines
+    assert "Environment=PYTHONPATH=setup:src" in lines
     assert "SMOOTHCAST_BOOT_FOREGROUND=1" in unit
     assert "boot_service.py" in unit and "--run" in unit
     assert (root / install_location.BOOT_SERVICE_MARKER).read_bytes() == boot_service.MARKER

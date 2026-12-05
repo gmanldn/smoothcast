@@ -30,6 +30,8 @@ def unit_text(root: Path, python: str) -> str:
         "StartLimitIntervalSec=60\nStartLimitBurst=8\n\n"
         "[Service]\nType=exec\n"
         f"WorkingDirectory={_unit_path(root)}\n"
+        # Anchor runtime imports to this install through the unit environment (#690).
+        "Environment=PYTHONPATH=setup:src\n"
         "Environment=SMOOTHCAST_LAUNCH=daemon\n"
         "Environment=SMOOTHCAST_NO_BROWSER=1\n"
         "Environment=SMOOTHCAST_BOOT_FOREGROUND=1\n"
@@ -196,6 +198,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    # This installed executable owns the import wiring, like sc.py.
-    sys.path.insert(0, str(ROOT / "src"))
     raise SystemExit(main())
