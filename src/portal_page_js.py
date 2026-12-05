@@ -51,7 +51,7 @@ $("roomLinkText").value=roomInviteLink;
 $("roomLinkCopy").addEventListener("click",async()=>{
   try{
     if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");
-    await navigator.clipboard.writeText(roomInviteLink);
+    await navigator.clipboard.writeText($("roomLinkText").value);
     $("roomLinkStatus").textContent="Room link copied. Share it with someone on the same Wi-Fi.";
   }catch(_){
     $("roomLinkText").focus();
@@ -3341,14 +3341,42 @@ function syncMediaSession(s){
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();
-// Ticket 592: invite QR from the same origin. Handlers are attached before src so
-// a fast or cached load is never missed; on failure the link remains the way in.
+// Ticket 592: one live server invitation for the QR, visible address and copy link.
 (()=>{
-  const img=$("inviteQr"),fallback=$("inviteQrFallback");
-  if(!img||!fallback||!img.addEventListener)return;
-  img.addEventListener("load",()=>{img.hidden=false;fallback.hidden=true});
-  img.addEventListener("error",()=>{img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
-  img.src="/join-qr.png";
+  const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");
+  if(!img||!fallback||!link||!copy||!hint||!img.addEventListener)return;
+  let requested="",loading=false;
+  function clearInvite(message){
+    requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
+    link.value="";copy.disabled=true;hint.textContent=message;
+  }
+  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}});
+  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
+  async function refreshInvite(){
+    if(loading||document.hidden)return;
+    loading=true;
+    const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
+    try{
+      const r=await fetch("/join-info.json",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(!r.ok)throw Error("Invitation unavailable");
+      const d=await r.json();
+      if(typeof d.url!=="string"||!d.url){clearInvite("No LAN invitation is available on this machine.");return}
+      link.value=d.url;copy.disabled=false;
+      hint.textContent=d.direct_url&&d.direct_url!==d.url?
+        "If the name does not open, use "+d.direct_url+" — no PIN is in the link.":
+        "The link contains no PIN or account information.";
+      if(requested!==d.url){
+        requested=d.url;img.hidden=true;fallback.hidden=false;
+        img.src="/join-qr.png?url="+encodeURIComponent(d.url);
+      }
+    }catch(_){clearInvite("Invitation unavailable. Reconnect to the room and try again.")}
+    finally{clearTimeout(deadline);loading=false}
+  }
+  clearInvite("Checking the current room address…");
+  void refreshInvite();
+  setInterval(refreshInvite,15000);
+  document.addEventListener("visibilitychange",refreshInvite);
+  window.addEventListener("online",refreshInvite);
 })();
 // Move, never clone, the invite so the same QR, link and listeners serve both states.
 (function(){
