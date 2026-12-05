@@ -327,6 +327,7 @@ class _Upload:
     directory_synced: bool = False
     media_digest: str | None = None
     media_catalogued: bool = False
+    recovered_final_digest: str | None = None
     # Last monotonic time a durable checkpoint was taken; bounds staleness.
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -659,18 +660,40 @@ class UploadManager:
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
                 partial = self.root / f"{upload_id}.partial"
-                info = partial.lstat()
-                if partial.is_symlink() or not stat.S_ISREG(info.st_mode):
-                    raise ValueError("unsafe partial upload")
-                if info.st_size < committed or info.st_size > size:
-                    raise ValueError("partial does not contain its committed prefix")
-                if info.st_size != committed:
-                    fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+                promoted = None
+                recovered_digest = None
+                try:
+                    info = partial.lstat()
+                except FileNotFoundError:
+                    # Atomic rename may have succeeded just before power loss.
+                    # An existing final file alone is not proof of completion.
+                    if committed != size:
+                        raise
+                    candidate = self.root / f"{upload_id}{suffix}"
+                    info = candidate.lstat()
+                    if candidate.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                        raise ValueError("unsafe promoted upload")
                     try:
-                        os.ftruncate(fd, committed)
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
+                        record = self._media_catalogue().get(upload_id)
+                    except (OSError, ValueError, sqlite3.Error):
+                        continue  # keep the sidecar for a later recovery attempt
+                    if (record is None or record.state not in {"verified", "published"}
+                            or (record.location_key, record.display_name, record.byte_length)
+                            != (upload_id, name, size)):
+                        continue  # preserve ambiguous bytes; do not authorize them
+                    promoted, recovered_digest = candidate, record.digest
+                else:
+                    if partial.is_symlink() or not stat.S_ISREG(info.st_mode):
+                        raise ValueError("unsafe partial upload")
+                    if info.st_size < committed or info.st_size > size:
+                        raise ValueError("partial does not contain its committed prefix")
+                    if info.st_size != committed:
+                        fd = os.open(partial, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+                        try:
+                            os.ftruncate(fd, committed)
+                            os.fsync(fd)
+                        finally:
+                            os.close(fd)
                 # A previous receiver command is not valid after a restart.
                 # Preserve the media, but require a fresh explicit playback request.
                 upload = _Upload(
@@ -678,7 +701,8 @@ class UploadManager:
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
                     received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
-                    recovered=True,
+                    recovered=True, complete_path=promoted,
+                    recovered_final_digest=recovered_digest,
                     last_checkpoint=float(last_at),
                     batch_index=(data.get("batch_index") if type(data.get("batch_index")) is int else 0),
                     batch_total=(data.get("batch_total") if type(data.get("batch_total")) is int else 0),
@@ -925,7 +949,7 @@ class UploadManager:
         for upload in uploads:
             with upload.lock:
                 if (upload.cancelled or not upload.recovered or not upload.queue_only
-                        or upload.complete_path is not None
+                        or (upload.complete_path is not None and upload.recovered_final_digest is None)
                         or upload.last_at > now or now - upload.last_at > PARTIAL_TTL_SECONDS
                         or not hmac.compare_digest(upload.owner, previous_key)):
                     continue
@@ -1055,6 +1079,7 @@ class UploadManager:
                     "title": upload.name,
                     "media_kind": "audio" if upload.audio_only else "video",
                     "received": received,
+                    "committed": min(received, upload.committed),
                     "size": upload.size,
                     "intent": "queue" if upload.queue_only else "cast",
                     "stage": stage,
@@ -1311,6 +1336,19 @@ class UploadManager:
                 raise UploadError(409, "This upload already has a different accepted room action.")
             if upload.complete_path is None and upload.received != upload.size:
                 raise UploadError(409, f"Upload is incomplete at byte {upload.received}")
+            if upload.recovered_final_digest is not None:
+                # Hash only when the authenticated owner retries finalisation,
+                # not on startup or on the control/status publication path.
+                try:
+                    if upload.complete_path is None or upload.complete_path.is_symlink():
+                        raise ValueError("unsafe promoted source")
+                    digest, length = media_catalogue.MediaCatalogue.digest_file(upload.complete_path)
+                except (OSError, ValueError) as exc:
+                    raise UploadError(409, "Recovered upload could not be verified") from exc
+                if (digest, length) != (upload.recovered_final_digest, upload.size):
+                    raise UploadError(409, "Recovered upload checksum does not match")
+                upload.media_digest = digest
+                upload.recovered_final_digest = None
             if upload.complete_path is None:
                 # Ensure all received bytes are durable before completion.
                 if upload.received > upload.committed:

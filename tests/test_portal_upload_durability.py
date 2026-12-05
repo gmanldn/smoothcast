@@ -378,3 +378,53 @@ def test_checkpoint_temp_from_shared_writer_is_swept_on_restart(tmp_path):
     portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0).close()
     assert not temp.exists()
     first.close()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_restart_after_rename_before_catalogue_publish(tmp_path, monkeypatch, changed):
+    from types import SimpleNamespace
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    previous, replacement = "p" * 43, "n" * 43
+    uid = first.create(previous, "film.mkv", 3)["id"]
+    first.append(previous, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    original_put = MediaCatalogue.put
+
+    def fail_publish(catalogue, record):
+        if record.state == "published":
+            raise sqlite3.OperationalError("simulated interrupted publish")
+        original_put(catalogue, record)
+
+    monkeypatch.setattr(MediaCatalogue, "put", fail_publish)
+    with pytest.raises(portal_uploads.UploadError):
+        first.finalize(previous, uid)
+    final = tmp_path / f"{uid}.mkv"
+    assert final.read_bytes() == b"abc"
+    assert not (tmp_path / f"{uid}.partial").exists()
+    assert (tmp_path / f"{uid}.upload.json").exists()
+    first.close()
+    if changed:
+        final.write_bytes(b"bad")
+    monkeypatch.setattr(MediaCatalogue, "put", original_put)
+    monkeypatch.setattr("streamer.ffprobe", lambda _: SimpleNamespace(
+        duration=10.0, audio_streams=[], has_video=True))
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.rebind_recovered_owner(previous, replacement) == 1
+        with pytest.raises(portal_uploads.UploadError):
+            second.status(previous, uid)
+        status = second.status(replacement, uid)
+        assert status["received"] == status["committed"] == 3
+        assert not status["complete"] and status["queue_only"]
+        assert second.room_transfers()[0]["committed"] == 3
+        if changed:
+            with pytest.raises(portal_uploads.UploadError, match="checksum"):
+                second.finalize(replacement, uid)
+            assert not second.status(replacement, uid)["complete"]
+            assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "verified"
+        else:
+            path, name, dispatch = second.finalize(replacement, uid)
+            assert path == final and name == "film.mkv" and dispatch
+            assert second.status(replacement, uid)["complete"]
+            assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "published"
+    finally:
+        second.close()
