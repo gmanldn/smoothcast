@@ -107,7 +107,7 @@ def _install(installed: Path, stage: Path, target: str, tip: str, *, clean_runti
         result = subprocess.run(
             [sys.executable, str(installed / "setup" / "bootstrap.py"),
              "--target", target, "--in-place", "--yes"],
-            cwd=installed, env=_env(), timeout=1800, check=False)
+            cwd=installed, env=dict(_env(), SMOOTHCAST_INSTALL_PHASE="prepare"), timeout=1800, check=False)
         if result.returncode or checkout_refresh.installed_revision(installed) != tip:
             raise RuntimeError("installer failed or installed revision did not match")
         install_location.remember_directory(target, installed)
