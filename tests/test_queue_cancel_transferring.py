@@ -251,7 +251,7 @@ FULL_PAGE = r"""
 const vm=require("node:vm"),assert=require("node:assert/strict");
 class El{
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
-    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
+    this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value="";this.options=[]}
   get firstChild(){return this.children[0]||null}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
   replaceChildren(...n){this.children=[];this.append(...n)}
