@@ -197,7 +197,18 @@ class _Repoint:
 
     @staticmethod
     def _spawn(target) -> None:
-        threading.Thread(target=target, name="library-repoint", daemon=True).start()
+        import task_runtime
+        runtime, owner = task_runtime.shared(), target.__self__
+        # One drain at a time (_running), on the bounded shared "disk" pool with a deadline; a
+        # drain that never starts (closed runtime, expired deadline) frees the slot.
+        if runtime.submit("disk", runtime.scope(deadline=300.0), lambda _scope: target(),
+                          lambda _r, error: error and owner._abandon(error)) is None:
+            owner._abandon(RuntimeError("task runtime is closed"))
+
+    def _abandon(self, error: BaseException) -> None:
+        with self._lock:
+            self._pending, self._running = None, False
+        error_log.log(f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
 
     def _drain(self) -> None:
         while True:

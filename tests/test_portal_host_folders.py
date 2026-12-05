@@ -287,3 +287,19 @@ def test_library_add_retry_of_applied_folder_is_success(home, monkeypatch):
     assert again["library"] == first["library"] and len(saves) == 1 and len(changed) == 1
     with pytest.raises(PortalRequestError):  # a different folder inside it is still refused
         _call(w, op="library_add", path=str(home / "Films" / "Action"))
+
+
+def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_slot(home, monkeypatch):
+    import task_runtime
+    monkeypatch.undo()  # drop the autouse inline spawn: exercise the real runtime path
+    logged = []
+    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    ran = []
+    repoint = hf._Repoint()
+    repoint.submit(lambda folders: ran.append(folders), ["a"])
+    assert runtime.shutdown(budget=5.0) and ran == [["a"]]  # shutdown drains the pool: no sleeps
+    repoint.submit(lambda folders: ran.append(folders), ["b"])  # closed runtime: dropped and logged
+    assert ran == [["a"]] and logged == ["runtime.background_job_failed"]
+    assert repoint._running is False

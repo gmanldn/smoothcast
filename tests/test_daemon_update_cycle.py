@@ -212,6 +212,10 @@ class World:
         self.owner._load_idle.set()
         assert self.runner.check()["state"] == "available"
 
+    def installed_text(self, name: str) -> str:
+        """Text of a file in the fixture's installed tree (not production source)."""
+        return (self.installed / "src" / name).read_text()
+
     def close(self) -> None:
         self.daemon.close()
         if self.helper is not None:
@@ -270,7 +274,7 @@ def test_idle_update_quits_applies_and_the_room_answers_again(world):
     assert info["gen"] == NEW and info["pid"] == world.children[0].pid
     assert info["port"] == world.port               # same port; a new one would be reported here
     assert _get(info["port"])["gen"] == NEW
-    assert (world.installed / "src" / ".smoothcast-build").read_text().startswith(NEW)
+    assert world.installed_text(".smoothcast-build").startswith(NEW)
 
 
 def test_port_taken_by_a_stranger_is_reported_not_hidden(world):
@@ -298,7 +302,7 @@ def test_failed_relaunch_rolls_back_and_the_room_answers_on_the_old_build(world)
     assert world.helper_result == [False]
     assert len(world.spawned) == 2                  # new (died) then the restored previous build
     assert all("--web-daemon" in argv for argv in world.spawned)
-    assert (world.installed / "src" / ".smoothcast-build").read_text().startswith(OLD)
-    assert (world.installed / "src" / "app.py").read_text() == "old\n"
+    assert world.installed_text(".smoothcast-build").startswith(OLD)
+    assert world.installed_text("app.py") == "old\n"
     info = json.loads(world.endpoint.read_text())
     assert info["gen"] == OLD and _get(info["port"])["gen"] == OLD

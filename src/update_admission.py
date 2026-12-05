@@ -50,7 +50,9 @@ class Admission:
             if not busy() and not any(probe() for probe in probes if probe is not None):
                 return True
         except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
-            pass
+            import error_log
+            error_log.log("Update admission could not read activity; treating the room as busy",
+                          exc_info=True, code="runtime.background_job_failed")
         self.release()
         return False
 
