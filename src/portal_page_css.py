@@ -370,6 +370,17 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .preference-map li span{color:var(--muted);font-size:.92em}
 .host-setting-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--sc-space-md)}
 .host-setting{display:grid;gap:6px;align-content:start}
+.tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
+.tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.tracker-manager textarea{box-sizing:border-box;width:100%;min-width:0;resize:vertical}
+.tracker-manager .tracker-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+.tracker-url{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;font-family:ui-monospace,monospace}
+.tracker-row-actions{display:flex;gap:4px;flex-wrap:wrap}
+.tracker-row-actions button{min-height:32px}
+.tracker-manager details{min-width:0}
+.tracker-manager details>summary{cursor:pointer;padding:6px 0}
+#magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
+#magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
