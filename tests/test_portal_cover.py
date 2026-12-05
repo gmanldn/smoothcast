@@ -77,7 +77,10 @@ def test_route_status_codes():
                                origin=f"http://{rig.host}")
         assert post({"cover_id": token})[0] == 202
         jobs.pop()()
-        assert post({"cover_id": token})[0] == 404
+        status, body, _ = post({"cover_id": token})
+        assert status == 404
+        import json
+        assert json.loads(body) == {"ok": False, "error": "No cover art"}
         assert post({"cover_id": "f" * 32})[0] == 409
         assert post({"cover_id": "short"})[0] == 400
         assert post({"cover_id": token, "path": "/etc/passwd"})[0] == 400
