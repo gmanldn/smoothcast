@@ -1068,7 +1068,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'unsafe-inline'; "
-                         "script-src 'unsafe-inline'; worker-src 'self'; connect-src 'self'; "
+                         "script-src 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
