@@ -689,6 +689,15 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel #hostStorageReadout p{margin:0;font-size:.86rem;overflow-wrap:anywhere}
 /* All control kinds reserve the same column width. */
 @media(max-width:480px){#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,140px)}}
+#advancedPanel .settings-jump{display:grid;grid-template-columns:auto minmax(0,260px);gap:var(--sc-space-xs) var(--sc-space-md);align-items:center;padding:var(--sc-space-sm) 0}
+#advancedPanel .settings-jump label{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#advancedPanel .settings-jump input{min-height:36px;margin:0}
+#advancedPanel .settings-jump-links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs) var(--sc-space-sm)}
+#advancedPanel .settings-jump-links a{padding:var(--sc-space-xs) var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);font-size:.82rem;text-decoration:none;color:var(--text);background:var(--input)}
+#advancedPanel .settings-jump-links a:hover,#advancedPanel .settings-jump-links a:focus-visible{border-color:var(--accent)}
+#advancedPanel .settings-jump-links a[hidden],#advancedPanel .sc-filtered{display:none!important}
+#advancedPanel #settingsJump #settingsFilterStatus{grid-column:1/-1;margin:0;min-height:0}
+#advancedPanel [id^="settings-"],#advancedPanel #hostFolders,#advancedPanel #hostMaintenance,#advancedPanel #hostTransfer,#advancedPanel #hostLocalSettings,#advancedPanel #roomAccessPanel,#advancedPanel #hostReceiversPanel,#advancedPanel #magnetSettingsPanel,#advancedPanel #settingsYou{scroll-margin-top:72px}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
 /* Inline first paint and readiness fade; no external asset or forced minimum. */
 #scBoot[hidden]{display:none}

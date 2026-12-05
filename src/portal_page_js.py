@@ -1437,6 +1437,36 @@ async function saveHostSetting(key,input){
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }
+// Settings jump links and filter (#3148): only Settings selectors; hidden sections drop their link.
+(()=>{
+  const nav=$("settingsJump"),box=$("settingsFilter"),status=$("settingsFilterStatus"),panel=$("advancedPanel");
+  if(!nav||!box||!panel)return;
+  const visible=el=>!!el&&!el.hidden&&!el.closest("[hidden]");
+  function syncLinks(){
+    for(const link of nav.querySelectorAll("a[data-settings-jump]")){
+      const target=link.dataset.settingsJump.split(" ").map(id=>$(id)).find(visible);
+      link.hidden=!target;
+      if(target)link.setAttribute("href","#"+target.id);
+    }
+  }
+  function applyFilter(){
+    const needle=box.value.trim().toLowerCase(),rows=panel.querySelectorAll(".host-setting");
+    let shown=0;
+    for(const row of rows){
+      const match=!needle||row.textContent.toLowerCase().includes(needle);
+      row.classList.toggle("sc-filtered",!match);
+      if(match&&visible(row))shown++;
+    }
+    for(const group of panel.querySelectorAll("#hostSettingsControls section,#hostMaintenance,#hostTransfer")){
+      const own=group.querySelectorAll(".host-setting");
+      group.classList.toggle("sc-filtered",!!needle&&own.length>0&&![...own].some(r=>!r.classList.contains("sc-filtered")));
+    }
+    status.textContent=needle?(shown?shown+(shown===1?" setting matches.":" settings match."):"No settings match."):"";
+  }
+  box.addEventListener("input",applyFilter);
+  if(typeof MutationObserver==="function")new MutationObserver(syncLinks).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
+  syncLinks();
+})();
 function renderRoomIdentity(room){
   const canRename=room?.can_rename===true;
   const hostControls=$("hostSettingsControls");
