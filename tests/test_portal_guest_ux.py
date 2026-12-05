@@ -1348,7 +1348,7 @@ class Node {
 const nodes={people:new Node(),activity:new Node(),activityFilter:{value:"all"},activityEmpty:{}};
 const $=id=>nodes[id];
 const document={createElement:()=>new Node()};
-const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{};
+const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{},renderRoomPanel=()=>{};
 const activityMatches=()=>true,describe=()=>"Guest joined",ago=()=>relative;
 """
     scenario = r"""
