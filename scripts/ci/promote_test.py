@@ -335,12 +335,24 @@ def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
         name = qb.artifact_name(job, sha)
         if name is None or jobs[job] == "skipped":
             continue
-        found = [f for f in sorted((Path(evidence_dir) / name).glob("*.xml"))
+        directory = Path(evidence_dir) / name
+        found = [f for f in sorted(directory.glob("*.xml"))
                  if f.is_file() and not f.is_symlink()]
         try:
+            if job in qb.REQUIRED_JOBS:
+                # Pytest can emit a partial XML report after interruption.
+                # Only an ordinary completed suite exit can excuse known reds.
+                receipt = directory / "regression-exit.txt"
+                if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 16:
+                    junit[job] = None
+                    continue
+                expected = {"success": "0", "failure": "1"}.get(jobs[job])
+                if expected is None or receipt.read_text(encoding="ascii").strip() != expected:
+                    junit[job] = None
+                    continue
             junit[job] = (frozenset().union(*(qb.junit_failures(f.read_bytes()) for f in found))
                           if found else None)
-        except (OSError, qb.BaselineError):
+        except (OSError, UnicodeError, qb.BaselineError):
             junit[job] = None
     return junit
 
