@@ -2539,7 +2539,8 @@ __SC_ROOM_NAV__
 </section>
 <section id="quickCastCard" aria-labelledby="quickCastHeading">
 <h2 id="quickCastHeading">Cast or add media</h2>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button></div>
+<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled>ID External Stream &amp; Download Automatically</button></div>
+<p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden></p>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
 </section>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
