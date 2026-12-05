@@ -52,7 +52,7 @@ LIVE_CSS += r"""
   box-shadow:0 16px 38px color-mix(in srgb,var(--media-surface) 22%,transparent);
 }
 #playback .np-overview{gap:clamp(10px,2vw,20px);align-items:center}
-#dashboard #homePanel #playback #title.big{font-size:clamp(1.35rem,2.75vw,2.05rem);line-height:1.12;letter-spacing:-.026em}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.1rem,1.5vw,1.45rem);line-height:1.25;letter-spacing:-.018em}
 #playback .np-timeline{margin:10px 0 var(--sc-space-sm);padding:var(--sc-space-sm) 10px;border:var(--hair);border-radius:var(--r-md);background:color-mix(in srgb,var(--media-surface) 16%,transparent)}
 #playback .np-time-labels{font-size:.9rem;color:var(--text)}
 #playback #progress{margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
@@ -85,5 +85,17 @@ LIVE_CSS += r"""
   #playback #livePoster[data-external="true"] .lp-card{padding:var(--sc-space-xs)}
   #playback .np-timeline{padding:var(--sc-space-sm)}
   #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:var(--sc-space-xs)}
+}
+"""
+
+
+LIVE_CSS += r"""
+/* Desktop Live uses the available workspace; other blades keep their own layout. */
+@media(min-width:1100px){
+  main:has(#dashboard:not([hidden])[data-room-blade="homePanel"]),
+  main:has(#dashboard:not([hidden]):not([data-room-blade])){
+    max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px);
+  }
+  #homePanel .home-player-column{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr)}
 }
 """
