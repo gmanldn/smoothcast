@@ -28,12 +28,14 @@ from junit_profile import MAX_CASES, MAX_XML  # noqa: E402
 
 BASELINE_PATH = "docs/test-baseline.json"
 SCHEMA = 1
-# Jobs whose JUnit is the evidence for the whole job. Verify jobs have none yet.
+# Jobs whose JUnit is the evidence for the whole job. Only the Verify full-suite lanes emit JUnit; other jobs must simply pass.
 REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
 _SUITE = re.compile(r"Regression suite \((.+)\)\Z")
+# Verify's two full-suite lanes (verify.yml portable-tests) upload JUnit too.
+_PORTABLE = re.compile(r"Verify / Portable regressions \(Python (\d+\.\d+)\)\Z")
 _FAILED = "failure"
 _PASSING = ("success", "skipped")
 MAX_IDS = 20_000
@@ -55,7 +57,10 @@ class Verdict:
 
 
 def artifact_name(job: str, sha: str) -> Optional[str]:
-    """Upload name of a job's JUnit (develop-regressions.yml), or None if it has none."""
+    """Upload name of a job's JUnit (develop-regressions.yml, verify.yml), or None."""
+    portable = _PORTABLE.match(job)
+    if portable:
+        return f"verify-{sha}-py{portable.group(1)}"
     match = _SUITE.search(job)
     if not match:
         return None

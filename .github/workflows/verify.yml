@@ -434,7 +434,7 @@ jobs:
         if: matrix.python-version != '3.13'
         env:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
-        run: python -m pytest -q tests -n auto
+        run: python -m pytest -q tests -n auto --junitxml=verify-results.xml
 
       - name: Run all portable regression tests with coverage
         if: matrix.python-version == '3.13'
@@ -442,7 +442,16 @@ jobs:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
         # Baseline measured 40% line coverage on 19 Nov 2026; the gate sits
         # just below it and may only be raised.
-        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto
+        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto --junitxml=verify-results.xml
+
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ github.sha }}-py${{ matrix.python-version }}
+          path: verify-results.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Prove tests cannot see a simulated active desktop
         env:
