@@ -283,6 +283,7 @@ class HeadlessPortalHost(PortalQueueMixin):
             if isinstance(cover, portal_cover.ExternalCover):
                 doc["cover_id"] = art.publish(
                     cover, start=lambda work: self._preview_submit(work, "network"),
+                    retry_after=60.0,
                     resolve=lambda c, cancelled: portal_cover.fetch_external(
                         c, provider, lambda: self._closing or cancelled()))
             else:
