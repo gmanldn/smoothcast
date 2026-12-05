@@ -943,3 +943,77 @@ def test_sparse_runtime_never_crosses_media_or_explicit_receiver_evidence(change
     model.observe("tv", first, ours=False)
     model.observe("tv", {**first, "duration": None, **changes}, ours=False)
     assert model.snapshot()["duration"] is None
+
+
+def test_passive_swarm_harvests_secondary_receivers_without_switching_live(tmp_path):
+    from media_knowledge import MediaKnowledge
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    clock, jobs = Clock(), []
+    model = he.ExternalPlayback(clock=clock, submit=lambda work, done: jobs.append((work, done)) or True)
+    model.duration_cache = cache
+    devices = [SimpleNamespace(host=f"192.0.2.{n}", port=8009, name=f"TV {n}") for n in (1, 2, 3)]
+    keys = [f"{d.host}:8009" for d in devices]
+    ports = {}
+    for n, key in enumerate(keys, 1):
+        ports[key] = Observer(key, {"player_state": "PLAYING", "title": f"Example {n} (2020)",
+                                   "duration": 600 + n, "stream_type": "BUFFERED",
+                                   "current_time": 12, "content_id": f"opaque-{n}"})
+    bound, ours = [None], [False]
+    watch = he.ExternalWatch(model, lambda: bound[0], lambda: ours[0], lambda: None,
+                            discovered=lambda: (devices, []),
+                            observer=lambda kind, device: ports[f"{device.host}:8009"])
+
+    def drain():
+        while jobs:
+            work, done = jobs.pop(0)
+            work()
+            done()
+
+    try:
+        watch.tick()
+        assert model.receiver() == keys[0]
+        assert len(jobs) == 2  # foreground persistence and one secondary read
+        watch.tick()
+        assert len(jobs) == 2  # no competing secondary read
+        drain()
+        clock.now += he.ACTIVE_INTERVAL + 0.01
+        watch.tick()
+        drain()
+        assert model.receiver() == keys[0] and model.snapshot()["duration"] == 601
+        reopened = MediaKnowledge(cache.path)
+        for n in (1, 2, 3):
+            assert reopened.title_duration(("film", f"example {n}", 2020, 0)) == 600 + n
+
+        # Our selected receiver is not duplicated by the passive observers.
+        bound[0], ours[0] = ports[keys[0]], True
+        ports[keys[1]].info = {**ports[keys[1]].info, "title": "New Film (2021)", "duration": 777}
+        clock.now += he.ACTIVE_INTERVAL + 0.01
+        watch.tick()
+        drain()
+        assert model.snapshot() is None
+        assert watch.port_for(keys[0]) is None
+        assert reopened.title_duration(("film", "new film", 2021, 0)) == 777
+        assert all(not port.sent and not port.loaded for port in ports.values())
+    finally:
+        watch.close()
+        drain()
+
+
+def test_secondary_harvest_drops_queued_read_after_observer_retired(tmp_path):
+    from media_knowledge import MediaKnowledge
+    model = he.ExternalPlayback(clock=Clock(), submit=lambda work, done: jobs.append((work, done)) or True)
+    jobs = []
+    model.duration_cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    port = Observer("192.0.2.2:8009", {"player_state": "PLAYING", "title": "Retired Film (2020)",
+                                       "duration": 123, "stream_type": "BUFFERED"})
+    watch = he.ExternalWatch(model, lambda: None, lambda: False, lambda: None)
+    watch._observers[port.name] = (port, "Secondary")
+    watch._sweep_knowledge(dict(watch._observers), exclude="foreground")
+    assert len(jobs) == 1
+    watch.close()
+    work, done = jobs.pop()
+    work()
+    done()
+    assert model.duration_cache.title_duration(("film", "retired film", 2020, 0)) is None
+    assert not jobs and port.released == 1
