@@ -23,10 +23,13 @@ def mirror_key(receiver, info):
             or str(info.get("display_name") or "").strip().casefold() != "chrome mirroring"):
         return None
     app, session = info.get("app_id"), info.get("media_session_id")
-    if not isinstance(app, str) or not app or type(session) is not int or session <= 0:
+    cast_session = info.get("receiver_session_id")
+    session = session if type(session) is int and session > 0 else None
+    cast_session = cast_session if isinstance(cast_session, str) and 0 < len(cast_session) <= 128 else None
+    if not isinstance(app, str) or not app or (session is None and cast_session is None):
         return None
     content = info.get("content_id")
-    return receiver, app, session, content if isinstance(content, str) else None
+    return receiver, app, cast_session, session, content if isinstance(content, str) else None
 
 
 def _number(value, low, high):
@@ -86,8 +89,8 @@ class SenderMetadataBridge:
         return False
 
     def accept(self, token, key, sequence, payload):
-        self.reconcile(key)
-        if (self._token is None or not isinstance(token, str)
+        if (key != self._key or self.clock() >= self._expires
+                or self._token is None or not isinstance(token, str)
                 or not token.isascii() or len(token) != len(self._token)
                 or not secrets.compare_digest(token, self._token)
                 or type(sequence) is not int or not self._sequence < sequence <= 2**63 - 1):
