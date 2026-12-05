@@ -41,6 +41,14 @@ def _scan(tmp_path, held=()):
     return tmp_clean.scan(tmp_path, user="me", now=NOW, held=set(held))
 
 
+def test_allocated_bytes_handles_posix_sparse_and_windows_stat_shapes():
+    from types import SimpleNamespace
+
+    assert tmp_clean._allocated_bytes(SimpleNamespace(st_blocks=8, st_size=100)) == 4096
+    assert tmp_clean._allocated_bytes(SimpleNamespace(st_blocks=0, st_size=100)) == 0
+    assert tmp_clean._allocated_bytes(SimpleNamespace(st_size=100)) == 100
+
+
 def test_scan_lists_only_old_repo_owned_unheld_dirs(tmp_path):
     t = _tree(tmp_path)
     got = {c.path for c in _scan(tmp_path, {str(t["held"] / "f")})}
@@ -50,7 +58,7 @@ def test_scan_lists_only_old_repo_owned_unheld_dirs(tmp_path):
 def test_scan_ignores_dirs_owned_by_another_uid(tmp_path):
     _tree(tmp_path)
     assert _scan(tmp_path) and tmp_clean.scan(
-        tmp_path, user="me", now=NOW, held=set(), uid=os.getuid() + 1) == []
+        tmp_path, user="me", now=NOW, held=set(), uid=tmp_path.stat().st_uid + 1) == []
 
 
 def test_a_fresh_child_keeps_an_old_looking_run_alive(tmp_path):
