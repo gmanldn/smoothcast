@@ -98,7 +98,7 @@ _SCRIPT = (
     "txt('offlineLead','SmoothCast has not come back yet. It keeps trying; the options below can help.')}"
     "if(svc&&gone>=E){var h=$('hostHelp');if(h&&!h.dataset.auto){h.open=true;h.dataset.auto='1'}}}"
     "function wait(){var w=d[Math.min(n++,d.length-1)],end=Date.now()+w*1000;clearTimeout(t);"
-    "(function c(){var r=Math.ceil((end-Date.now())/1000);s.textContent='Checking again in '+r+' s.';tick();"
+    "(function c(){var r=Math.ceil((end-Date.now())/1000);s.textContent='Trying again in '+r+' s.';tick();"
     "if(r>1)t=setTimeout(c,1000);else t=setTimeout(ask,Math.max(0,end-Date.now()))})()}"
     "function ask(){clearTimeout(t);tries++;tick();s.textContent='Checking for SmoothCast\\u2026';"
     "fetch('/manifest.webmanifest',{cache:'no-store'}).then(function(r){if(r.ok){s.textContent='SmoothCast is back. Reopening your room\\u2026';"

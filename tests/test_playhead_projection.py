@@ -454,3 +454,27 @@ def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():
     assert 'duration>0?(estimated?s.length_label:clock(duration))' in html
     assert '<summary>Playback activity</summary><ol id="activityLog"' in html
     assert 'titleNode.title=titleCopy' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_external_view_freezes_buffering_and_projects_reported_rate():
+    source = portal._HTML
+    view = source[source.index("function liveView("):source.index("function projectPosition(")]
+    scenario = r"""
+const assert=require("node:assert/strict");
+const raw={state:"EXTERNAL",external:{title:"Film",position:60,duration:600,rate:2,buffering:true}};
+let s=liveView(raw);
+assert.equal(s.state,"BUFFERING");
+assert.equal(projectPosition(s,0,5000),60);
+raw.external.buffering=false;
+s=liveView(raw);
+assert.equal(s.state,"PLAYING");
+assert.equal(projectPosition(s,0,5000),70);
+raw.external.paused=true;
+assert.equal(projectPosition(liveView(raw),0,5000),60);
+raw.external.rate=99;raw.external.paused=false;
+assert.equal(projectPosition(liveView(raw),0,5000),65);
+"""
+    result = subprocess.run(["node", "-"], input=view+"\n"+FUNCTION+"\n"+scenario,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

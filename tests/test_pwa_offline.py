@@ -120,6 +120,9 @@ def test_try_again_counts_checks_and_returns_to_the_room_when_back(page):
     _open(page)
     page.click("#offlineRetry")
     page.wait_for_function("document.getElementById('factTries').textContent!=='0'", timeout=3000)
+    # #3457's app-window journey (tests/test_pwa_browser.py) waits for this exact wording.
+    page.wait_for_function("document.getElementById('offlineState').textContent.includes('Trying again')",
+                           timeout=5000)
     page.state["up"] = True
     with page.expect_navigation(timeout=5000):
         page.click("#offlineRetry")
