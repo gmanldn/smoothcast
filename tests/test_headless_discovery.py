@@ -384,3 +384,32 @@ def test_default_source_uses_active_cast_backend_not_private_passive_probe(monke
     monkeypatch.setattr(device_discovery_core, "scan_receivers",
                         lambda cast_scan, dlna_scan, runtime: (cast_scan(), dlna_scan()))
     assert hd.default_scan_source()() == ([TV], [])
+
+
+def test_malformed_scan_releases_reservation_and_preserves_targets():
+    d, *_ = make()
+    d.refresh()
+    assert d.rows()[0]["name"] == "Living Room"
+    for bad in (([TV], [object()]), (None,), [object()], None):
+        d._source = lambda bad=bad: bad
+        d.refresh()
+        assert not d.scan_busy
+        assert d.rows()[0]["name"] == "Living Room"
+    replacement = cast_contract.Device("New TV", "192.168.1.21", 8009)
+    d._source = lambda: ([replacement], [])
+    d.refresh()
+    assert not d.scan_busy
+    assert d.rows()[0]["name"] == "New TV"
+
+
+def test_invalid_scan_still_services_one_queued_refresh():
+    d, *_ = make()
+    jobs = []
+    d._run = lambda work, done, failed, domain: jobs.append(done)
+    d.refresh()
+    d.refresh()
+    assert len(jobs) == 1
+    jobs[0](([object()], []))
+    assert len(jobs) == 2 and d.scan_busy
+    jobs[1](([TV], []))
+    assert not d.scan_busy and d.rows()[0]["name"] == "Living Room"

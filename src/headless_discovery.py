@@ -173,16 +173,27 @@ class ReceiverDirectory:
             now = self._clock()
             self._scanned_at = now  # back off even after a failed probe
             if failure is None:
-                merged = device_discovery_core.merge_scan_result(devices, self._cast, self._dlna)
-                for key, fresh, rows in (("cast", merged.cast_fresh, merged.cast_devices),
-                                         ("dlna", merged.dlna_fresh, merged.dlna_devices)):
-                    if not fresh:
-                        continue
-                    seen = getattr(self, f"_{key}_seen_at")
-                    if rows:
-                        setattr(self, f"_{key}_seen_at", now)
-                    if rows or seen is None or now - seen >= EMPTY_GRACE:
-                        setattr(self, f"_{key}", list(rows))
+                try:
+                    merged = device_discovery_core.merge_scan_result(devices, self._cast, self._dlna)
+                    # Validate both protocol results before changing either catalogue.
+                    cast_rows, dlna_rows = list(merged.cast_devices), list(merged.dlna_devices)
+                    if not all(isinstance(row, cast_contract.Device) for row in cast_rows):
+                        raise ValueError("invalid Cast discovery result")
+                    if not all(hasattr(row, "key") and hasattr(row, "host")
+                               and hasattr(row, "name") and hasattr(row, "model") for row in dlna_rows):
+                        raise ValueError("invalid DLNA discovery result")
+                except Exception:  # noqa: BLE001 - malformed protocol data is a failed scan, not a lost reservation
+                    failure = "invalid receiver discovery result"
+                else:
+                    for key, fresh, rows in (("cast", merged.cast_fresh, cast_rows),
+                                             ("dlna", merged.dlna_fresh, dlna_rows)):
+                        if not fresh:
+                            continue
+                        seen = getattr(self, f"_{key}_seen_at")
+                        if rows:
+                            setattr(self, f"_{key}_seen_at", now)
+                        if rows or seen is None or now - seen >= EMPTY_GRACE:
+                            setattr(self, f"_{key}", rows)
             again, self._scan_again = self._scan_again, False
             self.scan_busy = again  # reserve queued work before releasing the lock
         try:
