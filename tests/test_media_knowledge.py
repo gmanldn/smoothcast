@@ -65,3 +65,84 @@ def test_local_duration_wins_over_durable_catalogue_estimate(tmp_path):
     result, _ = observer.observe({"title": "Deadpool (2016)"}, "tv",
                                  enabled=True, title_enabled=True)
     assert result.seconds == 6500
+
+
+def test_hot_cache_avoids_sqlite_and_expires(tmp_path, monkeypatch):
+    from media_knowledge import HOT_TTL
+    now = [1000.0]
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    key = identity_key(query=("film", "example", 2020, 0))
+    cache.put(key, 6500)
+    fresh = MediaKnowledge(cache.path, clock=lambda: now[0])
+    assert fresh.get(key) == 6500
+    assert fresh.statistics()["disk_hits"] == 1
+
+    def no_disk():
+        raise AssertionError("warm cache opened SQLite")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fresh, "_connect", no_disk)
+        assert fresh.get(key) == 6500
+    assert fresh.statistics()["ram_hits"] == 1
+    now[0] += HOT_TTL
+    assert fresh.get(key) == 6500
+    assert fresh.statistics()["disk_hits"] == 2
+    now[0] += TTL
+    assert fresh.get(key) is None
+    assert fresh.statistics()["misses"] == 1
+
+
+def test_receiver_history_reused_offline_only_for_exact_finite_video(tmp_path):
+    from playback_state import external_display_duration
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example", "content_id": "dQw4w9WgXcQ", "display_name": "YouTube",
+              "stream_type": "BUFFERED", "duration": 600, "current_time": 30}
+    assert cache.record_observation(*evidence(sample))
+    calls = []
+
+    class Provider:
+        def youtube_duration(self, video_id, cancelled):
+            calls.append(video_id)
+            return None
+
+    observer = Observation(Provider(), lambda work: work(), knowledge=MediaKnowledge(cache.path))
+    missing = {**sample, "duration": None}
+    result, generation = observer.observe(missing, "tv", enabled=True)
+    assert result.seconds == 600
+    assert external_display_duration(missing, result, generation=generation) == (600, "provider")
+    assert not calls
+    assert external_display_duration(sample, result, generation=generation) == (600, "receiver")
+    live = {**missing, "stream_type": "LIVE"}
+    result, _ = observer.observe(live, "tv", enabled=True)
+    assert result is None and calls == ["dQw4w9WgXcQ"]
+
+
+def test_conflicting_receiver_history_and_title_variants_are_not_reused(tmp_path):
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example", "content_id": "dQw4w9WgXcQ", "display_name": "YouTube",
+              "stream_type": "BUFFERED", "duration": 600}
+    key, payload = evidence(sample)
+    assert cache.record_observation(key, payload)
+    assert cache.remembered_video_duration(key) == 600
+    assert cache.record_observation(*evidence({**sample, "duration": 601}))
+    assert cache.remembered_video_duration(key) is None
+    film = {"title": "Example (2020)", "stream_type": "BUFFERED", "duration": 600}
+    film_key, payload = evidence(film)
+    assert cache.record_observation(film_key, payload)
+    assert cache.remembered_video_duration(film_key) is None
+
+
+def test_live_history_blocks_finite_reuse_and_current_provider_cache_stays_separate(tmp_path):
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example", "content_id": "dQw4w9WgXcQ", "display_name": "YouTube",
+              "stream_type": "BUFFERED", "duration": 600}
+    key, payload = evidence(sample)
+    assert cache.record_observation(key, payload)
+    assert cache.record_observation(*evidence({**sample, "stream_type": "LIVE"}))
+    assert cache.remembered_video_duration(key) is None
+    assert cache.get(key) is None
+    cache.put(key, 610)
+    assert cache.get(key) == 610

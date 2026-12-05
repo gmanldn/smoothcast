@@ -35,12 +35,14 @@ class Observation:
         key = self._key
         if key is None or key[1] != identity or generation != self.generation:
             return None
-        _receiver, _identity, _session, query, youtube_id, network = key
+        _receiver, _identity, _session, query, youtube_id, network, finite_hint = key
         cancelled = lambda: generation != self.generation  # noqa: E731
         from media_knowledge import identity_key
         cache = self.knowledge
         video_key = identity_key(youtube_id) if youtube_id else None
         seconds = cache.get(video_key) if cache is not None and video_key else None
+        if not _valid_duration(seconds) and cache is not None and video_key and finite_hint and not cancelled():
+            seconds = cache.remembered_video_duration(video_key)
         if (not _valid_duration(seconds) and youtube_id and not cancelled()
                 and callable(getattr(self.provider, "youtube_duration", None))):
             try:
@@ -78,7 +80,8 @@ class Observation:
         query = external_title_query(info) if (title_enabled or local) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
-        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled)) if identity else None
+        finite_hint = bool(youtube_id and isinstance(info, dict) and info.get("stream_type") == "BUFFERED")
+        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled), finite_hint) if identity else None
         if key != self._key:
             self._key = key
             self.generation += 1
