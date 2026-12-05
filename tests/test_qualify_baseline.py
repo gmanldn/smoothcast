@@ -325,12 +325,43 @@ def test_a_failed_baseline_write_only_warns_after_test_moved(monkeypatch, capsys
 
 
 def test_seed_writes_the_failing_set_and_refuses_unreadable_evidence(monkeypatch, tmp_path):
-    jobs = {LINUX: "failure", MAC: "success"}
+    jobs = dict(GREEN, **{LINUX: "failure", "Regressions / Regression suite (isolated GTK)": "skipped"})
     monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: jobs)
-    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: frozenset({"a::1"}), MAC: frozenset()})
+    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()})
     out = tmp_path / "baseline.json"
     args = ["seed", "--sha", "a" * 40, "--run-id", "9", "--evidence-dir", "d", "--baseline-out", str(out)]
     assert pt.main(args) == 0
     assert qb.parse_baseline(out.read_text()) == {LINUX: frozenset({"a::1"})}
     monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: None})
     assert pt.main(args) == 1
+
+
+def test_live_promoter_and_explicit_advisories_do_not_block_baseline(monkeypatch):
+    baseline = qb.render_baseline("t", {LINUX: {"a::1"}})
+    jobs = dict(GREEN, **{LINUX: "failure", "Promote test or record red": None,
+                         "Mark covered tickets tested": None,
+                         "Browser journeys (advisory evidence)": "failure",
+                         "Close verified tickets (advisory)": "cancelled",
+                         "Verify / Startup import budget (GTK, non-blocking)": "failure"})
+    ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
+    _stub(monkeypatch, tip=baseline, snapshot=baseline, jobs=jobs, failing=ids)
+    verdict = pt.judge(_args(), "snap", "tip", FAIL_LANES)
+    assert verdict.ok and verdict.known_red == 1
+    jobs["Verify / Newly added mandatory gate"] = "failure"
+    assert not pt.judge(_args(), "snap", "tip", FAIL_LANES).ok
+
+
+def test_required_skipped_and_missing_success_receipt_are_blocking():
+    jobs = dict(GREEN, **{LINUX: "failure", WIN: "skipped"})
+    ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
+    verdict = qb.evaluate(jobs, ids, {LINUX: frozenset({"a::1"})})
+    assert not verdict.ok and any("required lane skipped" in r for r in verdict.reasons)
+    jobs[WIN] = "success"
+    del ids[WIN]
+    verdict = qb.evaluate(jobs, ids, {LINUX: frozenset({"a::1"})})
+    assert not verdict.ok and any("successful suite has no JUnit" in r for r in verdict.reasons)
+
+
+def test_skipped_optional_lane_needs_no_artifact(tmp_path):
+    assert pt.load_junit({"Regressions / Regression suite (isolated GTK)": "skipped"},
+                         "a" * 40, str(tmp_path)) == {}
