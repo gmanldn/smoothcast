@@ -166,3 +166,14 @@ def test_settings_save_applies_both_parts_when_both_writes_succeed(tmp_path):
                                    "trackers": ["https://tracker.example.org/announce"],
                                    "use_harvested_trackers": False}, policy=policy, book=Book())
     assert policy.read() == clean and clean["dht"] is False and Book.enabled is False
+
+
+def test_bundled_tracker_defaults_are_distinct_canonical_https_and_preserve_owner_settings(tmp_path):
+    import tracker_book
+    seeds = magnet_sources.RECOMMENDED_TRACKERS
+    assert len(seeds) == magnet_sources.MAX_TRACKERS == len(set(seeds))
+    assert all(url.startswith("https://") and tracker_book.canonical(url) == url for url in seeds)
+    settings = magnet_sources.Policy(tmp_path / "policy.json")
+    assert settings.read()["trackers"] == list(seeds)
+    settings.save({**settings.read(), "trackers": []})
+    assert settings.read()["trackers"] == []
