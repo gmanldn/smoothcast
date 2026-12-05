@@ -20,8 +20,9 @@ def _valid_duration(seconds):
 
 
 class Observation:
-    def __init__(self, provider, start, *, clock=time.monotonic):
+    def __init__(self, provider, start, *, clock=time.monotonic, knowledge=None):
         self.provider = provider
+        self.knowledge = knowledge
         self._key = None
         self.generation = 0
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
@@ -36,10 +37,15 @@ class Observation:
             return None
         _receiver, _identity, _session, query, youtube_id, network = key
         cancelled = lambda: generation != self.generation  # noqa: E731
-        seconds = None
-        if youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
+        from media_knowledge import identity_key
+        cache = self.knowledge
+        video_key = identity_key(youtube_id) if youtube_id else None
+        seconds = cache.get(video_key) if cache is not None and video_key else None
+        if not _valid_duration(seconds) and youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
             try:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
+                if cache is not None and _valid_duration(seconds) and not cancelled():
+                    cache.put(video_key, seconds)
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
         local = getattr(self.provider, "library_duration", None)
@@ -49,9 +55,13 @@ class Observation:
             except (OSError, ValueError, TimeoutError):
                 pass
         if not _valid_duration(seconds) and query and network and not cancelled():
+            title_key = identity_key(query=query)
+            seconds = cache.get(title_key) if cache is not None and title_key else None
             lookup = getattr(self.provider, "title_duration", None)
-            if callable(lookup):
+            if not _valid_duration(seconds) and callable(lookup) and not cancelled():
                 seconds = lookup(query, cancelled)
+                if cache is not None and _valid_duration(seconds) and not cancelled():
+                    cache.put(title_key, seconds)
         if not _valid_duration(seconds) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds)
