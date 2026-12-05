@@ -207,11 +207,31 @@ class PersistentStageRunner:
                           prepare_blocked=update_admission.prepare_refusal.reason,
                           auto_restart=(self._bounce is not None and self._busy is not None
                                         and self._quit is not None),
-                          message=("Restarts when casting and transfers finish; casting is never interrupted."
-                                   if casting else "Restarts automatically in a moment."))
+                          message=self._deferred_message(casting, needs_restart))
         else:
             result.update(needs_restart=False, casting=False)
         return result
+
+    def _deferred_message(self, casting, needs_restart):
+        """Report the actual admission fence, not an unverified restart promise."""
+        if not needs_restart:
+            return "Applying without restarting when local verification and settlement finish."
+        if casting:
+            return "Restarts when casting and transfers finish; casting is never interrupted."
+        return {
+            "uptime": "Waiting for the minimum two-minute interval between restarts.",
+            "restart_unproven": "Waiting for proof that this update requires a safe restart.",
+            "prepare_refused": "Update preparation is incomplete; local verification will retry.",
+            "prepare_busy": "Waiting for playback and transfers to finish before preparation.",
+            "admission_busy": "Waiting for active room work to finish.",
+            "admission_changed": "Room activity changed; checking restart safety again.",
+            "claim_refused": "Waiting for the update supervisor to admit a restart.",
+            "candidate_changed": "Update candidate changed; checking the new build.",
+            "preparation_stale": "Prepared build changed; repeating local verification.",
+            "settlement_pending": "Waiting for verified update settlement.",
+            "not_wired": "Automatic restart is unavailable; check the registered installation.",
+            "bounce_error": "Restart could not be requested; retrying safely.",
+        }.get(self._refuse.reason, "Update ready; checking that a restart is safe.")
 
     def check(self):
         if not self._advance_lock.acquire(blocking=False):
