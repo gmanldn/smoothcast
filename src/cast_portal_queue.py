@@ -189,11 +189,17 @@ class PortalQueueController:
                 kind = "audio"
             else:
                 kind = ""
+            crawler = getattr(w, "_queue_crawler", None)
+            crawl = crawler.status(path) if crawler is not None else None
             rows.append({
                 "id": portal_queue_id(path),
                 "title": up_next_title(path, media, name),
-                "duration": getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0),
+                "duration": (getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0)
+                             or (crawl or {}).get("duration", 0.0)),
                 "media_kind": kind,
+                # Up Next crawl (#423): state ready/indexing/waiting/failed plus
+                # duration/start/end and scrub-still progress; absent when idle.
+                **({"crawl": crawl} if crawl else {}),
                 **provenance.get(path, {}),
             })
         w._portal_observe_queue()
