@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -256,26 +257,39 @@ def _load(path: Path) -> tuple[dict[str, Any] | None, str]:
 
 
 def read_beat(path: object = _DEFAULT, *, now: float | None = None) -> dict[str, Any]:
-    """Fresh published beat, or a not-alive record for missing/corrupt/stale.
+    """Validate the bounded mirror before treating it as a current heartbeat.
 
-    Never raises and never trusts an unbounded file: a supervisor that cannot
-    prove the core is current must see ``alive=False``, never a guess.
+    Freshness is evidence of a recent publication, not proof of PID identity
+    or authority to stop/restart a process.
     """
-    target = _resolve_path(path)
-    if target is None:
-        return _not_alive("disabled")
     try:
+        target = _resolve_path(path)
+        if target is None:
+            return _not_alive("disabled")
         record, reason = _load(target)
         if record is None:
             return _not_alive(reason)
-        at = float(record["at"])
-        seq = _bounded(record.get("seq"))
-        interval = max(0.01, min(float(record.get("interval_s", INTERVAL_S)), 3600.0))
-    except (KeyError, TypeError, ValueError):
+        schema, seq, pid, epoch = (record.get(k) for k in ("schema", "seq", "pid", "epoch"))
+        if (type(schema) is not int or schema != FILE_SCHEMA
+                or type(seq) is not int or not 1 <= seq <= MAX_SEQ
+                or type(pid) is not int or pid <= 0
+                or not isinstance(epoch, str) or len(epoch) != 8
+                or any(c not in "0123456789abcdef" for c in epoch)):
+            return _not_alive("corrupt")
+        at, interval = record["at"], record["interval_s"]
+        moment = time.time() if now is None else now
+        if any(type(v) not in (int, float) or not math.isfinite(v)
+               for v in (at, interval, moment)):
+            return _not_alive("corrupt")
+        if not 0.01 <= interval <= 3600.0:
+            return _not_alive("corrupt")
+        age = moment - at
+        if not math.isfinite(age):
+            return _not_alive("corrupt")
+        # Clamp before multiplication/int conversion, even for huge finite ages.
+        age_ms = int(min(max(age, 0.0), MAX_AGE_MS / 1000) * 1000)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return _not_alive("corrupt")
-    moment = time.time() if now is None else float(now)
-    age = moment - at
-    age_ms = _age_ms(moment, at)
     if age < -1.0 or age > interval * STALE_INTERVALS:
         return _not_alive("stale", seq=seq, interval_s=interval, age_ms=age_ms)
     return {"alive": True, "seq": seq, "age_ms": age_ms,
