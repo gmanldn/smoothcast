@@ -138,9 +138,14 @@ class _MediaStatusListener:
                     or self.backend._casts.get(self.identifier) is not self.cast
                     or self.backend._connection_state.get(self.identifier, "CONNECTED") != "CONNECTED"):
                 return
-            self.backend._awaiting_media_status.discard(self.identifier)
+            cast_status = getattr(self.cast, "status", None)
+            if (cast_status is not None and hasattr(cast_status, "app_id")
+                    and cast_status.app_id in (None, "")):
+                # A late media event cannot resurrect an exited app.
+                self.backend._awaiting_media_status.add(self.identifier)
+            else:
+                self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
-        cast_status = getattr(self.cast, "status", None)
         self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status),
                               connection=self.cast)
 
@@ -173,6 +178,8 @@ class _CastStatusListener:
             if (self.backend._closed
                     or self.backend._casts.get(self.identifier) is not self.cast):
                 return
+            if hasattr(status, "app_id") and status.app_id in (None, ""):
+                self.backend._awaiting_media_status.add(self.identifier)
             awaiting_media = self.identifier in self.backend._awaiting_media_status
         cast = self.cast
         assert cast is not None  # a listener only exists for an admitted connection
@@ -592,6 +599,11 @@ class PyChromecastBackend:
         if media_status is None and cast_status is None:
             return {"player_state": "UNKNOWN"}
         status: ReceiverInfo = {}
+        # Receiver-level evidence of no running app invalidates the media
+        # controller's previous session cache. It does not prove FINISHED.
+        if (cast_status is not None and hasattr(cast_status, "app_id")
+                and cast_status.app_id in (None, "")):
+            media_status = None
         if media_status is not None:
             for field in (
                 "player_state", "current_time", "duration", "content_id",

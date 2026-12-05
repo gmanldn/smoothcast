@@ -4092,13 +4092,13 @@ function syncMediaSession(s){
     // is sufficient when the runner can schedule the restart itself.
     else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
       btn.hidden=false;btn.disabled=true;btn.dataset.updateReady="queued";
-      const detail=d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready";
-      name(d.casting===true?"Update after playback":"Update ready",detail);
+      const detail=d.message||"Applies automatically when the room is ready";
+      name("Update ready",detail);
       btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
       if(line)line.hidden=true;
     }
-    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Schedule update","Applies after playback and transfers finish")}
-    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
+    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(d.needs_restart===false?"Applying update":"Update ready",d.message||"Applies automatically when the room is ready")}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}

@@ -312,7 +312,7 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     assert page.locator("#scVersion").text_content() == original
     assert page.locator("#updateBtn").is_visible()
     assert page.locator("#updateBtn").is_disabled()
-    assert page.locator("#updateBtn").text_content() == "Update after playback"
+    assert page.locator("#updateBtn").text_content() == "Update ready"
     assert "v2.6.901" in page.locator("#updateBtn").get_attribute("title")
     assert page.locator("#updateStatus").is_hidden()
 
