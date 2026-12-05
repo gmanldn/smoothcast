@@ -242,3 +242,15 @@ def test_promote_exits_blocked_without_touching_test(monkeypatch, capsys):
     code = pt.main(["promote", "--sha", sha, "--run-url", "u", "--lane", "regressions=failure",
                     "--lane", "verify=success", "--run-id", "5", "--evidence-dir", "d"])
     assert code == pt.BLOCKED and "blocked: 1 new failing" in capsys.readouterr().out
+
+
+def test_seed_writes_the_failing_set_and_refuses_unreadable_evidence(monkeypatch, tmp_path):
+    jobs = {LINUX: "failure", MAC: "success"}
+    monkeypatch.setattr(pt, "run_jobs", lambda repo, run_id: jobs)
+    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: frozenset({"a::1"}), MAC: frozenset()})
+    out = tmp_path / "baseline.json"
+    args = ["seed", "--sha", "a" * 40, "--run-id", "9", "--evidence-dir", "d", "--baseline-out", str(out)]
+    assert pt.main(args) == 0
+    assert qb.parse_baseline(out.read_text()) == {LINUX: frozenset({"a::1"})}
+    monkeypatch.setattr(pt, "load_junit", lambda j, sha, d: {LINUX: None})
+    assert pt.main(args) == 1
