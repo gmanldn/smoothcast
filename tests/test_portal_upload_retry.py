@@ -205,27 +205,19 @@ def test_stale_cast_confirmation_keeps_selection_and_requires_reconfirmation():
     assert SOURCE.count(start) == 1
     helper = start + SOURCE.split(start, 1)[1].split(end, 1)[0]
     scenario = r"""
-let pendingUpload=null,batchFiles=[{name:"film.mp4"}],batchIndex=0,batchAdded=0,batchTotal=1,batchCastTarget="old",batchQueueOnly=false;
+let pendingUpload=null,batchFiles=[{name:"film.mp4"}],batchIndex=0,batchAdded=0,batchTotal=1,batchCastTarget="old",batchCastTargetName="Old receiver",batchQueueOnly=false;
 const selected=batchFiles;
-if(!recoverUnstartedCast({status:409})||batchFiles!==null||batchCastTarget!==null||batchTotal!==0||selected[0].name!=="film.mp4")throw Error("stale confirmation retained");
-batchFiles=selected;batchCastTarget="new";batchTotal=1;
+if(!recoverUnstartedCast({status:409})||batchFiles!==null||batchCastTarget!==null||batchCastTargetName!==null||batchTotal!==0||selected[0].name!=="film.mp4")throw Error("stale confirmation retained");
+batchFiles=selected;batchCastTarget="new";batchCastTargetName="New receiver";batchTotal=1;
 for(const err of [{status:503},{status:409,code:"client_reload_required"}])if(recoverUnstartedCast(err))throw Error("unrelated failure reset");
 pendingUpload={id:"active"};
-if(recoverUnstartedCast({status:409})||batchFiles!==selected||batchCastTarget!=="new")throw Error("active upload lost");
+if(recoverUnstartedCast({status:409})||batchFiles!==selected||batchCastTarget!=="new"||batchCastTargetName!=="New receiver")throw Error("active upload lost");
 pendingUpload=null;batchIndex=1;
 if(recoverUnstartedCast({status:409}))throw Error("partially completed batch reset");
 batchIndex=0;batchQueueOnly=true;
 if(recoverUnstartedCast({status:409}))throw Error("queue-only intent reset");
 """
-    # The actual handler registers against the harness DOM before exercising it.
-    setup, checks = scenario.split('for(const mode', 1)
-    checks = r"""
-if(typeof click!=="function")throw Error("home upload action missing");
-const event={preventDefault(){prevented++}};
-click(event);
-if(!controls.uploadQueue.checked||quickCastIntent||updates!==1||focuses!==1||prevented)throw Error("queue shortcut retained cast intent");
-""" + 'for(const mode' + checks
-    result = subprocess.run(["node", "-e", setup + helper + checks], capture_output=True,
+    result = subprocess.run(["node", "-e", helper + scenario], capture_output=True,
                             text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert "else if(recoverUnstartedCast(error))" in SOURCE
