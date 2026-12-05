@@ -282,6 +282,7 @@ py-modules = [
     "managed_bytecode",
     "mdns_names",
     "media_catalogue",
+    "media_index",
     "media_names",
     "media_source",
     "media_tools",
