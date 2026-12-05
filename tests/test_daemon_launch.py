@@ -250,6 +250,8 @@ def test_interactive_launch_prefers_only_verified_portless_url(monkeypatch, veri
     assert opened == ["http://smoothcast.local/" if verified else direct]
     assert direct in out.getvalue()
     assert verified or "TCP port 80 refused" in out.getvalue()
+    assert "SmoothCast node access: " + direct in out.getvalue()
+    assert ("VERIFIED on this machine" if verified else "NOT VERIFIED") in out.getvalue()
 
 
 def test_quiet_and_test_launch_never_probe_lan(monkeypatch):
