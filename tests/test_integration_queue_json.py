@@ -27,7 +27,8 @@ def test_inspect_refuses_garbage_payload(monkeypatch, raw):
         q.inspect(5)
 
 
-@pytest.mark.parametrize("labels", [None, "x", 3, [None, 7, "s"], [{}], {"name": q.LABEL}])
+@pytest.mark.parametrize("labels", [None, "x", 3, [None, 7, "s"], [{}], {"name": q.LABEL},
+                                    [{"name": []}], [{"name": {}}]])
 def test_inspect_refuses_malformed_labels(monkeypatch, labels):
     import json
     monkeypatch.setattr(q, "gh", lambda *a: json.dumps(_pr(labels=labels)))
@@ -37,7 +38,7 @@ def test_inspect_refuses_malformed_labels(monkeypatch, labels):
 
 def test_inspect_accepts_valid_row_with_junk_label_entries(monkeypatch):
     import json
-    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(_pr(labels=[None, {"name": q.LABEL}])))
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(_pr(labels=[None, {"name": []}, {"name": {}}, {"name": q.LABEL}])))
     assert q.inspect(5)["headRefOid"] == SHA
 
 
@@ -72,3 +73,43 @@ def test_required_check_failures_swallows_bad_check_json(monkeypatch):
         monkeypatch.setattr(subprocess, "run", lambda *a, out=out, **k:
                             subprocess.CompletedProcess(a, 0, out, ""))
         assert q.required_check_failures(5, SHA) == []
+
+
+@pytest.mark.parametrize("over", [
+    {"number": 5.0}, {"number": True}, {"headRefName": 5},
+    {"headRefName": []}, {"headRefName": {"ref": "sc/issue-5-abc"}},
+    {"autoMergeRequest": {}},
+])
+def test_inspect_refuses_wrong_identity_types(monkeypatch, over):
+    import json
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(_pr(**over)))
+    with pytest.raises(q.Refused):
+        q.inspect(5)
+
+
+def test_inspect_requires_explicit_auto_merge_state(monkeypatch):
+    import json
+    row = _pr()
+    del row["autoMergeRequest"]
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(row))
+    with pytest.raises(q.Refused):
+        q.inspect(5)
+
+
+def test_malformed_pr_does_not_stop_following_ticket(monkeypatch):
+    import json
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    monkeypatch.setattr(q, "gh", lambda *a: json.dumps(
+        _pr(number=int(a[2]), headRefName={"bad": "branch"} if a[2] == "5"
+            else "sc/issue-6-abc")))
+    seen = []
+
+    def integrate(number, *args):
+        q.inspect(number)
+        seen.append(number)
+        return True
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    assert q.sweep(False, 2, rows=[5, 6])
+    assert seen == [6]
