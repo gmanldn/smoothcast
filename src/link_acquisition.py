@@ -517,7 +517,7 @@ def archive_torrent_result(candidate: dict, data: bytes) -> dict:
 
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
-                   deadline: float) -> bytes:
+                   deadline: float, *, user_agent: str | None = None) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
@@ -526,6 +526,8 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                        "--fail", "--location", "--max-redirs", "2", "--proto", "=https",
                        "--proto-redir", "=https", "--max-time", str(seconds),
                        "--max-filesize", str(limit), "--", url]
+            if user_agent is not None:
+                command[3:3] = ["--user-agent", user_agent]
             kwargs = {"start_new_session": True} if os.name == "posix" else {}
             process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                        stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -711,7 +713,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         _SEARCH_SLOT.release()
 
 
-def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
+def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None) -> float | None:
     """Exact title identity, never first-result guesses; provider runtimes are estimates.
 
     TV episode metadata: TVmaze (https://www.tvmaze.com/api).
@@ -732,11 +734,25 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
     def film_duration(year=None):
         if cancelled():
             return None
-        data = fetch("https://itunes.apple.com/search?" + urlencode(
-            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
+        def fallback():
+            if year is not None and film_fallback is not None and not cancelled():
+                return film_fallback(name, year, fetch, cancelled)
+            return None
+
+        try:
+            data = fetch("https://itunes.apple.com/search?" + urlencode(
+                {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
+        except LinkError as exc:
+            if film_fallback is None or exc.status not in (502, 503, 504):
+                raise
+            return fallback()
+        except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+            if film_fallback is None:
+                raise
+            return fallback()
         rows = data.get("results") if isinstance(data, dict) else None
         if not isinstance(rows, list):
-            return None
+            return fallback()
         matches = {(row["releaseDate"][:4], seconds(row.get("trackTimeMillis"), .001))
                    for row in rows[:50]
                    if isinstance(row, dict) and row.get("kind") == "feature-movie"
@@ -744,9 +760,11 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
                    and isinstance(row.get("releaseDate"), str)
                    and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
                    and (year is None or row["releaseDate"][:4] == str(year))}
+        if not matches:
+            return fallback()
         if len(matches) != 1:
-            return None
-        return next(iter(matches))[1]
+            return None  # conflicting editions: do not mask ambiguity with another provider
+        return next(iter(matches))[1] or fallback()
 
     if kind in {"episode", "programme"}:
         try:
@@ -916,12 +934,18 @@ class CommandProvider:
         try:
             deadline = time.monotonic() + 12
 
+            from wikimedia_duration import film_duration
+
             def fetch(url):
+                if cancelled() or time.monotonic() >= deadline:
+                    return None
+                options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
+                           if url.startswith("https://www.wikidata.org/w/api.php?") else {})
                 raw = _archive_fetch(self.launcher, self.archive_curl, url,
-                                     SEARCH_OUTPUT_LIMIT, cancelled, deadline)
+                                     SEARCH_OUTPUT_LIMIT, cancelled, deadline, **options)
                 return json.loads(raw)
 
-            return _title_duration_result(query, fetch, cancelled)
+            return _title_duration_result(query, fetch, cancelled, film_fallback=film_duration)
         except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return None
         finally:
