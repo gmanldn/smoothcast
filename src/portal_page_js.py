@@ -953,7 +953,7 @@ async function cancelLinkJob(id){
   paintIncomingSoon();void refresh();
 }
 let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
-const INCOMING_CHIPS={pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host"};
+const INCOMING_CHIPS={pending:"Waiting",resolving:"Finding source",downloading:"Downloading",queueing:"Submitting",waiting:"Waiting",paused:"Paused — resume available",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
 function renderRoomTransfers(state){
   const rows=Array.isArray(state.room_transfers)?state.room_transfers.slice(0,24):[];
@@ -1003,7 +1003,7 @@ function paintIncoming(){
   if(nowRow&&!q.querySelector(':scope > li[data-queue-id][aria-current="true"]'))rows.push(nowRow);
   for(const r of serverTransfers){
     const own=byId.get(r.id);
-    const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
+    const stage=r.stage!=="receipt_pending"&&own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
     rows.push({id:"s"+r.id,cls:"incoming",title:r.title||"Incoming media",stage,
       received:Number(r.received)||0,size:Number(r.size)||0,
       committed:Number.isSafeInteger(r.committed)&&r.committed>=0&&r.committed<=r.received?r.committed:null,
@@ -1017,7 +1017,7 @@ function paintIncoming(){
   const transfers=rows.filter(row=>row.cls==="incoming");
   const badge=$("barTransfers");
   if(badge){
-    const attention=transfers.some(row=>["paused","retry"].includes(row.stage));
+    const attention=transfers.some(row=>["paused","retry","receipt_pending"].includes(row.stage));
     const allKnown=transfers.length>0&&transfers.every(row=>Number.isSafeInteger(row.size)&&row.size>0&&Number.isSafeInteger(row.received)&&row.received>=0&&row.received<=row.size);
     const total=allKnown?transfers.reduce((sum,row)=>sum+row.size,0):0;
     const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
@@ -1035,7 +1035,7 @@ function paintIncoming(){
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
   if(summary){
     const count=rows.filter(row=>row.cls==="incoming").length;
-    const attention=rows.some(row=>["paused","retry"].includes(row.stage));
+    const attention=rows.some(row=>["paused","retry","receipt_pending"].includes(row.stage));
     const copy=count?count+" incoming file"+(count===1?"":"s")+(attention?" · Your transfer needs attention":" · progress shown below"):"No active uploads";
     if(summary.textContent!==copy)summary.textContent=copy;
   }
@@ -1076,7 +1076,7 @@ function paintIncoming(){
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
-    const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing"].includes(row.stage);
+    const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing","receipt_pending"].includes(row.stage);
     li._cancel=cancellable?row.cancel:null;stop.hidden=!cancellable;
     if(cancellable){
       const busyCancel=row.cancel.kind==="link"?(row.cancelling||linkCancelling.has(row.cancel.id)):cancelUpload;
