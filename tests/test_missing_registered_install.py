@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def entry(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(ROOT / "setup"))
     spec = importlib.util.spec_from_file_location("missing_install_sc", ROOT / "sc.py")
     sc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sc)
@@ -21,8 +22,8 @@ def entry(monkeypatch, tmp_path):
     pointer = tmp_path / "install-location"
     missing = tmp_path / "missing"
     pointer.write_text(str(missing))
-    monkeypatch.setattr(install_location, "config_path", lambda *_: pointer)
-    monkeypatch.setattr(install_location, "default_directory", lambda *_: missing)
+    monkeypatch.setattr(install_location, "config_path", lambda *_, **__: pointer)
+    monkeypatch.setattr(install_location, "default_directory", lambda *_, **__: missing)
     monkeypatch.setattr(sc, "_target", lambda: "linux")
     monkeypatch.setattr(sc, "_wait_install_idle", Mock())
     monkeypatch.setattr(sc, "_launch_installed", Mock(return_value=0))
@@ -69,6 +70,7 @@ def test_queries_and_boot_cannot_repair(entry, args):
 ])
 def test_repair_preserves_live_owner_until_verified_install(monkeypatch, tmp_path,
                                                           eligible, install_error, expected):
+    monkeypatch.syspath_prepend(str(ROOT / "setup"))
     import explicit_launch
     stage = tmp_path / "stage"
     stage.mkdir()
