@@ -1,7 +1,6 @@
 """Single-owner arbitration between the daemon and the GTK app (#2007). No GUI, no bus."""
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -16,10 +15,12 @@ import sc_core_daemon  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _release_held():
+def _release_held(short_ipc_path, tmp_path):
+    # Both temporary roots must outlive all kernel ownership handles.
+    # Windows refuses to unlink a held lock; POSIX can mask that leak.
     yield
     while oa._held:
-        os.close(oa._held.pop())
+        oa.release(oa._held.pop())
 
 
 @pytest.fixture
@@ -48,6 +49,17 @@ def test_gtk_refuses_while_core_is_live_and_holds_nothing(sock):
     finally:
         server.close()
     assert oa.claim_gtk(sock) is True  # core gone: lock is not stale
+
+
+def test_owner_release_allows_lock_file_removal(sock, profile):
+    assert oa.claim_gtk(sock, profile)
+    assert oa.gtk_owns(sock)
+    while oa._held:
+        oa.release(oa._held.pop())
+    assert not oa.gtk_owns(sock)
+    oa.gtk_lock_path(sock).unlink()
+    oa.owner_lock_path(profile).unlink()
+    assert oa.claim_gtk(sock, profile)
 
 
 def test_core_sees_a_live_gtk_owner(sock):
