@@ -1263,6 +1263,10 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
+        # Capture the wake cursor BEFORE building the first payload. A newer
+        # publication during enrichment must wake the stream after first paint,
+        # not be mistaken for a revision already delivered to the browser.
+        version = self._status_version()
         key = self._event_key()
         try:
             is_host = self.server.session_is_host(session_token)
@@ -1287,7 +1291,6 @@ class _Handler(BaseHTTPRequestHandler):
         last_write = last_state = clock()
         payload = first
         wait = getattr(server, "status_wait", None)
-        version = self._status_version()
         motion = None
         try:
             for frame in replay:
@@ -1313,8 +1316,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if server.session_participant(self._cookie_token()) is None:
                     return
                 now = clock()
-                current = self._event_key()
                 seen, version = version, self._status_version()
+                current = self._event_key()
                 moved = seen != version and _playhead_jumped(motion, self._peeked_state(), now)
                 if current != key or moved or now - last_state >= EVENT_RESEND_SECONDS:
                     # Coalesce bursts: never more than one state frame per
@@ -1323,7 +1326,8 @@ class _Handler(BaseHTTPRequestHandler):
                     if gap > 0:
                         if server.stopping.wait(gap):
                             return
-                        current, version = self._event_key(), self._status_version()
+                        version = self._status_version()
+                        current = self._event_key()
                     try:
                         payload = self._room_payload(participant_id, host=is_host)
                         key = current
