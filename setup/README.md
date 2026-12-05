@@ -10,11 +10,37 @@ Internet access and OS-native administrator approval may be necessary.
 |---|---|---|---|
 | Debian/Ubuntu/Fedora/Arch | `bash setup/linuxsetup.sh` | `~/.local/opt/SmoothCast` | apt/dnf/pacman |
 | macOS Intel/Apple Silicon | `bash setup/macsetup.sh` | `~/Applications/SmoothCast` | Homebrew |
-| Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (setup only) | `%LOCALAPPDATA%\Programs\SmoothCast` | PowerShell + MSYS2 UCRT64 |
+| Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (interactive setup and launch) | `%LOCALAPPDATA%\Programs\SmoothCast` | PowerShell + MSYS2 UCRT64 |
+
+### Unified operator installer (owner #3841)
+
+Once Python 3.10+ is available, run `python3 sc.py --install` (Windows:
+`py -3 sc.py --install`). Interactive native setup scripts and a new ordinary
+source-launch installation use this path. It prompts for a destination and
+whether to rebuild the application runtime, preserving user settings and media.
+It requires a fresh official develop archive, verifies its identity before
+stopping owned processes, uses the transactional source installer and starts
+the installed sc.py exactly once. Offline or unverifiable source refuses the
+operation before stopping an existing service. A virgin destination is built
+before process cleanup so that a usable psutil runtime exists for that cleanup.
+
+The WebUI launcher prints the selected node access URL and a verified or
+not-verified result for http://smoothcast.local/. A successful local probe
+does not prove a second client can resolve or reach it. Linux offers explicit
+administrator-approved narrow port-80 helper provisioning; macOS and Windows
+native provisioning/repair and persistent-node maintenance remain tracked
+under #3841 and #3788. Do not claim complete platform parity or open WAN ports.
+The existing registered boot service must be disabled before maintenance.
+
+`--install-dir PATH` selects the destination, `--clean-runtime` explicitly
+rebuilds the app-owned venv, and `--yes` selects default directory without
+optional privilege or service prompts. `--check`, `--in-place` and ordinary
+noninteractive bootstrap remain setup-only. A replaced clean runtime is
+retained as a recovery backup; no profile or media is deleted.
 
 ### Windows: first launch
 
-After cloning and checking out `develop`, open the repository in File Explorer and double-click **SmoothCast.bat**. You do not need Python, MSYS2 or FFmpeg installed beforehand. Accept the suggested per-user install folder, or choose another writable location. The first run may take longer because native packages are provisioned. Once the app is installed, open **SmoothCast** from the Start Menu. A failed launch keeps the console open; copy its error message. To update a stale Windows install, close SmoothCast and run `setup\\winsetup.bat` from the updated checkout.
+After cloning and checking out `develop`, open the repository in File Explorer and double-click **SmoothCast.bat**. You do not need Python, MSYS2 or FFmpeg installed beforehand. Accept the suggested per-user install folder, or choose another writable location. The first run may take longer because native packages are provisioned. Once the app is installed, open **SmoothCast** from the Start Menu. Successful setup exits; a failed launch keeps the console open so its error message can be copied. To update a stale Windows install, close SmoothCast and run `setup\\winsetup.bat` from the updated checkout.
 
 For receiver discovery, use the same trusted home network as the receiver. If Windows Firewall asks, permit access on private networks only; do not disable the firewall or enable public-network access.
 

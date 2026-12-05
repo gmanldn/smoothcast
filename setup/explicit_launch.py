@@ -6,7 +6,10 @@ re-enters this path. Do not install from the invoking checkout, even on failure.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -54,14 +57,47 @@ def _stop(installed: Path, stage: Path) -> bool:
         return False
 
 
-def _install(installed: Path, stage: Path, target: str, tip: str) -> None:
+@contextmanager
+def _clean_runtime(installed: Path, enabled: bool):
+    """Move only the managed venv aside, restoring it if setup fails."""
+    runtime = installed / ".venv"
+    if not enabled or not (runtime.exists() or runtime.is_symlink()):
+        yield
+        return
+    if runtime.is_symlink() or not runtime.is_dir():
+        raise ValueError("Refusing to rebuild a linked or non-directory runtime")
+    backup = Path(tempfile.mkdtemp(prefix=".smoothcast-runtime-backup-", dir=installed.parent))
+    saved = backup / ".venv"
+    moved = False
+    try:
+        runtime.rename(saved)
+        moved = True
+        yield
+    except BaseException:
+        if moved:
+            # Keep the old environment if recovery itself fails.
+            if runtime.is_symlink():
+                runtime.unlink()
+            elif runtime.is_dir():
+                shutil.rmtree(runtime)
+            elif runtime.exists():
+                runtime.unlink()
+            saved.rename(runtime)
+        backup.rmdir()
+        raise
+    else:
+        # Keep the previous environment available until native launch is proven.
+        _say(f"Previous runtime retained at {saved} for recovery")
+
+
+def _install(installed: Path, stage: Path, target: str, tip: str, *, clean_runtime=False) -> None:
     """Use the normal transactional source-copy installer, preserving user data."""
     import checkout_refresh
     import install_location
     import managed_fetch
 
     managed_fetch.verify_stage(stage, tip)
-    with install_location.installed_sources(stage, installed):
+    with install_location.installed_sources(stage, installed), _clean_runtime(installed, clean_runtime):
         # The normal copier deliberately excludes provenance markers; restore
         # only this explicitly selected official archive's marker, transactionally.
         marker = (stage / managed_fetch.MARKER).read_bytes()
@@ -71,7 +107,7 @@ def _install(installed: Path, stage: Path, target: str, tip: str) -> None:
         result = subprocess.run(
             [sys.executable, str(installed / "setup" / "bootstrap.py"),
              "--target", target, "--in-place", "--yes"],
-            cwd=installed, env=_env(), timeout=1800, check=False)
+            cwd=installed, env=dict(_env(), SMOOTHCAST_INSTALL_PHASE="prepare"), timeout=1800, check=False)
         if result.returncode or checkout_refresh.installed_revision(installed) != tip:
             raise RuntimeError("installer failed or installed revision did not match")
         install_location.remember_directory(target, installed)

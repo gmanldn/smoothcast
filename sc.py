@@ -285,6 +285,14 @@ def _main(argv: list[str] | None = None) -> int:
     sys.path.insert(1, str(ROOT / "src"))
     import fresh_start
 
+    if args[:1] == ["--install"]:
+        target = _target()
+        if target is None:
+            print("SmoothCast: unsupported installation platform.", file=sys.stderr)
+            return 2
+        import operator_install
+        return operator_install.main(target, ROOT, args[1:])
+
     fresh, args = fresh_start.take_flag(args)  # consumed before every other mode
     if "--boot" in args and (fresh or sorted(set(args) - {"--portable", "--foreground"}) != ["--boot"]
                               or len(set(args)) != len(args)):
@@ -420,18 +428,10 @@ def _main(argv: list[str] | None = None) -> int:
     if target is not None and installed is None and not version_query:
         if (not portable and "--boot" not in args and not os.environ.get("SMOOTHCAST_HANDOFF")
                 and not {"--minimised", "--minimized"}.intersection(args)):
-            # A normal first run installs the explicitly invoked application;
-            # portable mode remains a deliberate separate choice. Subsequent
-            # installed launches use only the official remote for updates.
-            code = _bootstrap(target)
-            if code:
-                return code
-            installed = _installed_root(target)
-            if installed is None:
-                print("SmoothCast: setup did not register an installation.", file=sys.stderr)
-                return 1
-            if installed != ROOT.resolve():
-                return _launch_installed(installed, args)
+            # A normal first run uses the verified official installer; there is
+            # no implicit checkout or temporary-cache fallback.
+            import operator_install
+            return operator_install.run(target, ROOT, clean=fresh, launch_args=args)
         else:
             code = _run_portable_cache(target, args)
             if code is not None:
@@ -461,11 +461,14 @@ def _main(argv: list[str] | None = None) -> int:
         if checkout_refresh.installed_revision(ROOT) != before:
             return _launch_installed(ROOT, args, updated=True)
     if daemon_mode:
-        if installed == ROOT.resolve() and not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args):
+        if installed == ROOT.resolve() and not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args) and os.environ.get("SMOOTHCAST_INSTALL_NONINTERACTIVE") != "1":
             import first_install
             if target == "linux":
                 import lan80_install
-                lan80_install.offer(installed)
+                if os.environ.get("SMOOTHCAST_OPERATOR_INSTALL") == "1":
+                    lan80_install.offer(installed, retry_declined=True)
+                else:
+                    lan80_install.offer(installed)
             first_install.offer(installed, target)
             if install_location.boot_service_registered(installed):
                 return first_install.attach_registered(installed, args)

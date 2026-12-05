@@ -750,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-y", "--yes", action="store_true",
                         help="Accept the default install directory without prompting")
     parser.add_argument("--in-place", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--clean-runtime", action="store_true", help="rebuild app runtime in the operator installer")
     args = parser.parse_args(argv)
     actual = {"Linux": "linux", "Darwin": "macos",
               "Windows": "windows"}.get(platform.system())
@@ -761,6 +762,21 @@ def main(argv: list[str] | None = None) -> int:
         say(f"Operating system: {args.target}; bootstrap Python: {sys.version.split()[0]}")
         if args.in_place and args.install_dir:
             raise SetupError("--in-place and --install-dir are mutually exclusive")
+        # Interactive native entrypoints use the same end-to-end operator
+        # installer as sc.py --install. Internal, check and CI jobs stay setup-only.
+        if (not args.in_place and not args.check and not args.no_shortcuts and not args.link_tools
+                and (args.clean_runtime or (not args.yes and sys.stdin and sys.stdin.isatty()))
+                and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1"):
+            command = [sys.executable, str(ROOT / "sc.py"), "--install"]
+            if args.install_dir:
+                command.extend(["--install-dir", args.install_dir])
+            if args.yes:
+                command.append("--yes")
+            if args.clean_runtime:
+                command.append("--clean-runtime")
+            return subprocess.call(command)
+        if args.clean_runtime:
+            raise SetupError("--clean-runtime requires the operator installer (sc.py --install)")
         if not args.in_place:
             destination = install_location.select_directory(
                 args.target, explicit=args.install_dir, yes=args.yes, check=args.check,
@@ -827,7 +843,10 @@ def main(argv: list[str] | None = None) -> int:
                 say("Automatic updates: checking develop every 2 minutes; switches only when playback and transfers are safe.")
             except OSError as exc:
                 say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
-        install_summary.report(ROOT, checked=args.check)
+        if os.environ.get("SMOOTHCAST_INSTALL_PHASE") == "prepare" and not args.check:
+            say("Application files and runtime prepared; live WebUI readiness has not yet been checked.")
+        else:
+            install_summary.report(ROOT, checked=args.check)
         return 0
     except (SetupError, ValueError, OSError) as exc:
         print(f"[SmoothCast setup] FAILED: {exc}", file=sys.stderr, flush=True)
