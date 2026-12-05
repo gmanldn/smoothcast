@@ -362,7 +362,19 @@ def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
             ben = Guest(browser, room, "Ben", (390, 844))
             ben.open("queuePanel")
             from playwright.sync_api import expect
-            card = ann.page.locator("#quickCastCard")
+            card = ann.page.locator("#playback #quickCastCard")
+            expect(card).to_have_count(1)
+            expect(ann.page.locator("#playback #homeActions")).to_have_count(1)
+            assert card.evaluate("(e) => getComputedStyle(e).borderLeftWidth === '0px'")
+            for size in ((390, 844), (1280, 900)):
+                ann.page.set_viewport_size({"width": size[0], "height": size[1]})
+                for ident in ("uploadCastNow", "homeChooseScreen", "homeAddToggle", "identifyExternal"):
+                    control = card.locator("#" + ident)
+                    expect(control).to_be_visible()
+                    assert control.bounding_box()["height"] >= 44
+                    assert control.get_attribute("title")
+                assert ann.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+            expect(ann.page.locator("#playback #volume")).to_be_visible()
             expect(card.get_by_role("button", name="Add to Up Next", exact=True)).to_have_count(1)
             expect(card.get_by_role("button", name="Add", exact=True)).to_have_count(0)
             expect(card.locator("#quickQueueUpload")).to_have_count(0)

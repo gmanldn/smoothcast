@@ -96,7 +96,7 @@ LIVE_CSS += r"""
   main:has(#dashboard:not([hidden]):not([data-room-blade])){
     max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px);
   }
-  #homePanel .home-player-column{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr)}
+  #homePanel .home-player-column{grid-template-columns:minmax(0,1fr)}
 }
 """
 
@@ -190,4 +190,37 @@ LIVE_CSS += r"""
   #scBoot .recovery-strip{background:var(--scene-panel);border-color:var(--scene-panel-border)}
   #scBoot #scBootRetry{border-color:var(--scene-border)}
 }
+"""
+
+
+LIVE_CSS += r"""
+/* One Live console: transport, receiver volume, contribution and diagnostics share the player. */
+#homePanel .home-player-column{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-items:stretch}
+#dashboard #homePanel #playback{grid-row:auto;width:auto;min-width:0}
+#dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,26%,320px));gap:var(--sc-space-md)}
+#dashboard #homePanel #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:320px;max-height:180px}
+#playback .np-control-deck{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:var(--sc-space-md);align-items:center}
+#playback .np-control-deck .np-audio{margin:0;padding:0;border:0}
+#playback .np-control-deck .np-transport{margin:0}
+#dashboard #homePanel #playback #quickCastCard{margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border:0;border-top:var(--hair);border-radius:0;background:transparent;box-shadow:none}
+#dashboard #homePanel #playback #quickCastHeading{font-size:.85rem;font-weight:650;color:var(--muted);margin:0 0 var(--sc-space-xs)}
+#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-xs);margin:0}
+#dashboard #homePanel #playback #quickCastCard .primary-action,#dashboard #homePanel #playback #quickCastCard #identifyExternal{grid-column:auto;min-width:0;min-height:44px;font-size:.85rem;white-space:normal;overflow-wrap:anywhere}
+#dashboard #homePanel #playback #quickCastCard .actions a,#dashboard #homePanel #playback #quickCastCard .actions button{min-width:0;font-size:.85rem;white-space:normal}
+#playback #quickCastStatus,#playback #externalAcquireStatus{margin:var(--sc-space-xs) 0 0}
+#dashboard #homePanel #playback .home-actions{grid-template-columns:repeat(4,minmax(0,1fr));margin:var(--sc-space-xs) 0 0;gap:var(--sc-space-xs)}
+#dashboard #homePanel #playback .home-actions[hidden]{display:none}
+#dashboard #homePanel #playback .home-actions .home-action{min-width:0;background:var(--input);padding:var(--sc-space-xs) var(--sc-space-sm);box-shadow:none}
+#playback #npFine,#playback #nowMore{margin-top:var(--sc-space-sm)}
+@media(max-width:760px){
+  #playback .np-control-deck{grid-template-columns:minmax(0,1fr);gap:var(--sc-space-sm)}
+  #dashboard #homePanel #playback #quickCastCard .actions,#dashboard #homePanel #playback .home-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:480px){
+  #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px))}
+  #dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:112px}
+  #dashboard #homePanel #playback .home-actions .home-action{overflow-wrap:anywhere}
+}
+@media(max-width:360px){#dashboard #homePanel #playback .home-actions{grid-template-columns:minmax(0,1fr)}}
 """
