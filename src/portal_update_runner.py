@@ -8,6 +8,7 @@ caller injects the checkout/installation ``root``, a ``busy`` probe and a
 from __future__ import annotations
 
 from pathlib import Path
+import time
 from typing import Callable
 
 import link_acquisition
@@ -188,11 +189,18 @@ class PersistentStageRunner:
     """
 
     service_owned = True
+    # Owner ruling 2026-12-05: at most one update bounce per 2 minutes. The claim
+    # receipt spaces claims; this spaces a bounce from the daemon's own start, so a
+    # freshly restarted service always stays up at least this long.
+    MIN_UPTIME_S = 120.0
 
-    def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None):
+    def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         self._restarting = False
+        self._clock, self._min_uptime = clock, min_uptime
+        self._started = clock()
 
     def snapshot(self):
         result = dict(self.runner.snapshot())
@@ -216,6 +224,8 @@ class PersistentStageRunner:
     def _try_bounce(self):
         if self._bounce is None or self._busy is None or self._quit is None:
             return
+        if self._clock() - self._started < self._min_uptime:
+            return  # too soon after this service started; a later check retries
         if not update_admission.shared.reserve(self._busy):
             return
         try:
