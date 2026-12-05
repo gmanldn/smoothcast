@@ -2478,8 +2478,9 @@ async function sendChunk(path,file,offset,end){
 // The final room action (queue or play) is idempotent server-side, so a
 // transient busy or network error must be retried instead of stalling a
 // multi-file batch after every byte has already arrived.
-async function completeUpload(path,queueOnly,headers){
+async function completeUpload(path,queueOnly,headers,session=csrf){
   for(let attempt=0;;attempt++){
+    if(!session||csrf!==session)throw Object.assign(Error("Room access changed"),{status:401});
     if(cancelUpload)throw Error("Upload cancelled");
     if(pauseRequested)throw Error("Transfer paused");
     try{return await uploadRequest("POST",path+"/complete",JSON.stringify({queue:queueOnly}),headers)}catch(error){
@@ -2684,6 +2685,31 @@ async function clearPendingUpload(){
   pendingUpload=null;
   if(id)await uploadStorage("readwrite",store=>store.delete(id));
 }
+function savedUploadMatchesStatus(record,state){
+  const name=record.name.trim().normalize("NFC").replace(/\\/g,"/").split("/").pop();
+  return !!state&&state.id===record.id&&state.name===name&&state.size===record.size
+    &&validUploadProgress(state.received,record.size);
+}
+function savedUploadReceipt(record,state){
+  return savedUploadMatchesStatus(record,state)&&state.received===record.size
+    &&state.committed===record.size&&state.complete===true&&state.receipt_saved===true
+    &&state.dispatch_state==="accepted";
+}
+async function recoverFullQueueUpload(record,state,session){
+  // Do not replay a cast or trust a browser-supplied intent. Old servers
+  // without durable receipts cannot qualify this automatic recovery.
+  if(!savedUploadMatchesStatus(record,state)||state.received!==record.size
+    ||state.queue_only!==true||state.ready_to_cast!==false
+    ||typeof state.receipt_saved!=="boolean")return null;
+  if(!session||csrf!==session)throw Error("Room access changed");
+  const path="/api/uploads/"+record.id;
+  await completeUpload(path,true,{"Content-Type":"application/json"},session);
+  if(csrf!==session)throw Error("Room access changed");
+  const confirmed=await uploadRequest("GET",path);
+  if(csrf!==session||!savedUploadReceipt(record,confirmed)||confirmed.queue_only!==true)
+    throw Error("Durable queue receipt not confirmed");
+  return confirmed;
+}
 async function restoreUpload(){
   if(uploading||!csrf)return;
   const session=csrf;
@@ -2699,13 +2725,28 @@ async function restoreUpload(){
     for(const record of candidates){
       if(csrf!==session)return;
       try{
-        const state=await uploadRequest("GET","/api/uploads/"+record.id);
+        let state=await uploadRequest("GET","/api/uploads/"+record.id);
         if(csrf!==session)return;
-        if(!validUploadProgress(state.received,record.size)){
+        if(!savedUploadMatchesStatus(record,state)){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
-        if(state.complete===true&&state.receipt_saved===true&&state.dispatch_state==="accepted"){
+        if(!savedUploadReceipt(record,state)&&state.received===record.size
+          &&state.queue_only===true&&state.ready_to_cast===false&&typeof state.receipt_saved==="boolean"){
+          transferView("verify",record.size,record.size,"Finishing saved transfer",true);
+          try{
+            state=await recoverFullQueueUpload(record,state,session);
+          }catch(error){
+            if(csrf===session&&!stalePage){
+              monitorText("transferOperation","Delivery confirmation pending");
+              transferEvent("Saved bytes retained; queue receipt still unconfirmed");
+              showError("uploadStatus","All bytes received. Queue delivery is not confirmed yet. Reconnect to retry; keep the original file.");
+            }
+            return; // Preserve the IndexedDB handle even if the reply was lost.
+          }
+          if(csrf!==session)return;
+        }
+        if(savedUploadReceipt(record,state)){
           monitorText("transferFileName",record.name);
           monitorText("transferDelivery",state.queue_only?"Queue addition previously accepted":"Playback request previously accepted");
           transferView("deliver",record.size,record.size,"Recovered saved delivery receipt",state.queue_only);
