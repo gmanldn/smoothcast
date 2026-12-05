@@ -273,13 +273,16 @@ def inspect(number):
     if not isinstance(row, dict):
         raise Refused("gh returned a non-object PR payload")
     labels = row.get("labels")
-    names = {label.get("name") for label in labels if isinstance(label, dict)} \
-        if isinstance(labels, list) else set()
-    if (row.get("number") != number or row.get("state") != "OPEN"
+    names = {label["name"] for label in labels if isinstance(label, dict)
+             and isinstance(label.get("name"), str)} if isinstance(labels, list) else set()
+    branch = row.get("headRefName")
+    if (type(row.get("number")) is not int or row["number"] != number
+            or row.get("state") != "OPEN"
             or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
-            or row.get("isDraft") is not False or row.get("autoMergeRequest") is not None
+            or row.get("isDraft") is not False or "autoMergeRequest" not in row
+            or row["autoMergeRequest"] is not None
             or LABEL not in names
-            or not BRANCH.fullmatch(row.get("headRefName") or "")):
+            or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
         raise Refused("PR is not explicitly handed off, or still has independent auto-merge enabled")
     identity(row.get("headRefOid"))
     return row

@@ -76,15 +76,16 @@ def test_room_sections_exist_on_the_web_surface():
     assert blades <= {i["web"] for i in ui_tokens.ROOM_SECTIONS}, "web panel missing from the model"
 
 
-def test_web_nav_orders_find_third_mesh_fourth_with_settings_last():
+def test_web_nav_orders_room_third_find_fourth_with_settings_last():
     nav = ui_tokens.web_room_nav_html()
     assert re.findall(r'href="#([^"]+)"', nav) == [
-        "homePanel", "queuePanel", "findPanel", "mediaPanel", "meshPanel", "screensPanel",
-        "peoplePanel", "advancedPanel",
+        "homePanel", "queuePanel", "peoplePanel", "findPanel", "mediaPanel", "meshPanel",
+        "screensPanel", "advancedPanel",
     ]
     assert nav in portal._HTML
-    # Live and Queue remain first; Find is third and Mesh fourth.
-    assert nav.index(">Live</a>") < nav.index(">Queue</a>") < nav.index(">Find</a>") < nav.index(">Mesh</a>")
+    # Live and Queue remain first; Room third, Find fourth, Settings last.
+    assert nav.index(">Queue</a>") < nav.index(">Room</a>") < nav.index(">Find</a>")
+    assert nav.endswith(">Settings</a></nav>")
     assert [key for key, _, _ in ui_tokens.gtk_panel_tabs()] == [
         "queue", "room", "devices", "settings", "info",
     ]

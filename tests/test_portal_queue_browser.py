@@ -628,3 +628,38 @@ def test_queue_room_layout_no_stagger_or_sticky_anchor_occlusion(width):
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width", [320, 768, 1440])
+def test_global_transfer_badge_persists_on_other_blades(width):
+    from playwright.sync_api import sync_playwright
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+            page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                assert not page.locator("#barTransfers").is_visible()
+                page.locator("#name").fill("Transfer indicator")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for()
+                page.evaluate("""() => {
+                  renderRoomTransfers({room_transfers:[{id:'synthetic', title:'Clip', stage:'receiving',
+                    received:50, committed:40, size:100, intent:'queue'}]});
+                }""")
+                page.locator("#barTransfers").wait_for()
+                assert "50%" in page.locator("#barTransfers").get_attribute("aria-label")
+                page.locator('nav a[href="#findPanel"]').click()
+                assert page.locator("#barTransfers").is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.locator("#barTransfers").click()
+                page.locator("#queuePanel").wait_for()
+                assert page.locator("#queue").inner_text().find("Durably saved 40 B") >= 0
+            finally:
+                browser.close()
+    finally:
+        rig.close()
