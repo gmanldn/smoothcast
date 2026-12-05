@@ -75,6 +75,25 @@ def adopt_pending(root: Path, txn: str, commit: str) -> bool:
         return True
 
 
+def rollback_adopted(root: Path, txn: str, commit: str) -> bool:
+    """Only the launcher holding the unchanged, live adopted lease may undo it.
+
+    The caller must first prove its failed child exited and no other core owns
+    the profile. Do not treat a matching transaction id as lease ownership.
+    """
+    global _adopted
+    root = Path(root).resolve()
+    with _adoption_lock:
+        lease = ma._validated_lease(root)
+        if (lease is None or lease["txn"] != txn or lease["expires"] <= time.time()
+                or _adopted != (os.getpid(), root, txn, commit, lease)):
+            return False
+        if not rollback_pending(root, txn, commit):
+            return False
+        _adopted = None
+        return True
+
+
 def rollback_pending(root: Path, txn: str, commit: str) -> bool:
     """Roll back a candidate that cannot pass launch-time verification."""
     journal = ma.pending_transaction(Path(root))
