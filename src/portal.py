@@ -472,7 +472,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 if wait > 0:
                     raise PortalRequestError(
                         401, f"Too many incorrect PINs. Wait {wait} second{'' if wait == 1 else 's'}, "
-                             "then enter the House PIN again.", code="login.locked_out")
+                             "then enter the House PIN again.")
                 raise PortalRequestError(401, "Incorrect PIN. Check the House PIN on the SmoothCast computer.")
             is_host = self.is_host_client(client)
             token, csrf, participant = (self.create_session(name, is_host=True) if is_host

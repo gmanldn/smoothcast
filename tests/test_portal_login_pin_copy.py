@@ -22,9 +22,8 @@ def test_wrong_pin_then_lockout_message_with_countdown():
         for _ in range(portal.MAX_ATTEMPTS):
             wrong = _refusal(server, "000000")
             assert wrong.message.startswith("Incorrect PIN")
-            assert wrong.code is None
         locked = _refusal(server, "234567")  # even the right PIN waits out the lockout
-        assert locked.code == "login.locked_out"
+        assert locked.message.startswith("Too many incorrect PINs")
         assert f"Wait {portal.LOCKOUT_SECONDS} seconds" in locked.message
         now[0] += 59.5
         assert "Wait 1 second," in _refusal(server, "234567").message
