@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import portal_cast_upload
+import portal_upload_reuse
 import portal_uploads
 from test_portal import PortalRig, decode, login
 
@@ -98,7 +98,7 @@ def test_match_sends_no_bytes_and_starts_the_cast(rig, tmp_path):
     rig.calls.clear()
     status, body = start(rig, rig.auth, fingerprint=_fingerprint(DATA, tmp_path))
     assert status == 200 and body["existing"] == first and body["queue_only"] is False
-    assert body["message"] == portal_cast_upload.EXISTING_CAST_MESSAGE
+    assert body["message"] == portal_upload_reuse.EXISTING_CAST_MESSAGE
     assert "id" not in body and "chunk_size" not in body  # nothing to transfer
     (action, payload), = casts(rig)
     assert action == "cast_upload" and payload["upload_id"] is None
