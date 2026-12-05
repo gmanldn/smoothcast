@@ -37,32 +37,37 @@ class InstallLocationTests(unittest.TestCase):
             expected = home / "My Media Apps" / "SmoothCast"
             with mock.patch.object(install_location.sys.stdin, "isatty", return_value=True):
                 actual = install_location.select_directory(
-                    "linux", home=home, input_fn=lambda _prompt: str(expected))
+                    "linux", home=home, env={}, input_fn=lambda _prompt: str(expected))
                 self.assertTrue(os.path.samefile(actual.parents[1], home))
                 self.assertEqual((actual.parent.name, actual.name),
                                  (expected.parent.name, expected.name))
                 unprompted = install_location.select_directory(
-                    "linux", home=home, yes=True,
+                    "linux", home=home, env={}, yes=True,
                     input_fn=lambda _: self.fail("--yes prompted"))
                 self.assertTrue(os.path.samefile(unprompted.parents[2], home))
                 self.assertEqual(unprompted.parts[-3:], (".local", "opt", "SmoothCast"))
                 checked = install_location.select_directory(
-                    "linux", home=home, check=True,
+                    "linux", home=home, env={}, check=True,
                     input_fn=lambda _: self.fail("--check prompted"))
                 self.assertEqual(checked, unprompted)
 
     def test_remember_location_uses_private_atomic_file(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
+            # env={} keeps the pointer under this temporary home. The inherited
+            # XDG_CONFIG_HOME is the session-wide test home, and a pointer left
+            # there to this soon-deleted directory turned every later launcher
+            # routing test into a "registered installation missing" repair.
+            env: dict[str, str] = {}
             chosen = home / "My apps" / "SmoothCast"
-            install_location.remember_directory("linux", chosen, home=home)
-            self.assertEqual(install_location.previous_directory("linux", home=home),
+            install_location.remember_directory("linux", chosen, home=home, env=env)
+            self.assertEqual(install_location.previous_directory("linux", home=home, env=env),
                              None)  # not a valid install yet
             (chosen / "setup").mkdir(parents=True)
             (chosen / "setup" / "bootstrap.py").write_text("# app\n")
-            self.assertEqual(install_location.previous_directory("linux", home=home),
+            self.assertEqual(install_location.previous_directory("linux", home=home, env=env),
                              chosen.resolve())
-            self.assertEqual(install_location.select_directory("linux", home=home,
+            self.assertEqual(install_location.select_directory("linux", home=home, env=env,
                                                                 yes=True),
                              chosen.resolve())
 

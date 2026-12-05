@@ -14,7 +14,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def entry(monkeypatch):
+def entry(monkeypatch, tmp_path_factory):
+    # A private config root: the saved install-location pointer is per-user
+    # state, and one left in the session-wide test home by another module
+    # would route every launch here into missing-installation repair.
+    config = tmp_path_factory.mktemp("routing-config")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    monkeypatch.setenv("APPDATA", str(config))
     loader = importlib.machinery.SourceFileLoader("portable_entry", str(ROOT / "sc.py"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
