@@ -135,3 +135,34 @@ def test_video_poster_filters_black_frames_and_bounds_decode(tmp_path, monkeypat
                         lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=b""))
     with pytest.raises(screenshot.CaptureError, match="No non-black frame"):
         screenshot.poster_frame(path)
+
+
+def test_real_ffmpeg_nonblack_opening_fixture(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import screenshot
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is not installed")
+    monkeypatch.setattr(screenshot.media_tools, "resolve_media_tool", lambda _: ffmpeg)
+    film = tmp_path / "opening.mkv"
+    black = tmp_path / "black.mkv"
+    common = [ffmpeg, "-hide_banner", "-loglevel", "error"]
+    subprocess.run(common + [
+        "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=2",
+        "-f", "lavfi", "-i", "color=red:s=160x90:r=10:d=3",
+        "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+        "-c:v", "ffv1", str(film),
+    ], check=True, timeout=10, capture_output=True)
+    subprocess.run(common + [
+        "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=2",
+        "-c:v", "ffv1", str(black),
+    ], check=True, timeout=10, capture_output=True)
+    jpeg = screenshot.poster_frame(film)
+    rgb = subprocess.run(common + [
+        "-f", "image2pipe", "-i", "pipe:0", "-vf", "scale=1:1",
+        "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ], input=jpeg, check=True, timeout=10, capture_output=True).stdout
+    assert len(rgb) == 3 and rgb[0] > 200 and rgb[1] < 20 and rgb[2] < 20
+    with pytest.raises(screenshot.CaptureError):
+        screenshot.poster_frame(black)
