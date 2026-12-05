@@ -465,7 +465,10 @@ def _main(argv: list[str] | None = None) -> int:
             import first_install
             if target == "linux":
                 import lan80_install
-                lan80_install.offer(installed)
+                if os.environ.get("SMOOTHCAST_OPERATOR_INSTALL") == "1":
+                    lan80_install.offer(installed, retry_declined=True)
+                else:
+                    lan80_install.offer(installed)
             first_install.offer(installed, target)
             if install_location.boot_service_registered(installed):
                 return first_install.attach_registered(installed, args)
