@@ -1,0 +1,75 @@
+"""Offline fixtures for exact Wikimedia film duration and provider fallback."""
+import pytest
+
+from wikimedia_duration import film_duration
+
+
+def claim(value):
+    return {"rank": "normal", "mainsnak": {
+        "snaktype": "value", "datavalue": {"value": value}}}
+
+
+def entity(year=2016, minutes=(108,), kind="Q11424"):
+    return {"labels": {"en": {"value": "Deadpool"}}, "claims": {
+        "P31": [claim({"id": kind})],
+        "P577": [claim({"time": f"+{year}-01-01T00:00:00Z", "precision": 9})],
+        "P2047": [claim({"amount": str(m), "unit": "http://www.wikidata.org/entity/Q7727"})
+                  for m in minutes]}}
+
+
+def lookup(entities, *, cancelled=lambda: False):
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "wbsearchentities" in url:
+            return {"search": [{"id": qid, "label": "Deadpool"} for qid in entities]}
+        assert "wbgetentities" in url
+        return {"entities": entities}
+
+    return film_duration("deadpool", 2016, fetch, cancelled), calls
+
+
+def test_exact_title_year_and_units():
+    seconds, calls = lookup({"Q1": entity(), "Q2": entity(2024), "Q3": entity(kind="Q5")})
+    assert seconds == 6480
+    assert len(calls) == 2
+    assert all(url.startswith("https://www.wikidata.org/w/api.php?") for url in calls)
+
+
+@pytest.mark.parametrize("entities", [
+    {"Q1": entity(minutes=(108, 115))},
+    {"Q1": entity(), "Q2": entity()},
+    {"Q1": entity(minutes=(float("nan"),))},
+    {"Q1": entity(minutes=())},
+    {"Q1": entity(2024)},
+    {"Q1": entity(kind="Q5")},
+])
+def test_reject_ambiguous_invalid_or_unmatched_runtime(entities):
+    assert lookup(entities)[0] is None
+
+
+def test_cancel_before_fetch():
+    assert lookup({"Q1": entity()}, cancelled=lambda: True) == (None, [])
+
+
+def test_primary_catalogue_wins_and_empty_catalogue_falls_back():
+    from link_acquisition import _title_duration_result
+    query = ("film", "deadpool", 2016, 0)
+    calls = []
+
+    def fallback(name, year, fetch, cancelled):
+        calls.append((name, year))
+        return 6480
+
+    result = _title_duration_result(query, lambda _: {"results": []},
+                                    lambda: False, film_fallback=fallback)
+    assert result == 6480 and calls == [("deadpool", 2016)]
+    row = {"kind": "feature-movie", "trackName": "Deadpool",
+           "releaseDate": "2016-01-01", "trackTimeMillis": 6400000}
+    assert _title_duration_result(query, lambda _: {"results": [row]},
+                                  lambda: False, film_fallback=fallback) == 6400
+    assert len(calls) == 1
+    assert _title_duration_result(query, lambda _: {"results": [row, {
+        **row, "trackTimeMillis": 6500000}]}, lambda: False, film_fallback=fallback) is None
+    assert len(calls) == 1
