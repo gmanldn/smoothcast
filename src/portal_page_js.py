@@ -43,6 +43,12 @@ function matchingBuild(data){
 }
 const clientHeaders={"X-SmoothCast-Client-Schema":String(CLIENT_SCHEMA),"X-SmoothCast-Client-Build":PAGE_BUILD};
 let rateDelayUntil=0;
+// 429 helpers: honour Retry-After (whole seconds, capped so a bad header cannot park the page).
+function retryAfterSeconds(r){return Math.min(60,Math.max(1,Math.ceil(Number(r.headers.get("Retry-After"))||1)))}
+function waitCopy(seconds){return "Try again in "+seconds+" s."}
+const STALE_PAGE_COPY="This page is out of date. Reload it to keep controlling the room.";
+const FAILED_REQUEST_COPY="The SmoothCast computer could not finish that. Check your connection and try again.";
+const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the same Wi-Fi as the computer; rejoin it if not.";
 const pendingControls=new Map(),editingControls=new Set();
 let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingUpload=null,batchFiles=null,batchIndex=0,batchAdded=0,batchTotal=0,batchQueueOnly=true,activeUploadController=null,queueRevision=0,queueCommandSeq=0;const $=id=>document.getElementById(id),showError=(id,msg)=>$(id).textContent=msg;
 
@@ -61,16 +67,16 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 });
 
 async function post(path,body){
-  if(stalePage)throw Error("Reload required");
+  if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
   const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
   const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
-    if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||"Reload required")}
-    if(r.status===429){const retryAfter=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error("Too many controls at once. Try again shortly."),{status:429,retryAfter})}
-    if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||"Request failed");
+    if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
+    if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
+    if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
     return d;
   }catch(error){
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
@@ -132,6 +138,7 @@ function configureOpenJoin(){
   loginButton.textContent=owner?"Open SmoothCast":"Join";
 }
 if(!PIN_REQUIRED)configureOpenJoin();
+else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
   csrf=d.csrf;
   try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
@@ -1212,14 +1219,14 @@ async function refresh(){
       }else if(!rejoining)expireSession();
       return;
     }
-    if(r.status===429){const seconds=Math.max(1,Number(r.headers.get("Retry-After"))||1);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying shortly…")}
+    if(r.status===429){const seconds=retryAfterSeconds(r);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying in "+seconds+" s…")}
     if(!r.ok)throw Error(d.error||"Connection lost");
     if(applyStatus(d)===false)return;
     roomEvents.start();
   }catch(err){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
-      showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":err.message);
+      showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":(err instanceof TypeError||err.message==="Connection lost")?OFFLINE_COPY:err.message);
       window.scBootShow?.();roomEvents.stop();
     }
   }finally{
@@ -1652,7 +1659,7 @@ async function act(action,value,extra={}){
     return;
   }
   if(Date.now()<rateDelayUntil){
-    showError("errorDash","Too many controls at once. Try again shortly.");
+    showError("errorDash","Too many controls at once. "+waitCopy(Math.max(1,Math.ceil((rateDelayUntil-Date.now())/1000))));
     return;
   }
   if(!queueEdit)busy=true;
@@ -2013,7 +2020,7 @@ async function runBrowserRangeSource(file,sourceId,signal,onBytes=()=>{}){
     try{
       const response=await request(base+"/poll","GET");
       if([401,403,404].includes(response.status))return "source-ended";
-      if(response.status===429){await sleep(1000);continue}
+      if(response.status===429){const s=retryAfterSeconds(response);showError("uploadStatus","The SmoothCast computer is busy. Retrying in "+s+" s…");await sleep(s*1000);continue}
       if(!response.ok)throw Error("Range poll failed");
       const receipt=await response.json();
       if(!current())break;
@@ -2031,7 +2038,7 @@ async function runBrowserRangeSource(file,sourceId,signal,onBytes=()=>{}){
       const reply=await request(base+"/"+id,"PUT",bytes);
       if(!current())break;
       if([401,403,404].includes(reply.status))return "source-ended";
-      if(reply.status===429){await sleep(1000);continue}
+      if(reply.status===429){const s=retryAfterSeconds(reply);showError("uploadStatus","The SmoothCast computer is busy. Retrying in "+s+" s…");await sleep(s*1000);continue}
       if(reply.status===409){failures=0;continue} // Expired or already answered.
       if(!reply.ok)throw Error("Range reply failed");
       const acknowledged=await reply.json();
@@ -2048,7 +2055,7 @@ async function runBrowserRangeSource(file,sourceId,signal,onBytes=()=>{}){
   return "cancelled";
 }
 async function uploadRequest(method,path,body,headers={}){
-  if(stalePage)throw Error("Reload required");
+  if(stalePage)throw Error(STALE_PAGE_COPY);
   if(!csrf)throw Object.assign(Error("Room access expired"),{status:401});
   const controller=new AbortController();activeUploadController=controller;
   let timedOut=false;
@@ -2067,7 +2074,7 @@ async function uploadRequest(method,path,body,headers={}){
       throw Object.assign(Error("The SmoothCast computer sent an unreadable reply."),{status:response.status, retryAfter:1});
     }
     if(data?.code==="client_reload_required")showUpdateNotice();
-    if(!response.ok||!data||data.ok===false)throw Object.assign(Error(response.status===429?"Upload requests are busy. Retrying shortly…":data?.error||"Upload request failed"),{status:response.status,code:data?.code,retryAfter:Math.max(1,Number(response.headers.get("Retry-After"))||1)});
+    if(!response.ok||!data||data.ok===false)throw Object.assign(Error(response.status===429?"Upload requests are busy. Retrying in "+retryAfterSeconds(response)+" s…":data?.error||"Upload request failed"),{status:response.status,code:data?.code,retryAfter:retryAfterSeconds(response)});
     const validReceipt=validUploadProgress(data.received,data.size);
     if(method==="PUT"&&!validReceipt)
       throw Error("The SmoothCast computer sent an unexpected reply. Resume to check where the upload got to.");
@@ -2977,7 +2984,7 @@ function syncMediaSession(s){
   const libStatus=$("libStatus"),libRefresh=$("libRefresh");
   const libraryStatus=message=>{if(libStatus)libStatus.textContent=message};
   const crumb=(parts)=>{const p=document.createElement("p");p.className="muted";p.textContent=parts.join(" / ");return p};
-  async function getJSON(url){const r=await fetch(url,{credentials:"same-origin"});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
+  async function getJSON(url){const r=await fetch(url,{credentials:"same-origin"});const d=await r.json();if(!r.ok)throw Error(d.error||FAILED_REQUEST_COPY);return d}
   function showOrigins(d){
     body.replaceChildren();
     if(!(d.origins||[]).some(o=>(o.folders||[]).length)){body.textContent="No computers are sharing a library yet. Add one in SmoothCast, Preferences, Library.";return}

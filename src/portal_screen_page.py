@@ -155,7 +155,7 @@ async function requestJSON(path,options,timeout=REQUEST_TIMEOUT){
   try{return await Promise.race([deadline,(async()=>{
     const r=await fetch(path,{...options,signal:controller.signal});
     let d={};try{d=await r.json()}catch(err){if(r.ok)throw err}
-    if(!r.ok)throw Object.assign(Error(d.error||"Request failed"),{status:r.status});
+    if(!r.ok)throw Object.assign(Error(d.error||"The SmoothCast computer could not finish that. Check your connection and try again."),{status:r.status});
     return d;
   })()])}
   finally{clearTimeout(timer)}
