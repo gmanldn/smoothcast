@@ -138,3 +138,24 @@ def test_unowned_profile_refuses_queue_delivery_before_mutation(tmp_path):
     with pytest.raises(PortalRequestError, match="does not own"):
         host._portal_handle("queue_add", {"path": "/synthetic.wav"})
     assert host.queue == []
+
+
+def test_profile_checkpoint_save_reports_the_durability_result(tmp_path, monkeypatch):
+    import sc_core_steps
+
+    owner = headless_owner.HeadlessOwner()
+    assert owner.handle("queue.add", {"media": _media(tmp_path, "a.wav")[0]})["accepted"] is True
+    inner = headless_state.QueueCheckpoint(owner, tmp_path / "room.json")
+    checkpoint = sc_core_steps.ProfileCheckpoint(inner)
+    assert checkpoint.save() is True            # unowned: nothing owed, nothing written
+    assert not (tmp_path / "room.json").exists()
+    checkpoint.owned = True
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(room_checkpoint, "write_checkpoint", refuse)
+    assert checkpoint.save() is False           # a failed write must not read as saved
+    monkeypatch.undo()
+    assert checkpoint.save() is True
+    assert (tmp_path / "room.json").exists()

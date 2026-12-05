@@ -69,8 +69,9 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 async function post(path,body){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
-  const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
-  const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
+  const joining=path==="/api/login";
+  const controller=joining||["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
+  const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
@@ -79,6 +80,7 @@ async function post(path,body){
     if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
     return d;
   }catch(error){
+    if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
@@ -212,7 +214,7 @@ async function fetchSession(){
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
           return;
-        }catch(_){restoreTimer=setTimeout(restore,4000);return}
+        }catch(error){if(!stalePage)showError("error",error.message)}
       }
       $("login").hidden=false;
       if(window.scBootReady)window.scBootReady();
@@ -1555,12 +1557,16 @@ async function saveHostSetting(key,input){
       el.classList.toggle("sc-pane-off",!searching&&!el.dataset.settingsGroup.split(" ").includes(String(index)));
     }
     links.forEach((link,i)=>{
-      link.hidden=!groupVisible(i);
+      const hide=!groupVisible(i);
+      // Write only a change: re-setting hidden="" is still a mutation record, which re-ran this
+      // observer forever and froze the page before DOMContentLoaded.
+      if(link.hidden!==hide)link.hidden=hide;
       if(i===index&&!searching)link.setAttribute("aria-current","true");else link.removeAttribute("aria-current");
     });
     if(pick){
-      [...pick.options].forEach((option,i)=>{option.hidden=!groupVisible(i)});
-      pick.value=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
+      [...pick.options].forEach((option,i)=>{const hide=!groupVisible(i);if(option.hidden!==hide)option.hidden=hide});
+      const want=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
+      if(pick.value!==want)pick.value=want;
     }
   }
   function applyFilter(){
@@ -2795,7 +2801,11 @@ async function restoreUpload(){
         showError("uploadStatus",`Choose ${record.name} again to resume from ${state.received} bytes.`);
         return;
       }catch(error){
-        if(error.status===404){await uploadStorage("readwrite",store=>store.delete(record.id));continue}
+        if(error.status===404){
+          // A different node may still own the durable bytes or receipt.
+          if(csrf===session&&!stalePage)showError("uploadStatus","A saved upload is unavailable on this node. Reconnect to check it again.");
+          continue;
+        }
         // Avoid exposing stored filenames until the current cookie has been checked.
         if(csrf===session&&!stalePage)showError("uploadStatus","Could not check for interrupted uploads. Reload to try again.");
         return;
@@ -2968,7 +2978,28 @@ $("uploadButton").addEventListener("click",async()=>{
       }else{
         transferView("prepare",0,file.size,"File "+(batchIndex+1)+" of "+batchFiles.length,queueOnly);
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length}),json);
+        // Ask first whether the host already holds this exact file (#4014).
+        monitorText("transferOperation","Reading local file fingerprint");
+        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        if(cancelUpload){await discardUpload();break}
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
+        if(typeof state.existing==="string"){
+          // No bytes sent: the host cast or queued its stored copy.
+          queueOnly=state.queue_only===true;
+          const note=queueOnly?"Already on this computer, added to Up Next":"Already on this computer, casting now";
+          monitorText("transferOperation","Already on this computer — nothing to send");
+          monitorText("transferDelivery",queueOnly?"Added to Up Next":"Play requested — waiting for the TV or speaker");
+          monitorText("transferAck",fileUnits(file.size));
+          transferEvent(note);
+          transferView("deliver",file.size,file.size,note,queueOnly);
+          $("transferStage").textContent=note;
+          retireLocalUpload(batchIndex);
+          batchIndex++;
+          batchAdded++;
+          showError("uploadStatus",note+".");
+          void refresh();
+          continue;
+        }
         const {id,chunk_size:serverLimit}=state;
         if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(serverLimit))
           throw Error("Upload setup returned invalid transfer parameters. Reload and retry.");
@@ -2980,8 +3011,7 @@ $("uploadButton").addEventListener("click",async()=>{
         const chunkSize=initialUploadChunkSize(serverLimit);
         pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0,roomTransferId:state.room_transfer_id};
         updateUploadControls();
-        monitorText("transferOperation","Reading local file fingerprint");
-        const record={...pendingUpload,hashVersion:3,hash:await firstChunkHash(file,chunkSize)};
+        const record={...pendingUpload,hashVersion:3,hash:fingerprint};
         await uploadStorage("readwrite",store=>store.put(record));
         transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
       }
