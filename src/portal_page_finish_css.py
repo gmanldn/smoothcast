@@ -1,0 +1,118 @@
+"""Final shared branding, queue workspace and update presentation layers."""
+
+# Owner queue and update refinement (#4167); preserve pinned transfer rows.
+CSS = """
+#queuePanel #queueHeading{color:var(--accent);font-size:1.1rem;margin:0}
+#queuePanel #queueHeading:focus:not(:focus-visible){outline:none}
+#queuePanel #queue{gap:var(--sc-space-xs);border:0;margin:var(--sc-space-sm) 0}
+#queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-md);background:var(--input)}
+#queuePanel #queue>.queue-item[aria-current="true"],#queuePanel #queue>.queue-item.now{border-color:var(--accent);border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--input))}
+#queuePanel #queue>.queue-item.incoming{border-style:dashed}
+#queuePanel #queue>.queue-item:not(.pinned):hover{border-color:var(--accent)}
+#queuePanel [data-queue-id] .queue-position{cursor:grab;display:grid;place-items:center;align-content:center;min-height:44px;min-width:2.4rem;color:var(--muted)}
+#queuePanel [data-queue-id] .queue-position::before{content:"⠿";font-size:1.25rem;color:var(--accent);line-height:1}
+#queuePanel [data-queue-id] .queue-position:active{cursor:grabbing}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:none}
+#queuePanel #queue>.queue-item:not(.pinned) .chip{justify-self:start}
+#queuePanel .queue-actions button[data-queue-action="remove"]{color:var(--danger);border-color:var(--line)}
+#queuePanel #queueFeedback{margin:var(--sc-space-xs) 0}
+@container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:26rem}}
+@container queue-pane (max-width:819px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr)}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{justify-content:flex-start;padding-left:0}}
+
+#queuePanel .room-heading{margin-bottom:0}
+#queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
+#queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
+#queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
+#queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
+#queuePanel [data-queue-id]>div:first-child>strong{cursor:grab}
+#queuePanel [data-queue-id]>div:first-child>strong:active{cursor:grabbing}
+#queuePanel #queue>.queue-item[aria-current="true"] .queue-position{color:var(--accent)}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:calc(44px + 2.4rem + var(--sc-space-md))}
+#queuePanel .queue-actions button[data-queue-action="play"]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+@container queue-pane (min-width:650px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+@container queue-pane (max-width:360px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+.update-status{border:0;border-radius:var(--sc-radius-sm);padding:5px 9px;margin:0 0 var(--sc-space-xs);background:var(--input);color:var(--muted);font-size:.78rem;line-height:1.45}
+.update-status:not([hidden])::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;vertical-align:1px;border-radius:50%;background:var(--accent)}
+.update-status[data-tone=warn]::before,.update-status[data-tone=bad]::before{background:var(--warn)}
+.update-status[data-tone=warn],.update-status[data-tone=bad]{color:var(--text)}
+"""
+
+
+# Canonical premium graphite finish; common to every room pane.
+CSS += r"""
+body{background-color:var(--bg);background-image:none}
+header.app-bar{background:var(--bg);border-bottom:var(--hair);isolation:isolate;backdrop-filter:none;-webkit-backdrop-filter:none}
+header.app-bar::after{display:none}
+#appBar>.sc-cityscape{position:absolute;inset:0 0 0 auto;width:46%;height:100%;pointer-events:none;z-index:-1;opacity:.34;mask-image:linear-gradient(90deg,transparent,black 34%,black 84%,transparent)}
+#appBar .brand .site-mark{background:var(--media-surface);box-shadow:none}
+#appBar .brand h1{font-weight:800;letter-spacing:-.035em}
+#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
+#dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs);gap:var(--sc-space-xs);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
+#dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid var(--nav-outline);border-radius:var(--sc-radius-sm);background:var(--nav);color:var(--on-nav)}
+#dashboard nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
+#dashboard nav a:hover{background:var(--nav-hover);color:var(--on-nav);border-color:var(--nav-active)}
+#dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active)}
+#dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
+#dashboard>section:not(#homePanel){background:var(--card);border-color:var(--line)}
+#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2,#queuePanel #queueHeading{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--text)}
+#dashboard #homePanel #playback .room-heading h2{font-size:1rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;color:var(--text)}
+#dashboard #homePanel #playback #quickCastHeading,#dashboard section h3{font-size:1.05rem;font-weight:750;color:var(--text)}
+#dashboard>section section,#dashboard .room-card,#dashboard .home-action,#dashboard .glance-tile,#dashboard .queue-item{box-shadow:none}
+#dashboard details.help>summary,#dashboard details.tech-details>summary{font-weight:750}
+#dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{background-image:none;box-shadow:none}
+#dashboard #homePanel #playback #title.big{font-weight:780;letter-spacing:-.035em}
+#dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,32%,440px))}
+#dashboard #homePanel #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:440px;max-height:248px}
+#dashboard #homePanel #playback #quickCastCard .actions button,#dashboard #homePanel #playback #quickCastCard .actions a{font-weight:750;font-size:.9rem}
+#livePoster[data-idle="true"] .lp-card>.sc-cityscape,#scBoot>.sc-cityscape{filter:none}
+#livePoster[data-idle="true"] .lp-card::before{background:radial-gradient(ellipse at center,color-mix(in srgb,var(--scene-ink) 66%,transparent),transparent 95%)}
+#playback #livePoster[data-idle="true"]{border-color:var(--header-line)}
+#scBoot{font-family:var(--sc-font-family);background:var(--scene-bg);isolation:isolate}
+#scBoot::before{background:radial-gradient(ellipse at 50% 44%,color-mix(in srgb,var(--scene-ink) 86%,transparent),transparent 76%)}
+#scBoot>strong{font-weight:800;letter-spacing:-.04em}
+#scBoot>span{font-weight:500;font-size:clamp(.92rem,2vw,1.15rem)}
+#scBoot .sc-boot-track{height:3px;border-radius:2px}
+#scBoot .sc-boot-track i{background:linear-gradient(90deg,transparent,var(--scene-accent),transparent)}
+@media(prefers-color-scheme:light){#appBar>.sc-cityscape{display:none}}
+@media(max-width:760px){#appBar>.sc-cityscape{display:none}#dashboard nav a{font-size:1rem;padding-inline:var(--sc-space-md)}}
+@media(max-width:480px){
+ #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px))}
+ #dashboard #homePanel #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+ #dashboard #homePanel #playback .np-overview #livePoster,#dashboard #homePanel #playback .np-overview #nowArt{max-width:112px}
+}
+@media(prefers-contrast:more),(forced-colors:active){
+ #appBar>.sc-cityscape,#scBoot::before,#livePoster[data-idle="true"] .lp-card::before{display:none}
+ #dashboard nav a{border-color:var(--text)}
+ #dashboard nav a[aria-current="page"]{border:2px solid var(--nav-active);color:var(--text);box-shadow:none}
+ #scBoot .sc-boot-track i{background:var(--scene-accent)}
+}
+"""
+
+
+# Queue workspace: match Live width, one management bar and one contribution surface.
+CSS += r"""
+@media(min-width:1100px){
+  main:has(#dashboard:not([hidden])[data-room-blade="queuePanel"]){max-width:1680px;padding-inline:clamp(var(--sc-space-md),2vw,28px)}
+}
+#queuePanel .queue-management,#queuePanel .queue-contribution{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);padding:var(--sc-space-md);margin:var(--sc-space-sm) 0}
+#queuePanel .queue-management-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);justify-content:space-between}
+#queuePanel .queue-management .queue-toolbar{flex:1 1 auto;min-width:0;margin:0;padding:0;gap:var(--sc-space-xs)}
+#queuePanel .queue-management #queueSelectionCount{flex:0 1 auto;margin-right:var(--sc-space-sm)}
+#queuePanel .queue-management .quick-links{margin:0;min-width:0}
+#queuePanel .queue-management #queueFeedback{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
+#queuePanel .queue-contribution>.contribute,#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
+#queuePanel .queue-contribution>.contribute{padding-top:0}
+#queuePanel .queue-contribution>.contribute h3{font-size:1.05rem;letter-spacing:0;text-transform:none;color:var(--text)}
+#queuePanel .queue-contribution .queue-add-links a:first-child{border-color:var(--border)}
+#queuePanel .queue-contribution .queue-add-links a:hover{border-color:var(--accent)}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
+#queuePanel .queue-contribution>.queue-transfer-summary{padding-bottom:0}
+#queuePanel .queue-contribution .transfer-journey{border:0;border-top:var(--hair);border-radius:0;background:transparent;padding:var(--sc-space-sm) 0;margin:var(--sc-space-sm) 0}
+#queuePanel .queue-contribution #linkAcquisition>summary{min-height:44px}
+@media(max-width:560px){
+  #queuePanel .queue-management-row{align-items:flex-start}
+  #queuePanel .queue-management #queueSelectionCount{flex:1 1 100%}
+  #queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}
+}
+"""
