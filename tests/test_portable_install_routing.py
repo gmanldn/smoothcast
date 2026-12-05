@@ -79,7 +79,7 @@ def test_fresh_install_routes_to_new_saved_location(entry, tmp_path):
     module._installed_root.side_effect = [None, installed]
     assert module.main([]) == 0
     module._bootstrap.assert_called_once_with("linux")
-    module._launch_installed.assert_called_once_with(installed, [])
+    module._launch_installed.assert_called_once_with(installed, ["--web-daemon"])
     runtime.main.assert_not_called()
     module._install_desktop.assert_not_called()
 
@@ -97,11 +97,14 @@ def test_installed_entry_does_not_recurse(entry):
     module._installed_root.return_value = ROOT
     assert module.main([]) == 0
     module._launch_installed.assert_not_called()
-    runtime.main.assert_called_once_with([], prechecked=True)
+    runtime.main.assert_called_once_with(["--web-daemon"], prechecked=True)
 
 
 def test_existing_primary_still_precedes_bootstrap(entry):
     module, runtime = entry
+    # A first normal run now installs before anything else (#3792); an
+    # already-installed entry must still defer to the existing primary.
+    module._installed_root.return_value = ROOT
     runtime.ensure_single_instance.return_value = 0
     assert module.main([]) == 0
     runtime.runtime_ready.assert_not_called()
@@ -193,7 +196,7 @@ def test_checkout_updates_registered_install_before_handoff(entry, tmp_path):
     assert module.main([]) == 0
     sys.modules["checkout_refresh"].refresh.assert_not_called()
     sys.modules["installed_update"].refresh.assert_called_once()
-    module._launch_installed.assert_called_once_with(tmp_path, [], updated=True)
+    module._launch_installed.assert_called_once_with(tmp_path, ["--web-daemon"], updated=True)
     runtime.main.assert_not_called()
 
 def test_version_query_never_refreshes_installed_files(entry, tmp_path):
@@ -224,7 +227,7 @@ def test_registered_root_repairs_missing_runtime_in_place(entry):
     runtime.runtime_ready.side_effect = [False, True]
     assert module.main([]) == 0
     module._bootstrap.assert_called_once_with("linux", in_place=True)
-    runtime.main.assert_called_once_with([], prechecked=True)
+    runtime.main.assert_called_once_with(["--web-daemon"], prechecked=True)
 
 
 def test_compatibility_wrapper_delegates_all_arguments(monkeypatch):
@@ -266,7 +269,7 @@ def test_relaunched_build_does_not_repeat_remote_check(entry, monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_UPDATE_APPLIED", "1")
     assert module.main([]) == 0
     sys.modules["installed_update"].refresh.assert_not_called()
-    runtime.main.assert_called_once_with([], prechecked=True)
+    runtime.main.assert_called_once_with(["--web-daemon"], prechecked=True)
 
 
 def test_clean_start_names_latest_confirmed_develop_build(entry):
@@ -285,7 +288,7 @@ def test_clean_start_names_latest_confirmed_develop_build(entry):
     assert module.main([]) == 0
     sys.modules["checkout_refresh"].announce.assert_called_once_with(
         (2, 0, 5), revision, "Starting latest develop version", latest_develop=True)
-    runtime.main.assert_called_once_with([], prechecked=True)
+    runtime.main.assert_called_once_with(["--web-daemon"], prechecked=True)
 
 def _real_sc():
     loader = importlib.machinery.SourceFileLoader("sc_real_launcher", str(ROOT / "sc.py"))
@@ -362,7 +365,7 @@ def test_updater_child_can_launch_under_parent_update_lock(entry, tmp_path, monk
                         lambda destination, **kw: wait(destination, timeout=0, **kw))
     with install_location.update_lock(installed):
         assert module.main([]) == 0
-    runtime.main.assert_called_once_with([], prechecked=True)
+    runtime.main.assert_called_once_with(["--web-daemon"], prechecked=True)
     sys.modules["installed_update"].refresh.assert_not_called()
 
 

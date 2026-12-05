@@ -415,7 +415,8 @@ def _main(argv: list[str] | None = None) -> int:
         return launch.main(args)
 
     if target is not None and installed is None and not version_query:
-        if not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args):
+        if (not portable and "--boot" not in args and not os.environ.get("SMOOTHCAST_HANDOFF")
+                and not {"--minimised", "--minimized"}.intersection(args)):
             # A normal first run installs the explicitly invoked application;
             # portable mode remains a deliberate separate choice. Subsequent
             # installed launches use only the official remote for updates.
