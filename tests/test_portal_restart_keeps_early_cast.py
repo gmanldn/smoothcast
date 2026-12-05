@@ -1,6 +1,5 @@
 """An in-place portal restart must not interrupt an active cast's media input (#4011)."""
 import sys
-import threading
 from io import BytesIO
 from types import SimpleNamespace
 
