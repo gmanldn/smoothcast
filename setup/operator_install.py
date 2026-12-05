@@ -36,6 +36,8 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         return 2
     launch_args = ["--web-daemon"] if launch_args is None else list(launch_args)
     try:
+        import launch
+        launch_args = launch.media_arguments_from_caller(launch_args, Path.cwd())
         root = install_location.select_directory(target, explicit=destination, yes=yes)
         registered = install_location.previous_directory(target)
         if (root / ".git").exists():
