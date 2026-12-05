@@ -27,6 +27,7 @@ import portal_cast_upload
 import portal_commands
 import portal_dispatch
 import portal_host_ops
+import lan_sweep
 import portal_host_receivers
 import portal_status
 import portal_uploads
@@ -335,6 +336,13 @@ class HostedPortal:
             uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         self.server.status_peek = host._portal_status.peek
+        self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
+        self.sweeper = lan_sweep.Sweeper(
+            network=lan_sweep.own_address_network(str(self.server.server_address[0])),
+            busy=lambda: bool(host.receivers.scan_busy or host.owner.snapshot().get("busy")),
+            enabled=host.cfg.get("survey_scan", True) is not False)
+        self.server.survey_sweeper = self.sweeper
+        self.server.survey_prefs_save = self._save_survey_scan
         self.server.after_command = host._publish_portal_status
         # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
         self.on_pin_rotated: Callable[[str], object] | None = None
@@ -368,6 +376,10 @@ class HostedPortal:
             error_log.log("Could not republish the new House PIN", exc_info=True,
                           code="runtime.background_job_failed")
 
+    def _save_survey_scan(self, value: bool) -> None:
+        self.host.cfg["survey_scan"] = bool(value)
+        self.host._save(self.host.cfg)
+
     def persist_port(self) -> None:
         """Migrate legacy automatically saved ports, never persist a fallback."""
         portal = settings.PortalSettings.from_config(self.host.cfg)
@@ -378,6 +390,7 @@ class HostedPortal:
     def close(self) -> None:
         self.host._closing = True
         self.host.receivers.close()
+        self.sweeper.close()
         self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
         self.presence.close()
         self.host._entry_name = None
@@ -402,6 +415,8 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
                           env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
     host.receivers.restore()
     host.receivers.start_periodic()
+    if env.get("SMOOTHCAST_TEST_CONTEXT") != "1":  # the harness never looks at a real LAN (#710)
+        hosted.sweeper.start()
     return hosted
 
 

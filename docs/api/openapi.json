@@ -371,6 +371,18 @@
         ],
         "type": "object"
       },
+      "SurveyPrefs": {
+        "additionalProperties": false,
+        "properties": {
+          "scan": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scan"
+        ],
+        "type": "object"
+      },
       "UploadAnnounce": {
         "properties": {
           "files": {
@@ -2340,6 +2352,79 @@
         "summary": "Playback, queue, room presence, receiver state and link acquisitions",
         "tags": [
           "room"
+        ]
+      }
+    },
+    "/api/survey": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Site survey of other devices on the local network; addresses, models and non-SmoothCast devices are host only",
+        "tags": [
+          "mesh"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SurveyPrefs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Turn the light local-network scan on or off (host only)",
+        "tags": [
+          "mesh"
         ]
       }
     },
