@@ -108,7 +108,12 @@ def snapshot(db=None, log=None):
     return result
 
 
-def valid_snapshot(value):
+# Wire identifiers once emitted remain valid for retained historical rows.
+# Explicit names only: do not loosen the allowlist for new or arbitrary data.
+RETIRED_ERROR_CODES = frozenset({"app.web_ui_unavailable"})
+
+
+def valid_snapshot(value, *, historical=False):
     required = {"observed_at", "build_sha", "activity", "errors"}
     if (not isinstance(value, dict) or not required <= set(value)
             or not set(value) <= required | {"control_timing", "command_timing",
@@ -122,7 +127,8 @@ def valid_snapshot(value):
             and (not isinstance(value["install_correlation"], str)
                  or not re.fullmatch(r"[0-9a-f]{32}", value["install_correlation"]))):
         return False
-    for key, allowed in (("activity", EVENTS), ("errors", errors.CATALOGUE)):
+    allowed_errors = set(errors.CATALOGUE) | (RETIRED_ERROR_CODES if historical else set())
+    for key, allowed in (("activity", EVENTS), ("errors", allowed_errors)):
         counts = value[key]
         if not isinstance(counts, dict) or any(
             k not in allowed or type(v) is not int or not 0 <= v <= 262144
@@ -172,7 +178,7 @@ def advance(ring, entry):
             or type(ring["schema"]) is not int or ring["schema"] != 1
             or not isinstance(ring["snapshots"], list)
             or len(ring["snapshots"]) > CAPACITY
-            or not all(valid_snapshot(x) for x in ring["snapshots"])
+            or not all(valid_snapshot(x, historical=True) for x in ring["snapshots"])
             or not valid_snapshot(entry)):
         raise ValueError("invalid telemetry ring")
     old = ring["snapshots"]
