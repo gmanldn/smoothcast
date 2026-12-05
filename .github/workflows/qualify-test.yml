@@ -211,7 +211,11 @@ jobs:
     name: Mark covered tickets tested
     continue-on-error: true
     needs: [plan, regressions, verify, promote]
-    if: needs.promote.outputs.promoted == 'true'
+    # Green: every covered ticket. Red: only tickets no new failing test touches
+    # (`mark --scoped`), so a failure elsewhere never holds back unrelated work.
+    if: >-
+      always() && needs.plan.outputs.qualify == 'true' && needs.promote.result == 'success' &&
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -220,19 +224,34 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
+      - name: Download every lane's JUnit evidence for this exact commit
+        if: needs.promote.outputs.promoted != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}-*'
+          path: ${{ runner.temp }}/junit
       - name: Comment on each covered open ticket
         env:
           # Same owner token as promotion; the job token stays read-only.
           GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
           PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
           KNOWN_RED: ${{ needs.promote.outputs.known_red }}
+          PROMOTED: ${{ needs.promote.outputs.promoted }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          EVIDENCE: ${{ runner.temp }}/junit
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; tickets were not marked"; exit 0; }
           status=0
+          scoped=()
+          if [ "$PROMOTED" != true ]; then
+            scoped=(--scoped --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
+                    --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE")
+          fi
           python3 scripts/ci/promote_test.py mark --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
-            --run-url "$RUN_URL" --known-red "${KNOWN_RED:-0}" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            --run-url "$RUN_URL" --known-red "${KNOWN_RED:-0}" "${scoped[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # Marking is a notice: a comment failure must never turn a green qualification red.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then
             echo "::warning::some covered tickets were not marked (exit $status)"

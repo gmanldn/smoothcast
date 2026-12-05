@@ -244,9 +244,11 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
     assert "previous_test: ${{ steps.plan.outputs.previous_test }}" in plan
     mark = text.split("\n  mark:\n", 1)[1]
     assert "needs: [plan, regressions, verify, promote]" in mark
-    assert "if: needs.promote.outputs.promoted == 'true'" in mark
+    # Red runs mark only tickets outside every new failing test's scope; cancelled lanes mark nothing.
+    assert "needs.promote.result == 'success'" in mark
+    assert "!contains(needs.*.result, 'cancelled')" in mark
+    assert '[ "$PROMOTED" != true ]' in mark and "--scoped" in mark
     assert '--known-red "${KNOWN_RED:-0}"' in mark
-    assert "always()" not in mark
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in mark
     assert '--from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in mark
     assert "persist-credentials: false" in mark
