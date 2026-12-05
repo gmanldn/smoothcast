@@ -112,7 +112,8 @@ def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
 def _continuous_metadata(previous, current):
     """Retain identity evidence across partial samples of a proven media session.
 
-    Live time, duration, commands and volume are never carried forward.
+    Live time, commands and volume are never carried forward. Confirmed finite
+    duration can survive a sparse report of the same proven media session.
     Mirroring may change source tabs without changing its transport session.
     """
     if (not previous or playback_state.external_is_mirroring(previous)
@@ -151,6 +152,17 @@ def _continuous_metadata(previous, current):
         meta["title"] = old_title
     if meta:
         result["media_metadata"] = meta
+    # A sparse status push is not a new source. Preserve the last measured
+    # length only under the exact session fence above; explicit zero, a new
+    # duration, a live transition or an out-of-range position wins.
+    prior_length = _reported_seconds(previous.get("duration"))
+    position = _reported_seconds(current.get("current_time"))
+    if (current.get("duration") is None and prior_length
+            and prior_length <= playback_state.MAX_EXTERNAL_RUNTIME
+            and str(previous.get("stream_type") or "").upper() != "LIVE"
+            and str(current.get("stream_type") or "").upper() != "LIVE"
+            and (position is None or position <= prior_length)):
+        result["duration"] = prior_length
     return result
 
 
