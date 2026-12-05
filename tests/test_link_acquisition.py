@@ -1472,3 +1472,10 @@ def test_exact_youtube_metadata_uses_independent_bounded_slot(monkeypatch):
             acquisition._DURATION_SLOT.release()
     finally:
         acquisition._SEARCH_SLOT.release()
+
+
+def test_publisher_film_catalogue_includes_cosmos_laundromat():
+    # Reviewed upstream identity from webtorrent/docs/free-torrents.md.
+    assert ("Cosmos Laundromat", "cosmos-laundromat",
+            "c9e15763f722f23e98a29decdfae341b98d53056") in acquisition._WEBTORRENT_FILMS
+    assert len({digest for _, _, digest in acquisition._WEBTORRENT_FILMS}) == len(acquisition._WEBTORRENT_FILMS)
