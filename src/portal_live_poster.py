@@ -108,7 +108,7 @@ async function lpFetchCover(){
       if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
       lpPaint(bitmap,480);lpKind("art");
     }finally{bitmap.close()}
-  }catch(_){if(tk===coverToken&&session===csrf)lpMissingCover()}
+  }catch(_){if(coverFlight===controller&&tk===coverToken&&session===csrf)lpMissingCover()}
   finally{
     clearTimeout(deadline);if(coverFlight===controller)coverFlight=null;
     if(again&&current())retryTimer=setTimeout(()=>{retryTimer=null;void lpFetchCover()},RETRY*coverTries);
