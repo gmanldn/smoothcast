@@ -113,8 +113,10 @@ class MediaKnowledge:
                     identity TEXT NOT NULL, facts TEXT NOT NULL, observed_at REAL NOT NULL,
                     PRIMARY KEY(identity, facts))""")
                 db.execute("CREATE INDEX IF NOT EXISTS receiver_facts_age ON receiver_facts_v1(observed_at)")
-                inserted = db.execute("INSERT OR IGNORE INTO receiver_facts_v1 VALUES (?, ?, ?)",
-                                      (identity, payload, now)).rowcount
+                inserted = db.execute("""INSERT INTO receiver_facts_v1 VALUES (?, ?, ?)
+                    ON CONFLICT(identity, facts) DO UPDATE SET observed_at=excluded.observed_at
+                    WHERE receiver_facts_v1.observed_at < ?""",
+                                      (identity, payload, now, now - 86400)).rowcount
                 if inserted:
                     db.execute("""DELETE FROM receiver_facts_v1 WHERE identity=? AND facts IN (
                         SELECT facts FROM receiver_facts_v1 WHERE identity=?
