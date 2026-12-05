@@ -550,3 +550,81 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             assert not any(action in {"queue_add", "cast_upload"} for action, _ in rig.calls)
         finally:
             browser.close()
+
+
+def test_room_status_is_before_all_blades_in_document_order():
+    from html.parser import HTMLParser
+
+    class IDs(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.ids = []
+        def handle_starttag(self, tag, attrs):
+            self.ids.extend(value for key, value in attrs if key == "id")
+
+    parser = IDs()
+    parser.feed(portal._page().decode())
+    assert parser.ids.count("errorDash") == 1
+    assert (parser.ids.index("dashboard") < parser.ids.index("errorDash")
+            < parser.ids.index("homePanel") < parser.ids.index("queuePanel")
+            < parser.ids.index("peoplePanel"))
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("width", [390, 820, 1440])
+def test_queue_room_layout_no_stagger_or_sticky_anchor_occlusion(width):
+    from playwright.sync_api import sync_playwright
+
+    rig = PortalRig(queue=[{"id": "q1", "title": "Clip", "name": "clip.mp4"}])
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": width, "height": 800},
+                                          service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Layout test")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for()
+                for blade, companion in (("queuePanel", "peoplePanel"), ("peoplePanel", "queuePanel")):
+                    page.locator(f'nav a[href="#{blade}"]').click()
+                    page.locator(f"#{blade}").wait_for()
+                    for message in ("", "Example status message"):
+                        # Use a synthetic status; test layout, not network failure.
+                        layout = page.evaluate("""message => {
+                          const status = document.getElementById('errorDash');
+                          status.textContent = message;
+                          const rect = id => {
+                            const box = document.getElementById(id).getBoundingClientRect();
+                            return {top: box.top, bottom: box.bottom, left: box.left, right: box.right};
+                          };
+                          return {queue: rect('queuePanel'), room: rect('peoplePanel'),
+                                  status: rect('errorDash'), width: document.documentElement.scrollWidth,
+                                  inner: innerWidth};
+                        }""", message)
+                        assert layout["width"] <= layout["inner"]
+                        if width >= 820:
+                            assert page.locator(f"#{companion}").is_visible()
+                            assert abs(layout["queue"]["top"] - layout["room"]["top"]) <= 1
+                            assert layout["queue"]["right"] <= layout["room"]["left"]
+                            if message:
+                                assert layout["status"]["bottom"] <= layout["queue"]["top"]
+                        else:
+                            assert not page.locator(f"#{companion}").is_visible()
+                page.evaluate("document.getElementById('errorDash').textContent = ''")
+                page.locator('nav a[href="#queuePanel"]').click()
+                page.locator("#queuePanel").wait_for()
+                page.evaluate("location.hash = '#linkAcquisition'")
+                page.wait_for_function("""() => location.hash === '#linkAcquisition' &&
+                  document.getElementById('linkAcquisition').getBoundingClientRect().top >=
+                  document.querySelector('#dashboard nav').getBoundingClientRect().bottom - 1""")
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()

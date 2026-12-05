@@ -155,6 +155,8 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 .advanced-grid>section{margin:0;box-shadow:none;border:1px solid var(--line);min-width:0}
 .advanced-grid h3{font-size:1rem;margin:0 0 var(--sc-space-sm)}
 #dashboard #errorDash:not(:empty){background:var(--input);padding:var(--sc-space-md);border-radius:var(--sc-radius-sm)}
+/* An empty live region stays mounted for announcements, but occupies no grid row. */
+#dashboard>#errorDash:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #queuePanel #uploadCard{min-width:0;margin-top:var(--sc-space-md);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);box-shadow:none}
 #uploadCard #videoFile{max-width:100%}
 .transfer-journey{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);min-width:0}
@@ -273,7 +275,7 @@ main{padding-top:6px}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
 #dashboard>#mediaPanel{grid-column:1/-1}
 #dashboard nav a[aria-current="page"]{border-color:var(--accent);font-weight:750}
-#dashboard section,#advancedPanel{scroll-margin-top:calc(var(--bar-h) + 70px)}
+#dashboard section,#advancedPanel,#dashboard :target{scroll-margin-top:calc(var(--bar-h) + 80px)}
 section,.welcome,#advancedPanel{border-radius:var(--r-lg);border:1px solid var(--line);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 6%,transparent) inset,0 14px 34px var(--shadow)}
 .advanced-grid>section,.transfer-journey,.help .help-body,#login .steps li{border-radius:var(--r-md)}
 input,select{border-radius:var(--r-sm)}
@@ -492,7 +494,7 @@ body:has(#dashboard:not([data-room-blade])) #barNow,body:has(#dashboard[data-roo
 body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:560px){.brand h1{display:block;font-size:1.02rem}.brand .sc-version{font-size:.58rem;overflow-wrap:normal}.home-btn{min-height:44px;width:44px;padding:0;justify-content:center}.home-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.bar-now{max-width:34vw;min-height:44px}}
 /* Section tabs: one segmented control. */
-#dashboard nav{justify-self:start;max-width:100%;margin:var(--sc-space-sm) 0 2px;padding:5px;gap:2px;border:var(--hair);border-radius:var(--sc-radius-pill);background:color-mix(in srgb,var(--card) 86%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);scrollbar-width:none}
+#dashboard nav{justify-self:start;max-width:100%;margin:var(--sc-space-sm) 0 2px;padding:5px;gap:2px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--card);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);scrollbar-width:none}
 #dashboard nav a{min-height:44px;padding:0 17px;border:0;border-radius:var(--sc-radius-pill);font-size:.9rem;font-weight:620;color:var(--muted)}
 #dashboard nav a:hover{background:var(--tint);color:var(--text)}
 #dashboard nav a[aria-current="page"]{background:var(--accent);color:var(--on-accent);font-weight:720}
@@ -753,7 +755,7 @@ CSS += r"""
   /* Up Next and Room side by side; the repeated #dashboard lifts these over the one-blade-at-a-time hide rules. */
   #dashboard#dashboard#dashboard[data-room-blade="queuePanel"]>#peoplePanel,
   #dashboard#dashboard#dashboard[data-room-blade="peoplePanel"]>#queuePanel{display:block}
-  #dashboard[data-room-blade="queuePanel"]>#queuePanel,#dashboard[data-room-blade="peoplePanel"]>#queuePanel{grid-column:1}
+  #dashboard[data-room-blade="queuePanel"]>#queuePanel,#dashboard[data-room-blade="peoplePanel"]>#queuePanel{grid-column:1;align-self:start}
   #dashboard[data-room-blade="queuePanel"]>#peoplePanel,#dashboard[data-room-blade="peoplePanel"]>#peoplePanel{grid-column:2;align-self:start}
 }
 @media(prefers-reduced-motion:reduce){.room-card{transition:none}}
