@@ -10,8 +10,6 @@ private-LAN address from the harness env contract (``SMOOTHCAST_PORTAL_*``).
 from __future__ import annotations
 
 import ipaddress
-import math
-import os
 import secrets
 import sys
 import threading
@@ -20,20 +18,16 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import error_log
-import guest_messages
 import headless_portal_room
 import portal
-import portal_cast_upload
 import portal_commands
 import portal_cover
 import portal_preview
 import portal_dispatch
-import portal_host_ops
 import lan_sweep
-import portal_host_receivers
 import portal_status
 import portal_uploads
-from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id, up_next_title
+from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
 import paths
@@ -41,16 +35,15 @@ from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
 import headless_external
 import state_labels
-import task_runtime
-from web_scrub_preview import Source
 from headless_owner import HeadlessOwner
+from headless_portal_ops import TRANSPORT_OPERATIONS, HeadlessOpsMixin  # noqa: F401
+from headless_portal_preview import HeadlessPreviewMixin
+from headless_portal_transport import NO_RECEIVER_REASON, HeadlessTransportMixin  # noqa: F401
 from portal_errors import PortalRequestError
 
-TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute"})
-NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
 
 
-class HeadlessPortalHost(PortalQueueMixin):
+class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPreviewMixin, PortalQueueMixin):
     """The portal-facing state of a windowless owner (attribute contract of ``MainWindow``)."""
 
     if TYPE_CHECKING:  # bound at runtime by PortalQueueMixin's delegating methods
@@ -244,225 +237,9 @@ class HeadlessPortalHost(PortalQueueMixin):
         self._publish_preview(doc, room["item"] if active else None)
         return doc
 
-    def _preview_submit(self, work, lane="media") -> None:
-        runtime = task_runtime.shared()
-        if self._preview_scope is None:
-            self._preview_scope = runtime.scope()
-        if runtime.submit(lane, self._preview_scope, lambda _scope: work()) is None:
-            raise RuntimeError("preview worker unavailable")
-
-    def _cover_submit(self, work) -> None:
-        try:
-            self._preview_submit(work, "disk")
-        except RuntimeError:
-            pass  # placeholder remains; optional artwork must not break status
-
-    def _publish_preview(self, doc: dict, item: str | None) -> None:
-        """Wire the existing opaque-token bridges to the actual headless LOAD."""
-        server = getattr(self._portal, "server", None)
-        if server is None:
-            return
-        published = self.owner.preview_media(item) if item and not self._closing else None
-        source = cover = None
-        if published is not None:
-            generation, info = published
-            from video_settings import VideoSettings
-            name = getattr(self, "_portal_queue_display_names", {}).get(item)
-            title, year = portal_cover.parse_title(name or info.path.name)
-            cover = portal_cover.Cover(info.path, title, year, info.is_audio_only,
-                                      VideoSettings.from_config(self.cfg).show_cover_art)
-            duration = doc["duration"]
-            if (info.has_video and type(duration) in (int, float) and math.isfinite(duration)
-                    and duration > 0 and type(info.video_stream_index) is int
-                    and info.video_stream_index >= 0):
-                source = Source(generation, info.path, duration, info.video_stream_index)
-        external = doc.get("external")
-        provider = getattr(server, "link_readiness_provider", None)
-        if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
-            url = portal_cover.canonical_external_art(external.get("artwork"))
-            policy = "external_duration_lookup" if url and url.startswith("https://i.ytimg.com/") else "external_title_duration_lookup"
-            if url and self.cfg.get(policy, config_defaults.DEFAULTS[policy]) is True:
-                cover = portal_cover.ExternalCover(url, external.get("title") or "External stream",
-                                                  None, external.get("receiver") or "")
-        preview = getattr(server, "preview_bridge", None)
-        art = getattr(server, "cover_bridge", None)
-        if preview is not None:
-            doc["preview_id"] = preview.publish(source, allow_decode=bool(
-                doc["can_seek"] and not doc["busy"] and doc["state"] in {"PLAYING", "PAUSED"}))
-            doc["can_preview"] = doc["preview_id"] is not None
-        if art is not None:
-            if isinstance(cover, portal_cover.ExternalCover):
-                doc["cover_id"] = art.publish(
-                    cover, start=lambda work: self._preview_submit(work, "network"),
-                    retry_after=60.0,
-                    resolve=lambda c, cancelled: portal_cover.fetch_external(
-                        c, provider, lambda: self._closing or cancelled()))
-            else:
-                doc["cover_id"] = art.publish(cover)
-            doc["cover_title"] = cover.title if cover else None
-            doc["cover_year"] = cover.year if cover else None
-
-    def _external_status(self, active: bool) -> dict | None:
-        """The bound receiver's external media, or with none bound, a discovered one's."""
-        if active or self.owner.loading():
-            return None
-        port = self.owner.bound_port()
-        if port is not None and not self.owner.external.active(getattr(port, "name", None)):
-            return None
-        return self.owner.external.snapshot()
-
-    def _observer_port(self, kind: str, device: object) -> object:
-        """A passive observer for a discovered receiver (never launches an app or STOPs)."""
-        if kind == "cast":
-            import cast_receiver_port
-            return cast_receiver_port.CastReceiverPort(
-                headless_discovery.cast_address(device.host, device.port), cfg=self.cfg)
-        import dlna_receiver_port
-        return dlna_receiver_port.DlnaReceiverPort(device, cfg=self.cfg)
-
-    def _transport(self, operation: str, payload: dict) -> str:
-        """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
-        status = self.owner.room.snapshot()["playback"]["status"]
-        args: dict = {}
-        if operation == "play_pause":
-            command = "pause" if status == "playing" else "resume"
-            external = self._external_status(self.now_playing is not None)
-            if external is not None:  # another app's media: toggle from what the receiver shows
-                command = "resume" if external["paused"] else "pause"
-        elif operation == "stop":
-            command = "stop"
-        elif operation == "volume":
-            value = payload.get("value")
-            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
-                raise PortalRequestError(400, "Volume must be from 0 to 100")
-            command, args = "volume", {"level": value / 100}
-        elif operation == "mute":
-            muted = payload.get("value")  # absent: toggle from a fresh receiver read
-            if muted is not None and not isinstance(muted, bool):
-                raise PortalRequestError(400, "Mute must be on or off")
-            command, args = "mute", {"muted": muted}
-        else:
-            value = payload.get("value")
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise PortalRequestError(400, "Seek position must be a number")
-            command, args = "seek", {"position": float(value)}
-        reply = self.owner.handle(command, args)
-        self._publish_portal_status()
-        if not reply.get("accepted"):
-            if reply.get("reason") == "no_volume_control":
-                raise PortalRequestError(409, f"Receiver {command} is unavailable")
-            if reply.get("reason") == "not_seekable":
-                raise PortalRequestError(409, "This stream cannot be moved from SmoothCast")
-            if reply.get("reason") == "mute_state_unknown":
-                raise PortalRequestError(409, "The receiver did not report its mute state")
-            raise PortalRequestError(409, NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner"
-                                     else "There is nothing playing" if reply.get("reason") == "not_playing"
-                                     else "The receiver did not accept that command.")
-        return "Command received; checking receiver state."
-
     def _publish_portal_status(self) -> None:
         self._crawl_sync()
         self._portal_status.publish(self.status())
-
-    # -- Up Next crawl (#423, #2071): probe + scrub stills for queued items ------
-    _queue_crawler = None
-    _crawl_last: tuple | None = None
-
-    def enable_queue_crawl(self, crawler=None) -> None:
-        """Start crawling queued media in the background (production wiring only)."""
-        import queue_crawl
-        self._queue_crawler = crawler or queue_crawl.QueueCrawler(
-            queue_crawl.thread_submit,
-            busy=lambda: self._closing or bool(self.owner.loading()))
-        self._crawl_last = None
-        self._crawl_sync()
-
-    def _crawl_sync(self) -> None:
-        """Reconcile the crawl with the queue; only when the queue or playing item changed."""
-        crawler = self._queue_crawler
-        if crawler is None or self._closing:
-            return
-        try:
-            seen = (tuple(self.queue), self.now_playing)
-            if seen != self._crawl_last:
-                self._crawl_last = seen
-                crawler.sync(*seen)
-        except Exception:  # noqa: BLE001 - a crawl problem must never break status publishing
-            pass
-
-    # -- portal operations ------------------------------------------------------
-    def dispatch(self, scheduler) -> Callable[[str, dict], object]:
-        def run(operation: str, payload: dict) -> object:
-            return portal_dispatch.dispatch(self, operation, payload, scheduler=scheduler)
-        return run
-
-    def _portal_upload_target(self) -> dict:
-        view = self.owner.receiver_view()
-        return portal_host_ops.upload_target(
-            self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
-            state=view["state"], has_info=view["has_info"], active=view["active"])
-
-    def _cast_upload(self, payload: dict) -> str:
-        """A guest's finished upload, cast now: the desktop's ``portal_cast_upload`` (#3507)."""
-        if payload.get("early"):
-            # No growing-file HLS here, and a partial file must never be direct-cast.
-            # Transient: the finished upload is cast when it completes.
-            raise PortalRequestError(409, "Casting starts when the upload finishes.")
-        self._upload_contributor = PortalQueueController(self)._portal_contributor(payload)
-        return portal_cast_upload.cast_upload(self, payload)
-
-    def set_selection(self, path: str) -> None:
-        """Select a cast-now upload, adding it to Up Next for its guest if needed."""
-        if path not in self.queue:
-            PortalQueueController(self)._portal_enqueue_contributed(
-                path, self._upload_contributor, "upload")
-            if path not in self.queue:
-                raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")
-        self.selected_index = self.queue.index(path)
-
-    def _portal_handle(self, operation: str, payload: dict) -> object:
-        if self._closing:
-            raise PortalRequestError(503, "SmoothCast is shutting down")
-        key = payload.get("_portal_auth_key")
-        server = getattr(self._portal, "server", None)
-        if key is not None and (server is None or not server.session_key_active(key)):
-            raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
-        if operation in {"settings_read", "settings_update", "room_rename"}:
-            portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
-            if operation == "settings_read":
-                return portal_host_ops.settings_read(self.cfg)
-            if operation == "room_rename":
-                return portal_host_ops.room_rename(self.cfg, payload, save=self._save)
-            return portal_host_ops.settings_update(self.cfg, payload, save=self._save)
-        if operation == "host_receivers":
-            return portal_host_receivers.apply(self, payload)
-        if operation == "music_autogain":
-            return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
-        if operation == "upload_target":
-            return self._portal_upload_target()
-        if operation == "cast_upload":
-            return self._cast_upload(payload)
-        if operation == "status":
-            return self.status()
-        if operation in TRANSPORT_OPERATIONS:
-            return self._transport(operation, payload)
-        if operation == "recover":  # the room page's one-click recovery (#3579, #3062)
-            refused = self.owner.recover(payload.get("token"), closing=self._closing)
-            if refused:
-                raise PortalRequestError(409, refused)
-            return "Recovery started; the dashboard will refresh with receiver state."
-        # A standalone test/embedding host may have no checkpoint. Production
-        # installs bind the profile's durable writer before serving delivery.
-        if operation == "queue_add" and not self.queue_delivery_authorised:
-            raise PortalRequestError(503, "This node does not own the durable room queue.")
-        handled = self._portal_queue_action(operation, payload)
-        if operation == "queue_add" and self.on_queue_delivery is not None:
-            path = str(self._portal_upload_path(payload))
-            if not self.on_queue_delivery(path):
-                raise PortalRequestError(503, "Media received; queue recovery is not saved yet. Retry shortly.")
-        if handled is None:
-            raise PortalRequestError(400, "Unsupported action")
-        return handled
 
 
 def bind_address(env: Mapping[str, str]) -> tuple[str, int] | None:
@@ -512,10 +289,7 @@ class HostedPortal:
         self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit)
         self.server.cover_bridge = portal_cover.CoverBridge(host._cover_submit)
         host._portal = SimpleNamespace(server=self.server)
-        # Tests never crawl real media unless asked; SMOOTHCAST_QUEUE_CRAWL=0 opts out.
-        flag = os.environ.get("SMOOTHCAST_QUEUE_CRAWL")
-        if flag == "1" or (flag != "0" and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1"):
-            host.enable_queue_crawl()
+        host.enable_queue_crawl_from_env()
         self.publish()
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
@@ -558,8 +332,7 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
-        if self.host._queue_crawler is not None:
-            self.host._queue_crawler.close()
+        self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)
         self.server.cover_bridge.publish(None)
         if self.host._preview_scope is not None:
