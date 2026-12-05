@@ -51,3 +51,34 @@ def test_unknown_duration_harvested_without_inventing_timeline(tmp_path):
     assert index.get("qh:example") == summary
     index.delete("qh:example")
     assert not index.get_facts("qh:example")
+
+
+def test_expired_or_cancelled_queued_harvest_can_retry(tmp_path):
+    from concurrent.futures import Future
+
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    pending = []
+
+    def submit(fn):
+        future = Future()
+        pending.append((fn, future))
+        return future
+
+    harvester = LocalProbeHarvester(index=index, submit=submit, key_of=lambda p: "qh:example")
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    harvester.observe(path, identity, probe())
+    assert len(pending) == 1
+    pending.pop()[1].cancel()
+    harvester.observe(path, identity, probe())
+    assert len(pending) == 1
+    pending.pop()[1].set_result(None)  # deadline expired before invocation
+    harvester.observe(path, identity, probe())
+    fn, future = pending.pop()
+    fn()
+    future.set_result(None)
+    assert index.get("qh:example").duration == 120
+    harvester.observe(path, identity, probe())
+    assert not pending
