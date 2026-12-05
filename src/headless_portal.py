@@ -80,7 +80,9 @@ class HeadlessPortalHost(PortalQueueMixin):
         self._portal: object | None = None
         self._preview_scope = None
         self.queue_durations: dict = {}
-        self.on_queue_change: Callable[[], None] = lambda: None  # the daemon saves its checkpoint
+        self.on_queue_change: Callable[[], object] = lambda: None  # the daemon saves its checkpoint
+        self.on_queue_delivery: Callable[[str], bool] | None = None
+        self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
@@ -422,7 +424,15 @@ class HeadlessPortalHost(PortalQueueMixin):
             if refused:
                 raise PortalRequestError(409, refused)
             return "Recovery started; the dashboard will refresh with receiver state."
+        # A standalone test/embedding host may have no checkpoint. Production
+        # installs bind the profile's durable writer before serving delivery.
+        if operation == "queue_add" and not self.queue_delivery_authorised:
+            raise PortalRequestError(503, "This node does not own the durable room queue.")
         handled = self._portal_queue_action(operation, payload)
+        if operation == "queue_add" and self.on_queue_delivery is not None:
+            path = str(self._portal_upload_path(payload))
+            if not self.on_queue_delivery(path):
+                raise PortalRequestError(503, "Media received; queue recovery is not saved yet. Retry shortly.")
         if handled is None:
             raise PortalRequestError(400, "Unsupported action")
         return handled
