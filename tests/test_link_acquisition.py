@@ -1443,7 +1443,7 @@ def test_exact_youtube_metadata_uses_independent_bounded_slot(monkeypatch):
     from types import SimpleNamespace
     def launch(command, **kwargs):
         assert command[-1] == "https://www.youtube.com/watch?v=abcdefghijk"
-        kwargs["stdout"].write(b'{"id":"abcdefghijk","title":"Example","duration":90}\\n')
+        kwargs["stdout"].write(b'{"id":"abcdefghijk","title":"Example","duration":90}\n')
         kwargs["stdout"].flush()
         return SimpleNamespace(poll=lambda: 0, returncode=0)
     monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
