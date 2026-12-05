@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import store
 import threading
 from typing import Callable, Iterable
 
@@ -99,9 +100,7 @@ class StillStore:
                     meta = directory / "index.json"
                     if not meta.exists():
                         meta.write_text(json.dumps({"step": step, "duration": duration}), "utf-8")
-                temp = target.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-                temp.write_bytes(jpeg)
-                os.replace(temp, target)
+                store.replace_bytes(target, jpeg, durable=False)
             except OSError:
                 return False
         return True
