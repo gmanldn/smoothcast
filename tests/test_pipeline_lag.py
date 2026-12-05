@@ -77,3 +77,15 @@ def test_gather_cache_skips_gh(tmp_path, monkeypatch):
     monkeypatch.setattr(pl, "_run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("gh called")) if a[0][0] == "gh" else None)
     out = pl.gather(Path(tmp_path), now=NOW)
     assert out["queue"] == []
+
+
+def test_last_qualify_skips_plan_only_ticks():
+    """#3766: every develop push ticks the planner; the board reports the last real qualification."""
+    tick = {"databaseId": 3, "status": "completed", "conclusion": "success",
+            "startedAt": "2026-12-05T08:00:00Z", "updatedAt": "2026-12-05T08:01:00Z"}
+    real = {"databaseId": 2, "status": "completed", "conclusion": "failure",
+            "startedAt": "2026-12-05T03:30:00Z", "updatedAt": "2026-12-05T04:40:00Z"}
+    assert pl.real_run([tick, dict(tick, databaseId=4), real]) == real
+    assert pl.real_run([tick]) == tick and pl.real_run([]) is None
+    f = pl.gh_facts(lambda cmd: json.dumps([tick, real]) if "run" in cmd else "[]")
+    assert f["run"] == real

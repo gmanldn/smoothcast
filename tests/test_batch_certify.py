@@ -380,3 +380,122 @@ def test_cache_context_unknown_is_never_a_hit(tmp_path, monkeypatch):
     cache.record("tests/test_b.py", idx, True)
     assert not cache.hit("tests/test_b.py", idx)
     assert not cache.passed
+
+
+# ---------------------------------------------------------------- hosted evidence (#3766)
+
+def _hosted(run_id, sha, cases):
+    return bc.hosted_run(run_id, sha, f"https://ci/{run_id}", [cases])
+
+
+def _ancestry(pairs):
+    return lambda old, new: old == new or (old, new) in pairs
+
+
+def test_hosted_pass_drains_deferral_without_any_local_pytest(tmp_path, monkeypatch):
+    """A descendant hosted run with passing JUnit certifies; pytest is never invoked."""
+    monkeypatch.setattr(bc.process_budget, "run_bounded",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("local pytest ran")))
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py", "tests/sub/test_b.py"], ledger,
+                       files=["src/a.py"], issue=7, unverified=["tests/test_a.py"])
+    run = _hosted(5, "t" * 40, [("tests.test_a", "test_x", "passed"), ("tests.test_a", "test_y", "skipped"),
+                                ("tests.sub.test_b.TestB", "test_z", "passed")])
+    out = bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda sha, path: True)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert out["a" * 40] == entry
+    assert entry["verdict"] == "certified" and entry["tip"] == "t" * 40 and entry["source"] == "hosted"
+    assert entry["runs"] == ["https://ci/5"] and entry["issue"] == 7 and entry["tests"] == 2
+
+
+def test_red_skipped_and_unreported_files_stay_deferred_and_visible(tmp_path):
+    ledger = tmp_path / "l.json"
+    tests = ["tests/test_ok.py", "tests/test_red.py", "tests/test_skip.py", "tests/test_absent.py"]
+    bc.record_deferral("a" * 40, tests, ledger, unverified=["tests/test_ok.py", "tests/test_skip.py"])
+    run = _hosted(5, "t" * 40, [("tests.test_ok", "t", "passed"), ("tests.test_red", "t1", "passed"),
+                                ("tests.test_red", "t2", "failure"), ("tests.test_skip", "t", "skipped")])
+    bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda sha, path: True)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "deferred"
+    assert entry["tests"] == ["tests/test_absent.py", "tests/test_red.py", "tests/test_skip.py"]
+    assert entry["hosted"] == {"drained": 1, "red": ["tests/test_red.py"], "runs": ["https://ci/5"]}
+    assert entry["unverified"] == ["tests/test_skip.py"]
+    assert bc.pending_deferrals(ledger)  # still counted, never silently green
+    assert "1 red in hosted CI" in bc.board_lines(ledger)[0]
+
+
+def test_non_descendant_runs_and_off_develop_shas_are_never_evidence(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py"], ledger)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "t", "passed")])
+    assert bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry(set()),
+                               exists=lambda sha, path: True) == {}
+    assert json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
+
+
+def test_file_deleted_at_the_tested_tip_is_no_longer_owed(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py", "tests/test_gone.py"], ledger)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "t", "passed")])
+    bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda sha, path: path != "tests/test_gone.py")
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "certified" and entry["gone"] == 1 and entry["tests"] == 1
+
+
+def test_older_descendant_pass_discharges_a_file_red_at_the_newest_tip(tmp_path):
+    """Evidence accumulates across descendant runs; a later red never blames the deferred commit."""
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py"], ledger)
+    newest = _hosted(9, "n" * 40, [("tests.test_a", "t", "failure")])
+    older = _hosted(5, "o" * 40, [("tests.test_a", "t", "passed")])
+    pairs = {("a" * 40, "n" * 40), ("a" * 40, "o" * 40)}
+    bc.reconcile_hosted(ledger, [newest, older], is_ancestor=_ancestry(pairs), exists=lambda s, p: True)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "certified" and entry["tip"] == "o" * 40
+
+
+def test_dry_run_writes_nothing_and_concurrent_deferral_is_not_lost(tmp_path):
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("a" * 40, ["tests/test_a.py", "tests/test_b.py"], ledger)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "t", "passed")])
+    before = ledger.read_text()
+    out = bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda s, p: True, dry_run=True)
+    assert out["a" * 40]["tests"] == ["tests/test_b.py"] and ledger.read_text() == before
+    # The drain reads the ledger under its lock: a deferral added before it is kept.
+    bc.record_deferral("a" * 40, ["tests/test_c.py"], ledger)
+    bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda s, p: True)
+    assert json.loads(ledger.read_text())["a" * 40]["tests"] == ["tests/test_b.py", "tests/test_c.py"]
+
+
+def test_batch_certify_timer_reconciles_hosted_evidence_only():
+    """#3766: the periodic unit never runs local pytest; consume stays a manual command."""
+    import install_batch_certify_timer as timer
+    service, _timer = timer.units(Path("/repo"))
+    assert "batch_certify.py reconcile-hosted" in service
+    assert " consume" not in service
+
+
+def test_fetch_skips_plan_only_ticks_once_and_reports_no_evidence(tmp_path, monkeypatch):
+    """#3766: per-push plan ticks have no JUnit; they cost one artifacts call ever, then are remembered."""
+    tick = {"id": 9, "head_sha": "t" * 40, "conclusion": "success"}
+    calls = []
+
+    def gh(path):
+        calls.append(path)
+        if "/workflows/" in path:
+            return {"workflow_runs": [tick]}
+        return {"artifacts": []}
+    monkeypatch.setattr(bc, "_gh_json", gh)
+    assert bc.fetch_hosted_runs("o/r", tmp_path / "c") == []
+    first = len(calls)
+    assert bc.fetch_hosted_runs("o/r", tmp_path / "c") == []
+    assert sum("/artifacts" in c for c in calls[first:]) == 0
+    monkeypatch.setattr(bc, "ledger_path", lambda *a: tmp_path / "l.json")
+    bc.record_deferral("a" * 40, ["tests/test_a.py"], tmp_path / "l.json")
+    monkeypatch.setattr(bc.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})())
+    assert bc.main(["reconcile-hosted"]) == 1
