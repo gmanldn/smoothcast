@@ -697,7 +697,11 @@ def ensure_venv(python: Path, env: dict[str, str], *,
     backup: Path | None = None
     incompatible = (
         original_exists and (
-            not installed.is_file() or not gui_ok(installed, env=env)
+            not installed.is_file()
+            # Probe with the setup environment: an MSYS2 interpreter cannot even
+            # start without its PATH, which must not read as a healthy venv.
+            or not works(installed, "import sys", env=env)
+            or not gui_ok(installed, env=env)
         )
     )
     with _DeferredInterrupt() as interrupt:
