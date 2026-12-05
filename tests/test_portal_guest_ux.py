@@ -271,6 +271,9 @@ const $=id=>fields[id];
   await clicked();
   assert.deepEqual(copied,["http://192.168.1.10:4105/"]);
   assert.match(fields.roomLinkStatus.textContent,/copied/i);
+  fields.roomLinkText.value="http://smoothcast.local/";
+  await clicked();
+  assert.equal(copied.at(-1),"http://smoothcast.local/");
   navigator.clipboard=null;
   await clicked();
   assert.equal(fields.roomLinkText.focused,true);
@@ -854,20 +857,36 @@ def test_invite_qr_registers_handlers_before_loading_and_falls_back_to_the_link(
     block = script[start:script.index("})();", start) + 5]
     harness = r"""
 const assert=require("node:assert/strict");
-function make(){const log=[];const el={hidden:true,handlers:{},log,
-  addEventListener(n,f){log.push("on:"+n);this.handlers[n]=f},
-  removeAttribute(n){log.push("rm:"+n);delete this._src},
-  set src(v){log.push("src");this._src=v},get src(){return this._src}};return el}
-for(const outcome of ["load","error"]){
-  const img=make(),fallback={hidden:true};
-  const $=id=>({inviteQr:img,inviteQrFallback:fallback})[id];
+const log=[],handlers={};
+const img={hidden:true,addEventListener(n,f){log.push("on:"+n);handlers[n]=f},
+  removeAttribute(n){delete this._src},
+  set src(v){log.push("src");this._src=v},get src(){return this._src}};
+const fallback={hidden:true},link={value:""},copy={},hint={};
+const $=id=>({inviteQr:img,inviteQrFallback:fallback,roomLinkText:link,roomLinkCopy:copy,roomLinkHint:hint})[id];
+let poll,requests=0,reply={url:"http://smoothcast.local/",direct_url:"http://192.168.1.5:8080/"};
+const document={hidden:false,addEventListener(){}},window={addEventListener(){}};
+const setInterval=f=>{poll=f};
+const fetch=async(path,opts)=>{requests++;assert.equal(path,"/join-info.json");assert.equal(opts.cache,"no-store");
+  return {ok:!!reply,json:async()=>reply}};
+(async()=>{
   eval(BLOCK);
-  assert.deepEqual(img.log.slice(0,3),["on:load","on:error","src"]);
-  assert.equal(img._src,"/join-qr.png");
-  img.handlers[outcome]();
-  if(outcome==="load"){assert.equal(img.hidden,false);assert.equal(fallback.hidden,true)}
-  else{assert.equal(img.hidden,true);assert.equal(fallback.hidden,false);assert.equal(img._src,undefined)}
-}
+  await new Promise(setImmediate);
+  assert.deepEqual(log.slice(0,3),["on:load","on:error","src"]);
+  assert.equal(link.value,reply.url);assert.equal(copy.disabled,false);
+  assert.equal(img.src,"/join-qr.png?url="+encodeURIComponent(reply.url));
+  assert.match(hint.textContent,/192\.168\.1\.5:8080/);
+  handlers.load();assert.equal(img.hidden,false);
+  await poll();assert.equal(log.filter(x=>x==="src").length,1);
+  reply={url:"http://192.168.1.5:8081/",direct_url:"http://192.168.1.5:8081/"};
+  await poll();assert.equal(link.value,reply.url);assert.equal(img.hidden,true);
+  assert.equal(img.src,"/join-qr.png?url="+encodeURIComponent(reply.url));
+  handlers.error();assert.equal(fallback.hidden,false);assert.equal(img.src,undefined);
+  await poll();handlers.load();assert.equal(img.hidden,false);
+  document.hidden=true;const before=requests;await poll();assert.equal(requests,before);
+  document.hidden=false;reply=null;await poll();
+  assert.equal(link.value,"");assert.equal(copy.disabled,true);assert.equal(img.hidden,true);
+  reply={url:null,direct_url:null};await poll();assert.match(hint.textContent,/No LAN/);
+})().catch(error=>{console.error(error);process.exitCode=1});
 """
     run = subprocess.run(["node", "-"], input=harness.replace("BLOCK", repr(block)),
                          capture_output=True, text=True, timeout=30)
