@@ -8,7 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import os
+import re
+import secrets
 import time
+from collections.abc import Mapping
 
 import streamer_generation
 
@@ -24,6 +27,67 @@ class Identity:
     created_at: float
     argv: tuple[str, ...]
     username: str
+
+
+# Correlation only: tags may be inherited or forged by the same account.
+# Existing OS identity and role/session fences remain the signalling authority.
+TAG_ROLE = "SMOOTHCAST_PROCESS_ROLE"
+TAG_INSTANCE = "SMOOTHCAST_PROCESS_INSTANCE"
+TAG_COHORT = "SMOOTHCAST_PROCESS_COHORT"
+TAG_ROLES = frozenset({"core", "server", "encoder", "caster", "monitor", "local", "probe"})
+_TAG_ID = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class ProcessTag:
+    role: str
+    instance: str
+    cohort: str
+
+
+def parse_tag(env: Mapping[str, str]) -> ProcessTag | None:
+    role = env.get(TAG_ROLE, "")
+    instance = env.get(TAG_INSTANCE, "")
+    cohort = env.get(TAG_COHORT, "")
+    if role not in TAG_ROLES or not _TAG_ID.fullmatch(instance) or not _TAG_ID.fullmatch(cohort):
+        return None
+    return ProcessTag(role, instance, cohort)
+
+
+def tagged_environment(role: str, env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Copy the launch environment; assign a new instance for every spawn.
+
+    A new core owns a new cohort. Other explicitly tagged children inherit
+    the valid parent cohort, or create one for a legacy/standalone launch.
+    No media identifier, PIN, credential or raw argv is included in a tag.
+    """
+    if role not in TAG_ROLES:
+        raise ValueError("unknown SmoothCast process role")
+    result = dict(os.environ if env is None else env)
+    parent = parse_tag(result)
+    instance = secrets.token_hex(16)
+    cohort = parent.cohort if parent is not None and role != "core" else secrets.token_hex(16)
+    result.update({TAG_ROLE: role, TAG_INSTANCE: instance, TAG_COHORT: cohort})
+    return result
+
+
+def inspect_tag(identity: Identity, *, expected_role: str) -> ProcessTag | None:
+    """Read correlation metadata for an independently recognised process.
+
+    The caller must already have recognised the role from the command or
+    registered owner. Reinspect OS identity around environment retrieval;
+    a missing, mismatched or unreadable tag remains unknown. Never use this
+    function to authorise termination or to infer ownership from env alone.
+    """
+    if psutil is None or expected_role not in TAG_ROLES or snapshot(identity.pid) != identity:
+        return None
+    try:
+        tag = parse_tag(psutil.Process(identity.pid).environ())
+    except Exception:  # noqa: BLE001 - inaccessible environment means unknown metadata
+        return None
+    if tag is None or tag.role != expected_role or snapshot(identity.pid) != identity:
+        return None
+    return tag
 
 
 def executable_name(text: str) -> str:
