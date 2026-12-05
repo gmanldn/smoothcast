@@ -6,11 +6,13 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/headless-acceptance.yml'
+      - 'sc.py'
       - 'setup/daemon_default.py'
   pull_request:
     branches: [develop]
     paths:
       - '.github/workflows/headless-acceptance.yml'
+      - 'sc.py'
       - 'setup/daemon_default.py'
       - 'src/sc_core_daemon.py'
       - 'tests/test_headless_e2e.py'
