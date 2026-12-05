@@ -37,6 +37,8 @@ class EntryName:
         self._redirect_factory = redirect_factory
         self._redirect: Any = None
         self._retry_scope: Any = None
+        self._primary = False
+        self._claim_failure: str | None = None
         self._zc: object | None = None
         self._info: object | None = None
         self._lock = threading.Lock()
@@ -46,13 +48,20 @@ class EntryName:
     def apply(self, is_primary: bool) -> None:
         """Claim the name when primary, release it otherwise."""
         with self._lock:
-            if is_primary and self.name is None:
-                self._claim()
-            elif not is_primary and self.name is not None:
+            self._primary = is_primary
+            if is_primary:
+                if self.name is None:
+                    self._claim()
+                # A failed name claim needs a retry just as much as a failed
+                # port-80 bind. Do not require successful initial discovery.
+                if self._zc_factory is None and self._info_factory is None:
+                    self._start_redirect_retry()
+            else:
                 self._release()
 
     def close(self) -> None:
         with self._lock:
+            self._primary = False
             self._release()
 
     @property
@@ -73,14 +82,25 @@ class EntryName:
             return None
         return (lambda ip: Zeroconf(interfaces=[ip]), ServiceInfo)
 
+    def _report_claim_failure(self, reason: str, message: str) -> None:
+        # One diagnostic per failure transition, not a new error every retry.
+        # No hostnames, IPs or exception details in exported reason codes.
+        if self._claim_failure != reason:
+            self._claim_failure = reason
+            error_log.log(message, code=f"entry.mdns.{reason}")
+
     def _claim(self) -> None:
+        if not self._primary or self.name is not None:
+            return
         factories = self._factories()
         if factories is None:
+            self._report_claim_failure("unavailable", "mDNS discovery dependency unavailable")
             return
         make_zc, make_info = factories
         try:
             zeroconf = make_zc(self.bind_ip)
-        except Exception:  # noqa: BLE001 - zeroconf failure means no .local name; the portal still works by IP
+        except Exception:  # noqa: BLE001 - keep numeric fallback on discovery failure
+            self._report_claim_failure("init_failed", "mDNS discovery could not initialise")
             return
         for name in candidate_names():
             try:
@@ -92,12 +112,10 @@ class EntryName:
             except Exception:  # noqa: BLE001 - name taken or refused: try the next candidate
                 continue                                    # taken or refused: try the next name
             self._zc, self._info, self.name = zeroconf, info, name
+            self._claim_failure = None
             self._try_redirect()
-            # Real LAN owners retry in the background. Injected discovery fakes
-            # remain deterministic and never start a native listener.
-            if self._zc_factory is None and self._info_factory is None:
-                self._start_redirect_retry()
             return
+        self._report_claim_failure("registration_failed", "No SmoothCast mDNS entry name could be registered")
         try:
             zeroconf.close()                                # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - best-effort close of a registration that failed
@@ -106,7 +124,7 @@ class EntryName:
 
     def _try_redirect(self) -> None:
         """Called under the name lock; never bind without the current lease."""
-        if not self.name or self.port == 80 or getattr(self._redirect, "active", False):
+        if not self._primary or not self.name or self.port == 80 or getattr(self._redirect, "active", False):
             return
         factory = self._redirect_factory
         if factory is None:
@@ -128,7 +146,9 @@ class EntryName:
             self._redirect = None  # explicit room port remains usable
 
     def _start_redirect_retry(self) -> None:
-        if self.port == 80 or self._retry_scope is not None:
+        if not self._primary or self._retry_scope is not None:
+            return
+        if self.name is not None and self.port == 80:
             return
         import task_runtime
         runtime = task_runtime.shared()
@@ -140,9 +160,16 @@ class EntryName:
                 with self._lock:
                     # Cancellation and lease identity fence a stale worker after
                     # release/reacquisition, even if it was waiting for the lock.
-                    if active_scope.cancelled or self._retry_scope is not active_scope:
+                    if (active_scope.cancelled or self._retry_scope is not active_scope
+                            or not self._primary):
                         return
-                    self._try_redirect()
+                    if self.name is None:
+                        self._claim()
+                    else:
+                        self._try_redirect()
+                    if self.name is not None and self.port == 80:
+                        self._retry_scope = None
+                        return
 
         try:
             thread = runtime.spawn_daemon("entry-redirect-retry", scope, retry)
@@ -166,6 +193,7 @@ class EntryName:
         zeroconf, info = self._zc, self._info
         self._zc = self._info = None
         self.name = None
+        self._claim_failure = None
         if zeroconf is None:
             return
         try:
