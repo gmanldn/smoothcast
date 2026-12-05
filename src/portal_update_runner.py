@@ -105,6 +105,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 return PersistentStageRunner(
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
+                    prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
                     busy=busy, quit_app=quit_app)
             return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
@@ -195,9 +196,12 @@ class PersistentStageRunner:
     MIN_UPTIME_S = 120.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
-                 clock=time.monotonic, min_uptime=MIN_UPTIME_S):
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
+        # Staging, verification and the release export run here, while the previous
+        # generation still serves, so the restart window only switches (#4070).
+        self._prepare, self._prepared = prepare, None
         self._restarting = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._armed = False
@@ -242,8 +246,25 @@ class PersistentStageRunner:
                 self._try_bounce()
         return self.snapshot()
 
+    def _prepare_ahead(self, tip) -> bool:
+        """Run the pre-bounce work once per candidate; never while casting, never raising."""
+        if self._prepare is None or self._prepared == tip:
+            return True
+        if not tip or self._casting():
+            return False  # idle-only: preparation must not compete with playback
+        try:
+            if self._prepare(tip) is True:
+                self._prepared = tip
+                return True
+        except Exception:  # noqa: BLE001 - an unprepared candidate is simply not bounced
+            pass
+        return False
+
     def _try_bounce(self):
         if self._bounce is None or self._busy is None or self._quit is None:
+            return
+        # Prepare first (old daemon still serving), even before the uptime gate.
+        if not self._prepare_ahead(getattr(self.runner, "tip", None)):
             return
         if self._clock() - self._started < self._min_uptime:
             return  # too soon after this service started; a later check retries

@@ -1086,6 +1086,61 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
     return True
 
 
+PREPARED_RECEIPT = "service-prepared.json"
+
+
+def prepare_service_candidate(installed: Path, stage_root: Path, tip: str, *, log=print) -> bool:
+    """Do all staging and verification work while the previous generation still serves (#4070).
+
+    Called by the running persistent daemon before it asks for a bounce, so the
+    restart window only switches generations. Validates the exact staged
+    revision and forward ancestry, runs the stage health probe and exports the
+    immutable release. It never touches ``active.json``, the live process or
+    any cast; a newer unactivated release is retained by generation retirement.
+    Returns True only when a receipt binding this tip to the running baseline
+    was written; False means "do not bounce for this candidate".
+    """
+    try:
+        import managed_activation
+        from cache_privacy import write_private_json_atomic
+
+        if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
+                or _stage_state(stage_root).get("commit") != tip):
+            return False
+        previous = selected_revision(installed)
+        if (not previous or previous == tip or automatic_retry_blocked(installed, tip)
+                or managed_activation.pending_transaction(installed) is not None):
+            return False
+        stage = Path(stage_root) / tip[:12]
+        if not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed):
+            return False
+        if not prepare_generation(installed, stage, tip, log=log):
+            return False
+        managed_activation.verify_release(installed, tip)
+        write_private_json_atomic(Path(stage_root) / PREPARED_RECEIPT,
+                                  {"commit": tip, "from": previous, "at": int(time.time())})
+        return True
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
+        return False
+
+
+def _prepared_for_window(installed: Path, stage_root: Path, tip: str, previous: str) -> bool:
+    """True when the pre-bounce work for exactly this tip and baseline is still intact.
+
+    The immutable release must still verify (hash manifest); anything else
+    falls back to the full in-window validation.
+    """
+    try:
+        import managed_activation
+        receipt = _read_json_object(Path(stage_root) / PREPARED_RECEIPT) or {}
+        if receipt.get("commit") != tip or receipt.get("from") != previous:
+            return False
+        managed_activation.verify_release(installed, tip)
+        return True
+    except Exception:  # noqa: BLE001 - unproven preparation means do the full work
+        return False
+
+
 def activate_service_stage(installed: Path, *, log=print) -> bool:
     """Called only by the boot supervisor under both lifetime locks.
 
@@ -1112,7 +1167,10 @@ def activate_service_stage(installed: Path, *, log=print) -> bool:
         if latest_tip() != tip:
             return False
         stage = stage_root / tip[:12]
-        if not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed):
+        # The running daemon already validated, probed and exported this exact
+        # candidate (#4070); the window then only verifies and switches.
+        if not _prepared_for_window(installed, stage_root, tip, previous) and (
+                not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed)):
             return False
         if not setting_enabled(installed) or launch.gui_instances(all_installations=True):
             return False
