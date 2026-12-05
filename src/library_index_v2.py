@@ -420,7 +420,7 @@ class LibraryIndexer:
             seen.add(rel)
             old = known.get(rel)
             unchanged = bool(old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)))
-            if unchanged and old[4]:
+            if old is not None and unchanged and old[4]:
                 result["skipped"] += 1
                 continue
             if not unchanged and self.count() >= MAX_ENTRIES:
@@ -429,9 +429,11 @@ class LibraryIndexer:
                 pass
             path = root / rel
             try:
-                key = old[3] if unchanged else fingerprint.quick_hash(path)
+                key = old[3] if old is not None and unchanged else fingerprint.quick_hash(path)
                 after = path.stat()
-                signature = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                def signature(s):
+                    return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
                 if signature(after) != signature(info):
                     continue
                 entry = build_entry(folder, rel, info, key, self.probe(path))

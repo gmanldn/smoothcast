@@ -38,6 +38,16 @@ class ReceiverInfo(TypedDict, total=False):
     content_type: str
     supported_media_commands: int
     media_metadata: dict
+    # Bounded, explicit-unit metadata facts, optional for every receiver.
+    width: int
+    height: int
+    size_bytes: int | float
+    bitrate_bps: int | float
+    frame_rate: int | float
+    sample_rate_hz: int | float
+    audio_channels: int | float
+    video_codec: str
+    audio_codec: str
 
 
 def _number(raw: object) -> float | None:
