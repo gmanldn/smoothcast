@@ -1014,6 +1014,10 @@ class Node{
   remove(){const p=this.parent;if(p){p.children.splice(p.children.indexOf(this),1);this.parent=null}}
 }
 const queueElement=new Node(),document={createElement(){made++;return new Node()}};
+// Model the new persistent header as well as the existing queue DOM.
+const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,new Node()]));
+const $=id=>header.get(id)||null;
+const monitorText=(id,text)=>{const node=$(id);if(node)node.textContent=String(text)};
 const requestAnimationFrame=f=>{f();return 0};
 const mediaKindLabel=x=>x,fileUnits=x=>String(x);
 const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"",clock=x=>String(x),performance={now:()=>0};
@@ -1026,10 +1030,14 @@ const q=queueElement;
 renderRoomTransfers({room_transfers:[a,b]});
 const first=q.children[0],second=q.children[1],count=made,initialMoves=moves;
 assert.equal(first.children[1].firstChild.textContent,"Uploading 0%");
+assert.equal($("barTransfers").hidden,false);
+assert.equal($("barTransferCount").textContent,"2 ↑");
+assert.equal($("barTransferProgress").textContent,"0%");
 renderRoomTransfers({room_transfers:[{...a,received:60,stage:"receiving"},b]});
 assert.equal(made,count);assert.equal(moves,initialMoves);
 assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
 assert.equal(first.children[1].firstChild.textContent,"Uploading 60%");
+assert.equal($("barTransferProgress").textContent,"30%");
 renderRoomTransfers({room_transfers:[b]});
 assert.equal(q.children[0],second);assert.equal(q.children.length,1);assert.equal(made,count);
 // An optimistic local row shows at once and is replaced by the server row with the same public transfer id (#1812).
@@ -1048,6 +1056,7 @@ renderRoomTransfers({room_transfers:[],active:true,title:"Playing film",state:"B
 assert.equal(q.children[0].children[1].firstChild.textContent,"Buffering");
 renderRoomTransfers({room_transfers:[]});localUploadProgress("choose",0,0,"");
 assert.equal(q.children.length,0);
+assert.equal($("barTransfers").hidden,true);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
                    text=True, check=True, timeout=30)

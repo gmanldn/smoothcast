@@ -767,7 +767,7 @@ CSS += r"""
 #roomRecentBox>a{display:inline-flex;align-items:center;min-height:44px}
 .room-survey:empty{display:none}
 .room-survey{margin-top:var(--sc-space-lg)}
-/* #3999: Queue and Room remain separate at all widths. */
+/* issue 3999: Queue and Room remain separate at all widths. */
 @media(prefers-reduced-motion:reduce){.room-card{transition:none}}
 /* Compact media-list hierarchy: retain the complete queue, not a grid of cards. */
 #appBar .brand{flex:1 1 auto;gap:10px}
@@ -776,7 +776,7 @@ CSS += r"""
 #appBar .brand h1{font-size:1.35rem}
 #appBar .brand .sc-version{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
 #appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:44px;max-width:12rem;min-height:44px;padding:4px 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
-/* #3987: small top-right control; a downloaded update glows orange (--warn). */
+/* issue 3987: small top-right control; a downloaded update glows orange (--warn). */
 #appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 1px var(--warn),0 0 10px color-mix(in srgb,var(--warn) 45%,transparent);animation:scUpdateGlow 2.4s ease-in-out infinite alternate}
 @keyframes scUpdateGlow{from{box-shadow:0 0 0 1px var(--warn),0 0 4px color-mix(in srgb,var(--warn) 25%,transparent)}to{box-shadow:0 0 0 1px var(--warn),0 0 14px color-mix(in srgb,var(--warn) 60%,transparent)}}
 @media(prefers-reduced-motion:reduce){#appBar #updateBtn[data-update-ready]{animation:none}}
@@ -813,19 +813,19 @@ CSS += r"""
   #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0;max-width:350px;justify-content:flex-end}
 }
 @media(max-width:480px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
-/* #2076 Live is home: preview and transport lead the card; room glance, quick cast and
+/* issue 2076 Live is home: preview and transport lead the card; room glance, quick cast and
    diagnostics follow, compact or collapsed. The preview keeps a fixed 16:9 box once shown. */
 #homePanel>.room-heading{margin:0 0 var(--sc-space-sm)}
 #dashboard #homePanel #glance{margin:var(--sc-space-sm) 0 0}
 #playback #livePoster,#playback .np-art{display:block;margin:0 auto var(--sc-space-md);width:100%;max-width:360px}
 #playback #livePoster[hidden],#playback .np-art[hidden],#playback .np-app[hidden]{display:none}
-#playback .np-art{aspect-ratio:16/9;height:auto;object-fit:contain;border-radius:var(--sc-radius-md);background:#0b111a}
+#playback .np-art{aspect-ratio:16/9;height:auto;object-fit:contain;border-radius:var(--sc-radius-md);background:var(--media-surface)}
 #playback #title.big{margin-top:0}
 #playback .np-app{margin:0 0 var(--sc-space-xs);font-size:.9rem;font-weight:650;color:var(--accent);overflow-wrap:anywhere}
 #playback .np-timeline{margin:var(--sc-space-md) 0}
 #playback .np-more>.help-body{display:grid;gap:var(--sc-space-xs)}
 #playback .np-more .np-diagnostics{margin-top:0}
-/* #3932: while the room is unreachable the splash covers it; this strip on the splash says
+/* issue 3932: while the room is unreachable the splash covers it; this strip on the splash says
    why (update restart or unreachable), for how long, and offers retry and the direct address. */
 .recovery-strip{width:min(90vw,30rem);margin:var(--sc-space-lg) auto 0;padding:var(--sc-space-xs) var(--sc-space-md);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--card);color:var(--text);text-align:left}
 .recovery-strip[hidden]{display:none}
@@ -853,7 +853,7 @@ CSS += r"""
 #homePanel #getStarted{margin:0;padding:10px 14px}
 #homePanel .get-started-steps{margin:4px 0;gap:8px}
 @media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
-/* Live is the home screen: bounded preview height, and one column while there is no artwork (#3983). */
+/* Live is the home screen: bounded preview height, and one column while there is no artwork (issue 3983). */
 #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
 #playback .np-overview #livePoster,#playback .np-overview #nowArt{max-height:150px;object-fit:contain}
 """
