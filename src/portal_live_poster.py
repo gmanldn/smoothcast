@@ -32,7 +32,8 @@ transition:opacity __FADE__ms ease}
 gap:4px;padding:12px;text-align:center;color:#eef3fa;background:linear-gradient(160deg,#16243a,#0b111a)}
 #livePoster .lp-card[hidden]{display:none}
 #livePoster .lp-card strong{font-size:1.05rem;overflow-wrap:anywhere}
-#livePoster .lp-card span{font-size:.8rem;opacity:.75}
+#livePoster .lp-card strong:empty{display:none}
+#livePoster .lp-card span{font-size:.8rem;color:#bac8da}
 #livePoster figcaption{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;align-items:center;
 padding:3px 9px;border-radius:var(--sc-radius-pill);background:rgba(8,12,18,.7);color:#eef3fa;font-size:.74rem;
 font-variant-numeric:tabular-nums}
@@ -66,8 +67,9 @@ function lpKind(kind,label){
   card.hidden=kind!=="placeholder";
   if(kind!=="placeholder")layers[1-front].classList.remove("on");
   if(kind==="placeholder")layers.forEach(c=>c.classList.remove("on"));
+  caption.hidden=false;
   caption.textContent=kind==="frame"?label:"SmoothCast · cover art";
-  fig.setAttribute("aria-label",kind==="frame"?"Video frame at "+label:"Cover art for "+cardTitle.textContent);
+  fig.setAttribute("aria-label",kind==="frame"?"Video frame at "+label:"Cover art for "+(fig.dataset.title||cardTitle.textContent));
 }
 function lpPaint(bitmap,maxWidth){
   const back=layers[1-front],w=Math.min(maxWidth,bitmap.width);
@@ -84,8 +86,8 @@ function lpPost(url,body,controller){
     headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":csrf},headers),body:JSON.stringify(body)});
 }
 function lpMissingCover(){
-  if(fig.dataset.kind==="placeholder"&&cardNote.textContent==="External source · finding artwork"){
-    cardNote.textContent="External source · artwork unavailable";fig.setAttribute("aria-label","External source artwork unavailable");
+  if(fig.dataset.kind==="placeholder"&&cardNote.textContent==="Finding artwork…"){
+    cardNote.textContent="Artwork unavailable";fig.setAttribute("aria-label","External source artwork unavailable");
   }
 }
 async function lpFetchCover(){
@@ -151,7 +153,7 @@ async function lpFetchFrame(){
 function lpReset(s){
   lpAbort();
   layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
-  cardTitle.textContent=String((s&&(s.cover_title||s.title))||"");
+  cardTitle.textContent=fig.dataset.title=String((s&&(s.cover_title||s.title))||"");
   cardNote.textContent=s&&s.cover_year?String(s.cover_year):"";
   lpKind("placeholder");
 }
@@ -166,10 +168,15 @@ window.scLivePoster={
     const next=active?JSON.stringify([s.session_id||"",s.title||"",nextCover,frameToken]):
       external?"external:"+String(s.title):"idle";
     if(next===key)return; // the same media: never repaint, whatever the status says
-    key=next;coverToken=nextCover;
+    key=next;coverToken=nextCover;fig.dataset.external=String(external);
     fig.hidden=false;lpReset(s);
     if(!active&&!external){cardTitle.textContent="No media loaded";cardNote.textContent="Choose something to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","Preview: no media loaded")}
-    else if(external){cardNote.textContent=coverToken?"External source · finding artwork":"External source · still unavailable";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label",coverToken?"External source artwork pending":"External source preview unavailable")}
+    else if(external){
+      cardTitle.textContent="";
+      cardNote.textContent=coverToken?"Finding artwork…":"Preview unavailable";
+      fig.setAttribute("aria-label",coverToken?"External source artwork pending":"External source preview unavailable");
+    }
+    caption.hidden=external||!active;
     if(coverToken)void lpFetchCover();
   },
   // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).

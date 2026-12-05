@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "smoothcast"
 dynamic = ["version"]
-description = "Chromecast companion app with web UI (optional GTK4/libadwaita native GUI)"
+description = "Chromecast companion app with web UI"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -30,12 +30,6 @@ dev = [
     "hypothesis",
     "PyYAML>=6,<7",
     "pillow>=11,<14",  # Exercise optional join-slate rendering in headless CI
-]
-
-gtk = [
-    # PyGObject needs system GTK4/libadwaita; install via the OS package manager
-    # (python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1). Optional legacy native GUI only.
-    "PyGObject>=3.46",
 ]
 
 mpris = [
@@ -90,8 +84,10 @@ py-modules = [
     "browser_open",
     "browser_range_source",
     "browser_range_transport",
+    "browser_single_open",
     "buffer_health",
     "buffering_status",
+    "cache_first",
     "cache_policy",
     "cache_privacy",
     "capability_gate",
@@ -102,6 +98,7 @@ py-modules = [
     "cast_av",
     "cast_contract",
     "cast_failure_code",
+    "cast_first_paint",
     "cast_host",
     "cast_intent",
     "cast_lifecycle",
@@ -120,6 +117,7 @@ py-modules = [
     "cast_targets",
     "cast_ui_timers",
     "castctl",
+    "catalogue_https",
     "cec_control",
     "chapters",
     "chrome_ingress_session",
@@ -183,6 +181,7 @@ py-modules = [
     "exporters",
     "external_duration",
     "external_duration_observation",
+    "external_media_harvest",
     "failure_boundary",
     "federated_search",
     "ffmpeg_compat",
@@ -196,6 +195,7 @@ py-modules = [
     "frozen_entry",
     "frozen_runtime",
     "funding",
+    "generation_prune",
     "group_sync",
     "growing_file",
     "growing_http",
@@ -217,7 +217,10 @@ py-modules = [
     "headless_owner_status",
     "headless_playback_ops",
     "headless_portal",
+    "headless_portal_ops",
+    "headless_portal_preview",
     "headless_portal_room",
+    "headless_portal_transport",
     "headless_position",
     "headless_recovery",
     "headless_restart",
@@ -232,6 +235,7 @@ py-modules = [
     "house_library",
     "house_rules",
     "hover_coalescer",
+    "http_listener",
     "hw_encoder_state",
     "hw_port",
     "idle_slate",
@@ -274,6 +278,7 @@ py-modules = [
     "local_api_guard",
     "local_api_transport",
     "local_playback",
+    "local_probe_harvest",
     "log_jsonl",
     "loudness",
     "low_end_policy",
@@ -283,7 +288,9 @@ py-modules = [
     "mdns_names",
     "media_catalogue",
     "media_index",
+    "media_knowledge",
     "media_names",
+    "media_probe_facts",
     "media_source",
     "media_tools",
     "mesh_acquisition_activity",
@@ -366,6 +373,8 @@ py-modules = [
     "portal_cast_upload",
     "portal_commands",
     "portal_cover",
+    "portal_cover_external",
+    "portal_cover_route",
     "portal_dispatch",
     "portal_errors",
     "portal_first_run",
@@ -386,6 +395,7 @@ py-modules = [
     "portal_library_attach",
     "portal_library_http",
     "portal_live_poster",
+    "portal_loopback",
     "portal_media",
     "portal_mesh_http",
     "portal_mesh_panel",
@@ -393,6 +403,7 @@ py-modules = [
     "portal_network_panel",
     "portal_page_css",
     "portal_page_js",
+    "portal_page_live_css",
     "portal_picture",
     "portal_pool",
     "portal_pool_panel",
@@ -404,6 +415,7 @@ py-modules = [
     "portal_room_access",
     "portal_room_core",
     "portal_room_lock",
+    "portal_route_label",
     "portal_routing",
     "portal_screen_page",
     "portal_screens",
@@ -422,7 +434,11 @@ py-modules = [
     "portal_update_reload",
     "portal_update_runner",
     "portal_update_status",
+    "portal_upload_activity",
+    "portal_upload_mp4",
     "portal_upload_recovery",
+    "portal_upload_reuse",
+    "portal_upload_sidecar",
     "portal_uploads",
     "position_tracker",
     "power_port",
@@ -442,6 +458,7 @@ py-modules = [
     "queue_accessibility",
     "queue_component",
     "queue_core",
+    "queue_crawl",
     "queue_metadata",
     "queue_preview",
     "queue_prewarm_ui",
@@ -516,6 +533,7 @@ py-modules = [
     "startup_timeline",
     "state_labels",
     "state_parity",
+    "still_index",
     "storage_folder",
     "store",
     "store_notice",
@@ -554,8 +572,11 @@ py-modules = [
     "update_installed",
     "update_managed",
     "update_release_notes",
+    "update_runner_wrappers",
     "update_status",
     "upgrade_plan",
+    "upgrade_service_plan",
+    "upload_probe",
     "url_control",
     "utils",
     "version",
@@ -572,6 +593,7 @@ py-modules = [
     "web_launch",
     "web_recovery",
     "web_scrub_preview",
+    "wikimedia_duration",
     "win_console",
     "zoom_pan",
 ]

@@ -129,7 +129,7 @@ def _prepare_install(target: str, *, handoff: bool = False) -> bool:
 def _launch() -> None:
     subprocess.Popen([sys.executable, str(ROOT / "sc.py")], cwd=str(ROOT), start_new_session=True,
                      stdin=subprocess.DEVNULL,
-                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"})
+                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1", "SMOOTHCAST_NO_BROWSER": "1"})
 
 
 def _saved_playback() -> bool:

@@ -386,3 +386,13 @@ def test_two_primaries_refuse_handoff(monkeypatch):
     import launch
     monkeypatch.setattr(launch, "gui_instances", lambda **kw: [1, 2])
     assert bounce._handoff_quit(timeout=0.1) is False
+
+
+def test_bounce_successor_explicitly_disables_browser(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bounce, "ROOT", tmp_path)
+    monkeypatch.delenv("SMOOTHCAST_NO_BROWSER", raising=False)
+    monkeypatch.setattr(bounce.subprocess, "Popen", lambda _args, **kw: calls.append(kw))
+    bounce._launch()
+    assert len(calls) == 1
+    assert calls[0]["env"]["SMOOTHCAST_NO_BROWSER"] == "1"

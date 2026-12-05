@@ -69,8 +69,9 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 async function post(path,body){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
-  const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
-  const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
+  const joining=path==="/api/login";
+  const controller=joining||["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
+  const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
@@ -79,6 +80,7 @@ async function post(path,body){
     if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
     return d;
   }catch(error){
+    if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
@@ -147,6 +149,11 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  // The cached card can hydrate Live, but holds no Queue or other pane data.
+  const anchor=location.hash.slice(1);
+  const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
+  if(!lastRoomStatusAt&&liveRoute){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
+    if(snap&&paintLiveSnapshot(snap))showJoinedRoom()}
   refresh();
 }
 $("loginForm").addEventListener("submit",async e=>{
@@ -209,7 +216,7 @@ async function fetchSession(){
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
           return;
-        }catch(_){restoreTimer=setTimeout(restore,4000);return}
+        }catch(error){if(!stalePage)showError("error",error.message)}
       }
       $("login").hidden=false;
       if(window.scBootReady)window.scBootReady();
@@ -242,8 +249,8 @@ async function rejoinAfterRestart(saved){
   finally{rejoining=false}
 }
 function expireSession(){
-  stopPlayhead();playhead=null;
-  csrf="";
+  stopPlayhead();playhead=null;transportRollback=null;
+  csrf="";forgetLiveSnapshot();
   resetProfileEdit();
   resetRoomNameEdit();
   roomEvents.stop();
@@ -291,27 +298,52 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
     can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
     volume:volume===null?null:Math.round(Math.min(100,volume))}}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
-let playhead=null,paintedAt=-1,playheadTimer=null;
-function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
+// #4000: playheadHold keeps an optimistic seek/pause/play painted until a pushed frame agrees
+// (or the hold expires, the media changes, or the command fails); playheadRaf is the frame-synced tick.
+let playhead=null,paintedAt=-1,playheadTimer=null,playheadRaf=0,playheadHold=null;
+function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}if(playheadRaf){if(typeof cancelAnimationFrame==="function")cancelAnimationFrame(playheadRaf);playheadRaf=0}}
 // #2076: the ~30fps timeline runs only while the Now Playing card is on screen;
 // another room blade keeps the slow elapsed tick, which re-arms the fast one on return.
 function playbackOnScreen(){const blade=$("dashboard")?.dataset?.roomBlade;return !blade||blade==="homePanel"}
 function schedulePlayhead(){
-  if(playheadTimer!==null||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
+  if(playheadTimer!==null||playheadRaf||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
   const duration=Number(playhead.s.duration)||0;
   if(duration>0&&paintedAt>=duration)return;
-  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},duration>0&&playbackOnScreen()?33:250);
+  const fast=duration>0&&playbackOnScreen();
+  // #4000: on screen, paint once per display frame; the chain ends when paused, hidden, ended or off screen.
+  if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
+  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
 }
-function trackPlayhead(s){
+// #4000 ruling 1: our own cast runs from 0:00 the moment it is accepted (starting_age_ms is
+// the host's time since then, so every starting frame agrees); the receiver confirms afterwards.
+function startingView(s){if(!s||s.starting!==true||s.external_view||!s.active)return s;
+  const age=Number(s.starting_age_ms),p=Number(s.position);
+  return {...s,state:"PLAYING",position:(Number.isFinite(p)&&p>0?p:0)+(Number.isFinite(age)&&age>0?age/1000:0)}}
+function trackPlayhead(s,local){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
   // must not continually postpone the next local projection tick.
-  playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};
+  if(!local)s=startingView(s);
+  const now=performance.now(),age=Number(s.snapshot_age_ms)||0,prev=playhead,hold=playheadHold;
+  const shown=prev?playheadPosition(now):null,next=projectPosition(s,age,0);
+  if(!local&&hold){
+    // #4000: a frame from before the receiver applied our command (or still buffering it) must not
+    // jump back; one that agrees within 1.5 s confirms it; other media, expiry or disagreement after it wins.
+    const same=s.title===hold.title&&s.session_id===hold.session&&["PLAYING","PAUSED","BUFFERING"].includes(s.state);
+    const agrees=same&&s.state===hold.state&&shown!==null&&Math.abs(next-shown)<=1.5;
+    if(same&&!agrees&&now<hold.until){paintedAt=-1;paintPlayhead();schedulePlayhead();return}
+    playheadHold=null;
+  }
+  // Small corrections while playing glide over 600 ms instead of jumping (drift correction).
+  const off=!local&&prev&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&s.title===prev.s.title&&Math.abs(shown-next)<=1.5?shown-next:0;
+  playhead={s,age,at:now,off};
   paintedAt=-1;paintPlayhead();
   const duration=Number(s.duration)||0;
   if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
   else schedulePlayhead();
 }
-function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
+function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
+// The projected source second plus any drift correction still gliding out (600 ms).
+function playheadPosition(now){const since=now-playhead.at,off=Number(playhead.off)||0,pos=projectPosition(playhead.s,playhead.age,since);return off&&since<600?Math.max(0,pos+off*(1-since/600)):pos}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
 // #324: the Up Next row that is playing now, from status; kept here because Show more and deferred renders reuse queueState.
 let queuePlayingId=null;
@@ -509,7 +541,7 @@ function renderQueue(items,revision=queueRevision){
   }
   const playingIndex=queuePlayingId===null?-1:rows.findIndex(item=>String(item.id)===queuePlayingId),upNextIndex=playingIndex+1;
   const key=queueLimit+"|"+playingIndex+JSON.stringify(rows.map(item=>[
-    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,
+    item.id,item.title,item.duration,item.votes,item.voted,item.contributor,item.source_kind,item.media_kind,item.crawl&&item.crawl.state,
   ]));
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
@@ -552,7 +584,11 @@ function renderQueue(items,revision=queueRevision){
       select.className="queue-select";
       select.dataset.queueSelect=id;
       text.append(select);
+      const position=document.createElement("span");
+      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      text.append(position);
     }
+    set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -560,13 +596,12 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
-    set(li.children[0].children[1],"textContent",(index+1)+(item.votes?" · ▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"")
-      +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
-      +(item.duration?" · "+clock(item.duration):"")
-      +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
-      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
+      item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
+      item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"");
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
     attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
@@ -583,7 +618,7 @@ function renderQueue(items,revision=queueRevision){
       "Play "+itemTitle+" next",
       "Remove "+itemTitle+" from Up Next",
     ];
-    const captions=[item.voted?"Voted":"Vote","Play now","↑","↓","Play next","Remove"];
+    const captions=[item.voted?"Voted":"Vote","▶ Play","↑","↓","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
@@ -750,6 +785,20 @@ document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListene
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
 if(location.hash==="#linkAcquisition")openLinkAcquisition();
+(function(){
+  const toggle=$("homeAddToggle"),group=$("homeActions");
+  if(!toggle||!group)return;
+  function setOpen(open,focus){
+    group.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+    if(open&&focus){const first=group.querySelector(".home-action");if(first)first.focus({preventScroll:true})}
+    if(!open&&focus)toggle.focus({preventScroll:true});
+  }
+  toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
+  group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
+  });
+})();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
 function updateLinkControls(){
   function linkWorkerExplanation(kind){
@@ -1023,13 +1072,14 @@ function paintIncoming(){
     const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
     const pct=total>0&&Number.isSafeInteger(total)?Math.floor(received*100/total):null;
     const progress=attention?"Paused / retry":pct===100?"Checking":pct===null?"Active":pct+"%";
-    badge.hidden=transfers.length===0;
+    const hideBadge=transfers.length===0;
+    if(badge.hidden!==hideBadge)badge.hidden=hideBadge;
     if(transfers.length){
       monitorText("barTransferCount",transfers.length+" ↑");
       monitorText("barTransferProgress",progress);
       const label=transfers.length+" file transfer"+(transfers.length===1?"":"s")+" · "+progress+" · Open Queue";
       if(badge.getAttribute("aria-label")!==label)badge.setAttribute("aria-label",label);
-      badge.title=label;
+      if(badge.title!==label)badge.title=label;
     }
   }
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
@@ -1193,18 +1243,32 @@ function renderStreamHealth(measured){
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
-  if(line){const text=ext?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
+  if(line){const text=ext?"From "+(s.external_app||"another app"):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
   if(!art)return;const src=ext?s.external_art:"";
   if(src){if(art.getAttribute("src")!==src)art.setAttribute("src",src);art.alt="Artwork for "+s.title;art.hidden=false;if(poster)poster.hidden=true}
   else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
 }
 // Transport feels instant: the clock and Play/Pause flip locally at once; the next snapshot confirms or corrects it.
-function optimisticTransport(action){
+// A rejected control restores exactly what was on screen before it (clock anchor, toggle, state line).
+let transportRollback=null;
+function rollbackTransport(){
+  playheadHold=null;  // #4000: a failed command never keeps its optimistic playhead
+  const r=transportRollback;transportRollback=null;if(!r)return;
+  stopPlayhead();playhead=r.playhead;paintedAt=-1;paintPlayhead();schedulePlayhead();
+  renderPlaybackToggle(r.playhead.s.state);monitorText("state",r.label);
+}
+function optimisticTransport(action,value){
+  transportRollback=null;
   if(!playhead)return;const s=playhead.s;
+  if((action==="play_pause"||action==="stop"||action==="seek")&&(s.state==="PLAYING"||s.state==="PAUSED"))transportRollback={playhead,label:$("state").textContent};
+  const hold=state=>{playheadHold={state,title:s.title,session:s.session_id,until:performance.now()+4000}};
   if(action==="play_pause"&&(s.state==="PLAYING"||s.state==="PAUSED")){
     const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:projectPosition(s,playhead.age,performance.now()-playhead.at),snapshot_age_ms:0};
-    trackPlayhead(next);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
-  }else if(action==="stop"&&(s.state==="PLAYING"||s.state==="PAUSED")){stopPlayhead();monitorText("state","Stopping…")}
+    hold(next.state);trackPlayhead(next,true);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
+  }else if(action==="seek"&&(s.state==="PLAYING"||s.state==="PAUSED")&&Number.isFinite(value)&&value>=0){
+    // #4000: the playhead lands where the guest let go, at once, and keeps running from there.
+    const d=Number(s.duration)||0;hold(s.state);trackPlayhead({...s,position:d>0?Math.min(value,d):value,snapshot_age_ms:0},true);
+  }else if(action==="stop"&&(s.state==="PLAYING"||s.state==="PAUSED")){playheadHold=null;stopPlayhead();monitorText("state","Stopping…")}
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
@@ -1225,6 +1289,7 @@ function applyStatus(d){
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
+    clearLiveSnapshotMarker();
     applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
@@ -1265,11 +1330,11 @@ function applyStatus(d){
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
-    if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why=s.external_provenance?"Length reported by "+s.external_provenance:"";if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -1281,7 +1346,7 @@ $("musicAutogain").checked=!!raw.music_autogain;
 renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery();renderRecoveryStrip(true);
+statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery({live:[s,position]});renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -1303,10 +1368,56 @@ function renderHomePeople(room){
 // Recovery hint for the standalone offline page (#3932). Holds no room name, PIN,
 // session or token; at most one write per 5 s, with one trailing write so a late change
 // (e.g. "restarting" just before the service bounces) is not lost.
-const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0};
+const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0,live:null};
 function writeRecovery(){scRecovery.timer=0;scRecovery.writtenAt=Date.now();
   try{localStorage.setItem("sc.recovery",JSON.stringify({v:1,at:scRecovery.writtenAt,version:scRecovery.version,build:scRecovery.build,
-    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}}
+    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}
+  if(scRecovery.live&&csrf)try{localStorage.setItem(LIVE_SNAPSHOT_KEY,JSON.stringify({...liveSnapshotOf(...scRecovery.live),at:scRecovery.writtenAt}))}catch(_){}}
+// Instant first paint (#3980): the Live card's last visible fields, written with the
+// recovery hint (same 5 s cadence) from the [view, position] applyStatus last noted. Never the room name, PIN, session, tokens or queue.
+const LIVE_SNAPSHOT_KEY="sc.live",LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
+function liveSnapshotOf(s,position){
+  const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
+  return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
+    media_kind:str(s.media_kind,12),media_details:str(s.media_details,160),media_size:str(s.media_size,40),
+    external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
+    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),
+    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
+}
+// localStorage is client-controlled: validate every field and fall back to nothing.
+function readLiveSnapshot(raw,now){
+  let d;try{d=JSON.parse(raw)}catch(_){return null}
+  if(!d||typeof d!=="object"||d.v!==1||typeof d.at!=="number"||!(now-d.at>=0&&now-d.at<LIVE_SNAPSHOT_MAX_AGE_MS))return null;
+  const snap=liveSnapshotOf(d,d.position);snap.at=d.at;return snap;
+}
+function forgetLiveSnapshot(){scRecovery.live=null;try{localStorage.removeItem(LIVE_SNAPSHOT_KEY)}catch(_){}}
+// Paint the Live card from the snapshot before the first status: same elements and the
+// same hidden toggles as applyStatus (no reflow on reconcile), a frozen clock, transport
+// disabled and a visible "last known" marker until the room answers.
+function paintLiveSnapshot(s){
+  const card=$("playback");if(!card)return false;
+  card.classList.add("is-stale");card.dataset.stale="1";
+  monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
+  const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+  monitorText("title",nowPlayingTitle(titleCopy));$("title").title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
+  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
+  const details=[s.active&&s.media_details,s.active&&s.media_size].filter(Boolean).join(" · "),nd=$("nowDetails");if(nd){nd.textContent=details;nd.hidden=!details}
+  const h=$("idleHint");if(h)h.hidden=s.active||s.preparing||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(s.state.toUpperCase());
+  const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
+  monitorText("receiver","Playing on: "+receiverCopy);monitorText("glanceWhere",s.receiver?receiverCopy:"No TV or speaker yet");
+  const duration=s.duration,position=duration>0?Math.min(s.position,duration):s.position,max=duration||1;
+  const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
+  pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
+  $("seekHelp").hidden=seekable||!s.active;
+  $("elapsed").textContent=clock(position);
+  $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
+  const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
+  renderPlaybackToggle(s.state);
+  document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
+  window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
+  return true;
+}
+function clearLiveSnapshotMarker(){const card=$("playback");if(card&&card.dataset.stale){card.classList.remove("is-stale");delete card.dataset.stale}}
 function noteRecovery(patch){
   try{if(patch&&"direct_url" in patch)patch={...patch,direct_url:patch.direct_url?recoveryUrl(patch.direct_url):null};
     if(patch)Object.assign(scRecovery,patch);
@@ -1472,12 +1583,16 @@ async function saveHostSetting(key,input){
       el.classList.toggle("sc-pane-off",!searching&&!el.dataset.settingsGroup.split(" ").includes(String(index)));
     }
     links.forEach((link,i)=>{
-      link.hidden=!groupVisible(i);
+      const hide=!groupVisible(i);
+      // Write only a change: re-setting hidden="" is still a mutation record, which re-ran this
+      // observer forever and froze the page before DOMContentLoaded.
+      if(link.hidden!==hide)link.hidden=hide;
       if(i===index&&!searching)link.setAttribute("aria-current","true");else link.removeAttribute("aria-current");
     });
     if(pick){
-      [...pick.options].forEach((option,i)=>{option.hidden=!groupVisible(i)});
-      pick.value=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
+      [...pick.options].forEach((option,i)=>{const hide=!groupVisible(i);if(option.hidden!==hide)option.hidden=hide});
+      const want=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
+      if(pick.value!==want)pick.value=want;
     }
   }
   function applyFilter(){
@@ -1560,9 +1675,10 @@ function makeRoomCard(){
   body.append(name,hint);
   const role=document.createElement("span");role.className="room-role chip";
   const dot=document.createElement("span");dot.className="presence";
+  // The spoken presence is the card's sibling, never inside the coloured dot: text in the
+  // dot is measured against the dot's own fill (1.5:1 dark, 3.47:1 light; #3982).
   const state=document.createElement("span");state.className="sr-only";
-  dot.append(state);
-  card.append(avatar,body,role,dot);
+  card.append(avatar,body,role,dot,state);
   card._p={avatar,name,hint,role,dot,state};
   return card;
 }
@@ -1954,6 +2070,7 @@ async function act(action,value,extra={}){
   }
   // Only a control that is really being sent flips the card early.
   if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);
+  if(!busy&&action==="seek")optimisticTransport(action,value);
   if(!queueEdit)busy=true;
   showError("errorDash",action==="stop"?"Requesting Stop…":action==="queue_play"?"Requesting playback…":"Sending command…");
   if(!queueEdit)statusRequest?.abort("superseded");
@@ -1965,6 +2082,7 @@ async function act(action,value,extra={}){
     }
     if(value!==undefined)body.value=value;
     const result=await post("/api/action",body);
+    if(!queueEdit)transportRollback=null;
     showError("errorDash",result.message||"Command accepted");
     if(action.startsWith("queue_"))$("queueFeedback").textContent=result.message||"Queue change accepted; updating the list…";
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
@@ -1975,6 +2093,7 @@ async function act(action,value,extra={}){
         $("queueFeedback").textContent="Move accepted; waiting for the updated Up Next order.";
     }
   }catch(err){
+    if(!queueEdit)rollbackTransport();
     showError("errorDash",err.message);
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
@@ -2417,8 +2536,9 @@ async function sendChunk(path,file,offset,end){
 // The final room action (queue or play) is idempotent server-side, so a
 // transient busy or network error must be retried instead of stalling a
 // multi-file batch after every byte has already arrived.
-async function completeUpload(path,queueOnly,headers){
+async function completeUpload(path,queueOnly,headers,session=csrf){
   for(let attempt=0;;attempt++){
+    if(!session||csrf!==session)throw Object.assign(Error("Room access changed"),{status:401});
     if(cancelUpload)throw Error("Upload cancelled");
     if(pauseRequested)throw Error("Transfer paused");
     try{return await uploadRequest("POST",path+"/complete",JSON.stringify({queue:queueOnly}),headers)}catch(error){
@@ -2453,6 +2573,28 @@ async function uploadStorage(mode, operation){
     }finally{db.close()}
   }catch(_){return undefined}
 }
+// #4000 ruling 3: read the length from the file's media header, locally, as a provisional
+// length for Now Playing; the host's ffprobe confirms and wins. Resolves once, to seconds or
+// null (unreadable, endless, error or timeout), and always revokes the object URL.
+function probeMediaDuration(file,timeoutMs=4000){
+  return new Promise(resolve=>{
+    let url="",el=null,timer=0,done=false;
+    const finish=value=>{if(done)return;done=true;clearTimeout(timer);
+      if(el){el.onloadedmetadata=el.onerror=null;try{el.removeAttribute("src");el.load()}catch(_){}}
+      if(url)try{URL.revokeObjectURL(url)}catch(_){}
+      resolve(typeof value==="number"&&Number.isFinite(value)&&value>0?value:null)};
+    try{
+      const type=String(file&&file.type||""),audio=type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(String(file&&file.name||""));
+      el=document.createElement(audio?"audio":"video");el.preload="metadata";el.muted=true;
+      el.onloadedmetadata=()=>finish(el.duration);el.onerror=()=>finish(null);
+      timer=setTimeout(()=>finish(null),timeoutMs);
+      url=URL.createObjectURL(file);el.src=url;
+    }catch(_){finish(null)}
+  });
+}
+// One probe per picked file, started at pick time (first few files) and reused by the upload.
+const mediaLengths=new WeakMap();
+function lengthFor(file){let probe=mediaLengths.get(file);if(!probe){probe=probeMediaDuration(file);mediaLengths.set(file,probe)}return probe}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
@@ -2623,6 +2765,31 @@ async function clearPendingUpload(){
   pendingUpload=null;
   if(id)await uploadStorage("readwrite",store=>store.delete(id));
 }
+function savedUploadMatchesStatus(record,state){
+  const name=record.name.trim().normalize("NFC").replace(/\\/g,"/").split("/").pop();
+  return !!state&&state.id===record.id&&state.name===name&&state.size===record.size
+    &&validUploadProgress(state.received,record.size);
+}
+function savedUploadReceipt(record,state){
+  return savedUploadMatchesStatus(record,state)&&state.received===record.size
+    &&state.committed===record.size&&state.complete===true&&state.receipt_saved===true
+    &&state.dispatch_state==="accepted";
+}
+async function recoverFullQueueUpload(record,state,session){
+  // Do not replay a cast or trust a browser-supplied intent. Old servers
+  // without durable receipts cannot qualify this automatic recovery.
+  if(!savedUploadMatchesStatus(record,state)||state.received!==record.size
+    ||state.queue_only!==true||state.ready_to_cast!==false
+    ||typeof state.receipt_saved!=="boolean")return null;
+  if(!session||csrf!==session)throw Error("Room access changed");
+  const path="/api/uploads/"+record.id;
+  await completeUpload(path,true,{"Content-Type":"application/json"},session);
+  if(csrf!==session)throw Error("Room access changed");
+  const confirmed=await uploadRequest("GET",path);
+  if(csrf!==session||!savedUploadReceipt(record,confirmed)||confirmed.queue_only!==true)
+    throw Error("Durable queue receipt not confirmed");
+  return confirmed;
+}
 async function restoreUpload(){
   if(uploading||!csrf)return;
   const session=csrf;
@@ -2638,13 +2805,28 @@ async function restoreUpload(){
     for(const record of candidates){
       if(csrf!==session)return;
       try{
-        const state=await uploadRequest("GET","/api/uploads/"+record.id);
+        let state=await uploadRequest("GET","/api/uploads/"+record.id);
         if(csrf!==session)return;
-        if(!validUploadProgress(state.received,record.size)){
+        if(!savedUploadMatchesStatus(record,state)){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
-        if(state.complete===true&&state.receipt_saved===true&&state.dispatch_state==="accepted"){
+        if(!savedUploadReceipt(record,state)&&state.received===record.size
+          &&state.queue_only===true&&state.ready_to_cast===false&&typeof state.receipt_saved==="boolean"){
+          transferView("verify",record.size,record.size,"Finishing saved transfer",true);
+          try{
+            state=await recoverFullQueueUpload(record,state,session);
+          }catch(error){
+            if(csrf===session&&!stalePage){
+              monitorText("transferOperation","Delivery confirmation pending");
+              transferEvent("Saved bytes retained; queue receipt still unconfirmed");
+              showError("uploadStatus","All bytes received. Queue delivery is not confirmed yet. Reconnect to retry; keep the original file.");
+            }
+            return; // Preserve the IndexedDB handle even if the reply was lost.
+          }
+          if(csrf!==session)return;
+        }
+        if(savedUploadReceipt(record,state)){
           monitorText("transferFileName",record.name);
           monitorText("transferDelivery",state.queue_only?"Queue addition previously accepted":"Playback request previously accepted");
           transferView("deliver",record.size,record.size,"Recovered saved delivery receipt",state.queue_only);
@@ -2668,7 +2850,11 @@ async function restoreUpload(){
         showError("uploadStatus",`Choose ${record.name} again to resume from ${state.received} bytes.`);
         return;
       }catch(error){
-        if(error.status===404){await uploadStorage("readwrite",store=>store.delete(record.id));continue}
+        if(error.status===404){
+          // A different node may still own the durable bytes or receipt.
+          if(csrf===session&&!stalePage)showError("uploadStatus","A saved upload is unavailable on this node. Reconnect to check it again.");
+          continue;
+        }
         // Avoid exposing stored filenames until the current cookie has been checked.
         if(csrf===session&&!stalePage)showError("uploadStatus","Could not check for interrupted uploads. Reload to try again.");
         return;
@@ -2841,7 +3027,30 @@ $("uploadButton").addEventListener("click",async()=>{
       }else{
         transferView("prepare",0,file.size,"File "+(batchIndex+1)+" of "+batchFiles.length,queueOnly);
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length}),json);
+        // Ask first whether the host already holds this exact file (#4014).
+        monitorText("transferOperation","Reading local file fingerprint");
+        const lengthProbe=lengthFor(file);  // usually already read at pick time; bounded by its timeout
+        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        const duration=await lengthProbe;
+        if(cancelUpload){await discardUpload();break}
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
+        if(typeof state.existing==="string"){
+          // No bytes sent: the host cast or queued its stored copy.
+          queueOnly=state.queue_only===true;
+          const note=queueOnly?"Already on this computer, added to Up Next":"Already on this computer, casting now";
+          monitorText("transferOperation","Already on this computer — nothing to send");
+          monitorText("transferDelivery",queueOnly?"Added to Up Next":"Play requested — waiting for the TV or speaker");
+          monitorText("transferAck",fileUnits(file.size));
+          transferEvent(note);
+          transferView("deliver",file.size,file.size,note,queueOnly);
+          $("transferStage").textContent=note;
+          retireLocalUpload(batchIndex);
+          batchIndex++;
+          batchAdded++;
+          showError("uploadStatus",note+".");
+          void refresh();
+          continue;
+        }
         const {id,chunk_size:serverLimit}=state;
         if(typeof id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(id)||!validUploadChunkSize(serverLimit))
           throw Error("Upload setup returned invalid transfer parameters. Reload and retry.");
@@ -2853,8 +3062,7 @@ $("uploadButton").addEventListener("click",async()=>{
         const chunkSize=initialUploadChunkSize(serverLimit);
         pendingUpload={id,chunkSize,name:file.name,size:file.size,lastModified:file.lastModified,queueOnly,started:Date.now(),received:0,roomTransferId:state.room_transfer_id};
         updateUploadControls();
-        monitorText("transferOperation","Reading local file fingerprint");
-        const record={...pendingUpload,hashVersion:3,hash:await firstChunkHash(file,chunkSize)};
+        const record={...pendingUpload,hashVersion:3,hash:fingerprint};
         await uploadStorage("readwrite",store=>store.put(record));
         transferEvent("Host reserved storage; chunk size "+fileUnits(chunkSize));
       }
@@ -3071,6 +3279,8 @@ window.addEventListener("drop",event=>{
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
   const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
+  // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
+  for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
   if(quick&&file){
     if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
       $("uploadQueue").checked=true;updateUploadControls();
@@ -3737,6 +3947,15 @@ function syncMediaSession(s){
 (function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
+  // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
+  let rolling=false;
+  function rollOver(){
+    if(rolling)return;rolling=true;
+    window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
+    const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
+    if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
+  }
+  function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
       btn.hidden=true;
@@ -3757,12 +3976,22 @@ function syncMediaSession(s){
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
     const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
+    if(line&&d.state==="current"&&d.display_identity?.applied===true)line.hidden=true;
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
-    delete btn.dataset.updateAction;
+    delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
-    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}
-    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
+    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
+    // The installed supervisor already retries at idle. A passive status
+    // is sufficient when the runner can schedule the restart itself.
+    else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
+      btn.hidden=d.casting===true;btn.disabled=true;btn.dataset.updateReady="queued";
+      name("Update queued",d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready");
+      if(line)line.hidden=true;
+    }
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Schedule update","Applies after playback and transfers finish")}
+    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else if(d.can_start&&d.state==="checking"){
@@ -3821,10 +4050,11 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      if(d.armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent=d.message||"Restart armed: it happens automatically when casting stops."}
       if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
-      void scReloadWhenBack(()=>{busy=false;load()});
+      rollOver();
     }catch(e){
       showError("errorDash",e.message);
       if(line){line.hidden=false;line.dataset.tone="warn";line.textContent=e.message||"Update request failed."}

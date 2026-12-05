@@ -214,3 +214,17 @@ def test_clean_exit_is_recorded_before_the_singleton_is_released(tmp_path, monke
     monkeypatch.setattr(sc_core_steps.mpris_service, "stop", lambda: None)
     sc_core_steps.shutdown(owner, [], Server(), Core(), Checkpoint())
     assert seen == ["clean"]
+
+
+def test_failed_exit_save_is_reported_not_passed_as_saved(capsys):
+    owner = headless_owner.HeadlessOwner()
+    headless_lifecycle.shutdown(owner, save_state=lambda: False, stop_core=lambda: None,
+                                reason="signal")
+    assert "Queue checkpoint was not saved at exit" in capsys.readouterr().err
+
+
+def test_successful_exit_save_stays_quiet(capsys):
+    owner = headless_owner.HeadlessOwner()
+    headless_lifecycle.shutdown(owner, save_state=lambda: True, stop_core=lambda: None,
+                                reason="signal")
+    assert "not saved at exit" not in capsys.readouterr().err

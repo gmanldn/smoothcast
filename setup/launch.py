@@ -320,7 +320,8 @@ def _flat_argv(command: str, target: str) -> list[str] | None:
 def gui_instances(proc_root: Path = Path("/proc"),
                   exclude: set[int] | None = None, *,
                   all_installations: bool = False,
-                  target: Path | None = None, daemon_only: bool = False) -> list[int]:
+                  target: Path | None = None, daemon_only: bool = False,
+                  include_self: bool = False) -> list[int]:
     """Same-user instance PIDs (GTK app or headless daemon); optionally other installations.
 
     ``daemon_only`` narrows the match to ``sc_core_daemon.py`` so callers can tell a
@@ -337,7 +338,9 @@ def gui_instances(proc_root: Path = Path("/proc"),
                 and is_gui_python_command(argv, argument) and known_gui_script(argument)
                 for argument in argv[1:]))
 
-    skip = {os.getpid()} | ({os.getppid()} if hasattr(os, "getppid") else set()) | (exclude or set())
+    skip = ({os.getppid()} if hasattr(os, "getppid") else set()) | (exclude or set())
+    if not include_self:
+        skip.add(os.getpid())
     found: list[int] = []
     if not proc_root.is_dir():  # not Linux: enumerate through psutil / ps
         listing = _portable_processes()
@@ -664,6 +667,14 @@ def launch_daemon(args: list[str]) -> int:
         pending = managed_startup.pending(ROOT)
         target = managed_startup.active_launch(ROOT, entry=managed_startup.managed_probe.DAEMON_ENTRY)
         if pending is not None and (target is None or target[1].parents[1].name != pending[1]):
+            # Verification failed before any child exists: undo the candidate only
+            # under our own exact lease and only when no core owns the profile, or
+            # an awaiting_launch journal would refuse every future launch.
+            try:
+                adopted = managed_startup.adopt_pending(ROOT, *pending)
+            except (OSError, RuntimeError):
+                adopted = False
+            _rollback_failed_daemon(*pending, [], adopted)
             raise RuntimeError("pending activation has no verified matching daemon; recovery required")
     env = runtime_environment()
     if target is None:

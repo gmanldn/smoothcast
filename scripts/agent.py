@@ -36,7 +36,7 @@ import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution  # noqa: E402
 from ci import tmp_clean  # noqa: E402
 from ci import pipeline_lag  # noqa: E402
@@ -3136,6 +3136,22 @@ def warn_own_stash(branch: str | None) -> None:
 
 
 def cmd_ship(a: argparse.Namespace) -> int:
+    """Run one ship under a host-wide slot (default 3, FIFO, --urgent jumps); --dry-run takes none."""
+    if getattr(a, "dry_run", False) or os.environ.get(ship_slots.HELD_ENV):  # nested retry: slot already held
+        return _cmd_ship(a)
+    try:
+        with ship_slots.ship_slot(urgent=ship_slots.urgent_requested(getattr(a, "urgent", False))):
+            os.environ[ship_slots.HELD_ENV] = "1"
+            try:
+                return _cmd_ship(a)
+            finally:
+                os.environ.pop(ship_slots.HELD_ENV, None)
+    except process_budget.BudgetWaitExceeded:
+        print(ship_slots.TIMEOUT_MESSAGE)
+        return 4
+
+
+def _cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
         return 2
@@ -3848,6 +3864,34 @@ def qualification_run(sha: str) -> str | None:
     return None
 
 
+def snapshot_run(sha: str, run_id: int) -> str | None:
+    """This qualify-test run, while it is still running, once its suites produced JUnit (#3766).
+
+    The closure job runs inside the qualification it judges, so the run is not yet
+    ``completed``: require its exact develop identity and every portable regression
+    suite job finished as success or failure (cancelled, skipped or missing proves
+    nothing). Unrelated reds do not matter here; ``closure_evidence.check`` still
+    requires each receipt's own named tests to pass on every platform.
+    """
+    if type(run_id) is not int or run_id <= 0:
+        return None
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    if (not isinstance(run, dict) or run.get("id") != run_id or run.get("head_sha") != sha
+            or run.get("head_branch") != "develop"
+            or not str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            or run.get("event") not in ("push", "schedule", "workflow_dispatch")):
+        return None
+    jobs = gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+    rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+    if not isinstance(rows, list) or len(rows) >= 100:
+        return None
+    state = {str(j.get("name")): (j.get("status"), j.get("conclusion")) for j in rows if isinstance(j, dict)}
+    suites = [f"Regressions / Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
+    if all(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
+        return f"https://github.com/{REPO}/actions/runs/{run_id}"
+    return None
+
+
 def _gate_run(sha: str) -> str | None:
     payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                  f"?head_sha={sha}&branch=develop&event=push&per_page=50")
@@ -3956,11 +4000,27 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                     or any(word in a.verification.lower() for word in ("unverified", "not run", "pending"))):
         print("reconcile --close requires exactly one issue and actual --verification results")
         return 2
+    run_id = getattr(a, "run_id", 0) or 0
+    hold_text = str(getattr(a, "hold", "") or "").strip()
+    if run_id and not (close_tested and a.tested_sha):
+        print("--run-id judges one qualification snapshot: use it with --close-tested --tested-sha")
+        return 2
+    if hold_text == "all":
+        print("closure held: the qualification evidence could not be scoped; no ticket closed")
+        return 0
+    try:
+        held = {int(n) for n in hold_text.replace(" ", "").split(",") if n}
+    except ValueError:
+        print("--hold takes comma-separated issue numbers or 'all'")
+        return 2
     git("fetch", "-q", "origin", "develop")
     tested = a.tested_sha or git("rev-parse", "origin/develop").strip()
     if not _SHA40.fullmatch(tested) or not _ancestor(tested, "origin/develop"):
         print("tested SHA must be a full integrated develop commit")
         return 2
+
+    def evidence_run() -> str | None:
+        return snapshot_run(tested, run_id) if run_id else regression_run(tested)
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
         rows = gh(f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
@@ -3980,7 +4040,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     # A lightweight PATCH gate may be green with no JUnit. Prefer the
     # fully qualified test tip for automated closure, not the newest
     # identity-only success on a busy develop.
-    run = qualification_run(tested) if close_tested and not a.tested_sha else regression_run(tested)
+    run = (snapshot_run(tested, run_id) if run_id else
+           qualification_run(tested) if close_tested and not a.tested_sha else regression_run(tested))
     if not run and not a.tested_sha:
         # A busy trunk advances faster than CI. A green ancestor is valid
         # for closure only if it includes the latest implementation of that
@@ -4011,6 +4072,9 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         snapshot = git("rev-parse", "origin/develop").strip()
         latest_refs = latest_ticket_commits(batch, snapshot)
     for number in batch:
+        if number in held:
+            print(f"#{number}: HOLD — a new failing test in this run touches this ticket's changes")
+            continue
         ready = (_closure_ready(number, tested, latest_refs=latest_refs)
                  if run else None)
         if not ready:
@@ -4046,7 +4110,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if not (a.close or close_tested):
             continue
         verification = (a.verification.strip() if a.close else
-                        f"Finished ticket; required tests passed in the green run's exact-SHA JUnit: {evidence}")
+                        f"Finished ticket; required tests passed in the "
+                        f"{'qualification snapshot' if run_id else 'green run'}'s exact-SHA JUnit: {evidence}")
         # Reuse the normal claim protocol before changing an issue. No source
         # files are owned or modified during reconciliation.
         if cmd_claim(argparse.Namespace(number=number, files=",", ttl=30)):
@@ -4056,7 +4121,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             continue
         try:
             git("fetch", "-q", "origin", "develop")
-            if _closure_ready(number, tested, own_claim=True) != ready or regression_run(tested) != run:
+            if _closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run:
                 print(f"#{number}: closure evidence changed; retry review")
                 if a.close:
                     return 3
@@ -4615,6 +4680,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(fn=cmd_release)
     s = sub.add_parser("ship")
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--urgent", action="store_true", help="take the next free ship slot ahead of queued ships")
     s.add_argument("--message", default="", help="commit tracked edits in a private worktree with this message")
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
@@ -4658,6 +4724,10 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
     reconcile.add_argument("--close-tested", action="store_true",
                            help="close every finished candidate whose required tests passed in the green run")
+    reconcile.add_argument("--run-id", type=int, default=0,
+                           help="CI only: judge --tested-sha by this still-running qualification's own JUnit")
+    reconcile.add_argument("--hold", default="",
+                           help="CI only: comma-separated tickets a new failing test implicates, or 'all'")
     reconcile.set_defaults(fn=cmd_reconcile)
     sub.add_parser("sync", help="fast-forward the owner's clean develop to origin/develop").set_defaults(fn=cmd_sync)
     tidy = sub.add_parser("tidy", help="unset origin/develop upstreams on ticket branches; drop merged ones")

@@ -34,9 +34,9 @@ def _home() -> str:
     return HTML[HTML.index('<section id="homePanel"'):HTML.index('<section id="queuePanel"')]
 
 
-def test_live_card_leads_with_preview_then_title_timeline_transport_and_volume():
+def test_live_card_leads_with_title_and_adjacent_preview_before_timeline():
     home = _home()
-    order = ['id="playback"', 'id="livePoster"', 'id="nowArt"', 'id="title"', 'id="nowApp"', 'id="receiver"',
+    order = ['id="playback"', 'id="title"', 'id="nowApp"', 'id="receiver"', '<figure id="livePoster"', '<img id="nowArt"',
              'class="np-timeline"', 'class="actions np-transport"', 'class="np-audio"', 'id="nowMore"',
              'id="streamHealth"', 'id="quickCastCard"', 'id="glance"', 'class="home-grid"']
     positions = [home.index(n) for n in order]
@@ -134,6 +134,7 @@ class ExternalRoom:
         self.rig.server.pin_required = False
         self.actions, self.paused, self.base, self.t0 = [], False, 62.0, time.monotonic()
         self.external = True
+        self.external_sample = None
         self.rig.server.dispatch = self.dispatch
 
     def position(self):
@@ -143,7 +144,9 @@ class ExternalRoom:
         if action == "status":
             status = {"state": "EXTERNAL", "state_label": "External playback", "receiver": "Living Room TV",
                       "title": "", "active": False, "queue": [], "volume": 35}
-            if self.external:
+            if self.external_sample is not None:
+                status["external"] = self.external_sample.snapshot()
+            elif self.external:
                 status["external"] = {
                     "title": "Big Buck Bunny", "app": "YouTube", "art": None, "position": self.position(),
                     "duration": 596.0, "duration_label": "9:56", "duration_provenance": "receiver",
@@ -206,11 +209,14 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
         previous: !btn('previous').disabled, volume: t('volumeText'),
         poster: !document.getElementById('livePoster').hidden,
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }""")
-    assert card["appShown"] and card["app"] == "From YouTube on Living Room TV", card
+    assert card["appShown"] and card["app"] == "From YouTube", card
     assert card["state"] == "External · Playing" and "Living Room TV" in card["receiver"], card
     assert card["duration"] == "9:56" and card["seek"], card
     assert card["play"] and not card["stop"] and not card["next"] and not card["previous"], card
     assert card["volume"] == "35%" and card["poster"] and card["sideways"] == 0, card
+    assert page.locator("#livePoster .lp-card strong").text_content() == ""
+    assert page.locator("#livePoster .lp-card span").text_content() == "Preview unavailable"
+    assert page.locator("#livePoster figcaption").is_hidden()
     first = _seconds(page.evaluate("document.getElementById('elapsed').textContent"))
     page.wait_for_timeout(2200)
     assert _seconds(page.evaluate("document.getElementById('elapsed').textContent")) - first >= 2, "clock froze"
@@ -223,6 +229,137 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert page.evaluate("document.getElementById('elapsed').textContent") == held, "paused clock moved"
 
 
+def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
+    page = external_page.page
+    for width, max_preview_height in ((320, 64), (1280, 104)):
+        page.set_viewport_size({"width": width, "height": 850})
+        assert page.locator("#title").is_visible()
+        preview = page.locator('#livePoster[data-external="true"]').bounding_box()
+        title = page.locator("#title").bounding_box()
+        assert preview and preview["height"] <= max_preview_height
+        assert abs(preview["y"] - title["y"]) < 65
+        assert page.locator('#playback [data-action="play_pause"]').is_visible()
+        assert page.locator("#volume").is_visible()
+        assert page.locator("#uploadCastNow").is_visible()
+        assert page.locator("#toggleMute").is_hidden()
+        assert page.evaluate("() => document.documentElement.scrollWidth === innerWidth")
+        page.locator("#npFine > summary").click()
+        assert page.locator("#toggleMute").is_visible()
+        page.locator("#npFine > summary").click()
+
+
+def test_external_film_shows_estimated_end_and_moving_read_only_playhead(external_page):
+    from headless_external import ExternalPlayback
+
+    page, room = external_page.page, external_page.room
+    room.external_sample = ExternalPlayback()
+    room.external_sample.observe("Living Room TV", {
+        "player_state": "PLAYING", "current_time": 47 * 60 + 17,
+        "title": "The.Man.Who.Skied.Down.Everest.1975.1080p.BluRay.x264.AAC-[YTS.MX].mp4",
+        "display_name": "Default Media Receiver",
+    }, ours=False)
+    page.evaluate("refresh()")
+    page.wait_for_function("() => document.getElementById('duration').textContent === '1:26:00 (estimated)'")
+    assert page.locator("#title").text_content() == "The Man Who Skied Down Everest (1975)"
+    assert page.locator("#seek").is_hidden()
+    assert page.locator("#progress").get_attribute("max") == "5160"
+    first = _seconds(page.locator("#elapsed").text_content())
+    page.wait_for_timeout(2200)
+    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+
+
+def test_external_cast_survives_silent_version_change_in_same_document(external_page):
+    from headless_external import ExternalPlayback
+
+    page, room = external_page.page, external_page.room
+    room.external_sample = ExternalPlayback()
+    room.external_sample.observe("Living Room TV", {
+        "player_state": "PLAYING", "current_time": 61 * 60 + 39,
+        "title": "The.Man.Who.Skied.Down.Everest.1975.1080p.BluRay.mp4",
+        "display_name": "Default Media Receiver",
+    }, ours=False)
+    page.evaluate("refresh()")
+    page.wait_for_function("() => document.getElementById('duration').textContent === '1:26:00 (estimated)'")
+    page.evaluate("""() => {
+      location.hash = '#homePanel';
+      window.updateJourneyDocument = document.querySelector('#playback');
+    }""")
+    original = page.locator("#scVersion").text_content()
+    build = page.evaluate("() => ({build: PAGE_BUILD, client_schema: CLIENT_SCHEMA})")
+    navigation, writes, reads = [], [], []
+    page.on("framenavigated", lambda frame: navigation.append(frame.url))
+    live = {"state": "deferred", "casting": True, "auto_restart": True, "needs_restart": True,
+            "target_version": "v2.6.901", "home": {"headline": "Update prepared"}}
+
+    def feed(route):
+        if route.request.method != "GET":
+            writes.append(route.request.method)
+        reads.append(live["state"])
+        route.fulfill(json={"ok": True, "can_start": True, **build, **live})
+
+    def next_poll():
+        page.evaluate("""() => {
+          const realNow = Date.now;
+          try {
+            Date.now = () => realNow() + 60000 * (window.updateJourneyPoll = (window.updateJourneyPoll || 0) + 1);
+            window.updateTick();
+          } finally { Date.now = realNow; }
+        }""")
+
+    page.route("**/api/update", feed)
+    next_poll()
+    page.wait_for_function("() => document.getElementById('updateBtn').dataset.updateState === 'deferred'")
+    assert page.locator("#scVersion").text_content() == original
+    assert page.locator("#updateBtn").is_hidden()
+    assert page.locator("#updateStatus").is_hidden()
+
+    live.update(state="current", home={"headline": "SmoothCast is up to date"},
+                display_identity={"version": "2.6.901", "revision": "a" * 40,
+                                  "label": "v2.6.901", "applied": True})
+    first = _seconds(page.locator("#elapsed").text_content())
+    next_poll()
+    page.wait_for_function("() => document.getElementById('scVersion').textContent === 'v2.6.901'")
+    page.wait_for_timeout(2200)
+    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    assert page.evaluate("() => window.updateJourneyDocument === document.querySelector('#playback')")
+    assert page.url.endswith("#homePanel")
+    assert page.locator("#playback").is_visible() and page.locator("#scBoot").is_hidden()
+    assert page.locator("#updateStatus").is_hidden()
+    assert reads == ["deferred", "current"] and not (navigation or writes or room.actions)
+
+
+def test_live_source_switch_never_reuses_the_previous_end_time(external_page):
+    from headless_external import ExternalPlayback
+
+    page, room = external_page.page, external_page.room
+    room.external_sample = ExternalPlayback()
+
+    def play(sample, heading, length):
+        room.external_sample.observe("Living Room TV", {"player_state": "PLAYING",
+                                     "current_time": 27, **sample}, ours=False)
+        page.evaluate("refresh()")
+        from playwright.sync_api import expect
+        expect(page.locator("#title")).to_have_text(heading)
+        expect(page.locator("#duration")).to_have_text(length)
+
+    play({"title": "Finite film", "content_id": "movie1", "duration": 600,
+          "supported_media_commands": 3}, "Finite film", "10:00")
+    assert page.locator("#seek").is_visible()
+
+    play({"title": "Live radio", "content_id": "station", "stream_type": "LIVE",
+          "supported_media_commands": 3}, "Live radio", "Live")
+    assert page.locator("#seek").is_hidden()
+    assert page.locator("#progress").get_attribute("value") is None
+
+    play({"title": "Uncatalogued clip", "content_id": "movie2",
+          "supported_media_commands": 3}, "Uncatalogued clip", "Length unknown")
+    assert page.locator("#seek").is_hidden()
+    play({"title": "Uncatalogued clip", "content_id": "movie2", "duration": 360,
+          "supported_media_commands": 3}, "Uncatalogued clip", "6:00")
+    assert page.locator("#seek").is_visible()
+    assert room.actions == []
+
+
 def test_external_state_without_block_is_named_and_read_only(external_page):
     page, room = external_page.page, external_page.room
     room.external = False
@@ -232,7 +369,7 @@ def test_external_state_without_block_is_named_and_read_only(external_page):
       app: document.getElementById('nowApp').textContent,
       disabled: [...document.querySelectorAll('#playback [data-action]')].every(b => b.disabled),
       text: document.getElementById('playback').innerText})""")
-    assert state["idle"] and state["app"] == "From another app on Living Room TV" and state["disabled"], state
+    assert state["idle"] and state["app"] == "From another app" and state["disabled"], state
     for bad in ("undefined", "null", "NaN"):
         assert bad not in state["text"], state["text"]
 

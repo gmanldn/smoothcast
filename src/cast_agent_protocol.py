@@ -266,12 +266,34 @@ def encode(message: dict) -> bytes:
     return data
 
 
+def _unique_object(pairs):
+    """Reject ambiguous keys at every nesting level before interpreting commands."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _finite_json_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("Nonfinite JSON number")
+    return value
+
+
+def _reject_json_constant(_text: str):
+    raise ValueError("Nonfinite JSON constant")
+
+
 def decode(raw: bytes) -> dict:
     """One received line as a JSON object; raises ``ProtocolError('bad_request')``."""
     if len(raw) > MAX_MESSAGE_BYTES:
         raise ProtocolError("bad_request", "Message exceeds MAX_MESSAGE_BYTES.")
     try:
-        message = json.loads(raw.decode("utf-8"))
+        message = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                             parse_float=_finite_json_float, parse_constant=_reject_json_constant)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ProtocolError("bad_request", "Message must be UTF-8 JSON.") from exc
     if not isinstance(message, dict):
@@ -357,6 +379,9 @@ def parse_session(snapshot) -> dict:
 
 def negotiate(peer_min: int, peer_max: int) -> int | None:
     """Highest version both sides speak, or None when the ranges do not overlap."""
+    if (type(peer_min) is not int or type(peer_max) is not int
+            or not 1 <= peer_min <= peer_max < (1 << 63)):
+        return None
     high = min(MAX_SUPPORTED, peer_max)
     return high if high >= max(MIN_SUPPORTED, peer_min) else None
 

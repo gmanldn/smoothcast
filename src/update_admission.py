@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import threading
+import time
 import weakref
 
 
@@ -62,3 +63,44 @@ class Admission:
 
 
 shared = Admission()
+
+
+class RefusalLog:
+    """Why an update did not bounce (#4081): a stable reason code, logged at most once per
+    distinct reason per INTERVAL_S and kept for status. It never changes the decision."""
+
+    INTERVAL_S = 60.0
+
+    def __init__(self, clock=time.monotonic, label="bounce"):
+        self.reason, self._clock, self._logged, self._label = None, clock, {}, label
+
+    def __call__(self, reason: str) -> bool:
+        self.reason = reason
+        now, last = self._clock(), self._logged.get(reason)
+        if last is None or now - last >= self.INTERVAL_S:
+            self._logged[reason] = now
+            import error_log
+            try:
+                error_log.log(f"Update {self._label} deferred: reason={reason}")
+            except OSError:
+                pass  # the log file is unavailable; the decision and status are unaffected
+        return False
+
+
+prepare_refusal = RefusalLog(label="prepare")  # last pre-bounce preparation refusal (#4081)
+
+
+def prepared_key(tip, baseline):
+    """Identity of finished preparation: the candidate and the baseline it was prepared against.
+
+    A baseline that moved after preparation makes the old receipt stale, so the latch must not hold."""
+    try:
+        return tip, (baseline() if baseline else None)
+    except Exception:  # noqa: BLE001 - an unreadable baseline never equals an earlier key, so it forces a fresh attempt
+        return tip, object()
+
+
+def log_failure(key: str, exc: BaseException) -> None:
+    """Record a swallowed update failure (throttled, coded); callers carry on."""
+    import error_log
+    error_log.log_throttled(key, f"Update step failed ({type(exc).__name__})", code="app.update_prepare_failed")

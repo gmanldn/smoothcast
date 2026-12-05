@@ -34,12 +34,13 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                        if route.request.url.startswith(origin + "/") else route.abort())
             try:
                 page.goto(origin + "/", wait_until="domcontentloaded")
-                assert not page.locator("#scBoot").is_visible()
+                page.locator("#loginForm").wait_for(state="visible", timeout=3000)
                 page.locator("#name").fill("Refresh test")
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for()
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queue .queue-item").first.wait_for()
+                page.wait_for_function("() => localStorage.getItem('sc.live') !== null")
 
                 # Start a fresh document with a deterministic slow first snapshot.
                 # Observe actual computed visibility on every animation frame,
@@ -56,9 +57,11 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                     };
                     if (document.getElementById("scBoot")) {
                       window.refreshFrames.push({
-                        splash: visible("scBoot"), login: visible("login"),
+                        splash: document.documentElement.classList.contains("sc-boot"),
+                        login: visible("login"),
                         room: visible("dashboard"),
-                        route: location.hash, at: performance.now()
+                        route: location.hash,
+                        queueReady: document.getElementById("queue")?.textContent.includes("Refresh regression clip")
                       });
                     }
                     requestAnimationFrame(sample);
@@ -80,14 +83,14 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                 page.locator("#queue .queue-item").first.wait_for(timeout=15000)
                 page.locator("#scBoot").wait_for(state="hidden", timeout=15000)
                 page.wait_for_function(
-                    "window.refreshFrames.some(f => f.room && !f.splash)")
+                    "() => window.refreshFrames.some(f => f.room && !f.splash)")
                 frames = page.evaluate("window.refreshFrames.slice()")
                 assert delayed, "refresh must request an initial room snapshot"
                 covered = [f for f in frames if f["splash"]]
                 assert covered, "refresh never painted the branded splash"
                 assert all(not f["login"] and not f["room"] for f in covered)
                 first_room = next(f for f in frames if f["room"] and not f["splash"])
-                assert first_room["at"] >= 950
+                assert first_room["queueReady"], "Queue became visible before its first snapshot"
                 assert first_room["route"] == "#queuePanel"
                 assert not any(f["login"] for f in frames)
                 first_reveal = next(i for i, f in enumerate(frames)
@@ -106,5 +109,49 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
             finally:
                 context.close()
                 browser.close()
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("autojoin", [False, True], ids=["manual", "saved-name"])
+def test_stalled_login_returns_to_usable_join_form(autojoin):
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            if autojoin:
+                page.add_init_script("localStorage.setItem('sc_name', 'Slow join')")
+            login_attempts = []
+
+            def stall_first_login(route):
+                login_attempts.append(route)
+                if len(login_attempts) > 1:
+                    route.continue_()
+
+            page.route("**/api/login", stall_first_login)
+            page.goto(origin + "/", wait_until="domcontentloaded", timeout=3000)
+            form = page.locator("#loginForm")
+            button = form.get_by_role("button")
+            if not autojoin:
+                form.locator("#name").fill("Slow join")
+                button.click()
+            expect(page.locator("#error")).to_contain_text("timed out", timeout=7000)
+            expect(form).to_be_visible()
+            expect(button).to_be_enabled()
+            expect(page.locator("#dashboard")).to_be_hidden()
+            assert len(login_attempts) == 1
+            form.locator("#name").fill("Slow join")
+            button.click()
+            expect(page.locator("#dashboard")).to_be_visible(timeout=3000)
+            assert len(login_attempts) == 2
+            context.close()
+            browser.close()
     finally:
         rig.close()

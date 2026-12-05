@@ -100,8 +100,6 @@ jobs:
         run: python -m pytest -q tests/test_agent_pickup_brief.py
       - name: Verify exact-head CI verdict does not trust stale checks
         run: python -m unittest discover -s tests -p test_head_verdict.py
-      - name: Verify GTK dependency bootstrap never bypasses import gate
-        run: python -m unittest discover -s tests -p test_gtk_ci_deps.py
       - name: Enforce owner-controlled main and lazy CI
         run: python -m unittest discover -s tests -p test_owner_ci_policy.py
       - name: Validate fail-closed Flatpak packaging inputs
@@ -324,22 +322,26 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # GTK LANE (#961): non-blocking; DELETE or retarget to sc_core_daemon at cutover
-  # (docs/GTK_DELETION_MANIFEST.md C2, step 8).
+  # Measures the GTK-free sc_core_daemon entry; non-blocking.
   import-budget:
-    name: Startup import budget (GTK, non-blocking)
+    name: Startup import budget (non-blocking)
     needs: [scope]
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install GTK bindings (system Python)
-        run: python3 scripts/ci/install_gtk_import_deps.py
-      - name: Heavy modules stay off the GUI startup path (no window is opened)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install runtime dependencies (no GTK)
+        run: python -m pip install -e .
+      - name: Heavy modules stay off the daemon startup path
         env:
           SMOOTHCAST_IMPORT_SLACK: '2'
-        run: /usr/bin/python3 scripts/ci/import_budget.py
+        run: python scripts/ci/import_budget.py
 
   lint:
     name: Ruff lint

@@ -1,4 +1,4 @@
-"""A user-pressed Upgrade & Restart brings the new build up visibly; timer updates stay quiet."""
+"""No update relaunch, timer or user-pressed, raises a second browser tab (#3841): the open page reconnects."""
 import sys
 from pathlib import Path
 
@@ -9,20 +9,19 @@ import auto_update as A  # noqa: E402
 TIP = "a" * 40
 
 
-def test_relaunch_is_minimised_only_when_quiet(tmp_path, monkeypatch):
+def test_relaunch_never_raises_a_tab(tmp_path, monkeypatch):
     import launch
     monkeypatch.setattr(launch, "desktop_command", lambda command: command)
     monkeypatch.delenv("NOTIFY_SOCKET", raising=False)
     monkeypatch.delenv("SMOOTHCAST_NO_BROWSER", raising=False)  # would force --minimised
     calls = []
-    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(A.subprocess, "Popen", lambda args, **kw: calls.append((args, kw["env"])))
     A.relaunch(tmp_path)
     A.relaunch(tmp_path, quiet=False)
-    # The successor is always the installed launcher as the daemon (#2007);
-    # only a quiet (timer) relaunch adds --minimised.
-    launcher = [str(tmp_path / "sc.py"), "--web-daemon"]
-    assert calls[0][1:] == [*launcher, "--minimised"]
-    assert calls[1][1:] == launcher
+    # The successor is always the installed launcher as the daemon (#2007) and quiet.
+    launcher = [str(tmp_path / "sc.py"), "--web-daemon", "--minimised"]
+    assert [args[1:] for args, _env in calls] == [launcher, launcher]
+    assert all(env["SMOOTHCAST_NO_BROWSER"] == "1" for _args, env in calls)
 
 
 def test_launch_after_install_defaults_quiet_and_honours_visible(tmp_path, monkeypatch):

@@ -60,9 +60,9 @@ contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
 
 ## Lazy test-to-close reconciliation
 
-Never hold leases to poll CI. Half-hour qualification sweeps deferred closure
-receipts against the prior completed `test` tip. Merged PRs, lightweight PATCH
-checks and red runs are not acceptance. On idle cycles use
+Never hold leases to poll CI. Each qualification sweeps receipts against its
+own snapshot (#3766): named tests passing on every platform close, despite
+unrelated reds. Merged PRs and PATCH checks are not acceptance. On idle cycles use
 `agent.py reconcile --close-tested --limit 30`.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.

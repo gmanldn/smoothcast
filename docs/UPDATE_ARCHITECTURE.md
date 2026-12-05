@@ -51,6 +51,17 @@ and `staged.json` beside it records the verdict, restart scope and candidate
 identity. `decide_flip` then returns `none`, `wait` or `start`; install happens
 through the managed-generation path described below.
 
+**Moving tip (#4081, for owner review of #3829/#3877).** The persistent
+supervisor (`activate_service_stage`) activates the prepared, verified stage when
+the official remote develop tip equals it *or the stage is still an ancestor of
+that tip* (`official_ancestor`, proven against a fresh fetch of official develop;
+unknown, offline, rewritten or non-ancestor answers refuse). Demanding the exact
+latest tip chased a tip that advances faster than prepare plus the restart
+window; the next cycle now follows the newer tip. Every other guard (uptime,
+idle/cast admission, retry blocking, receipt verification) is unchanged. Every
+refusal logs a stable `reason=` code once per minute, and the daemon exposes its
+last bounce refusal as `bounce_blocked` in the update status.
+
 **Target (not shipped; do not describe as working).** Windows and macOS
 activation (the installed refresh path is Linux-gated today), a full
 two-consecutive-update native run on each platform, and the open staging
