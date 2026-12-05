@@ -94,6 +94,25 @@ def reap(root: Path, *, spare: int | None = None) -> list[int]:
     return killed
 
 
+def _gone(pid: int) -> bool:
+    """Whether *pid* has exited, counting an unreaped zombie as gone.
+
+    A pytest SIGKILLed under a parent that never ``wait()``s stays a zombie, so
+    ``kill(pid, 0)`` succeeds forever and the sandbox was never reaped (#3768).
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text("ascii", "replace")
+    except OSError:
+        return False
+    return stat.rpartition(")")[2].split()[:1] in (["Z"], ["X"])
+
+
 def _watch(parent: int, root: Path, interval: float = 1.0) -> None:
     """Detached watchdog: once the test process is gone, reap and remove its sandbox.
 
@@ -102,14 +121,10 @@ def _watch(parent: int, root: Path, interval: float = 1.0) -> None:
     reach. Exits quietly when ``close`` removed the sandbox first.
     """
     while root.exists():
-        try:
-            os.kill(parent, 0)
-        except ProcessLookupError:
+        if _gone(parent):
             reap(root)
             shutil.rmtree(root, ignore_errors=True)
             return
-        except OSError:
-            pass
         time.sleep(interval)
 
 
