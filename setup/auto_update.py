@@ -1063,8 +1063,12 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
     """
     from cache_privacy import write_private_json_atomic
 
+    import managed_activation
+
+    running = selected_revision(installed)
     if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
-            or selected_revision(installed) == tip
+            or not running or running == tip
+            or managed_activation.pending_transaction(installed) is not None
             or _stage_state(stage_root).get("commit") != tip
             or automatic_retry_blocked(installed, tip)):
         return False
