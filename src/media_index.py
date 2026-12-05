@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import re
+import store
 import threading
 from typing import Callable
 
@@ -189,9 +190,8 @@ class MediaIndexStore:
         with self._lock:
             try:
                 self.root.mkdir(parents=True, exist_ok=True)
-                temp = target.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-                temp.write_text(json.dumps(summary.to_json()), "utf-8")
-                os.replace(temp, target)
+                store.replace_bytes(target, json.dumps(summary.to_json()).encode("utf-8"),
+                                    durable=False)
                 self._evict()
             except OSError:
                 return False

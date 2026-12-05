@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import store
 import sys
 import time
 from collections.abc import Callable, Mapping
@@ -49,10 +50,8 @@ def single_open(opener: Callable[[str], bool], *, marker=None, ttl: float = OPEN
         if opened:
             try:
                 os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-                temporary = f"{path}.{os.getpid()}.tmp"
-                with open(temporary, "w", encoding="utf-8") as handle:
-                    json.dump({"at": now, "url": url}, handle)
-                os.replace(temporary, path)
+                store.replace_bytes(path, json.dumps({"at": now, "url": url}).encode("utf-8"),
+                                    durable=False)
             except OSError:
                 pass
         return opened
