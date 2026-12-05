@@ -100,6 +100,8 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/pool", "pool", throttle="read"),
     _post("/api/pool", "pool_action", throttle="mutation", body_schema="PoolAction"),
     _get("/api/network", "network", throttle="read"),
+    _get("/api/survey", "survey", throttle="read"),
+    _post("/api/survey", "survey_prefs", throttle="mutation", body_schema="SurveyPrefs"),
     _get("/screen", "screen_page", auth=False),
 )
 
