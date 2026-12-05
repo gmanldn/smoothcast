@@ -352,9 +352,12 @@ class ReceiverDirectory:
         self._changed()
         return {"selected": device.name}
 
+    def _targets(self) -> settings.TargetSettings:
+        return settings.TargetSettings.from_config(self.cfg)
+
     def sync_manual_target(self) -> None:
         """Follow ``cfg["device"]`` when the host added a private IPv4 target (Add receiver)."""
-        targets = settings.TargetSettings.from_config(self.cfg)
+        targets = self._targets()
         host = _private_ipv4(targets.device) if not targets.device_uuid else None
         if host is not None:
             self._switch(cast_address(host, DEFAULT_CAST_PORT), host, "")
@@ -370,7 +373,7 @@ class ReceiverDirectory:
     def restore(self) -> None:
         """At start: reconnect the saved receiver (an IPv4 target now, a named one after a scan)."""
         if not self.owner.has_receiver:
-            targets = settings.TargetSettings.from_config(self.cfg)
+            targets = self._targets()
             host = _private_ipv4(targets.device) if not targets.device_uuid else None
             if host is not None:
                 self.owner.attach(self._make_port(cast_address(host, DEFAULT_CAST_PORT)))
@@ -379,7 +382,8 @@ class ReceiverDirectory:
 
     def _restore(self) -> None:
         """After a scan: bind the saved receiver by uuid, else by a unique name."""
-        saved_uuid, saved = str(self.cfg.get("device_uuid") or ""), str(self.cfg.get("device") or "")
+        targets = self._targets()
+        saved_uuid, saved = targets.device_uuid, targets.device
         if self._closing or self.owner.has_receiver or not (saved_uuid or saved):
             return
         with self._lock:

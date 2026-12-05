@@ -65,7 +65,8 @@ def ready() -> bool:
         return False
     try:
         result = subprocess.run([_tool("getcap"), str(HELPER)], capture_output=True,
-                                text=True, check=True, timeout=5)
+                                text=True, encoding="utf-8", errors="replace",
+                                check=True, timeout=5)
         return result.stdout.strip() == f"{HELPER} cap_net_bind_service=ep"
     except (OSError, RuntimeError, subprocess.SubprocessError):
         return False
@@ -101,6 +102,7 @@ def provision(source: Path) -> None:
             # Apply the sole capability only to the now root-owned binary.
             _admin([setcap, "cap_net_bind_service=ep", str(staged)])
             result = subprocess.run([getcap, str(staged)], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace",
                                     check=True, timeout=5)
             if result.stdout.strip() != f"{staged} cap_net_bind_service=ep":
                 raise RuntimeError("Staged helper capability is not verified")

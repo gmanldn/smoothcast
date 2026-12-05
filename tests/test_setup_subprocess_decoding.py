@@ -8,7 +8,7 @@ import collections
 import pathlib
 
 SETUP = pathlib.Path(__file__).resolve().parents[1] / "setup"
-BASELINE = {"bootstrap.py": 2, "checkout_refresh.py": 1, "launch.py": 3}
+BASELINE = {"bootstrap.py": 1, "checkout_refresh.py": 1, "launch.py": 3}
 
 
 def _bare():

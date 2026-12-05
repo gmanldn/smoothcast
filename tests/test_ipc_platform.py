@@ -262,6 +262,12 @@ class Msvcrt:
         pass
 ipc_platform.is_windows = lambda: True
 ipc_platform.msvcrt = Msvcrt()
+import contextlib, store
+# os.name cannot be faked on Linux, so Store would take its POSIX fcntl branch (halted
+# above). The Windows branch is msvcrt byte-locking, as faked here; the clean-shutdown
+# ledger (shutdown_plan, written by the GTK-free portal_host_core) is the writer this
+# startup/shutdown path now reaches.
+store.Store._advisory_lock = contextlib.contextmanager(lambda self: (yield))
 import local_api_transport, sc_core_daemon
 sys.platform = 'win32'  # imports done: runtime Linux-only guards (version receipts) must skip
 path = ipc_platform.default_endpoint_path()

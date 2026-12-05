@@ -101,7 +101,7 @@ class HeadlessPortalHost(PortalQueueMixin):
     media = None  # no desktop selection: "Check this film" answers "Select a film first."
 
     def _device(self) -> str:
-        return str(self.cfg.get("device") or "")
+        return settings.TargetSettings.from_config(self.cfg).device
 
     def _dlna_renderer(self, _device: str | None = None) -> None:
         return None  # DLNA rows are listed but not selectable yet
@@ -370,7 +370,8 @@ class HostedPortal:
 
     def persist_port(self) -> None:
         """Migrate legacy automatically saved ports, never persist a fallback."""
-        if self.host.cfg.get("portal_port_custom") is not True and self.host.cfg.get("portal_port", 0):
+        portal = settings.PortalSettings.from_config(self.host.cfg)
+        if not portal.port_custom and portal.port:
             self.host.cfg["portal_port"] = 0
             self.host._save(self.host.cfg)
 
