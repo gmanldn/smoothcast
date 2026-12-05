@@ -345,7 +345,11 @@ class HostedPortal:
     def publish_endpoint(self, write: Callable[[str, str | None], object] | None = None) -> None:
         """Publish ``core.json`` for launchers: the URL, plus the PIN only when one is required."""
         import daemon_launch
-        (write or daemon_launch.write_endpoint)(self.url, self.pin if self.pin_required else None)
+        pin = self.pin if self.pin_required else None
+        if write is not None:
+            write(self.url, pin)
+        else:
+            daemon_launch.write_endpoint(self.url, pin, build=portal.page_build())
 
     def _pin_rotated(self, pin: str) -> None:
         self.pin = pin

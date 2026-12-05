@@ -45,6 +45,10 @@ def _main() -> int:
         import sc_core_daemon
         sys.argv = [sys.argv[0], *sys.argv[2:]]
         return sc_core_daemon.main()
+    if sys.argv[1:2] == ["--_smoothcast-lan-entry-check"]:
+        import lan_entry_check
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        return lan_entry_check.main()
     if sys.argv[1:] == ["--_smoothcast-package-check"]:
         if not is_frozen():
             print("Package integrity check is for frozen artefacts only.", file=sys.stderr)

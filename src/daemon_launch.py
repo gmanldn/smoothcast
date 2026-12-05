@@ -41,12 +41,14 @@ def endpoint_path(env: Mapping[str, str] | None = None) -> Path:
 
 
 def write_endpoint(url: str, pin: str | None, *, path: Path | None = None,
-                   pid: int | None = None) -> Path:
+                   pid: int | None = None, build: str | None = None) -> Path:
     """Atomically publish the daemon's URL (private file, owner-only)."""
     target = path or endpoint_path()
     payload = {"pid": os.getpid() if pid is None else pid, "url": url}
     if pin:
         payload["pin"] = pin
+    if build:
+        payload["build"] = build
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     store.replace_bytes(target, json.dumps(payload).encode("utf-8"), mode=0o600)
     return target
@@ -72,6 +74,9 @@ def read_endpoint(path: Path | None = None) -> dict | None:
     if (isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0
             or web_launch.host_url(type("U", (), {"url": url})()) is None
             or not (pin is None or (isinstance(pin, str) and pin.isdigit()))):
+        return None
+    build = data.get("build")
+    if build is not None and (not isinstance(build, str) or not build or len(build) > 128):
         return None
     return data if _pid_alive(pid) else None
 
@@ -160,6 +165,33 @@ def core_running() -> bool:
     return owner_arbitration.core_owns()
 
 
+def verified_entry_url(url: str, build: str) -> tuple[str | None, str]:
+    """Bound native DNS/HTTP checking in a child; never follow an unverified redirect."""
+    import lan_entry_check
+    try:
+        lan_entry_check._room_address(url)
+    except lan_entry_check.EntryCheckError:
+        return None, "No private LAN room address; using the direct room URL."
+    try:
+        if getattr(sys, "frozen", False):
+            import frozen_runtime
+            executable = (str(frozen_runtime.companion_executable()) if os.name == "nt"
+                          else sys.executable)
+            command = [executable, "--_smoothcast-lan-entry-check"]
+        else:
+            command = [sys.executable, str(Path(__file__).resolve().with_name("lan_entry_check.py"))]
+        result = subprocess.run([*command, url, build], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=8, check=False)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, "LAN entry verification could not finish; using the direct room URL."
+    if result.returncode == 0:
+        return "http://smoothcast.local/", ""
+    detail = (result.stderr or "").strip().splitlines()
+    # The probe emits fixed reason text, but avoid unbounded child output.
+    reason = detail[-1][:240] if detail else "Portless LAN entry unavailable."
+    return None, reason
+
+
 def announce(endpoint: Mapping[str, object], *, out: TextIO | None = None,
              opener: Callable[[str], bool] | None = None, open_browser: bool = True) -> None:
     """Print the URL (and PIN when required) and open the browser unless told not to."""
@@ -171,6 +203,14 @@ def announce(endpoint: Mapping[str, object], *, out: TextIO | None = None,
     if interactive and endpoint.get("pin"):
         print(f"SmoothCast room PIN: {endpoint['pin']}", file=stream, flush=True)
     if interactive:
+        build = endpoint.get("build")
+        if isinstance(build, str) and build and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
+            entry, reason = verified_entry_url(url, build)
+            if entry:
+                print(f"SmoothCast direct LAN fallback: {url}", file=stream, flush=True)
+                url = entry
+            else:
+                print(f"SmoothCast: {reason}", file=stream, flush=True)
         web_launch.open_web_ui(url, out=stream, **({"opener": opener} if opener else {}))
     else:
         print(f"SmoothCast web UI: {url}", file=stream, flush=True)
