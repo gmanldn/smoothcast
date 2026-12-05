@@ -16,7 +16,7 @@ drag-drop are dropped; cutover is one step once `tests/test_headless_e2e.py` is 
 
 | Measure | Value |
 |---|---|
-| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 0) | 0 modules; `gi_lazy` (63 lines) remains with no importer |
+| `GTK_RUNTIME` modules (import-time: `GTK_DEPENDENT` 0) | 0 modules; `gi_lazy` deleted (step 6) |
 | Verdicts in A1 | DELETE 35, KEEP-EDIT 1, MOVE-FIRST 7 |
 | Engine/helper modules only reachable through `cast_control` (A2) | 62 |
 | Tests importing `gi`, a doomed module or `gui_source` (section B) | 152 files (65 import gi/doomed modules, 60 import `gui_source`, overlap counted once) |
@@ -33,8 +33,7 @@ queue command, `src/room_service.py:277`).
 
 Cutover status (draft branch, #2007 step 4): the window modules, the #2862 stopgap and the dropped
 integrations are deleted; their A1/A2 rows and B DELETE rows are gone. `cast_control` is deleted too
-(owner decision: no migration bridge); the daemon is the only launch. Only `gi_lazy` remains in A1: it has no
-users left and is the last GTK file to delete (step 6).
+(owner decision: no migration bridge); the daemon is the only launch. `gi_lazy` was the last GTK file and is deleted (step 6); no `src` module references `gi`.
 
 ## A. Source modules
 
@@ -42,13 +41,12 @@ Verdicts: **DELETE** safe once its importers (all doomed) are gone; **MOVE-FIRST
 land elsewhere before deletion; **KEEP-EDIT** stays and loses its GTK parts. "Outside importers" are
 `src/`, `setup/`, `scripts/` and `sc.py` modules that are not themselves in `GTK_RUNTIME`.
 
-### A1. `GTK_RUNTIME` (generated list; `gi_lazy` last)
+### A1. `GTK_RUNTIME` (generated list; empty, `gi_lazy` deleted)
 
 | Module | Lines | Verdict | Outside importers | Test files importing | Disposition / what to move |
 |---|---|---|---|---|---|
 | `cast_portal` | 305 | MOVE-FIRST | none | 4 | `PortalController._portal_handle`/`_portal_dispatch`/`_refresh_portal`/`_stop_portal` bind to `HeadlessHost` (step 2.5; #3041 holds src/cast_portal.py); `_WindowSettingsEffects` (GTK theming) deleted (landed #2007) |
 | `cli` | 150 | KEEP-EDIT | `src/frozen_entry.py:8` | 12 | GTK-free dispatcher that must stay: drop the `import gi` package-check branch (lines 42-53), the `--self-test` guard (133-137) and replace the final `from cast_control import main` fall-through (139-140) with the daemon start; `frozen_entry.py` imports `cli.main` |
-| `gi_lazy` | 63 | DELETE | none (29 doomed modules) | 1 | step 6: delete when `GTK_RUNTIME` is empty, with `GI_FREE_CONTROLLERS` and the lazy tests in tests/test_gtk_retirement.py |
 
 Headless destinations already exist or are claimed: `lifecycle_core` (landed, #3121), `portal_status_view`,
 `portal_host_ops`, `portal_room_lock`, `room_service`, `headless_owner`, `owner_loop`, `sc_core_daemon`; in
@@ -170,7 +168,7 @@ verify by running each file after PR 1 of section E).
 | `tests/test_error_codes_694_portal_host.py` | PORT | catalogued code for cast_portal_host shutdown logging; keep on portal_host_core [1 of 1 tests name a doomed module] |
 | `tests/test_failure_boundary.py` | KEEP-EDIT | cli stays |
 | `tests/test_frozen_runtime.py` | KEEP-EDIT | cli stays; check package-check assertions once gi is dropped from cli |
-| `tests/test_gtk_retirement.py` | KEEP-EDIT | shrink lists in every deletion PR; delete with gi_lazy at the end (step 6) |
+| `tests/test_gtk_retirement.py` | KEEP-EDIT | lists are empty; gi_lazy tests removed (step 6); the remaining tests guard against reintroduction |
 | `tests/test_host_room_lock_2887.py` | PORT | host lock/unlock via cast_portal_host seam; retarget to portal_room_lock/portal_host_core [1 of 7 tests name a doomed module] |
 | `tests/test_hw_encoder_state.py` | KEEP-EDIT | cli stays |
 | `tests/test_idle_timers.py` | PORT | idle_timers policy stays if the daemon uses it; only the cast_portal_room timer case needs retargeting [2 of 7 tests name a doomed module] |
@@ -219,7 +217,7 @@ verify by running each file after PR 1 of section E).
 | `tests/test_dlna_gui.py` | KEEP-EDIT | gui_source: DLNA vs Cast dispatch; result in B3 |
 | `tests/test_flatpak_manifest.py` | KEEP-EDIT | update to the new runtime/smoke command (step 7) |
 | `tests/test_gtk_ci_deps.py` | DELETE | mocked scripts/ci/install_gtk_import_deps.py; delete with the script (step 7); verify.yml:101 runs it |
-| `tests/test_headless_gi_static_ratchet.py` | KEEP-EDIT | keep until step 6; ALLOWED_GI_REFERENCES stays empty; delete with gi_lazy |
+| `tests/test_headless_gi_static_ratchet.py` | KEEP-EDIT | keep as the reintroduction guard; ALLOWED_GI_REFERENCES stays empty |
 | `tests/test_headless_import_smoke.py` | KEEP-EDIT | 'imports or fails only for want of GTK' allowance goes; py-modules list shrinks with deletions |
 | `tests/test_isolated_smoke_cleanup.py` | DELETE | scripts/test_gui_isolated.py scratch-cleanup race (step 7) |
 | `tests/test_managed_probe.py` | KEEP-EDIT | SMOOTHCAST_REQUIRE_GTK cases (lines 26, 55, 159, 173) go with the probe's GTK check |

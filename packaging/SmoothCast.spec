@@ -43,7 +43,7 @@ a = Analysis(
         "_sqlite3",
     ],
     hookspath=[],
-    excludes=["gi", "gi_lazy"],
+    excludes=["gi"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
