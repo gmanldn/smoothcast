@@ -264,6 +264,66 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
 
 
+def test_external_cast_survives_silent_version_change_in_same_document(external_page):
+    from headless_external import ExternalPlayback
+
+    page, room = external_page.page, external_page.room
+    room.external_sample = ExternalPlayback()
+    room.external_sample.observe("Living Room TV", {
+        "player_state": "PLAYING", "current_time": 61 * 60 + 39,
+        "title": "The.Man.Who.Skied.Down.Everest.1975.1080p.BluRay.mp4",
+        "display_name": "Default Media Receiver",
+    }, ours=False)
+    page.evaluate("refresh()")
+    page.wait_for_function("() => document.getElementById('duration').textContent === '1:26:00 (estimated)'")
+    page.evaluate("""() => {
+      location.hash = '#homePanel';
+      window.updateJourneyDocument = document.querySelector('#playback');
+    }""")
+    original = page.locator("#scVersion").text_content()
+    build = page.evaluate("() => ({build: PAGE_BUILD, client_schema: CLIENT_SCHEMA})")
+    navigation, writes, reads = [], [], []
+    page.on("framenavigated", lambda frame: navigation.append(frame.url))
+    live = {"state": "deferred", "casting": True, "auto_restart": True, "needs_restart": True,
+            "target_version": "v2.6.901", "home": {"headline": "Update prepared"}}
+
+    def feed(route):
+        if route.request.method != "GET":
+            writes.append(route.request.method)
+        reads.append(live["state"])
+        route.fulfill(json={"ok": True, "can_start": True, **build, **live})
+
+    def next_poll():
+        page.evaluate("""() => {
+          const realNow = Date.now;
+          try {
+            Date.now = () => realNow() + 60000 * (window.updateJourneyPoll = (window.updateJourneyPoll || 0) + 1);
+            window.updateTick();
+          } finally { Date.now = realNow; }
+        }""")
+
+    page.route("**/api/update", feed)
+    next_poll()
+    page.wait_for_function("() => document.getElementById('updateBtn').dataset.updateState === 'deferred'")
+    assert page.locator("#scVersion").text_content() == original
+    assert page.locator("#updateBtn").is_hidden()
+    assert page.locator("#updateStatus").is_hidden()
+
+    live.update(state="current", home={"headline": "SmoothCast is up to date"},
+                display_identity={"version": "2.6.901", "revision": "a" * 40,
+                                  "label": "v2.6.901", "applied": True})
+    first = _seconds(page.locator("#elapsed").text_content())
+    next_poll()
+    page.wait_for_function("() => document.getElementById('scVersion').textContent === 'v2.6.901'")
+    page.wait_for_timeout(2200)
+    assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    assert page.evaluate("() => window.updateJourneyDocument === document.querySelector('#playback')")
+    assert page.url.endswith("#homePanel")
+    assert page.locator("#playback").is_visible() and page.locator("#scBoot").is_hidden()
+    assert page.locator("#updateStatus").is_hidden()
+    assert reads == ["deferred", "current"] and not (navigation or writes or room.actions)
+
+
 def test_external_state_without_block_is_named_and_read_only(external_page):
     page, room = external_page.page, external_page.room
     room.external = False

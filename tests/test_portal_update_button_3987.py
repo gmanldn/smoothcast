@@ -27,6 +27,46 @@ def _runner(busy, calls, *, clock=None, scope=None):
         quit_app=lambda: calls.append("quit"), **kw)
 
 
+def test_equivalent_update_during_cast_publishes_receipt_without_bounce(gate):
+    calls, applied = [], []
+    tip = "c" * 40
+    inner = SimpleNamespace(
+        tip=tip, check=lambda: None,
+        snapshot=lambda: {"state": "current" if applied else "available"},
+    )
+
+    def settle(candidate):
+        assert candidate == tip
+        applied.append(candidate)
+        return True
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: True,
+        bounce=lambda _: calls.append("bounce"), quit_app=lambda: calls.append("quit"),
+        prepare=lambda _: calls.append("prepare"), settle=settle,
+    )
+    for _ in range(2):
+        assert runner.check()["state"] == "current"
+    assert applied == [tip] and calls == []
+
+
+@pytest.mark.parametrize("error", [False, True])
+def test_failed_silent_proof_cannot_restart_an_active_cast(gate, error):
+    calls = []
+    runner = _runner(lambda: True, calls)
+
+    def settle(tip):
+        calls.append(("proof", tip))
+        if error:
+            raise OSError("proof unavailable")
+        return False
+
+    runner._settle = settle
+    assert runner.check()["state"] == "deferred"
+    assert runner.apply()["restarted"] is False
+    assert calls == [("proof", runner.runner.tip)] * 2
+
+
 def test_idle_host_rolls_over_without_any_click(gate):
     calls = []
     runner = _runner(lambda: False, calls)
@@ -167,6 +207,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   // The persistent runner schedules itself; showing this state never writes or hides Live.
   await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
   assert.equal(btn.textContent,"Update queued");
+  assert.equal(btn.hidden,true);
   assert.equal(btn.disabled,true);
   assert.equal(line.hidden,true);
   await btn.click();

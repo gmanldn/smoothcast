@@ -8,6 +8,7 @@ caller injects the checkout/installation ``root``, a ``busy`` probe and a
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 import time
 from typing import Callable
 
@@ -106,6 +107,8 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
                     prepare=lambda tip: auto_update.prepare_service_candidate(install_root, stage_root, tip),
+                    settle=lambda tip: auto_update.settle_generation(
+                        install_root, stage_root / tip[:12], tip, service_owner=True),
                     busy=busy, quit_app=quit_app)
             return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
@@ -196,12 +199,13 @@ class PersistentStageRunner:
     MIN_UPTIME_S = 120.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
-                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None):
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         # Staging, verification and the release export run here, while the previous
         # generation still serves, so the restart window only switches (#4070).
         self._prepare, self._prepared = prepare, None
+        self._settle, self._advance_lock = settle, threading.Lock()
         self._restarting = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._armed = False
@@ -245,8 +249,27 @@ class PersistentStageRunner:
         if self.enabled() and not self._restarting:
             self.runner.check()
             if self.runner.snapshot().get("state") == "available":
-                self._try_bounce()
+                self._advance()
         return self.snapshot()
+
+    def _advance(self) -> bool:
+        """Return True once a verified equivalent generation settles in place."""
+        if not self._advance_lock.acquire(blocking=False):
+            return False
+        try:
+            if self._restarting or not self.enabled() or self.runner.snapshot().get("state") != "available":
+                return False
+            tip = self.runner.tip
+            if self._settle is not None and tip:
+                try:
+                    if self._settle(tip) is True:
+                        return True
+                except Exception:  # noqa: BLE001 - unavailable proof keeps the existing idle gate
+                    pass
+            self._try_bounce()
+            return False
+        finally:
+            self._advance_lock.release()
 
     def _prepare_ahead(self, tip) -> bool:
         """Run the pre-bounce work once per candidate; never while casting, never raising."""
@@ -287,8 +310,8 @@ class PersistentStageRunner:
     def apply(self, *, confirmed=False):
         """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
         ready = self.enabled() and self.runner.snapshot().get("state") == "available"
-        if ready and not self._restarting:
-            self._try_bounce()
+        if ready and not self._restarting and self._advance():
+            return {"ok": True, "restarted": False, "message": "Update applied without restarting."}
         if self._restarting:
             return {"ok": True, "restarted": True, "message": "Restarting SmoothCast for the update…"}
         # While casting is still in-process (#3989 open) a click never bounces the
