@@ -66,6 +66,9 @@ def run(path: Path | None = None, stop: threading.Event | None = None,
             portal_host = headless_portal.serve(owner, os.environ)
             if portal_host is not None:
                 hosted.append(portal_host)
+                if owner_fd is not None:
+                    import portal_update_runner
+                    portal_update_runner.attach_daemon(portal_host, owner, stop, os.environ)
                 checkpoint.bind_portal(portal_host.host)
                 sc_core_steps.bind_settings(owner, portal_host.host)
                 portal_host.persist_port()

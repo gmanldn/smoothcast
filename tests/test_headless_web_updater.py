@@ -1,0 +1,72 @@
+"""Headless WebUI update wiring, with no real network, installer or daemon exit."""
+from pathlib import Path
+from types import SimpleNamespace
+import threading
+import sys
+
+import headless_owner
+import portal_update_http
+import portal_update_runner
+import portal_update_status
+
+
+def test_attach_installed_daemon_and_fence_shutdown(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    owner = headless_owner.HeadlessOwner()
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
+    stop = threading.Event()
+    args = {}
+
+    def build(cfg, **kw):
+        args.update(kw)
+        return SimpleNamespace(snapshot=lambda: {"state": "current"},
+                               check=lambda: {"state": "current"})
+
+    portal_update_runner.attach_daemon(hosted, owner, stop, {}, root=tmp_path, build=build)
+    assert hosted.server.update_runner.snapshot()["state"] == "current"
+    assert args["idle_only"] is True
+    assert not args["busy"]()
+    args["quit_app"]()
+    assert stop.is_set()
+    assert owner.handle("queue.add", {"media": "/m/a.wav"})["reason"] == "closing"
+
+
+def test_daemon_update_reservation_refuses_busy_owner():
+    owner = headless_owner.HeadlessOwner()
+    owner._load_idle.clear()
+    assert owner.update_busy()
+    assert not owner.reserve_idle_update_shutdown()
+    owner._load_idle.set()
+    assert owner.room.command({"kind": "claim", "key": "c", "owner": "core"})["ok"]
+    assert owner.room.command({"kind": "play", "key": "p", "owner": "core", "item": "/a"})["ok"]
+    assert owner.update_busy()
+    assert not owner.reserve_idle_update_shutdown()
+
+
+def test_daemon_runner_never_confirms_interruption():
+    calls = []
+    def apply(*, confirmed):
+        calls.append(confirmed)
+        return {"ok": False, "needs_confirmation": True}
+    runner = portal_update_runner.IdleDaemonRunner(SimpleNamespace(apply=apply))
+    assert not runner.apply(confirmed=True)["ok"]
+    assert calls == [False]
+
+
+def test_isolated_daemon_does_not_attach_or_start_checks(monkeypatch):
+    hosted = SimpleNamespace(server=SimpleNamespace())
+    portal_update_runner.attach_daemon(hosted, None, None, {"SMOOTHCAST_TEST_CONTEXT": "1"},
+                                       root=Path("/unused"))
+    assert not hasattr(hosted.server, "update_runner")
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    assert not portal_update_status.start_first_check(object(), {"state": "idle"})
+
+
+def test_lan_host_session_can_update_but_guest_cannot():
+    server = SimpleNamespace(_session_key=lambda token: token,
+                             session_key_is_host=lambda key: key == "host")
+    handler = SimpleNamespace(server=server, client_address=("192.168.1.20", 1234),
+                              _cookie_token=lambda: "host")
+    assert portal_update_http._is_host(handler)
+    handler._cookie_token = lambda: "guest"
+    assert not portal_update_http._is_host(handler)
