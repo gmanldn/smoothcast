@@ -840,3 +840,24 @@ CSS += r"""
 from portal_page_live_css import LIVE_CSS  # noqa: E402
 
 CSS += LIVE_CSS
+
+# Owner queue and update refinement (#4167); preserve pinned transfer rows.
+CSS += """
+#queuePanel .queue-sr-heading:not(:focus){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+#queuePanel .room-heading{margin-bottom:0}
+#queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
+#queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
+#queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
+#queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
+#queuePanel [data-queue-id]>div:first-child>strong{cursor:grab}
+#queuePanel [data-queue-id]>div:first-child>strong:active{cursor:grabbing}
+#queuePanel #queue>.queue-item[aria-current="true"] .queue-position{color:var(--accent)}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:calc(44px + 2.4rem + 12px)}
+#queuePanel .queue-actions button[data-queue-action="play"]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+@container queue-pane (min-width:650px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+@container queue-pane (max-width:360px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+.update-status{border:0;border-radius:var(--sc-radius-sm);padding:5px 9px;margin:0 0 4px;background:var(--input);color:var(--muted);font-size:.78rem;line-height:1.45}
+.update-status:not([hidden])::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;vertical-align:1px;border-radius:50%;background:var(--accent)}
+.update-status[data-tone=warn]::before,.update-status[data-tone=bad]::before{background:var(--warn)}
+.update-status[data-tone=warn],.update-status[data-tone=bad]{color:var(--text)}
+"""
