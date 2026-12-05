@@ -272,7 +272,7 @@ def test_pending_load_refuses_receiver_switch_without_persisting():
     assert err.value.status == 409
     assert owner.snapshot()["receiver"] == "192.168.1.20:8009"
     assert cfg["device"] == "Living Room" and len(saved) == 1
-    assert not ports[0].closed and len(work) == 1
+    assert not ports[0].closed and ports[1].closed and len(work) == 1
     work.pop()()
 
 
@@ -287,6 +287,36 @@ def test_detach_during_receiver_cleanup_cancels_replacement():
     assert err.value.status == 409
     assert not owner.has_receiver
     assert cfg["device"] == "Living Room" and len(saved) == 1
+    assert ports[1].closed
+
+
+@pytest.mark.parametrize("manual", [True, False])
+def test_rejected_restore_retires_only_candidate_without_stop(monkeypatch, manual):
+    cfg = {"device": "192.168.1.40" if manual else "Living Room",
+           "device_uuid": "" if manual else "u-1"}
+    d, owner, _, saved, ports = make(devices=((), ()) if manual else ((TV,), ()), cfg=cfg)
+    winner = FakePort("192.168.1.99:8009")
+    real_attach = owner.attach
+    retired = []
+
+    def lose_race(candidate):
+        assert real_attach(winner)
+        return False
+
+    factory = d._port_factory
+
+    def make_candidate(address):
+        candidate = factory(address)
+        candidate.close_idle = lambda: retired.append(candidate.name)
+        candidate.close = lambda: pytest.fail("rejected candidate must not send STOP")
+        return candidate
+
+    monkeypatch.setattr(owner, "attach", lose_race)
+    d._port_factory = make_candidate
+    d.restore()
+    assert retired == [ports[0].name]
+    assert owner.snapshot()["receiver"] == winner.name
+    assert not winner.closed and not saved
 
 
 def test_saved_dlna_receiver_is_rebound_by_name_after_a_scan():
