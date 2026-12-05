@@ -21,7 +21,6 @@ on:
       - 'src/mesh_acquisition_activity.py'
       - 'tests/test_mesh_acquisition_activity.py'
       - 'src/cast_mesh.py'
-      - 'src/preferences_ui.py'
       - 'tests/test_mesh_service.py'
       - 'src/portal_mesh_panel.py'
       - 'src/api_spec.py'
@@ -140,7 +139,7 @@ jobs:
           tests/test_command_trace_integration.py
           tests/test_command_trace_receiver.py
           tests/test_pychromecast_backend.py
-          tests/test_portal_activity.py::test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread
+          tests/test_portal_activity.py::test_portal_mutation_and_snapshot_publication_stay_on_the_owner_thread
           tests/test_portal_screens.py
           tests/test_screen_page_theme.py
           tests/test_room_accent.py
@@ -183,4 +182,3 @@ jobs:
           SMOOTHCAST_TEST_CONTEXT: '0'
         run: |
           .portal-gtk-venv/bin/python scripts/test_gui_isolated.py
-          .portal-gtk-venv/bin/python scripts/gui_checks.py thumbnail-strip room-recovery aspect-override

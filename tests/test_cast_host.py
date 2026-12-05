@@ -77,7 +77,6 @@ def test_portal_controller_status_document_without_gtk(host):
 def test_portal_controller_stop_reports_through_sink(host):
     host._stop_portal()
     assert host.ui.snapshot()["last"]["peer_links"]["status"] == "Peer discovery stopped"
-    assert host.portal_status_label.get_text() == "Portal stopped"
 
 
 def test_settings_effects_route_to_sink(host):

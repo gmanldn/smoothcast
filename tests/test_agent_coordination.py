@@ -691,10 +691,10 @@ def test_scope_keeps_path_with_unpublished_edits(monkeypatch):
 def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
     monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/gated.py"})
     (agent.ROOT / "src").mkdir(exist_ok=True)
-    labels = [name for name, _ in agent.plan_checks(["src/cast_ui.py"], {})]
+    labels = [name for name, _ in agent.plan_checks(["src/cast_host.py"], {})]
     assert "mypy" not in labels and "ruff" in labels
-    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/cast_ui.py"})
-    assert "mypy" in [name for name, _ in agent.plan_checks(["src/cast_ui.py"], {})]
+    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/cast_host.py"})
+    assert "mypy" in [name for name, _ in agent.plan_checks(["src/cast_host.py"], {})]
 
 
 def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeypatch):

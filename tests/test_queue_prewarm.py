@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import secrets
 import threading
 from types import SimpleNamespace
 from unittest import mock
 
 import playback_state
-import playlist_control
 import queue_metadata
-import room_events
 
 
 def load_mixin(async_jobs, ffprobe):
@@ -32,22 +29,12 @@ def load_mixin(async_jobs, ffprobe):
     return namespace[cls.name]
 
 
-def load_move_queue():
-    """Load the GTK-free queue move handler from its production source.
-
-    Search every class in the module: the handler moved from a mixin into
-    ``QueueRowController``, and unrelated data classes now precede it.
-    """
-    source = pathlib.Path(__file__).parents[1] / "src" / "queue_row_ui.py"
-    tree = ast.parse(source.read_text())
-    method = next(node
-                  for cls in tree.body if isinstance(cls, ast.ClassDef)
-                  for node in cls.body
-                  if isinstance(node, ast.FunctionDef) and node.name == "_move_queue")
-    namespace = {"playlist_control": playlist_control,
-                 "room_events": room_events, "secrets": secrets}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
-    return namespace[method.name]
+def _portal_move(window, paths, direction):
+    """A browser queue_move through the real portal queue handler bound on this window double."""
+    import cast_portal_queue
+    ids = [cast_portal_queue.portal_queue_id(path) for path in paths]
+    return window._portal_queue_action("queue_move", {
+        "ids": ids, "direction": direction, "queue_revision": window._portal_observe_queue()}) is not None
 
 
 class Window:
@@ -176,12 +163,15 @@ def test_reordering_next_item_cancels_old_prewarm_and_warms_actual_successor(tmp
             jobs.append((work, done, failed, options)), ffprobe,
     )
     window = Window()
-    window.__class__ = type("Window", (mixin, Window), {})
+    import cast_portal_queue
+    window.__class__ = type("Window", (mixin, cast_portal_queue.PortalQueueMixin, Window), {})
+    window._portal = SimpleNamespace(server=SimpleNamespace(uploads=SimpleNamespace(root=tmp_path)))
+    window._room_service = None
     window.queue = ["a-playing.mkv", str(old_path), str(next_path)]
     window.now_playing = "a-playing.mkv"
     window.busy = False
     window.selected_index = 1
-    window._move_queue = lambda index, delta: load_move_queue()(window, index, delta)
+    window._room_move = lambda: _portal_move(window, [str(next_path)], "earlier")
     window._cast_path = mock.Mock()
     window._advance_queue = mock.Mock()
 
@@ -190,7 +180,7 @@ def test_reordering_next_item_cancels_old_prewarm_and_warms_actual_successor(tmp
     old_cancel = window._queue_prewarm_cancel
 
     # Ordinary queue move: move C ahead of B while B's metadata worker is pending.
-    assert window._move_queue(2, -1)
+    assert window._room_move()
     assert window.queue == ["a-playing.mkv", str(next_path), str(old_path)]
     assert old_cancel.is_set() and not old_options["valid"]()
     new_work, new_done, _, new_options = jobs.pop(0)

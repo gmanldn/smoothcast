@@ -1270,23 +1270,18 @@ def test_friendly_hostname_is_allowed_when_configured():
         server.server_close()
 
 
-def test_copy_room_link_uses_only_the_current_listener_url():
+def test_room_link_uses_only_the_current_listener_url():
+    import portal_room_core
 
-    import cast_portal_room
-
-    clipboard = []
-    window = SimpleNamespace(
-        _portal=None, get_clipboard=lambda: SimpleNamespace(set=clipboard.append),
-        toast=lambda _message: None,
-    )
-    copy = cast_portal_room.PortalRoomController(window)._copy_portal_link
-    copy(None)
+    links = []
     for url in ("http://192.168.1.20:8765/", "http://192.168.1.21:8766/"):
-        window._portal = SimpleNamespace(url=url, pin=PIN)
-        copy(None)
-    window._portal = None
-    copy(None)
-    assert clipboard == ["http://192.168.1.20:8765/", "http://192.168.1.21:8766/"]
+        links.append(portal_room_core.join_link(SimpleNamespace(url=url, pin=PIN)))
+    assert links == ["http://192.168.1.20:8765/", "http://192.168.1.21:8766/"]
+    assert all(PIN not in link for link in links)  # the PIN is never part of the shared link
+    # A listener that advertises its own join URL (stable entry name) wins over its bind URL.
+    assert portal_room_core.join_link(SimpleNamespace(
+        url="http://192.168.1.20:8765/", join_url=lambda: "http://smoothcast-lounge.local:8765/")
+    ) == "http://smoothcast-lounge.local:8765/"
 
 
 @requires_gui_modules("cast_ui.py")
@@ -1319,7 +1314,6 @@ def test_application_wires_portal_into_home_screen_and_closes_it():
     assert "room.snapshot()" in activity
     assert "In room:" in activity
     assert "peer_discovery_available" in activity
-    assert "peer_discovery_ui.refresh_peer_links" in activity
     queue_actions = methods["_portal_queue_action"]
     for operation in ("queue_add", "queue_remove", "queue_move", "queue_play",
                       "queue_clear", "next", "previous"):

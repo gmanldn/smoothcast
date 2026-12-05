@@ -36,96 +36,50 @@ def test_access_reset_does_not_reset_host_room_name():
     assert room.snapshot()["participants"] == []
 
 
-def test_desktop_rename_uses_existing_config_and_status(monkeypatch):
-    import ast
-    from pathlib import Path
+def test_host_rename_uses_existing_config_and_status():
     from types import SimpleNamespace
 
-    source = Path(__file__).resolve().parents[1] / "src" / "cast_portal_room.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-               and n.name == "PortalRoomController")
-    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                  and n.name == "_rename_portal_room")
-    calls = []
     import portal_room_core
-    namespace = {"portal_room_core": portal_room_core}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), namespace)
-    owner = SimpleNamespace(cfg={"room_name": "Your room"},
-                            _publish_portal_status=lambda: calls.append("publish"),
-                            toast=lambda message: calls.append(message))
-    rename = namespace["_rename_portal_room"]
-    rename(SimpleNamespace(w=owner, save=lambda cfg: calls.append(("save", dict(cfg)))), "  Cinema  ")
-    assert owner.cfg["room_name"] == "Cinema"
+
+    calls = []
+    host = SimpleNamespace(cfg={"room_name": "Your room"},
+                           _publish_portal_status=lambda: calls.append("publish"),
+                           toast=lambda message: calls.append(message))
+    save = lambda cfg: calls.append(("save", dict(cfg)))  # noqa: E731
+    portal_room_core.rename_room(host, "  Cinema  ", save=save)
+    assert host.cfg["room_name"] == "Cinema"
     assert calls == [("save", {"room_name": "Cinema"}), "publish", "Room name updated"]
-    rename(SimpleNamespace(w=owner, save=lambda cfg: calls.append(("save", dict(cfg)))), "Cinema")
+    portal_room_core.rename_room(host, "Cinema", save=save)
     assert len(calls) == 3
 
 
 def test_guest_roster_rename_preserves_selection_and_avoids_unchanged_rebuild():
-    import ast
-    from pathlib import Path
-    from types import SimpleNamespace
+    """The roster the host publishes keeps the chosen guest across renames, reorders and departures."""
+    import portal_host_core as core
 
-    source = Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-               and n.name == "PortalHostController")
-    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                  and n.name == "_sync_portal_guest_roster")
-    invalid = 2**32 - 1
-    import portal_host_core
-    ns = {"portal_host_core": portal_host_core,
-          "Gtk": SimpleNamespace(StringList=SimpleNamespace(new=list),
-                                 INVALID_LIST_POSITION=invalid)}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), ns)
-    class Dropdown:
-        selected = 0
-        def __init__(self):
-            self.models = []
-        def get_selected(self):
-            return self.selected
-        def set_selected(self, value):
-            self.selected = value
-        def set_model(self, value):
-            self.models.append(value)
-            self.selected = 0
-        def set_sensitive(self, value):
-            self.sensitive = value
-
-    drop = Dropdown()
-    glance_updates = []
-    owner = SimpleNamespace(portal_guest_dropdown=drop, portal_guest_ids=(),
-                            portal_revoke_button=SimpleNamespace(set_sensitive=lambda _: None),
-                            _sync_room_glance=lambda: glance_updates.append(True))
-    sync = ns["_sync_portal_guest_roster"]
     guests = [{"id": "a", "name": "Sam"}, {"id": "b", "name": "Jo"}]
-    owner_ctl = SimpleNamespace(w=owner)
-    sync(owner_ctl, guests)
-    drop.selected = 1
-    owner_ctl = SimpleNamespace(w=owner)
-    sync(owner_ctl, guests)
-    assert len(drop.models) == 1
+    first = core.guest_roster(guests)
+    assert first.roster == (("a", "Sam"), ("b", "Jo")) and first.ids == ("a", "b")
+    # Unchanged participants: identical roster, so a consumer can skip the rebuild.
+    assert core.guest_roster([dict(g) for g in guests]) == first
+    assert core.roster_selection(first.ids, first.ids, "b") == 1
+
     guests[1]["name"] = "Joseph"
-    owner_ctl = SimpleNamespace(w=owner)
-    sync(owner_ctl, guests)
-    assert drop.models[-1] == ["Sam", "Joseph"]
-    assert owner.portal_guest_ids[drop.selected] == "b"
-    model_count = len(drop.models)
+    renamed = core.guest_roster(guests)
+    assert renamed != first and renamed.roster[1] == ("b", "Joseph")
+    assert renamed.ids == first.ids  # same guests: the selection is unaffected
+    assert core.roster_selection(renamed.ids, first.ids, "b") == 1
+
     guests[1]["online"] = False
-    owner_ctl = SimpleNamespace(w=owner)
-    sync(owner_ctl, guests)
-    assert owner.portal_guest_online_names == ("Sam",)
-    assert len(drop.models) == model_count
-    assert glance_updates[-1]
-    sync(owner_ctl, guests[::-1])
-    assert drop.selected == 0 and owner.portal_guest_ids[0] == "b"
-    sync(owner_ctl, guests[:1])
-    assert drop.selected == invalid
-    sync(owner_ctl, guests[:1])
-    assert drop.selected == invalid
-    sync(owner_ctl, [])
-    assert not drop.sensitive
+    offline = core.guest_roster(guests)
+    assert offline.online_names == ("Sam",) and offline.roster == renamed.roster
+
+    reordered = core.guest_roster(guests[::-1])
+    assert core.roster_selection(reordered.ids, offline.ids, "b") == 0
+    only_sam = core.guest_roster(guests[:1])
+    assert core.roster_selection(only_sam.ids, reordered.ids, "b") is None  # no silent reselect
+    assert core.roster_selection(only_sam.ids, only_sam.ids, "b") is None
+    assert core.roster_selection(core.guest_roster([]).ids, only_sam.ids, "a") is None
 
 
 def test_named_room_is_visible_before_login_and_escaped():

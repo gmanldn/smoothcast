@@ -1,8 +1,9 @@
 """Default launch = supervised headless daemon + web UI in a browser (#2007 slice 9).
 
 GTK-free and import-light so ``launch.py`` can route here before any GUI startup.
-``DEFAULT_MODE`` flips to ``"daemon"`` in the cutover PR; until then the daemon launch
-is opt-in via ``SMOOTHCAST_LAUNCH=daemon`` or ``--web-daemon``. ``--boot`` explicitly starts only the service.
+Since the cutover this is the only launch: no native window, no ``--gtk``, no fallback
+(owner ruling, #2007). ``--web-daemon``/``--web`` and ``SMOOTHCAST_LAUNCH`` are accepted and
+ignored. ``--boot`` starts only the service, with no browser.
 """
 from __future__ import annotations
 
@@ -11,18 +12,16 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-DEFAULT_MODE = "native"  # cutover PR sets "daemon" (gated on tests/test_headless_e2e_fakecast.py)
-MODE_ENV = "SMOOTHCAST_LAUNCH"
+DEFAULT_MODE = "daemon"
+MODE_ENV = "SMOOTHCAST_LAUNCH"  # legacy; ignored since the cutover
 FLAG = "--web-daemon"
 BOOT_FLAG = "--boot"
 FOREGROUND_FLAG = "--foreground"  # with --boot; SMOOTHCAST_BOOT_FOREGROUND=1 still works
 
 
 def selected(args: list[str], env: Mapping[str, str] | None = None) -> bool:
-    source = os.environ if env is None else env
-    if FLAG in args or BOOT_FLAG in args:
-        return True
-    return (source.get(MODE_ENV) or DEFAULT_MODE) == "daemon"
+    """Always True: the daemon is the only launch since the GTK cutover (#2007)."""
+    return True
 
 
 def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,

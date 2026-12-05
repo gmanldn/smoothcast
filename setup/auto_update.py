@@ -1652,14 +1652,6 @@ def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     return False
 
 
-def has_display(env=None) -> bool:
-    """True when a desktop session exists to show a relaunched window in."""
-    if os.name == "nt" or sys.platform == "darwin":
-        return True
-    env = os.environ if env is None else env
-    return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"))
-
-
 def _launcher_pids(installed: Path, *, proc_root: Path = Path("/proc")) -> list[int]:
     """Same-user resident launchers for *this* installation, by exact script path.
 
@@ -1728,10 +1720,8 @@ def reap_stale_launchers(installed: Path, *, log=print, proc_root: Path = Path("
 
 
 def can_relaunch() -> bool:
-    """An explicitly selected headless owner does not need a display."""
-    import daemon_default
-
-    return daemon_default.selected([]) or has_display()
+    """Always true: the headless daemon is the only launch since the GTK cutover (#2007)."""
+    return True
 
 
 def relaunch_after_update(installed: Path, *, log=print) -> bool:
@@ -1820,13 +1810,10 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
     # updater's service cgroup. It must survive to settle the activation
     # journal even if the helper exits immediately after first paint.
     # An automated relaunch must not raise or focus a window over the user's work (#2100).
-    import daemon_default
-    # Explicit daemon mode remains a daemon even on a pre-cutover build.
-    # Boot also suppresses browser construction in the successor launcher.
-    daemon_mode = daemon_default.selected([])
-    no_browser = daemon_mode and bool(os.environ.get("SMOOTHCAST_NO_BROWSER"))
-    direct = [sys.executable, str(Path(installed) / "sc.py"),
-              *(["--web-daemon"] if daemon_mode else []),
+    # The successor is always the daemon (explicit for a pre-cutover launcher too); the
+    # browser-free env also suppresses the browser in the successor launcher.
+    no_browser = bool(os.environ.get("SMOOTHCAST_NO_BROWSER"))
+    direct = [sys.executable, str(Path(installed) / "sc.py"), "--web-daemon",
               *(["--minimised"] if quiet or no_browser else [])]
     command = launch.desktop_command(direct)
     if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):

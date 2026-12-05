@@ -34,7 +34,7 @@ on:
       - tests/test_agent_context.py
       - setup.py
       - pyproject.toml
-      - src/cast_app_lifecycle.py
+      - src/runtime_staleness.py
       - src/version.py
       - src/cli.py
       - tests/test_agent_lifecycle.py

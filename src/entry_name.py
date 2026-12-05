@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import socket
 import threading
-from typing import Callable
+from typing import Any, Callable
 
 import error_log
 import lan_guard
@@ -34,7 +34,7 @@ class EntryName:
         self._zc_factory = zeroconf_factory
         self._info_factory = info_factory
         self._redirect_factory = redirect_factory
-        self._redirect = None
+        self._redirect: Any = None
         self._zc: object | None = None
         self._info: object | None = None
         self._lock = threading.Lock()

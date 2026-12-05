@@ -144,9 +144,15 @@ def test_real_window_timer_callbacks_under_fake_glib_clock():
     exec(compile(code, "<headless-timers>", "exec"), namespace)  # noqa: S102
     window = namespace["Window"]()
     window.w = window
-    import cast_portal_room
-    window._sync_portal_activity_timer = cast_portal_room.PortalRoomController(
-        window, glib=clock)._sync_portal_activity_timer
+    # The room-refresh timer is the windowless host's own method, run against the fake clock.
+    import cast_host
+    import inspect
+    import portal_room_core
+    timer_ns = {"portal_room_core": portal_room_core, "owner_loop": clock}
+    exec(compile("class Timer:\n" + textwrap.indent(textwrap.dedent(inspect.getsource(
+        cast_host.HeadlessHost._sync_portal_activity_timer)), "    "), "<host-timer>", "exec"),  # noqa: S102
+        timer_ns)
+    window._sync_portal_activity_timer = timer_ns["Timer"]._sync_portal_activity_timer.__get__(window)
     window._timers_enabled = True
     window._closing = False
     window._timer_ids = {}

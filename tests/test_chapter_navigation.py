@@ -75,14 +75,11 @@ def test_chapter_jump_cannot_seek_other_film_or_foreign_stream():
     assert w.seek_to.call_count == 2
 
 
-@requires_gui_modules("bookmark_ui.py", "cast_control.py", "cast_ui.py", "cast_queue.py")
+@requires_gui_modules("bookmark_ui.py", "cast_control.py", "cast_ui.py")
 def test_chapter_action_is_parameterised_and_menu_refreshes():
     control = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
     menu = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
-    from gui_source import legacy_self
-    queue = legacy_self((ROOT / "src" / "cast_queue.py").read_text(encoding="utf-8"))
     probe = (ROOT / "src" / "streamer.py").read_text(encoding="utf-8")
     assert '"chapter-jump", GLib.VariantType.new("i")' in control
     assert 'append_submenu("Chapters", self._build_chapters_menu())' in menu
-    assert "self.menu_button.set_menu_model(self._build_menu())" in queue
     assert '"-show_chapters"' in probe
