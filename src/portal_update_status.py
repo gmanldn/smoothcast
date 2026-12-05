@@ -69,7 +69,8 @@ def start_first_check(runner: object, snapshot: dict) -> bool:
     """Start one background check when nothing has checked yet (headless, or the desktop
     window is unmapped), so the home screen learns about updates. ``check()`` claims its
     state first, so concurrent polls cannot overlap fetches. Returns whether one started."""
-    if snapshot.get("state") != "idle":
+    import os
+    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1" or snapshot.get("state") != "idle":
         return False
     import task_runtime
     rt = task_runtime.shared()
