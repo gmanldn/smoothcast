@@ -88,8 +88,10 @@ class LocalProbeHarvester:
                     admitted.add_done_callback(settled)
                 if admitted is not False:
                     return
-        except Exception:  # harvesting is never playback authority
-            pass
+        except Exception:  # noqa: BLE001 - harvesting is never playback authority
+            import error_log
+            error_log.log_throttled("knowledge.harvest", "Background media probe harvest failed",
+                                    code="knowledge.harvest_failed")
         with self._lock:
             self._pending.discard(identity)
 

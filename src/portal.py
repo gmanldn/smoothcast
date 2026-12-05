@@ -191,7 +191,7 @@ def _await_preferred_port(address, pin, dispatch, **kwargs):
                     try:
                         return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch,
                                                  listener=listener, **kwargs)
-                    except BaseException:
+                    except BaseException:  # noqa: BLE001 - close helper listener before re-raising
                         listener.close()
                         raise
             elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
@@ -230,7 +230,7 @@ def _scan_node_ports(address, pin, dispatch, **kwargs):
                 try:
                     return _PortalHTTPServer((address[0], port), pin, dispatch,
                                              listener=listener, **kwargs), port != DEFAULT_ROOM_PORT
-                except BaseException:
+                except BaseException:  # noqa: BLE001 - close helper listener before re-raising
                     listener.close()
                     raise
     if denied:

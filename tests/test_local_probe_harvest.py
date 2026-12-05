@@ -82,3 +82,20 @@ def test_expired_or_cancelled_queued_harvest_can_retry(tmp_path):
     assert index.get("qh:example").duration == 120
     harvester.observe(path, identity, probe())
     assert not pending
+
+
+def test_harvest_failure_logs_coded_diagnostic_and_clears_pending(tmp_path, monkeypatch):
+    import error_log
+
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    logged = []
+    monkeypatch.setattr(error_log, "log_throttled",
+                        lambda key, msg, *, code, interval=60.0: logged.append((key, code)))
+    harvester = LocalProbeHarvester(index=MediaIndexStore(tmp_path / "index"),
+                                   submit=lambda _fn: (_ for _ in ()).throw(RuntimeError("boom")),
+                                   key_of=lambda _p: "qh:example")
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    assert logged == [("knowledge.harvest", "knowledge.harvest_failed")]
+    assert identity not in harvester._pending
