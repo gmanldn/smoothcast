@@ -390,9 +390,14 @@ def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(mai
     The runtime-dir locks cannot see it, so the profile's ``owner.lock`` must: the rival
     comes up but attaches no receiver, and its play is refused (#3260)."""
     rival_box = e2e.Sandbox()
-    rival = Service({"HOME": str(main.sandbox.home),
-                     "XDG_CONFIG_HOME": str(main.sandbox.root / "config"),
-                     "XDG_DATA_HOME": str(main.sandbox.root / "data")}, sandbox=rival_box)
+    profile = {"HOME": str(main.sandbox.home),
+               "XDG_CONFIG_HOME": str(main.sandbox.root / "config"),
+               "XDG_DATA_HOME": str(main.sandbox.root / "data")}
+    if sys.platform == "win32":
+        # Share the profile lock, not LOCALAPPDATA (the Windows IPC root).
+        profile.update(USERPROFILE=str(main.sandbox.home),
+                       APPDATA=str(main.sandbox.root / "config"))
+    rival = Service(profile, sandbox=rival_box)
     rival.receiver.stop()
     rival.receiver = main.receiver
     try:
