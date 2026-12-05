@@ -133,3 +133,35 @@ LIVE_CSS += r"""
 #appBar #updateBtn[data-status-tone="ok"]{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));color:var(--text)}
 @media(max-width:560px){#appBar #updateBtn{max-width:34%}#appBar #updateBtn::after{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 """
+
+
+LIVE_CSS += r"""
+/* Restrained cinematic refinement (#4305): geometry and light, not another theme. */
+#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:6px}
+#dashboard nav{border-radius:8px;gap:3px;padding:3px;background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
+#dashboard nav a{border-radius:5px;border:1px solid transparent}
+#dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+#dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{
+  border-radius:8px;background:var(--card);border-color:var(--line);box-shadow:none
+}
+#dashboard #homePanel #playback .np-transport button,
+#dashboard #homePanel #quickCastCard .actions button,
+#dashboard #homePanel #quickCastCard .actions a,
+#dashboard #homePanel .home-actions .home-action,
+#playback .np-timeline,#playback .np-fine{border-radius:6px;box-shadow:none}
+#dashboard #homePanel #quickCastCard .primary-action{box-shadow:none}
+#playback .np-timeline{background:var(--input)}
+#playback #livePoster,#playback #livePoster[data-idle="true"],
+#playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
+  border-radius:6px;box-shadow:none
+}
+#playback #livePoster[data-idle="true"]{border-color:color-mix(in srgb,var(--accent) 28%,var(--line))}
+#scBoot>.sc-cityscape,#livePoster[data-idle="true"] .sc-cityscape{filter:saturate(.76) brightness(.9)}
+#scBoot>svg:not(.sc-cityscape),#livePoster[data-idle="true"] .lp-brand-mark{filter:none}
+#scBoot>strong,#scBoot>span,#scBootHint{text-shadow:0 2px 8px #030a18}
+#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
+@media(prefers-contrast:more){
+  #dashboard nav a[aria-current="page"],#appBar #updateBtn[data-update-ready]:not(:disabled){border-width:2px;color:var(--text)}
+}
+"""
