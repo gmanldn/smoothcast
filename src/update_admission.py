@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import threading
+import time
 import weakref
 
 
@@ -62,3 +63,25 @@ class Admission:
 
 
 shared = Admission()
+
+
+class RefusalLog:
+    """Why an update did not bounce (#4081): a stable reason code, logged at most once per
+    distinct reason per INTERVAL_S and kept for status. It never changes the decision."""
+
+    INTERVAL_S = 60.0
+
+    def __init__(self, clock=time.monotonic):
+        self.reason, self._clock, self._logged = None, clock, {}
+
+    def __call__(self, reason: str) -> bool:
+        self.reason = reason
+        now, last = self._clock(), self._logged.get(reason)
+        if last is None or now - last >= self.INTERVAL_S:
+            self._logged[reason] = now
+            import error_log
+            try:
+                error_log.log(f"Update bounce deferred: reason={reason}")
+            except OSError:
+                pass  # the log file is unavailable; the decision and status are unaffected
+        return False
