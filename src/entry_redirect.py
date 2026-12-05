@@ -94,9 +94,22 @@ def start(bind_ip: str, name: str, port: int) -> EntryRedirect | None:
         listener.bind((bind_ip, ENTRY_PORT))
         listener.listen(8)
         listener.settimeout(0.25)
-    except OSError:
+    except OSError as exc:
         listener.close()
-        return None
+        # A privileged-port denial may be serviced by the narrow Linux
+        # provider; a collision is never permission to replace a listener.
+        import errno
+        if exc.errno not in (errno.EACCES, errno.EPERM) or ENTRY_PORT != 80:
+            return None
+        from lan80_provider import bind_private_port80
+        listener = bind_private_port80(bind_ip)
+        if listener is None:
+            return None
+        try:
+            listener.settimeout(0.25)
+        except OSError:
+            listener.close()
+            return None
 
     def serve(scope):
         try:
