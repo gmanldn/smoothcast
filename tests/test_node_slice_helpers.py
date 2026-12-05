@@ -105,7 +105,7 @@ def find_gaps(source, script=SCRIPT, filename="<test>"):
 def _slicing_test_files():
     return sorted(p for p in TESTS.glob("test_*.py")
                   if p.name != Path(__file__).name
-                  and "subprocess" in (t := p.read_text()) and ".index(" in t)
+                  and "subprocess" in (t := p.read_text(encoding="utf-8")) and ".index(" in t)
 
 
 # Known gaps: helpers a slice calls inside function bodies the test never runs.
@@ -201,7 +201,7 @@ def explain(gap):
 
 @pytest.mark.parametrize("path", _slicing_test_files(), ids=lambda p: p.name)
 def test_node_slices_include_every_helper_they_call(path):
-    gaps = [g for g in find_gaps(path.read_text(), filename=path.name)
+    gaps = [g for g in find_gaps(path.read_text(encoding="utf-8"), filename=path.name)
             if g not in KNOWN_GAPS]
     assert not gaps, "node slice is missing helper(s):\n" + "\n".join(map(explain, gaps))
 
