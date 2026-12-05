@@ -209,7 +209,7 @@ class IdleDaemonRunner:
     def apply(self, *, confirmed=False):
         result = self.runner.apply(confirmed=False)
         if result.get("needs_confirmation"):
-            return {"ok": False, "message": "Playback or a download is active. Update after it finishes."}
+            return {"ok": False, "message": "Playback is active, or a download is in progress. Update after it finishes."}
         return result
 
 
