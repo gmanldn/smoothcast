@@ -93,6 +93,22 @@ port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
 `entry.mdns.registration_failed`; repeated identical failures in a primary
 session are logged once. Numeric node access remains available during recovery.
 
+### Receiver catalogue and real-LAN homepage acceptance
+
+The headless room scans Cast and DLNA independently of the open browser or
+selected receiver. The automatic scan refreshes when its last attempt is
+30 seconds old, with at most one in flight and one explicitly requested
+follow-up. A failed protocol retains its last known rows; a wholly empty
+successful scan has a 90-second grace window after the last observation.
+The mesh consumes this same catalogue rather than an empty stand-in.
+
+From the actual installation host and a second device on the same LAN,
+run `wget --no-proxy --timeout=5 --tries=1 --max-redirect=1 -qO- http://smoothcast.local/`
+or `python3 scripts/check_lan_homepage.py`. The check must return the
+SmoothCast homepage from the portless URL, following at most one redirect.
+This is explicit native acceptance; the fake Chromecast test uses real
+loopback HTTP with virtualised DNS and port 80, not the physical LAN.
+
 ### Port 80 on Linux
 
 A stock Linux user may not bind ports below 1024 (`net.ipv4.ip_unprivileged_port_start`
