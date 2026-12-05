@@ -468,3 +468,22 @@ def test_tv_runtime_selects_exact_remake_and_episode_not_series_average():
     def missing_runtime(url):
         return rows if "/search/shows?" in url else {"season": 2, "number": 3, "runtime": None}
     assert _title_duration_result(query, missing_runtime, lambda: False) is None
+
+
+def test_catalogue_identity_survives_generic_receiver_title_and_release_noise():
+    from playback_state import external_title_query
+    for title, expected in (
+        ("2001.A.Space.Odyssey.1968.1080p.mkv", ("film", "2001 a space odyssey", 1968, 0)),
+        ("2001 A Space Odyssey", ("programme", "2001 a space odyssey", 0, 0)),
+        ("The.Iron.Giant.1080p.WEB-DL.x264.mkv", ("programme", "the iron giant", 0, 0)),
+        ("Heat (1995)", ("film", "heat", 1995, 0)),
+    ):
+        assert external_title_query({"title": "Default Media Receiver",
+                                     "display_name": "Default Media Receiver",
+                                     "media_metadata": {"title": title}}) == expected
+    assert external_title_query({"title": "Netflix", "display_name": "Netflix"}) is None
+    assert external_title_query({"title": "Heat (1995)", "display_name": "Netflix",
+                                 "media_metadata": {"title": "Netflix"}}) == ("film", "heat", 1995, 0)
+    for title in ("/private/Film.2020.mkv", "https://example.com/film",
+                  "Film.2020.Extended.Cut.mkv", "Show.S01E01E02.mkv"):
+        assert external_title_query({"title": title}) is None
