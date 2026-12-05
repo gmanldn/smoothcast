@@ -4,9 +4,10 @@ When a local movie, show or track loads the control owner publishes only an
 opaque ``cover_id`` plus a parsed title and year. A background worker then
 looks the art up ON THE HOST'S OWN FILES (a poster beside the file, or the
 track's embedded picture) and the browser fetches it with ``POST /api/cover``.
-Nothing leaves the machine, no client path is accepted, one lookup runs per
-media change, and a miss is a normal answer (the page draws a bordered
-placeholder), never an error and never a playback delay.
+Local files never leave the host. External playback can use fixed public image
+CDN identities through the qualified metadata worker when the relevant owner
+lookup policy is enabled. No client path or arbitrary URL is accepted, lookup
+is bounded and a miss is a normal answer, never a playback delay.
 """
 from __future__ import annotations
 
