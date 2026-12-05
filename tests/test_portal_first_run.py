@@ -54,8 +54,8 @@ class Node{constructor(tag){this.tagName=tag;this.attrs={};this.children=[];this
   setAttribute(k,v){this.attrs[k]=String(v);if(k==="id")this.id=String(v)}
   append(...kids){for(const k of kids)this.children.push(k)}
   addEventListener(name,fn){this.listeners[name]=fn}
-  before(node){this.parentInserted=node}
-  closest(sel){return sel===".home-player-column"?column:null}}
+  after(node){this.parentInserted=node}
+  closest(sel){return sel===".home-workspace"?column:null}}
 const column=new Node("div"),playback=new Node("section");playback.id="playback";
 let intervals=[];
 const store=new Map();
@@ -68,7 +68,7 @@ global.window={};
 
 SCENARIO = r"""
 const card=column.parentInserted;
-assert.ok(card,"card is inserted before the player column, not inside it");
+assert.ok(card,"card is inserted after the player workspace, not inside it");
 assert.equal(card.id,"getStarted");
 assert.equal(card.children[0].attrs.class,"get-started-head");
 assert.equal(card.children[0].children[1].id,"getStartedHide");

@@ -2,7 +2,7 @@
 
 With the browser as the only desktop UI, a fresh install opens on an idle room
 with disabled transport buttons and no hint of what to do first. This card sits
-above Now Playing and walks through the three things a first cast needs:
+below Now Playing and walks through the three things a first cast needs:
 
 1. a TV or speaker (``status.receiver``; open browser screens are counted from
    ``status.screens`` but do not count as chosen),
@@ -28,8 +28,8 @@ HIDE_KEY = "sc_get_started_hidden_v1"
 SCRIPT = r"""
 (()=>{
 const playback=document.getElementById("playback");
-// Above the whole player column so the card spans the room width, not one column.
-const anchor=playback&&(playback.closest?.(".home-player-column")||playback);
+// After the workspace, so onboarding never pushes transport below the fold.
+const anchor=playback&&(playback.closest?.(".home-workspace")||playback);
 if(!anchor||document.getElementById("getStarted"))return;
 const HIDE_KEY="__HIDE_KEY__";
 const hiddenForGood=()=>{try{return localStorage.getItem(HIDE_KEY)==="1"}catch(_){return false}};
@@ -50,7 +50,7 @@ const hide=el("button",{id:"getStartedHide",type:"button",class:"secondary","ari
 const card=el("section",{id:"getStarted",class:"get-started","aria-labelledby":"getStartedHeading",hidden:true},
   el("div",{class:"get-started-head"},el("h2",{id:"getStartedHeading",text:"Get started"}),hide),
   el("ol",{class:"steps get-started-steps"},target.item,media.item,invite.item),health);
-anchor.before(card);
+anchor.after(card);
 const mark=(s,done,state,detail)=>{s.item.dataset.done=done?"1":"0";s.state.textContent=state;s.detail.textContent=detail};
 let painted="";
 const sync=()=>{
@@ -59,7 +59,7 @@ const sync=()=>{
   const receiver=typeof s.receiver==="string"?s.receiver.trim():"";
   const waiting=Number.isFinite(s.queue_total)?s.queue_total:(Array.isArray(s.queue)?s.queue.length:0);
   const screens=Array.isArray(s.screens)?s.screens.length:0;
-  const playing=Boolean(s.active);
+  const playing=Boolean(s.active||s.external);
   const show=!playing&&!(receiver&&waiting>0);
   // Rows come from the daemon's status (ReceiverDirectory.view(): name, selected, selectable, note); absent on older daemons.
   const found=(Array.isArray(s.receivers)?s.receivers:[]).filter(r=>r&&typeof r.name==="string"&&r.name.trim()).map(r=>r.name.trim());

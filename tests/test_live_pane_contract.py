@@ -318,3 +318,31 @@ def test_R5b_scrub_while_paused_stays_paused_and_shows_the_still(pane):
     pane.page.wait_for_timeout(1300)
     assert _elapsed_s(pane) == held  # the playhead stays put while paused
     assert _kind(pane) == "frame"
+
+
+def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
+    pane.room.state = "IDLE"
+    # Real idle status must clear active as the daemon does.
+    original = pane.room.dispatch
+    def dispatch(action, payload):
+        result = original(action, payload)
+        if action == "status":
+            result.update(active=False, title="", can_preview=False, preview_id=None, cover_id=None,
+                          receiver="", duration=0, position=0, can_seek=False)
+        return result
+    pane.room.rig.server.dispatch = dispatch
+    _refresh(pane)
+    _wait(pane, "document.getElementById('livePoster').getAttribute('aria-label') === 'Preview: no media loaded'")
+    for width in (390, 1000, 1440):
+        pane.page.set_viewport_size({"width": width, "height": 800})
+        layout = pane.page.evaluate("""() => {
+          const rect = id => document.getElementById(id).getBoundingClientRect();
+          const p = rect('playback'), art = rect('livePoster'), first = rect('getStarted');
+          return {player:p.top, art:art.top, artBottom:art.bottom, setup:first.top,
+                  width:art.width, pageWidth:document.documentElement.scrollWidth, inner:innerWidth,
+                  timeline:document.querySelector('#playback .np-timeline').getBoundingClientRect().top};
+        }""")
+        assert 100 < layout["width"] <= 240
+        assert layout["pageWidth"] <= layout["inner"]
+        assert layout["player"] < layout["setup"]
+        assert layout["artBottom"] <= layout["timeline"]
