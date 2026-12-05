@@ -77,8 +77,9 @@ def default_probe(generation: Path, *, fallback_python: Path | None = None) -> b
                    if (generation / part).is_file()), fallback)
     if not bootstrap.python_ok(python):
         return False
-    # GTK is an optional extra: absent GTK must not fail an update (#350).
-    if not bootstrap.gui_ok(python):
+    # Legacy GTK opt-in applies only to a generation that still has a native
+    # entry. A daemon-only release must not depend on stale desktop settings.
+    if (generation / APP_ENTRY).is_file() and not bootstrap.gui_ok(python):
         return False
     if not bootstrap.works(python, bootstrap.CAST_DEPENDENCIES_CHECK):
         return False
