@@ -97,9 +97,11 @@ def test_loop_spacing_backoff_and_cancellation():
     sweeper.run(scope)
     assert probes == []  # loaded machine: never sweeps, only waits and passive reads
     assert max(scope.waits) <= lan_sweep.PASSIVE_S
-    sweeper2, probes2 = make()
-    sweeper2.run(Scope(cancel_after=2))
+    sweeper2, probes2 = make(loaded=lambda: False)  # idle host, independent of real load
+    first = Scope(cancel_after=0)
+    sweeper2.run(first)
     assert probes2 == []  # first sweep is delayed 20-60 s, never at once
+    assert lan_sweep.FIRST_DELAY[0] <= first.waits[0] <= lan_sweep.FIRST_DELAY[1]
 
 
 def test_ping_refuses_a_non_address(monkeypatch):

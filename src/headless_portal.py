@@ -340,7 +340,7 @@ class HostedPortal:
         self.sweeper = lan_sweep.Sweeper(
             network=lan_sweep.own_address_network(str(self.server.server_address[0])),
             busy=lambda: bool(host.receivers.scan_busy or host.owner.snapshot().get("busy")),
-            enabled=host.cfg.get("survey_scan", True) is not False)
+            enabled=settings.PortalSettings.from_config(host.cfg).survey_scan)
         self.server.survey_sweeper = self.sweeper
         self.server.survey_prefs_save = self._save_survey_scan
         self.server.after_command = host._publish_portal_status
