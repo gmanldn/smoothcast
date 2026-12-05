@@ -1,6 +1,6 @@
 # SmoothCast — agent essentials
 
-Python 3.10+, GTK4/libadwaita, Cast/DLNA. Route:
+Python 3.10+, Cast/DLNA. Route:
 `python3 scripts/agent_context.py route <task-or-path>` and the
 [handbook](docs/agents/README.md); [GitHub Issues](docs/ISSUES.md) are
 authoritative ([reference](docs/AGENT_REFERENCE.md)).
@@ -8,8 +8,8 @@ authoritative ([reference](docs/AGENT_REFERENCE.md)).
 ## Transport and lifecycle (P0)
 
 Only `develop` receives agent changes; never push it. Hosted agents use the
-[GitHub connector](docs/agents/sandbox-network.md). `main` is owner-only: never
-force-push, auto-promote, tag, publish or update another agent's branch. Rebase
+[GitHub connector](docs/agents/sandbox-network.md). `main` is owner-controlled: never
+auto-promote, tag or publish main, force-push or edit another agent's branch. Rebase
 only your own PR branch with `--force-with-lease`.
 
 ```sh
