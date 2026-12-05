@@ -140,7 +140,7 @@ def test_snapshot_wiring_is_bounded_private_and_reconciles():
     # Rejected controls roll back; the existing optimistic entry point is unchanged.
     assert 'if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);' in SCRIPT
     act = _function("act")
-    assert "if(!queueEdit)rollbackTransport();" in act[act.index("}catch(err){"):]
+    assert "if(!queueEdit)rollbackTransport();" in act.split("}catch(err){", 1)[1]
 
 
 # --- real headless browser (opt-in) -----------------------------------------------------
