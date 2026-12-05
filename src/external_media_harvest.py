@@ -35,10 +35,19 @@ def evidence(info):
     if key is None:
         return None
     facts = {}
+    metadata = info.get("media_metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
     for field, maximum in (("duration", 7 * 86400), ("size_bytes", 2**53 - 1),
-                           ("bitrate_bps", 10**10), ("width", 32768), ("height", 32768)):
+                           ("bitrate_bps", 10**10), ("width", 32768), ("height", 32768),
+                           ("frame_rate", 1000), ("sample_rate_hz", 10**6), ("audio_channels", 256)):
         value = _quantity(info.get(field), maximum)
+        if value is None and field != "duration":
+            value = _quantity(metadata.get(field), maximum)
         if value is not None:
+            facts[field] = value
+    for field in ("video_codec", "audio_codec"):
+        value = info.get(field, metadata.get(field))
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", value):
             facts[field] = value
     mime = info.get("content_type")
     if isinstance(mime, str) and re.fullmatch(r"[a-zA-Z0-9.+-]{1,40}/[a-zA-Z0-9.+-]{1,60}", mime):
@@ -77,7 +86,7 @@ class ExternalHarvester:
             self._active = True
         try:
             accepted = self.submit(self._drain, done=lambda: None)
-        except Exception:  # optional persistence must never interrupt playback
+        except Exception:  # noqa: BLE001 - optional persistence must never interrupt playback
             accepted = False
         if accepted is False:
             with self._lock:
