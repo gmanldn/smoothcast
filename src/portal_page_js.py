@@ -3008,7 +3008,7 @@ function chooseQueueUpload(){
   $("videoFile").focus({preventScroll:true});
   return true;
 }
-$("quickQueueUpload").addEventListener("click",chooseQueueUpload);
+$("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault()});
 $("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
