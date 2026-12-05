@@ -616,3 +616,22 @@ API references: https://archive.org/advancedsearch.php and https://archivesuppor
 The browser is a first-class room controller, not a reduced remote. Expose desktop media and playback capabilities through the existing authoritative snapshot and command dispatcher; do not add separate controllers or pollers. Fine transport controls now offer ±10-second seeking and mute without requiring a keyboard. Their existing command envelope carries the exact session and revision from the displayed snapshot, and the receiver-side capability checks remain authoritative. Command replay receipts (including errors and in-flight duplicates) are isolated by authenticated participant, client ID and command ID; identical browser-supplied IDs cannot suppress another participant's independent command.
 
 Remaining parity work: chapter navigation using owned cached metadata; audit track selection, subtitle and audio timing, playback speed, repeat/shuffle/sleep timer, picture and audio processing, scrub thumbnails/preview, bookmarks and queue/library management. Host configuration and filesystem access must retain explicit owner control. Verify each feature on both surfaces against the same authoritative state and measure responsiveness via #630.
+
+### Persistent Linux node listener repair
+
+During explicit interactive installer maintenance, the installed versioned LAN
+helper is offered before the persistent node is restored. Declining or failing
+optional provisioning retains the numeric fallback; no unattended privilege
+change or forced additional bounce is performed. Check the installed helper
+without restarting the node or requesting elevated access:
+
+```sh
+python3 ~/.local/opt/SmoothCast/setup/lan80_install.py --status
+```
+
+`ready` verifies the trusted executable and exact capability, not a live bind.
+`capability_tool_unavailable` means the fixed-path capability utility could not
+be used (on Debian/Ubuntu, check `libcap2-bin`). A successful live LAN probe is
+still required. To authorise repair explicitly, run the installed helper script
+without `--status` from an interactive terminal; the existing node retains its
+bound port until a safe restart.
