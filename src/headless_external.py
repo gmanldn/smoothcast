@@ -210,6 +210,7 @@ class ExternalPlayback:
         self._tracker = None
         self._sample_key: tuple | None = None
         self._total, self._provenance, self._label = 0.0, "unknown", None
+        self._duration_current = False
 
     # -- observation ------------------------------------------------------------
     def active(self, receiver: str | None = None) -> bool:
@@ -313,10 +314,12 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            # Retained duration is display evidence, not current transport authority.
+            self._duration_current = info.get("duration") is not None
             if receiver == self._receiver:
                 info = _continuous_metadata(self._info, info)
             bridge_changed = self._sender.reconcile(sender_metadata.mirror_key(receiver, info))
-            self.harvest(info)
+            self.harvest(info if self._duration_current else {**info, "duration": None})
             metadata, generation = self._lookup(info, receiver)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
@@ -422,6 +425,7 @@ class ExternalPlayback:
                 None, playback_state._external_title(info), own=False,
                 names=(app, self._receiver_label))
             can_pause, can_seek = capabilities(info, self._provenance)
+            can_seek = can_seek and self._duration_current
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
