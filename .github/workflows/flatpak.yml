@@ -1,9 +1,14 @@
 name: Flatpak build (experimental)
 
-# #263: prove the Flatpak manifest builds offline and the bundled CLI runs.
-# Runs only when Flatpak inputs change. continue-on-error keeps an experimental
-# red build from marking the whole develop head failed for other agents; read
-# the job's step results (or the uploaded log) for the real outcome.
+# #263/#3756: prove the web-only Flatpak (org.freedesktop.Platform, CPython built from
+# source, no GTK) builds and the bundled daemon CLI runs, then publish the bundle.
+# Runs only when Flatpak inputs change. continue-on-error keeps an experimental red
+# build from marking the whole develop head failed for other agents; read the job's
+# step results (or the uploaded log) for the real outcome.
+#
+# Hermetic: sources are fetched in their own step (--download-only, every source is
+# sha256/commit pinned), then the build runs with --disable-download. The sources and
+# build state in .flatpak-builder are cached by the hash of packaging/flatpak/**.
 on:
   push:
     branches: [develop]
@@ -19,6 +24,11 @@ concurrency:
   group: flatpak-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  APP_ID: io.github.gmanldn.SmoothCast
+  MANIFEST: packaging/flatpak/io.github.gmanldn.SmoothCast.json
+  FD_BRANCH: "26.08"
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -26,30 +36,47 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install flatpak-builder and the GNOME 51 SDK
+      - name: Install flatpak-builder and the freedesktop 26.08 SDK
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
-      - name: Diagnose the SDK (Python ABI, FFmpeg, SDL2, libva)
+          flatpak install --user -y --noninteractive flathub \
+            "org.freedesktop.Platform//${FD_BRANCH}" "org.freedesktop.Sdk//${FD_BRANCH}"
+      - name: Restore the flatpak-builder source and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .flatpak-builder
+          key: flatpak-builder-${{ env.FD_BRANCH }}-${{ hashFiles('packaging/flatpak/**') }}
+          restore-keys: |
+            flatpak-builder-${{ env.FD_BRANCH }}-
+      - name: Fetch every pinned source (the only networked build step)
         run: |
-          flatpak run --command=sh org.gnome.Sdk//51 -c '
-            python3 --version
-            for tool in ffmpeg ffprobe ffplay nasm; do printf "%s: " "$tool"; command -v "$tool" || echo missing; done
-            for pc in sdl2 libva libva-drm; do printf "%s: " "$pc"; pkg-config --modversion "$pc" || echo missing; done'
-      - name: Build offline
+          set -o pipefail
+          flatpak-builder --user --download-only --state-dir=.flatpak-builder \
+            build "${MANIFEST}" 2>&1 | tee flatpak-download.log
+      - name: Build without downloading
         run: |
-          flatpak-builder --user --force-clean --disable-rofiles-fuse --install \
-            build packaging/flatpak/io.github.gmanldn.SmoothCast.json 2>&1 | tee flatpak-build.log
-          test "${PIPESTATUS[0]}" -eq 0
+          set -o pipefail
+          flatpak-builder --user --force-clean --disable-rofiles-fuse --disable-download \
+            --state-dir=.flatpak-builder --repo=repo --install \
+            build "${MANIFEST}" 2>&1 | tee flatpak-build.log
       - name: Run the bundled CLI without a display
         run: |
-          flatpak run --command=smoothcast io.github.gmanldn.SmoothCast --version
-          flatpak run --command=ffmpeg io.github.gmanldn.SmoothCast -hide_banner -version | head -1
-      - if: failure()
+          flatpak run --command=python3 "${APP_ID}" -c 'import sys; print(sys.version); assert sys.prefix == "/app"'
+          flatpak run --command=smoothcast "${APP_ID}" --version
+          flatpak run --command=ffmpeg "${APP_ID}" -hide_banner -version | head -1
+      - name: Export the single-file bundle
+        run: flatpak build-bundle repo SmoothCast.flatpak "${APP_ID}" && ls -l SmoothCast.flatpak
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SmoothCast-flatpak-bundle
+          path: SmoothCast.flatpak
+          if-no-files-found: error
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-build-log
-          path: flatpak-build.log
+          path: flatpak-*.log
           if-no-files-found: ignore
