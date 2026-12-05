@@ -13,15 +13,18 @@ from still_index import StillStore  # noqa: E402
 JPEG = b"\xff\xd8" + b"x" * 20 + b"\xff\xd9"
 
 
-def test_plan_adapts_to_duration():
-    assert still_index.plan(0) == (5.0, ())
-    assert still_index.plan(float("nan"))[1] == ()
-    step, times = still_index.plan(120)
-    assert step == 5.0 and times[0] == 0 and times[-1] == 115 and len(times) == 24
-    step, times = still_index.plan(7200)
-    assert step == 60.0 and len(times) == 120
-    step, times = still_index.plan(100000)
-    assert step == 60.0 and len(times) == 240
+def test_density_short_medium_feature_and_unknown():
+    assert still_index.plan(0) == (10.0, ())
+    assert still_index.plan(None)[1] == () and still_index.plan(float("nan"))[1] == ()
+    assert still_index.plan(-5)[1] == ()
+    step, times = still_index.plan(95)                  # short: every 10 s
+    assert step == 10.0 and times[:3] == (0, 10.0, 20.0) and len(times) == 10
+    step, times = still_index.plan(1800)                # medium episode
+    assert step == 10.0 and len(times) == 180
+    step, times = still_index.plan(7200)                # feature: thinned, <= cap
+    assert step == 36.0 and len(times) == 200 and times[-1] < 7200
+    step, times = still_index.plan(100000)              # absurd length stays capped
+    assert len(times) == 200 and step == 500.0
 
 
 def test_coarse_first_covers_timeline_and_is_a_permutation():
@@ -47,7 +50,7 @@ def test_progress(tmp_path):
     store = StillStore(tmp_path)
     for t in (0, 5, 10):
         store.put("k", t, JPEG)
-    assert store.progress("k", 20) == (3, 4)
+    assert store.progress("k", 40) == (2, 4)
 
 
 def test_eviction_is_lru_and_protects(tmp_path):
@@ -80,7 +83,7 @@ def test_build_resumes_and_skips_existing(tmp_path):
     assert len(first) == 5 and first[0] == 0.0
     assert still_index.build(store, "k", "/m.mkv", 100, 0, decoder=decoder) == "done"
     assert not set(first) & set(calls[5:])               # resumed, nothing redone
-    assert store.progress("k", 100) == (20, 20)
+    assert store.progress("k", 100) == (10, 10)
 
 
 def test_build_cancel_and_failure(tmp_path):
