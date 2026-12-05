@@ -1,5 +1,7 @@
 """Hermetic sender lease tests: no browser permissions or network."""
-from sender_metadata import SenderMetadataBridge, mirror_key, REPORT_TTL
+import pytest
+
+from sender_metadata import BIND_TTL, REPORT_TTL, SenderMetadataBridge, mirror_key
 
 
 def sample(**changes):
@@ -55,3 +57,53 @@ def test_mirror_requires_real_session_identity():
                              "media_session_id": 1}) is None
     assert mirror_key("tv", {"display_name": "Chrome Mirroring", "app_id": "mirror",
                              "media_session_id": 1}) is not None
+
+
+@pytest.mark.parametrize("changes", [
+    {"title": " "}, {"title": "x" * 201}, {"title": "a\nb"},
+    {"duration": True}, {"duration": float("nan")}, {"duration": 604801},
+    {"position": -1}, {"position": float("inf")}, {"rate": 0}, {"rate": 4.01},
+    {"paused": "false"}, {"title": None, "duration": None, "position": None},
+])
+def test_invalid_report_does_not_refresh_lease_or_consume_sequence(changes):
+    now = [0.0]
+    bridge = SenderMetadataBridge(lambda: now[0])
+    key = ("tv", "mirror", "app-session", None, None)
+    token = bridge.bind(key)
+    assert bridge.accept(token, key, 0, sample())
+    now[0] = REPORT_TTL - 1
+    assert not bridge.accept(token, key, 1, sample(**changes))
+    now[0] = REPORT_TTL
+    assert bridge.view(key) is None
+    assert not bridge.accept(token, key, 1, sample())
+
+
+def test_unreported_binding_expires_and_rebinding_revokes_old_grant():
+    now = [0.0]
+    bridge = SenderMetadataBridge(lambda: now[0])
+    key = ("tv", "mirror", "session", None, None)
+    first = bridge.bind(key)
+    now[0] = BIND_TTL
+    assert not bridge.accept(first, key, 0, sample())
+    second = bridge.bind(key)
+    assert not bridge.accept(first, key, 0, sample())
+    assert bridge.accept(second, key, 0, sample())
+    assert bridge.revoke()
+    assert bridge.view(key) is None
+    assert not bridge.accept(second, key, 1, sample())
+
+
+@pytest.mark.parametrize("rate", [0.5, 1.0, 2.0, 4.0])
+def test_sender_clock_respects_rate_pause_and_end_boundary(rate):
+    now = [0.0]
+    bridge = SenderMetadataBridge(lambda: now[0])
+    key = ("tv", "mirror", "session", None, None)
+    token = bridge.bind(key)
+    assert bridge.accept(token, key, 0, sample(duration=125, position=120, rate=rate))
+    now[0] = 2
+    assert bridge.view(key)["position"] == min(125, 120 + 2 * rate)
+    now[0] = 9
+    assert bridge.view(key)["position"] == min(125, 120 + 9 * rate)
+    assert bridge.accept(token, key, 1, sample(position=100, paused=True, rate=rate))
+    now[0] = 11
+    assert bridge.view(key)["position"] == 100
