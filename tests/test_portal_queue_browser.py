@@ -572,7 +572,7 @@ def test_room_status_is_before_all_blades_in_document_order():
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("width", [390, 820, 1440])
-def test_queue_room_layout_no_stagger_or_sticky_anchor_occlusion(width):
+def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(width):
     from playwright.sync_api import sync_playwright
 
     rig = PortalRig(queue=[{"id": "q1", "title": "Clip", "name": "clip.mp4"}])
@@ -591,31 +591,43 @@ def test_queue_room_layout_no_stagger_or_sticky_anchor_occlusion(width):
                 page.locator("#name").fill("Layout test")
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for()
-                for blade, companion in (("queuePanel", "peoplePanel"), ("peoplePanel", "queuePanel")):
+                from test_portal_pane_contract import PANES, REQUIRED
+                for blade in PANES:
                     page.locator(f'nav a[href="#{blade}"]').click()
+                    page.wait_for_function("id => document.getElementById('dashboard').dataset.roomBlade===id", arg=blade)
+                    # Screen capability discovery is separate from routing.
+                    if blade == "screensPanel":
+                        page.evaluate("document.getElementById('screensPanel').hidden=false")
                     page.locator(f"#{blade}").wait_for()
                     for message in ("", "Example status message"):
-                        # Use a synthetic status; test layout, not network failure.
                         layout = page.evaluate("""message => {
-                          const status = document.getElementById('errorDash');
-                          status.textContent = message;
-                          const rect = id => {
-                            const box = document.getElementById(id).getBoundingClientRect();
-                            return {top: box.top, bottom: box.bottom, left: box.left, right: box.right};
-                          };
-                          return {queue: rect('queuePanel'), room: rect('peoplePanel'),
-                                  status: rect('errorDash'), width: document.documentElement.scrollWidth,
-                                  inner: innerWidth};
+                          document.getElementById('errorDash').textContent = message;
+                          return {visible:[...document.querySelectorAll('#dashboard > section')]
+                            .filter(el => el.getClientRects().length && getComputedStyle(el).display!=='none')
+                            .map(el => el.id), width:document.documentElement.scrollWidth, inner:innerWidth};
                         }""", message)
+                        assert layout["visible"] == [blade], (width, blade, layout)
                         assert layout["width"] <= layout["inner"]
-                        if width >= 820:
-                            assert page.locator(f"#{companion}").is_visible()
-                            assert abs(layout["queue"]["top"] - layout["room"]["top"]) <= 1
-                            assert layout["queue"]["right"] <= layout["room"]["left"]
-                            if message:
-                                assert layout["status"]["bottom"] <= layout["queue"]["top"]
-                        else:
-                            assert not page.locator(f"#{companion}").is_visible()
+                        inventory = page.evaluate("""required => Object.entries(required).flatMap(([owner, ids]) =>
+                          ids.map(id => {
+                            const el=document.getElementById(id);
+                            return {id, owner:el?.closest('#dashboard > section')?.id,
+                              expected:owner, count:document.querySelectorAll('#'+id).length,
+                              visible:!!el?.getClientRects().length};
+                          }))""", REQUIRED)
+                        assert all(row["count"] == 1 and row.get("owner") == row["expected"]
+                                   for row in inventory), inventory
+                        assert not any(row["visible"] and row["expected"] != blade for row in inventory)
+                    assert page.locator('nav a[aria-current="page"]').count() == 1
+                    assert page.locator(f'nav a[href="#{blade}"]').get_attribute("aria-current") == "page"
+                page.go_back()
+                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='peoplePanel'")
+                page.go_forward()
+                page.wait_for_function("document.getElementById('dashboard').dataset.roomBlade==='advancedPanel'")
+                page.evaluate("location.hash='#nonexistent-pane'")
+                page.wait_for_function("!document.getElementById('dashboard').dataset.roomBlade")
+                assert page.locator("#homePanel").is_visible()
+                assert not page.locator("#queuePanel").is_visible()
                 page.evaluate("document.getElementById('errorDash').textContent = ''")
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queuePanel").wait_for()
