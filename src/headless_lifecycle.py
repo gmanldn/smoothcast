@@ -26,6 +26,12 @@ def _log(message: str) -> None:
     print(f"smoothcast: {message}", file=sys.stderr)
 
 
+def _save_or_say(save_state) -> None:
+    """Run the exit save; a False durability result must not pass as a saved queue."""
+    if save_state() is False:
+        _log("Queue checkpoint was not saved at exit; the previous checkpoint is kept")
+
+
 class CastSession:
     """``lifecycle_core``'s view of the owner's cast (mode, ``active``, ``stop``)."""
 
@@ -108,7 +114,7 @@ def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
     session = host.session
     try:
         lifecycle_core.shutdown(host, lifecycle_core.ShutdownPorts(
-            confirm=confirm, save_config=lambda _cfg: save_state(),
+            confirm=confirm, save_config=lambda _cfg: _save_or_say(save_state),
             # Web settings go through the debounced writer (headless_portal); flush it
             # in the ordered exit like every other host, not only at portal close.
             flush_config=config_persistence.flush_config,
