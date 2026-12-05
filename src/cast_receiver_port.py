@@ -50,6 +50,7 @@ class CastReceiverPort:
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
         self._load_cancel = threading.Event()
+        self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
 
     # -- connection -------------------------------------------------------
     def _connect(self) -> str:
@@ -179,6 +180,7 @@ class CastReceiverPort:
     def observe(self, info: dict | None, active: bool) -> None:
         """A status sample of the current stream (from ``receiver_watch``)."""
         self.clock.observe(info, active)
+        self._note_audio(info)
 
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""
@@ -192,7 +194,41 @@ class CastReceiverPort:
         """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
         if not math.isfinite(level):  # never send a guessed level
             return False
-        return self._command("volume", str(max(0, min(100, round(level * 100)))))
+        percent = max(0, min(100, round(level * 100)))
+        ok = self._command("volume", str(percent))
+        if ok:
+            self._audio = {**self._audio, "volume": percent}  # the receiver acknowledged it
+        return ok
+
+    def set_muted(self, muted: bool) -> bool:
+        ok = self._command("volumemute", "true" if muted else "false")
+        if ok:
+            self._audio = {**self._audio, "muted": bool(muted)}
+        return ok
+
+    def has_volume_control(self) -> bool:
+        return True  # every Cast receiver takes SET_VOLUME
+
+    def _note_audio(self, info: dict | None) -> None:
+        if not info:
+            return
+        volume = castctl.volume_percent(info)
+        muted = castctl.volume_muted(info) if "volume_muted" in info else None
+        self._audio = {"volume": volume if volume is not None else self._audio["volume"],
+                       "muted": muted if muted is not None else self._audio["muted"]}
+
+    def audio(self) -> dict:
+        """Cached volume (whole percent) and mute; no receiver I/O."""
+        return dict(self._audio)
+
+    def refresh_audio(self) -> dict:
+        """One bounded receiver read, then the cache (a toggle must not guess)."""
+        if self._device and self._loaded.wait(LOAD_SETTLE_TIMEOUT):
+            try:
+                self._note_audio(castctl.info(self._device, timeout=2))
+            except Exception:  # noqa: BLE001 - an audio probe must not raise into the portal
+                pass
+        return self.audio()
 
     def connect(self) -> str:
         """Connect (once) and return the device name, for status subscription before a LOAD."""
