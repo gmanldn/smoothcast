@@ -3570,20 +3570,27 @@ function syncMediaSession(s){
   const home=$("homeButton"),top=$("roomTop"),pill=$("barNow"),pillTitle=$("barNowTitle");
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
-  const still=()=>typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let lastNavigatedHash=null;
   function syncRoomBlade(navigate=false){
     const target=$(location.hash.slice(1));
-    const blade=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
-    if(selected)dash.setAttribute("data-room-blade",selected);
-    else dash.removeAttribute("data-room-blade");
-    for(const link of dash.querySelectorAll("nav a")){
+    if(selected!==previous){
+      if(selected)dash.setAttribute("data-room-blade",selected);
+      else dash.removeAttribute("data-room-blade");
+    }
+    for(const link of dash.querySelectorAll(":scope > nav a")){
       if(link.getAttribute("href")==="#"+(selected||"homePanel"))link.setAttribute("aria-current","page");
       else link.removeAttribute("aria-current");
     }
-    if(navigate&&!dash.hidden&&target&&dash.contains(target)&&(selected||previous)){
-      target.scrollIntoView({block:"start",behavior:"auto"});
+    if(navigate&&!dash.hidden&&lastNavigatedHash!==location.hash){
+      lastNavigatedHash=location.hash;
+      if(!blade||target===blade)window.scrollTo({top:0,behavior:"instant"});
+      else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"instant"});
+    }
+    if(navigate&&!dash.hidden&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback"].includes(target.id))&&!target.contains(document.activeElement)){
         const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":selected==="screensPanel"?"screensPanelHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
@@ -3600,7 +3607,8 @@ function syncMediaSession(s){
     event.preventDefault();
     if(location.hash)history.replaceState(null,"",location.pathname+location.search);
     syncRoomBlade();
-    window.scrollTo({top:0,behavior:still()?"auto":"smooth"});
+    lastNavigatedHash=location.hash;
+    window.scrollTo({top:0,behavior:"instant"});
     top.focus({preventScroll:true});
   };
   home.addEventListener("click",goHome);
@@ -3621,7 +3629,10 @@ function syncMediaSession(s){
   const watch=new MutationObserver(syncPill);
   for(const node of [title,state])watch.observe(node,{childList:true,characterData:true,subtree:true});
   watch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
-  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(!(window.scBootPending&&window.scBootPending()))});
+  const routeWatch=new MutationObserver(()=>{
+    if(dash.hidden){lastNavigatedHash=null;return}
+    syncRoomBlade(!(window.scBootPending&&window.scBootPending()));
+  });
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();
