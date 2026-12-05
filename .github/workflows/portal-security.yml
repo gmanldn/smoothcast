@@ -56,6 +56,9 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'LICENSE'
+  # Merge queue (#3889): rerun the same required check on the queued commit.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
