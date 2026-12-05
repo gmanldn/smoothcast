@@ -281,7 +281,7 @@ def external_is_mirroring(info: dict | None) -> bool:
 _GENERIC_EXTERNAL_TITLES = frozenset({
     "default media receiver", "styled media receiver", "media receiver", "smoothcast",
     "chrome", "chrome mirroring", "chrome tab casting", "tab casting",
-    "casting tab", "casting desktop", "screen mirroring",
+    "casting tab", "casting desktop", "screen mirroring", "title unavailable",
 })
 
 
@@ -294,19 +294,25 @@ def _generic_external_title(value, info):
         isinstance(app, str) and name == app.strip().casefold())
 
 
-def _mirror_media_title(info):
-    """Sender evidence only: never use an app label or raw source URL as a title."""
+def _sender_media_title(info):
+    """First usable media title, never an app name, transport ID or source URL."""
     meta = info.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
     status = info.get("status_text")
-    sender = re.fullmatch(r"(?i)casting\s*:\s*(.+)", status.strip()) if isinstance(status, str) else None
+    sender = (re.fullmatch(r"(?i)(?:casting(?: tab)?|now playing)\s*:\s*(.+)", status.strip())
+              if isinstance(status, str) else None)
     for value in (meta.get("title"), info.get("title"), sender[1] if sender else None):
         if (_generic_external_title(value, info) or len(value) > 256
                 or any(not ch.isprintable() or ch in "/\\@" for ch in value)
-                or "://" in value):
+                or re.fullmatch(r"[0-9a-fA-F]{24,}", value.strip())
+                or re.match(r"(?i)^(?:https?|file|ftp|data|blob|magnet|chrome|javascript):", value.strip())):
             continue
         return value.strip()
     return None
+
+
+def _mirror_media_title(info):
+    return _sender_media_title(info)
 
 
 # Only explicit technical release markers, not words such as "web" or "proper"
@@ -335,14 +341,18 @@ def external_title_query(info: dict | None) -> tuple | None:
         if external_video_identity(info):
             return None  # inconsistent app/media status: do not borrow a previous video ID
     else:
-        title = next((v for v in (meta.get("title"), info.get("title"))
-                      if not _generic_external_title(v, info)), None)
+        title = _sender_media_title(info)
     if not title:
         return structured
     if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
-            or any(c in title for c in "/\\:@")
+            or any(c in title for c in "/\\@")
             or any(not c.isprintable() for c in title)):
         return None
+    # A colon followed by whitespace is ordinary subtitle punctuation. Normalise
+    # it before catalogue/cache use, but reject URI-like colon forms.
+    if re.search(r":(?!\s)", title):
+        return None
+    title = re.sub(r":\s+", " ", title)
     title = re.sub(r"\.(?:mkv|mp4|avi|webm|mov|m4v)$", "", title.strip(), flags=re.I)
     # Multiple episodes and special/extended cuts need a different identity.
     if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered)\b", title, re.I):
@@ -531,7 +541,10 @@ def _external_title(fields: dict) -> str:
     meta = meta if isinstance(meta, dict) else {}
     if external_is_mirroring(fields):
         return _mirror_media_title(fields) or "Title unavailable"
-    values = (meta.get("title"), fields.get("title"), meta.get("subtitle"), meta.get("artist"))
+    title = _sender_media_title(fields)
+    if title:
+        return title
+    values = (meta.get("subtitle"), meta.get("artist"))
     for value in values:
         if not _generic_external_title(value, fields):
             return value.strip()[:256]

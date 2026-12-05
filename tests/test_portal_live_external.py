@@ -400,3 +400,60 @@ def test_unreachable_room_shows_compact_recovery_strip_and_retry_recovers(extern
     page.locator("#recoveryRetry").click()
     page.wait_for_function("() => document.getElementById('recoveryStrip').hidden")
     page.wait_for_function("() => document.getElementById('errorDash').textContent === ''")
+
+
+def test_sender_title_cached_runtime_and_clock_survive_external_source_switch(external_page, tmp_path):
+    from headless_external import ExternalPlayback
+    from media_knowledge import MediaKnowledge, identity_key
+    from playwright.sync_api import expect
+
+    page, room = external_page.page, external_page.room
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "example the film", 2020, 0)), 5400)
+    cache.put(identity_key(query=("episode", "example show", 2, 3)), 1800)
+    jobs = []
+    model = ExternalPlayback(
+        cfg=lambda: {"external_duration_lookup": False, "external_title_duration_lookup": False},
+        submit=lambda work, done: jobs.append((work, done)) or True)
+    model.duration_cache = MediaKnowledge(cache.path)
+    room.external_sample = model
+    page.evaluate("window.externalRegressionDocument = document.querySelector('#playback')")
+    def drain():
+        while jobs:
+            work, done = jobs.pop(0)
+            work()
+            done()
+
+    base = {"player_state": "PLAYING", "current_time": 14.0, "stream_type": "BUFFERED",
+            "display_name": "Default Media Receiver", "title": "Default Media Receiver"}
+    film = {**base, "status_text": "Now playing: Example: The Film (2020)",
+            "media_session_id": 1, "content_id": "opaque-film"}
+    model.observe("Living Room TV", film, ours=False)
+    # Exercise the ordinary status refresh, not a browser reload or a synthetic DOM title.
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Example: The Film (2020)")
+    drain()
+    page.evaluate("refresh()")
+    expect(page.locator("#duration")).to_have_text("1:30:00 (estimated)")
+    first = _seconds(page.locator("#elapsed").text_content())
+    page.wait_for_function("(first) => {const p=document.getElementById('elapsed').textContent.split(':').map(Number);return p.reduce((a,b)=>a*60+b,0)>first}", arg=first)
+    assert float(page.locator("#progress").get_attribute("max")) == 5400
+    assert page.locator("#seek").is_hidden()
+
+    model.observe("Living Room TV", {**base, "media_session_id": 2, "content_id": "opaque-episode",
+                  "status_text": "Casting: Example Show S02E03"}, ours=False)
+    drain()
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Example Show S02E03")
+    expect(page.locator("#duration")).to_have_text("30:00 (estimated)")
+
+    model.observe("Living Room TV", {**base, "display_name": "Chrome Mirroring",
+                  "title": "Chrome tab casting", "stream_type": "LIVE", "media_session_id": 3,
+                  "status_text": "Casting tab: Example: The Film (2020)"}, ours=False)
+    drain()
+    page.evaluate("refresh()")
+    expect(page.locator("#title")).to_have_text("Example: The Film (2020)")
+    expect(page.locator("#duration")).to_have_text("1:30:00 film runtime (estimated)")
+    assert page.locator("#seek").is_hidden()
+    assert page.evaluate("window.externalRegressionDocument === document.querySelector('#playback')")
+    assert not room.actions
