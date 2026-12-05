@@ -38,7 +38,7 @@ AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
 ADVISORY_JOBS = frozenset({
     "Plan qualification", "Close verified tickets (advisory)",
     "Browser journeys (advisory evidence)", "Promote test or record red",
-    "Mark covered tickets tested", "Verify / Startup import budget (GTK, non-blocking)",
+    "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
 })
 
 
