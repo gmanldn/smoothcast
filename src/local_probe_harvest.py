@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import Future
 import os
 from pathlib import Path
 import threading
@@ -24,7 +25,8 @@ def file_identity(path):
 def _submit(work):
     import task_runtime
     runtime = task_runtime.shared()
-    return runtime.submit("disk", runtime.scope(), lambda scope: work()) is not None
+    future = runtime.submit("disk", runtime.scope(deadline=60.0), lambda scope: work())
+    return future if future is not None else False
 
 
 class LocalProbeHarvester:
@@ -47,7 +49,10 @@ class LocalProbeHarvester:
                 return
             self._pending.add(identity)
 
+        started = threading.Event()
+
         def work():
+            started.set()
             saved = False
             try:
                 if file_identity(path) != identity:
@@ -71,8 +76,18 @@ class LocalProbeHarvester:
         try:
             summary = media_index.parse_probe(data)
             facts = summary.facts if summary is not None else media_probe_facts.extract(data)
-            if (summary is not None or facts) and self.submit(work) is not False:
-                return
+            if summary is not None or facts:
+                admitted = self.submit(work)
+                if isinstance(admitted, Future):
+                    def settled(_future):
+                        # A queued task may expire before the runtime calls work.
+                        # Its finally block never ran; release just that reservation.
+                        if not started.is_set():
+                            with self._lock:
+                                self._pending.discard(identity)
+                    admitted.add_done_callback(settled)
+                if admitted is not False:
+                    return
         except Exception:  # harvesting is never playback authority
             pass
         with self._lock:
