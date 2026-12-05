@@ -2421,3 +2421,82 @@ def test_installer_text_matches_update_interval():
     bootstrap = (Path(A.__file__).parent / "bootstrap.py").read_text(encoding="utf-8")
     seconds = int(A.INTERVAL_S)
     assert f"checking develop about every {seconds} seconds" in bootstrap
+
+
+@pytest.mark.parametrize("qualified,transfers,primaries,expected", [
+    (True, False, 1, "settle"), (False, False, 1, "wait"),
+    (True, True, 1, "wait"), (True, None, 1, "wait"),
+    (True, False, 2, "wait"),
+])
+def test_run_once_dispatches_only_qualified_non_disruptive_candidate(
+        tmp_path, monkeypatch, qualified, transfers, primaries, expected):
+    monkeypatch.setattr(A, "prune", lambda *a, **k: None)
+    monkeypatch.setattr(A, "retire_old_releases", lambda *a: None)
+    calls = []
+    result = A.run_once(tmp_path, stage_root=tmp_path / "stage",
+        facts=lambda _: {"running_commit": "b" * 40, "primaries": primaries,
+                         "playback": True, "transfers": transfers},
+        tip_fn=lambda: TIP, stage_fn=lambda *_: tmp_path / "stage",
+        probe_fn=lambda _: True, verdict_fn=lambda _: qualified,
+        validate_fn=lambda *_: True, settle_fn=lambda *_: calls.append("settle") or True,
+        flip=lambda *_: pytest.fail("must not hand off"), apply=lambda *_: pytest.fail("must not restart"))
+    assert result == expected
+    assert calls == (["settle"] if expected == "settle" else [])
+
+
+def test_already_silently_applied_tip_does_not_stage_again(tmp_path):
+    assert A.run_once(tmp_path, stage_root=tmp_path / "stage",
+        facts=lambda _: {"running_commit": "b" * 40, "applied_commit": TIP},
+        tip_fn=lambda: TIP, stage_fn=lambda *_: pytest.fail("must not stage"),
+        flip=lambda *_: False, apply=lambda *_: False) == "none"
+
+
+@pytest.mark.parametrize("changed", [None, "scope", "transfer", "identity", "runtime", "consent", "proof"])
+def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed):
+    import types
+    import managed_activation as ma
+    loaded, candidate = "b" * 40, TIP
+    identity = (42, "boot:99", loaded)
+    runtime = tmp_path / "python"
+    active = {"current": loaded, "runtime": {"python": str(runtime)}}
+    state = {"selected": loaded, "outcome": ("acked", loaded), "receipts": [], "calls": []}
+    monkeypatch.setattr(A, "setting_enabled", lambda _: changed != "consent")
+    monkeypatch.setattr(A, "_silent_primary", lambda _: identity)
+    monkeypatch.setattr(A, "scope_for_stage", lambda *_: {
+        "scope": "core" if changed == "scope" else "none", "scope_for": candidate,
+        "scope_against": state["selected"]})
+    monkeypatch.setattr(A, "validate_staged", lambda *_: True)
+    monkeypatch.setattr(A, "prepare_generation", lambda *a, **k: True)
+    monkeypatch.setattr(A, "gather_facts", lambda _: {
+        "transfers": changed == "transfer", "primaries": 1,
+        "running_commit": candidate if changed == "identity" else loaded})
+    monkeypatch.setattr(ma, "read_active", lambda _: {**active, "current": state["selected"]})
+    monkeypatch.setattr(ma, "runtime_matches", lambda *_: changed != "runtime")
+    monkeypatch.setattr(ma, "runtime_reference", lambda *_: active["runtime"])
+    monkeypatch.setattr(ma, "generation_shadowed", lambda _: False)
+    monkeypatch.setattr(ma, "pending_transaction", lambda _: None)
+    monkeypatch.setattr(ma, "activation_outcome", lambda _: state["outcome"])
+    monkeypatch.setattr(ma, "_equivalent_release", lambda *_: changed != "proof")
+    def activate(_root, tip, *, probe, runtime, equivalent_to):
+        assert equivalent_to == state["selected"]
+        if not probe(tmp_path):
+            raise ma.ActivationError("proof refused")
+        state["calls"].append(tip)
+        state["selected"], state["outcome"] = tip, ("settled", tip)
+    monkeypatch.setattr(ma, "activate", activate)
+    monkeypatch.setitem(sys.modules, "managed_probe", types.SimpleNamespace(
+        install_runtime=lambda _: runtime, default_probe=lambda *a, **k: True))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path))
+    monkeypatch.setitem(sys.modules, "applied_identity", types.SimpleNamespace(
+        record=lambda *a, **k: state["receipts"].append(k["applied"]) or True))
+    assert A.settle_generation(tmp_path, tmp_path, candidate) is (changed is None)
+    assert state["calls"] == ([candidate] if changed is None else [])
+    assert state["receipts"] == state["calls"]
+    if changed is None:
+        # A second update still uses the original loaded build for proof.
+        next_tip = "c" * 40
+        candidate = next_tip
+        assert A.settle_generation(tmp_path, tmp_path, next_tip)
+        assert state["receipts"] == [TIP, next_tip]
+        assert A.settle_generation(tmp_path, tmp_path, next_tip)  # receipt recovery only
+        assert state["calls"] == [TIP, next_tip]

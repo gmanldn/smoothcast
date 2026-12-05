@@ -56,10 +56,19 @@ def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
             continue
         texts = []
         try:
+            if hasattr(os, "getuid") and entry.stat().st_uid != os.getuid():
+                continue
             texts.append((entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"))
-            texts.append(os.readlink(entry / "cwd"))
+        except FileNotFoundError:
+            continue  # exited during enumeration
         except OSError:
-            continue  # exited, or another user's process: it cannot be ours
+            return None  # a same-user command line is unknowable: do not retire
+        try:
+            texts.append(os.readlink(entry / "cwd"))
+        except FileNotFoundError:
+            pass  # exited or kernel thread; retain the command-line evidence
+        except OSError:
+            return None
         for text in texts:
             for match in re.finditer(re.escape(prefix) + r"([0-9a-f]{40}|[0-9a-f]{64})\b", text):
                 live.add(match.group(1))
