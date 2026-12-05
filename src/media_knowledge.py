@@ -100,3 +100,44 @@ class MediaKnowledge:
                     LIMIT -1 OFFSET ?)""", (LIMIT,))
         except (sqlite3.Error, OSError, ValueError):
             pass  # an unavailable knowledge store must never interrupt playback
+
+
+    def record_observation(self, identity, payload):
+        """Keep distinct receiver-reported variants; never populate estimate authority."""
+        if not isinstance(identity, str) or len(identity) > 2048 or not isinstance(payload, str) or len(payload) > 4096:
+            return False
+        try:
+            now = self.clock()
+            with closing(self._connect()) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS receiver_facts_v1 (
+                    identity TEXT NOT NULL, facts TEXT NOT NULL, observed_at REAL NOT NULL,
+                    PRIMARY KEY(identity, facts))""")
+                db.execute("CREATE INDEX IF NOT EXISTS receiver_facts_age ON receiver_facts_v1(observed_at)")
+                inserted = db.execute("""INSERT INTO receiver_facts_v1 VALUES (?, ?, ?)
+                    ON CONFLICT(identity, facts) DO UPDATE SET observed_at=excluded.observed_at
+                    WHERE receiver_facts_v1.observed_at < ?""",
+                                      (identity, payload, now, now - 86400)).rowcount
+                if inserted:
+                    db.execute("""DELETE FROM receiver_facts_v1 WHERE identity=? AND facts IN (
+                        SELECT facts FROM receiver_facts_v1 WHERE identity=?
+                        ORDER BY observed_at DESC, facts LIMIT -1 OFFSET 8)""", (identity, identity))
+                    db.execute("DELETE FROM receiver_facts_v1 WHERE observed_at < ?", (now - TTL,))
+                    db.execute("""DELETE FROM receiver_facts_v1 WHERE rowid IN (
+                        SELECT rowid FROM receiver_facts_v1 ORDER BY observed_at DESC, rowid DESC
+                        LIMIT -1 OFFSET ?)""", (LIMIT,))
+            return True
+        except (sqlite3.Error, OSError, ValueError):
+            return False
+
+    def observations(self, identity):
+        """Read local receiver evidence only (never used to grant control)."""
+        if not isinstance(identity, str) or not self.path.is_file():
+            return []
+        try:
+            with closing(self._connect()) as db:
+                rows = db.execute(
+                    "SELECT facts, observed_at FROM receiver_facts_v1 WHERE identity=? "
+                    "ORDER BY observed_at DESC LIMIT 8", (identity,)).fetchall()
+            return [json.loads(raw) for raw, stamp in rows if 0 <= self.clock() - stamp < TTL]
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            return []
