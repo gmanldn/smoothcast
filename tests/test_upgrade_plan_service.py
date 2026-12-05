@@ -3,7 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from upgrade_plan import ServiceStep, admit_service_step
+from upgrade_plan import (MediaHandoff, MediaReady, ServiceStep,
+                          admit_prepared_service, admit_service_step)
 
 SHA = "a" * 40
 BASE = ServiceStep(SHA, "control", True, True, True, False, True, False)
@@ -57,3 +58,51 @@ def test_handoff_buffer_must_be_fresh_finite_and_strictly_cover_budget(buffered,
 def test_fresh_buffer_accounts_for_elapsed_time():
     assert admit(requires_buffer=True, buffered_s=8,
                  buffer_age_s=1, handoff_budget_s=5).allowed
+
+
+HANDOFF = MediaHandoff(SHA, "nonce-1", "mesh", "load-7-seek-2", "worker-42")
+READY = MediaReady(HANDOFF, True, 100.0, 120.0, 20.0)
+
+
+def prepared(ack=READY, step=BASE, **changes):
+    args = dict(expected=HANDOFF, ack=ack, now=101.0, handoff_budget_s=8.0)
+    args.update(changes)
+    return admit_prepared_service(step, **args)
+
+
+def test_prepared_control_replacement_can_proceed():
+    assert prepared().allowed
+
+
+@pytest.mark.parametrize("field,value", [
+    ("candidate_sha", "b" * 40), ("operation", "nonce-2"),
+    ("service", "web"), ("media_epoch", "load-7-seek-3"),
+    ("worker_instance", "worker-43"),
+])
+def test_readiness_cannot_be_reused_for_different_identity(field, value):
+    assert prepared(replace(READY, handoff=replace(HANDOFF, **{field: value}))).code == "handoff_identity_changed"
+
+
+@pytest.mark.parametrize("ack", [None, replace(READY, ready=False), replace(READY, ready=1)])
+def test_owner_must_acknowledge_readiness(ack):
+    assert prepared(ack).code == "handoff_not_ready"
+
+
+@pytest.mark.parametrize("changes,code", [
+    ({"sampled_at": 99.0}, "allowed"),
+    ({"sampled_at": 98.9}, "buffer_unproven"),
+    ({"sampled_at": 102.0}, "handoff_expired"),
+    ({"expires_at": 109.0}, "handoff_expired"),
+    ({"expires_at": float("inf")}, "handoff_expired"),
+    ({"buffered_s": 9.0}, "buffer_unproven"),
+    ({"buffered_s": float("nan")}, "buffer_unproven"),
+])
+def test_receipt_covers_fresh_buffer_and_rollback_window(changes, code):
+    assert prepared(replace(READY, **changes)).code == code
+
+
+def test_readiness_does_not_override_casting_or_isolation():
+    assert prepared(step=replace(BASE, role="casting")).code == "casting_not_idle"
+    assert prepared(step=replace(BASE, isolated=False)).code == "service_not_isolated"
+    assert prepared(step=replace(BASE, compatible=False)).code == "service_incompatible"
+    assert prepared(step=replace(BASE, continuity=False)).code == "continuity_unproven"
