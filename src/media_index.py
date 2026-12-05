@@ -1,0 +1,219 @@
+"""Once-per-content probe summary (duration, start, end, chapters) with a disk store (#423, #2071).
+
+``parse_probe`` is pure and works on ffprobe JSON, so container quirks are
+testable with fake output. ``MediaIndexStore`` keeps one small JSON file per
+opaque content key. The key comes from :func:`content_key`, a thin adapter over
+``fingerprint.quick_hash`` (#366); callers and the store treat it as an opaque
+string, so another fingerprint scheme can replace the adapter without changes.
+No GTK, no threads and no process is started here except in ``run_probe``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import math
+import os
+from pathlib import Path
+import re
+import threading
+from typing import Callable
+
+SCHEMA = 1
+MAX_ENTRIES = 4000
+_KEY = re.compile(r"[A-Za-z0-9:_-]{1,96}")
+
+
+@dataclass(frozen=True)
+class MediaSummary:
+    """What the cast path and Live pane need to know before playback starts."""
+
+    duration: float                      # seconds of presentable media, > 0
+    start: float = 0.0                   # container start offset (first timestamp)
+    end: float = 0.0                     # start + duration (end of media on the source clock)
+    video_stream: int | None = None      # absolute ffprobe index of the motion video, if any
+    chapters: tuple[tuple[float, float, str], ...] = field(default_factory=tuple)
+
+    def to_json(self) -> dict:
+        return {"schema": SCHEMA, "duration": self.duration, "start": self.start,
+                "end": self.end, "video_stream": self.video_stream,
+                "chapters": [list(c) for c in self.chapters]}
+
+    @classmethod
+    def from_json(cls, data: object) -> "MediaSummary | None":
+        """Validate stored data; anything malformed is a miss, never an exception."""
+        try:
+            if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+                return None
+            duration, start, end = (float(data[k]) for k in ("duration", "start", "end"))
+            if not all(math.isfinite(v) for v in (duration, start, end)):
+                return None
+            if duration <= 0 or start < 0 or end < start:
+                return None
+            stream = data.get("video_stream")
+            if stream is not None and (type(stream) is not int or stream < 0):
+                return None
+            chapters = tuple((float(a), float(b), str(t)[:120])
+                             for a, b, t in data.get("chapters") or ())
+            return cls(duration, start, end, stream, chapters)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+
+
+def _seconds(raw: object) -> float | None:
+    """Positive finite seconds from ffprobe numbers, ``H:MM:SS.ff`` or 'N/A'."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        text = str(raw).strip()
+        if ":" in text:
+            parts = text.split(":")
+            if len(parts) != 3:
+                return None
+            hours, minutes, seconds = map(float, parts)
+            value = hours * 3600 + minutes * 60 + seconds
+        else:
+            value = float(text)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def parse_probe(data: object) -> MediaSummary | None:
+    """Summarise ffprobe ``-show_format -show_streams -show_chapters`` JSON.
+
+    Quirks handled: ``N/A``/missing format duration (fall back to stream
+    duration or MKV ``DURATION`` tags, then to the last chapter end); a start
+    offset from the container (MPEG-TS, some MKV remuxes), falling back to the
+    motion-video stream; negative or non-finite offsets (treated as 0); cover
+    art "video" streams (attached pictures are never the motion video).
+    Returns None when no trustworthy positive duration exists.
+    """
+    if not isinstance(data, dict):
+        return None
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    streams = [s for s in (data.get("streams") or []) if isinstance(s, dict)]
+    video = next((s for s in streams if s.get("codec_type") == "video"
+                  and not (s.get("disposition") or {}).get("attached_pic")), None)
+    video_index = None
+    if video is not None:
+        index = video.get("index")
+        video_index = index if type(index) is int and index >= 0 else streams.index(video)
+
+    duration = _seconds(fmt.get("duration"))
+    if not duration:
+        for stream in ([video] if video else []) + streams:
+            tags = stream.get("tags") if isinstance(stream.get("tags"), dict) else {}
+            upper = {str(k).upper(): v for k, v in tags.items()}
+            duration = _seconds(stream.get("duration")) or _seconds(upper.get("DURATION"))
+            if duration:
+                break
+
+    chapters: list[tuple[float, float, str]] = []
+    for item in data.get("chapters") or []:
+        if not isinstance(item, dict):
+            continue
+        a, b = _seconds(item.get("start_time")), _seconds(item.get("end_time"))
+        if a is None or b is None or b <= a:
+            continue
+        tags = item.get("tags") if isinstance(item.get("tags"), dict) else {}
+        chapters.append((a, b, str(tags.get("title") or "").strip()[:120]))
+    chapters.sort(key=lambda c: c[0])
+
+    start = _seconds(fmt.get("start_time"))
+    if start is None and video is not None:
+        start = _seconds(video.get("start_time"))
+    start = start or 0.0
+    if not duration and chapters:
+        duration = max(0.0, chapters[-1][1] - start)
+    if not duration:
+        return None
+    end = start + duration
+    kept = tuple((a, min(b, end), t or f"Chapter {i + 1}")
+                 for i, (a, b, t) in enumerate(c for c in chapters if c[0] < end))
+    return MediaSummary(duration, start, end, video_index, kept)
+
+
+def content_key(path: str | os.PathLike[str], *,
+                hasher: Callable[[str], str] | None = None) -> str | None:
+    """Opaque cache key for a file's content, or None when it cannot be read.
+
+    Adapter over #366's ``fingerprint.quick_hash``; blocking, so call it from a
+    worker. Swap ``hasher`` (or this function) for any other fingerprint scheme.
+    """
+    if hasher is None:
+        import fingerprint
+        hasher = fingerprint.quick_hash
+    try:
+        key = hasher(os.fspath(path))
+    except OSError:
+        return None
+    return key if isinstance(key, str) and _KEY.fullmatch(key) else None
+
+
+def run_probe(path: str | os.PathLike[str], *, cancel: threading.Event | None = None,
+              runner: Callable[..., dict] | None = None) -> MediaSummary | None:
+    """Probe one local file once (reuses the shared bounded ffprobe runner)."""
+    if runner is None:
+        import streamer
+        runner = streamer._run_ffprobe_json
+    return parse_probe(runner(os.fspath(path), cancel=cancel))
+
+
+class MediaIndexStore:
+    """One JSON file per opaque key, atomic writes, oldest-first eviction."""
+
+    def __init__(self, root: Path | str | None = None, *, max_entries: int = MAX_ENTRIES):
+        if root is None:
+            import paths
+            root = paths.cache_dir() / "media-index"
+        self.root = Path(root)
+        self.max_entries = max_entries
+        self._lock = threading.Lock()
+
+    def _file(self, key: str) -> Path | None:
+        return self.root / (key.replace(":", "_") + ".json") if _KEY.fullmatch(key or "") else None
+
+    def get(self, key: str) -> MediaSummary | None:
+        target = self._file(key)
+        if target is None:
+            return None
+        try:
+            return MediaSummary.from_json(json.loads(target.read_text("utf-8")))
+        except (OSError, ValueError):
+            return None
+
+    def put(self, key: str, summary: MediaSummary) -> bool:
+        target = self._file(key)
+        if target is None:
+            return False
+        with self._lock:
+            try:
+                self.root.mkdir(parents=True, exist_ok=True)
+                temp = target.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+                temp.write_text(json.dumps(summary.to_json()), "utf-8")
+                os.replace(temp, target)
+                self._evict()
+            except OSError:
+                return False
+        return True
+
+    def delete(self, key: str) -> None:
+        target = self._file(key)
+        if target is not None:
+            try:
+                target.unlink()
+            except OSError:
+                pass
+
+    def _evict(self) -> None:
+        files = []
+        for item in self.root.glob("*.json"):
+            try:
+                files.append((item.stat().st_mtime_ns, item))
+            except OSError:
+                pass
+        for _, item in sorted(files)[:max(0, len(files) - self.max_entries)]:
+            try:
+                item.unlink()
+            except OSError:
+                pass
