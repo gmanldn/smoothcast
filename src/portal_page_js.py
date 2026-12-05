@@ -3653,10 +3653,12 @@ function syncMediaSession(s){
     const generation=searchGeneration,session=csrf;
     localHit=false;localReceived=false;
     const current=()=>generation===searchGeneration&&csrf===session;
+    let cascadeStarted=false;
     const complete=()=>{
-      if(external&&current()&&localReceived&&!kind&&!availableOnly&&typed.length>=3&&
-         !/[\w-]+:/.test(typed)&&input.value.trim()===typed)
-        input.dispatchEvent(new Event(localHit?"sc-local-hit":"sc-local-miss"));
+      if(!cascadeStarted&&external&&current()&&!kind&&!availableOnly&&typed.length>=3&&
+         !/[\w-]+:/.test(typed)&&input.value.trim()===typed){
+        cascadeStarted=true;input.dispatchEvent(new Event(localHit?"sc-local-hit":"sc-local-miss"));
+      }
     };
     if(!session)return;
     if(reset)reset.hidden=!kind&&!availableOnly;
@@ -3667,16 +3669,16 @@ function syncMediaSession(s){
     out.replaceChildren();status.textContent="Searching shared libraries…";
     if(typeof EventSource==="function"){
       const stream=new EventSource(url);source=stream;
-      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";stop()}};
+      const accept=e=>{if(!current()||source!==stream)return;try{render(JSON.parse(e.data))}catch(_){status.textContent="Search update could not be read.";complete();stop()}};
       stream.addEventListener("results",accept);
       stream.addEventListener("more",accept);
       stream.addEventListener("done",()=>{if(current()&&source===stream){complete();stop()}});
-      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
+      stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";complete();stop()}};
       return;
     }
     const request=new AbortController();controller=request;
     try{const r=await fetch(url,{credentials:"same-origin",signal:request.signal});const d=await r.json();if(!current()||request.signal.aborted)return;if(!r.ok)throw Error(d.error||"Search failed");render(d);complete()}
-    catch(err){if(current()&&err.name!=="AbortError")status.textContent=err.message}
+    catch(err){if(current()&&err.name!=="AbortError"){status.textContent=err.message;complete()}}
     finally{if(controller===request)controller=null}
   }
 
@@ -3844,13 +3846,14 @@ function syncMediaSession(s){
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
-      if(automatic&&!hit&&current===generation&&csrf===session&&input.value.trim()===q)
-        input.dispatchEvent(new Event("sc-youtube-miss"));
+      if(automatic&&current===generation&&csrf===session&&input.value.trim()===q)
+        input.dispatchEvent(new Event(hit?"sc-youtube-hit":"sc-youtube-miss"));
       if(pending)void drain();
     }
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-local-miss",()=>request(true));
+  input.addEventListener("sc-local-hit",()=>request(true));
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
@@ -4001,7 +4004,7 @@ function syncMediaSession(s){
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-youtube-miss",fallback);
-  input.addEventListener("sc-local-hit",fallback);
+  input.addEventListener("sc-youtube-hit",fallback);
   auto.addEventListener("change",()=>{
     try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
     if(!auto.checked){invalidate();return}

@@ -88,7 +88,19 @@ MAX_RESULTS = 8
 # Operator publishes this public endpoint; also present in ngosang's HTTPS list
 # on 2026-12-02. Availability is not a qualification or an observed seed count.
 # https://open.ftorrent.com/ and https://ngosang.github.io/trackerslist/
-RECOMMENDED_TRACKERS = ("https://open.ftorrent.com/announce",)
+# Bundled HTTPS bootstrap subset from the published trackers_all_https.txt
+# (ngosang/trackerslist, 2026-12-05). These are announce endpoints, not
+# searchable catalogues or a promise of reachability. Owner choices survive.
+RECOMMENDED_TRACKERS = (
+    "https://open.ftorrent.com/announce",
+    "https://tracker.aburaya.live/announce",
+    "https://track3r.site/announce",
+    "https://tracker.pmman.tech/announce",
+    "https://tracker.nekomi.cn/announce",
+    "https://004430.xyz/announce",
+    "https://tracker.7471.top/announce",
+    "https://tracker.zhuqiy.com/announce",
+)
 DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
                   "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
 

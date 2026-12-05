@@ -555,3 +555,56 @@ assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E04",response([epis
 assert.equal(exactExternalMeshMatch("curb your enthusiasm S02E03",response([{...episode,episode:undefined}],"episodes")),null);
 """
     subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
+
+
+@pytest.mark.parametrize("local_hit,youtube_hit", [(True, True), (False, False), (True, False)])
+def test_explicit_find_retains_all_three_source_stages(external_page, local_hit, youtube_hit):
+    import json
+    from playwright.sync_api import expect
+
+    page = external_page.page
+    requests = []
+    groups = [{"type": "films", "items": [{"id": "local-film", "title": "Sintel",
+               "year": 2010, "copies": [{"online": True}]}]}] if local_hit else []
+
+    def local(route):
+        requests.append("local")
+        result = {"groups": groups, "partial": False, "next": None, "pending_origins": []}
+        route.fulfill(status=200, content_type="text/event-stream",
+                      body=f"event: results\ndata: {json.dumps(result)}\n\nevent: done\ndata: {{}}\n\n")
+
+    def youtube(route):
+        requests.append("youtube")
+        route.fulfill(json={"results": [{"id": "abcdefghijk", "title": "Sintel trailer"}]
+                           if youtube_hit else []})
+
+    def magnets(route):
+        requests.append("magnets")
+        route.fulfill(json={"results": [{"id": "a" * 40, "title": "Sintel open film",
+                                        "kind": "film", "source": "WebTorrent · Blender Foundation"}]})
+
+    page.route("**/api/search/stream?*", local)
+    page.route("**/api/search/youtube", youtube)
+    page.route("**/api/search/magnets", magnets)
+    # Simulated qualified search worker; downloads still require explicit permission.
+    page.evaluate("""() => {
+      const original = renderLinkJobs;
+      renderLinkJobs = state => original({...state, link_search_available:true,
+        magnet_search_available:true,link_capabilities:{youtube:true,magnet:true}});
+      renderLinkJobs({});
+      location.hash = "#findPanel";
+      document.getElementById("magnetAuto").checked = true;
+    }""")
+    page.locator("#findInput").fill("Sintel")
+    page.wait_for_function("() => !document.getElementById('findStatus').textContent.includes('Searching') && !!document.getElementById('findStatus').textContent")
+    assert "youtube" not in requests and "magnets" not in requests
+    requests.clear()
+    page.locator("#findSubmit").click()
+    expect(page.locator("#magnetResults")).to_contain_text("Sintel open film", timeout=15000)
+    assert requests == ["local", "youtube", "magnets"]
+    if local_hit:
+        expect(page.locator("#findResults")).to_contain_text("Sintel")
+    if youtube_hit:
+        expect(page.locator("#youtubeResults")).to_contain_text("Sintel trailer")
+    assert not page.locator("#magnetAuthorised").is_checked()
+    assert not page.locator("#youtubeAuthorised").is_checked()
