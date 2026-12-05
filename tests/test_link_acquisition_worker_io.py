@@ -57,3 +57,28 @@ def test_run_keeps_draining_when_progress_callback_raises(tmp_path, monkeypatch)
     _provider()._run(script, [], workdir, lambda: False, progress, time.monotonic() + 20)
     assert time.monotonic() - started < 15
     assert len(seen) > 1
+
+
+def test_failed_queue_delivery_is_logged_with_a_code(tmp_path, monkeypatch):
+    """A deliver() that raises still ends delivery_uncertain, but is now diagnosable (#588)."""
+    import error_log
+    logged = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: logged.append((message, kw["code"])))
+
+    class Provider:
+        def acquire(self, source, directory, stage, progress, cancelled):
+            path = directory / "a.mp4"
+            path.write_bytes(b"x" * 10)
+            return path
+
+    def deliver(owner, path):
+        raise RuntimeError("queue refused")
+
+    jobs = la.LinkJobs(tmp_path, Provider(), deliver, lambda owner: True)
+    jobs._enqueue("o", la.parse_link("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "r")
+    worker = jobs._worker
+    worker.join(10)
+    row = jobs.snapshot("o")[0]
+    assert row["stage"] == "delivery_uncertain"
+    assert logged == [("Link download queue delivery failed", "runtime.background_job_failed")]
+    jobs.close()
