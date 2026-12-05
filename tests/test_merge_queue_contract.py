@@ -53,3 +53,15 @@ def test_runbook_lists_owner_steps_and_rollback():
     for needle in ("Fresh develop and release identity", "Auth, uploads and room control (headless)",
                    "Merge commit", "Build concurrency", "timeout", "## Rollback"):
         assert needle.lower() in doc.lower(), needle
+
+
+def test_pull_request_gates_do_not_trust_lagging_payload_base_sha():
+    # #3953: PR payload base.sha lags develop; gates derive the base from the
+    # merge commit's first parent while the exact develop-tip fence stays.
+    identity = workflow("pr-identity.yml")
+    pr_branch = identity.split("          else\n", 1)[1]
+    assert 'BASE="$(git rev-parse HEAD^1)"' in pr_branch
+    assert 'test "$remote_base" = ' in pr_branch
+    portal = workflow("portal-security.yml")
+    assert 'BASE="$(git rev-parse HEAD^1)"' in portal
+    assert 'test "$(git rev-parse HEAD^1)" = "$BASE"' not in portal
