@@ -39,6 +39,7 @@ import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution  # noqa: E402
 from ci import tmp_clean  # noqa: E402
+from ci import pipeline_lag  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -466,6 +467,7 @@ def cmd_board(_a: argparse.Namespace) -> int:
         print("\n".join(ship_impact.bc.board_lines(ship_impact.bc.ledger_path())))
     except Exception as exc:  # noqa: BLE001 - board stays fast and readable
         print(f"batch certification: ledger unreadable ({type(exc).__name__})")
+    print(pipeline_lag.board_line(ROOT))
     hot = sorted(hot_files())
     print(f"hot files (develop, last {HOT_MINUTES}m): {', '.join(hot[:12]) or 'none'}")
     # CI is deliberately lazy. Running head_verdict here consumes multiple
