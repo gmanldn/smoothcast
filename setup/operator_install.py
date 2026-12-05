@@ -78,6 +78,10 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         # service consent, then uses the bounded native LAN verifier on launch.
         # --yes is noninteractive consent to the directory only, not elevation.
         env = explicit_launch._env()
+        for key in ("SMOOTHCAST_PORTABLE_TREE", "SMOOTHCAST_NO_BROWSER",
+                    "SMOOTHCAST_BOOT_FOREGROUND", "SMOOTHCAST_LAUNCH",
+                    "SMOOTHCAST_INSTALL_NONINTERACTIVE"):
+            env.pop(key, None)
         env.update(SMOOTHCAST_HANDOFF="1", SMOOTHCAST_UPDATE_APPLIED="1",
                    SMOOTHCAST_LATEST_DEVELOP_TIP=tip)
         if yes:
