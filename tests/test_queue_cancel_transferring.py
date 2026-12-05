@@ -57,7 +57,9 @@ els.cancelUpload.listeners.click=()=>{uploadClicks++;cancelUpload=true};
 
 def _script():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
-    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")]
+    # monitorText is a later page helper paintIncoming calls; stubbed here exactly as the page defines it.
+    stub = "function monitorText(id,value){const node=$(id),text=String(value);if(node&&node.textContent!==text)node.textContent=text}\n"
+    return source[source.index("let queueLinkJobs=[]"):source.index("function playbackFeedback(")] + stub
 
 
 def _node(checks: str) -> None:

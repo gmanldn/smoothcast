@@ -84,8 +84,10 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser checks")
     html = portal._HTML
+    # Only the destination renderer is exercised; stop before the transport rollback
+    # helpers (they call playhead/toggle helpers this harness never defines).
     target = html[html.index("function playbackFeedback("):
-                  html.index("function applyStatus(")]
+                  html.index("let networkActivityKey")]
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
