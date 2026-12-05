@@ -1,6 +1,8 @@
 """Stylesheet of the room page (#689): split out of portal.py, served inline."""
 from __future__ import annotations
 
+import portal_page_responsive_css
+
 # /*TOKENS*/ is replaced by portal.py with the design-token CSS.
 CSS = r"""
 :root{font:16px system-ui,sans-serif;color-scheme:light dark}/*TOKENS*/
@@ -732,6 +734,7 @@ html.sc-boot #scBoot{visibility:visible}
 @media(prefers-reduced-motion:reduce){#scBoot.sc-boot-fade{transition:none}}
 """
 
+CSS += portal_page_responsive_css.CSS
 # Phone widths (#3442): every control in the room's main views is at least a
 # 44 px touch target. Links keep their look; only their hit area grows.
 CSS += r"""

@@ -817,12 +817,13 @@ def test_live_build_receipt_is_bound_to_pid_birth_and_install(tmp_path):
 
 def test_gather_facts_uses_live_receipt_not_disk(monkeypatch, tmp_path):
     import types
+    import version
     disk, running = TIP, "b" * 40
     monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
         installed_revision=lambda root: disk))
     monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: [111]))
     monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path))
-    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(live_revision=lambda *a: running))
+    monkeypatch.setattr(version, "live_revision", lambda *a: running)
     monkeypatch.setitem(sys.modules, "portal_uploads", types.SimpleNamespace(default_upload_root=lambda: tmp_path))
     assert A.gather_facts(tmp_path)["running_commit"] == running
     monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
@@ -840,11 +841,10 @@ def test_already_installed_tip_does_not_reinstall(monkeypatch, tmp_path):
 
 
 def test_activation_requires_exact_live_ack(monkeypatch, tmp_path):
-    import types
+    import version
     st = _fake_world(monkeypatch, tmp_path, [111])
     current = {"revision": "b" * 40}
-    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(
-        live_revision=lambda *a: current["revision"]))
+    monkeypatch.setattr(version, "live_revision", lambda *a: current["revision"])
     assert not A.await_live_build(tmp_path, TIP, timeout=0)
     current["revision"] = TIP
     assert A.await_live_build(tmp_path, TIP, timeout=0)
