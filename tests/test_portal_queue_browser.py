@@ -214,7 +214,10 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
             assert all(page.locator("#queueFeedback").get_attribute("role") == "status"
                        and page.locator("#queueFeedback").get_attribute("aria-live") == "polite"
                        for page in pages)
-            assert "Position 3 of 5" in ann.locator("#queue .queue-item").nth(2).inner_text()
+            row = ann.locator("#queue .queue-item").nth(2)
+            assert row.locator(".queue-position").inner_text() == "03"
+            assert row.get_attribute("aria-posinset") == "3"
+            assert row.get_attribute("aria-setsize") == "5"
         finally:
             release.set()
             browser.close()
