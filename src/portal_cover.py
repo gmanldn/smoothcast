@@ -178,11 +178,21 @@ class CoverBridge:
         self._cover: Cover | ExternalCover | None = None
         self._token: str | None = None
         self._result: tuple[str, Art | None] | None = None
+        self._attempts = 0
+        self._retry_at = 0.0
 
-    def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None) -> str | None:
+    def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None,
+                retry_after: float = 0.0) -> str | None:
         with self._lock:
             if cover == self._cover:
-                return self._token
+                if (cover is None or retry_after <= 0 or self._result is None
+                        or self._result[1] is not None or self._attempts >= 3
+                        or time.monotonic() < self._retry_at):
+                    return self._token
+            else:
+                self._attempts = 0
+            self._attempts += 1
+            self._retry_at = time.monotonic() + retry_after
             self._cover = cover
             self._token = secrets.token_hex(16) if cover is not None else None
             self._result = None
