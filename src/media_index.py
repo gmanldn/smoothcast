@@ -204,7 +204,8 @@ class MediaIndexStore:
             return False
         with self._lock:
             try:
-                self.root.mkdir(parents=True, exist_ok=True)
+                import cache_privacy
+                cache_privacy.ensure_private_directory(self.root)
                 store.replace_bytes(target, json.dumps(summary.to_json()).encode("utf-8"),
                                     durable=False)
                 self._evict()
