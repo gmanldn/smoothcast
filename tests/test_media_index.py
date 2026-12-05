@@ -115,3 +115,18 @@ def test_store_evicts_oldest(tmp_path):
     store.put("k3", MediaSummary(1.0, 0.0, 1.0))
     assert store.get("k0") is None and store.get("k1") is None
     assert store.get("k2") is not None and store.get("k3") is not None
+
+
+def test_default_probe_uses_leaf_runner_and_preserves_shared_errors(monkeypatch):
+    import media_probe_runner
+    import streamer
+    calls = []
+    def fake(path, *, cancel):
+        calls.append((path, cancel))
+        return {"format": {"duration": "123.5"}}
+    monkeypatch.setattr(media_probe_runner, "_run_ffprobe_json", fake)
+    cancel = object()
+    assert media_index.run_probe("/x/example.mkv", cancel=cancel).duration == 123.5
+    assert calls == [("/x/example.mkv", cancel)]
+    assert streamer.StreamError is media_probe_runner.StreamError
+    assert streamer.StreamPreparationError is media_probe_runner.StreamPreparationError

@@ -165,8 +165,8 @@ def run_probe(path: str | os.PathLike[str], *, cancel: threading.Event | None = 
               index=None, key: str | None = None) -> MediaSummary | None:
     """Probe one local file once (reuses the shared bounded ffprobe runner)."""
     if runner is None:
-        import streamer
-        runner = streamer._run_ffprobe_json
+        from media_probe_runner import _run_ffprobe_json
+        runner = _run_ffprobe_json
     data = runner(os.fspath(path), cancel=cancel)
     summary = parse_probe(data)
     if summary is None and index is not None and key is not None and not (

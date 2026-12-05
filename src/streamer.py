@@ -25,7 +25,12 @@ from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
 from dataclasses import asdict, dataclass, field
 
-from async_jobs import UserFacingError
+from media_probe_runner import (
+    StreamError as StreamError, StreamPreparationError as StreamPreparationError,
+    _browser_demuxer_args as _browser_demuxer_args,
+    _ffprobe_cancellable as _ffprobe_cancellable,
+    _run_ffprobe_json as _run_ffprobe_json,
+)
 
 import audio_copy
 import audio_downmix
@@ -541,14 +546,6 @@ def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
     autogain remains a separate explicit loudness-normalization feature.
     """
     return audio_filters(profile, manual_gain_db, loudness_mode)
-
-
-class StreamError(RuntimeError):
-    pass
-
-
-class StreamPreparationError(StreamError, UserFacingError):
-    """An expected playback preparation failure with copy safe to display."""
 
 
 class DirectPlaybackRejected(StreamPreparationError):
@@ -1113,52 +1110,6 @@ def _rotated_dimensions(width: int, height: int, rotation: int) -> tuple[int, in
     return (height, width) if rotation in (90, 270) else (width, height)
 
 
-def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30):
-    """Run FFprobe as a killable child for speculative queue metadata reads."""
-    if cancel.is_set():
-        raise StreamError("Next-item prewarm cancelled")
-    try:
-        proc = subprocess.Popen(
-            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=process_identity.tagged_environment("probe"),
-        )
-    except OSError as exc:
-        raise StreamError(f"ffprobe could not be started: {exc}") from exc
-    deadline = time.monotonic() + timeout
-    while True:
-        if cancel.is_set():
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-            try:
-                proc.communicate(timeout=1)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                proc.communicate()
-            raise StreamError("Next-item prewarm cancelled")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-            proc.communicate()
-            raise StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed")
-        try:
-            stdout, stderr = proc.communicate(timeout=min(0.1, remaining))
-            # communicate has reaped the child, but cancellation may have
-            # arrived while it was returning. Never publish cancelled metadata.
-            if cancel.is_set():
-                raise StreamError("Next-item prewarm cancelled")
-            return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
-        except subprocess.TimeoutExpired:
-            continue
-
-
 class _SharedProbe:
     """One in-flight ffprobe shared by simultaneous consumers of the same file."""
 
@@ -1276,11 +1227,6 @@ def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None)
     return _probe_media(media, source.input_url(), cancel=cancel, browser=True)
 
 
-def _browser_demuxer_args() -> list[str]:
-    return ["-protocol_whitelist", "http,tcp", "-f", "mov",
-            "-enable_drefs", "0", "-use_absolute_path", "0"]
-
-
 def _browser_encoder_input(media: MediaInfo) -> list[str]:
     """Use the exact probed generation; never fall back to its display name."""
     from browser_range_transport import RangeSession
@@ -1288,35 +1234,6 @@ def _browser_encoder_input(media: MediaInfo) -> list[str]:
     if not isinstance(media.browser_source, RangeSession):
         raise TypeError("browser encoder requires a registered range session")
     return [*_browser_demuxer_args(), "-i", media.browser_source.input_url()]
-
-
-def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
-                      browser: bool = False) -> dict:
-    try:
-        args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
-        if browser:
-            args += _browser_demuxer_args()
-        args += ["-print_format", "json", "-show_format", "-show_streams",
-                 "-show_chapters", input_name]
-        result = (_ffprobe_cancellable(args, cancel) if cancel is not None else
-                  subprocess.run(args, capture_output=True, text=True, timeout=30))
-    except FileNotFoundError as exc:
-        raise StreamPreparationError("ffprobe is not installed or not on PATH", code="ffmpeg.probe_missing") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed") from exc
-    except OSError as exc:
-        raise StreamError(f"ffprobe could not be started: {exc}") from exc
-    if result.returncode != 0:
-        raise StreamPreparationError("ffprobe could not read this file", code="media.probe_failed")
-    try:
-        data = json.loads(result.stdout or "{}")
-        if not isinstance(data, dict):
-            raise ValueError("ffprobe JSON is not an object")
-    except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
-        # ffprobe output is untrusted (damaged file, replaced binary): any
-        # malformed shape is one clear error, never a crash in the GTK thread.
-        raise StreamError("ffprobe returned unusable data for this file") from exc
-    return data
 
 
 def _read_probe_into(media: MediaInfo, data: dict) -> None:
