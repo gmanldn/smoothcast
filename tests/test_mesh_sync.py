@@ -346,3 +346,71 @@ def test_wire_packing_projects_each_record_once(monkeypatch):
     packed, more = mesh_sync._wire_records(records, budget - 1)
     assert more and packed == [original(records[0])]
     assert calls == [record.node_id for record in records]
+
+
+@pytest.mark.parametrize("operation", ["sync", "push"])
+@pytest.mark.parametrize("change", ["restart", "move", "rejoin"])
+@pytest.mark.parametrize("late", ["success", "timeout"])
+def test_obsolete_replication_callbacks_cannot_touch_replacement_link(
+        monkeypatch, operation, change, late):
+    import mesh_beacon as mb
+
+    w = settled(2)
+    a, b = w.running()
+    rep = a.node.replicator
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    assert member is not None
+    old_boot = member.boot_id
+    old_record = a.node.state.get(b.node_id)
+    assert old_record is not None
+    calls = []
+    monkeypatch.setattr(rep._rpc, "call",
+                        lambda address, kind, body, callback, timeout:
+                        calls.append((address, kind, callback)))
+    old_link = rep._links[b.node_id]
+    if operation == "sync":
+        rep._send_sync(old_link, member.endpoint)
+    else:
+        rep._send_push(old_link, member.endpoint, [a.node.state.own])
+    old_reply = calls[0][2]
+    new_boot = old_boot
+    address = member.address
+    if change == "restart":
+        new_boot = "f" * 32 if old_boot != "f" * 32 else "e" * 32
+    elif change == "move":
+        address = "192.168.1.222"
+    else:
+        membership._bury(member, "timeout")
+    membership.on_beacon_event(mb.PeerSeen(
+        b.node_id, new_boot, address, member.port, member.incarnation,
+        member.rev, member.boot_epoch + (change == "restart"),
+        "moved" if change == "move" else "restart" if change == "restart" else "new"))
+
+    current = rep._links[b.node_id]
+    assert current is not old_link and current.inflight
+    assert len(calls) == 2 and calls[1][:2] == (
+        membership.member(b.node_id).endpoint, "sync")
+    if change != "move":
+        assert a.node.state.get(b.node_id) is None
+        a.node.publisher.flush()
+        assert a.node.publisher.view.node(b.node_id) is None
+    else:
+        assert a.node.state.get(b.node_id) == old_record
+
+    before = (rep.stats.failures, rep.stats.same_hash, rep.stats.records_accepted)
+    if late == "success":
+        old_reply({"hello": rep.hello.wire(), "same": True,
+                   "records": [old_record.to_wire()]}, None)
+    else:
+        old_reply(None, "timeout")
+    rep._wake(old_link)  # a cancelled timer already queued for dispatch
+    assert len(calls) == 2
+    assert current.inflight and current.failures == 0
+    assert b.node_id not in rep.agreements
+    assert (rep.stats.failures, rep.stats.same_hash, rep.stats.records_accepted) == before
+
+    calls[1][2]({"hello": rep.hello.wire(), "same": True}, None)
+    assert b.node_id in rep.agreements
+    assert len(calls) == 3 and calls[2][:2] == (
+        membership.member(b.node_id).endpoint, "push")
