@@ -1,4 +1,4 @@
-"""Self-update core for an installed node: check every ~2 min, stage, then flip when safe (#626/#579).
+"""Self-update core for an installed node: check every ~30 s, stage, then flip when safe (#626/#579).
 
 Everything here is independent of any working directory: the installed revision comes from the
 install's own marker, the latest from ``git ls-remote`` and the candidate from a fresh clone, so a
@@ -26,8 +26,8 @@ from pathlib import Path
 
 ORIGIN = "https://github.com/gmanldn/smoothcast.git"
 BRANCH = "refs/heads/develop"
-INTERVAL_S = 120.0
-JITTER_S = 15.0
+INTERVAL_S = 30.0
+JITTER_S = 3.0
 MAX_BACKOFF_S = 3600.0
 QUIET_S = 120.0          # an upload/transfer file touched this recently means "in flight"
 KEEP_STAGED = 2
@@ -335,8 +335,8 @@ def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path
 
 
 def next_delay(failures: int = 0, rng=random.random) -> float:
-    """Seconds until the next check: 2 min plus jitter, doubling per consecutive failure (capped)."""
-    base = min(INTERVAL_S * (2 ** min(max(failures, 0), 5)), MAX_BACKOFF_S)
+    """Seconds until the next check: 30 s plus jitter, doubling per consecutive failure (capped)."""
+    base = min(INTERVAL_S * (2 ** min(max(failures, 0), 7)), MAX_BACKOFF_S)
     return base + rng() * JITTER_S
 
 
@@ -2047,8 +2047,8 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
         f"ExecStart={_unit_quote(python)} {_unit_quote(runner)} --run\n"
         "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
-        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 2 minutes\n\n"
-        "[Timer]\nOnBootSec=30s\nOnUnitInactiveSec=120s\nRandomizedDelaySec=15s\nAccuracySec=5s\nPersistent=false\n\n"
+        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 30 seconds\n\n"
+        "[Timer]\nOnBootSec=30s\nOnUnitInactiveSec=30s\nRandomizedDelaySec=3s\nAccuracySec=1s\nPersistent=false\n\n"
         "[Install]\nWantedBy=timers.target\n")
     return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
 
@@ -2361,7 +2361,7 @@ def main(argv: list[str] | None = None) -> int:
     # argparse <= 3.11 assert while wrapping the usage line (--help on Python 3.10).
     parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--install-timer", action="store_true", help="enable the 2-minute systemd user timer")
+    parser.add_argument("--install-timer", action="store_true", help="enable the 30-second systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
     if args.ready_fd is not None and args.ready_notify:

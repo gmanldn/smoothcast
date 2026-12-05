@@ -840,7 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
             try:       # best effort: self-update every ~10 min while the node runs (#626)
                 auto_update.install_timer(ROOT)
-                say("Automatic updates: checking develop every 2 minutes; switches only when playback and transfers are safe.")
+                say("Automatic updates: checking develop about every 30 seconds after each completed check; switches only when playback and transfers are safe.")
             except OSError as exc:
                 say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
         if os.environ.get("SMOOTHCAST_INSTALL_PHASE") == "prepare" and not args.check:
