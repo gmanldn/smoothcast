@@ -922,13 +922,12 @@ class CommandProvider:
         return rows[0]["duration"]
 
     def title_duration(self, query: tuple, cancelled) -> float | None:
-        """Opt-in caller uses the existing qualified, bounded public HTTPS worker."""
-        if (not self._platform_supported() or not self.launcher or not self.archive_curl
-                or cancelled()):
+        """Read-only title catalogue: qualified launcher or fixed-origin HTTPS."""
+        if not self._platform_supported() or cancelled():
             return None
-        import link_sandbox_probe
-        if not link_sandbox_probe.is_verified(self.launcher, {"curl": self.archive_curl}):
-            return None
+        isolated = self._read_only_verified("curl", self.archive_curl)
+        if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+            return None  # respect an explicitly selected launcher policy
         if not _DURATION_SLOT.acquire(blocking=False):
             return None
         try:
@@ -939,6 +938,9 @@ class CommandProvider:
             def fetch(url):
                 if cancelled() or time.monotonic() >= deadline:
                     return None
+                if not isolated:
+                    from catalogue_https import fetch_json
+                    return fetch_json(url, cancelled, deadline)
                 options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
                            if url.startswith("https://www.wikidata.org/w/api.php?") else {})
                 raw = _archive_fetch(self.launcher, self.archive_curl, url,

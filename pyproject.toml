@@ -117,6 +117,7 @@ py-modules = [
     "cast_targets",
     "cast_ui_timers",
     "castctl",
+    "catalogue_https",
     "cec_control",
     "chapters",
     "chrome_ingress_session",

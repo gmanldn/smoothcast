@@ -44,18 +44,25 @@ metadata and Wikidata film results are supported. Remote results remain estimate
 and ambiguous matches are refused. Public catalogue queries disclose only the
 recognised title or public media identifier to the relevant provider.
 
-The shipped reference outbound sandbox is Linux-only and requires the supported
-system tools. Startup provisions/qualifies it in the background when available.
-On macOS/Windows the existing qualified custom launcher requirement applies;
-local harvesting does not depend on this. Failure or absence of a provider
-must not interrupt playback. Do not bypass egress qualification to make a
-lookup appear ready.
+Title catalogue requests have a separate standard-library HTTPS transport for
+the fixed Apple, TVmaze and Wikidata API routes on Linux, macOS and Windows.
+It checks all DNS answers against the public-address policy, pins the selected
+address, verifies TLS against the original hostname, rejects redirects, and
+limits response size and socket time. It neither executes a subprocess nor
+uses arbitrary media URLs or proxy environment variables. The existing
+qualified launcher is preferred when available; an explicitly configured
+launcher must qualify. System DNS and HTTP header parsing remain subject to
+OS/socket behaviour, not a strict end-to-end cancellation guarantee.
+
+Exact YouTube lookup and guest search/acquisition still require qualified
+isolation. The bundled general-purpose sandbox is Linux-only. The native
+title transport does not change those permissions or readiness gates.
 
 ## Qualification
 
 Run the public-repository tests with no real receiver:
 
-    python3 -m pytest -q tests/test_media_index.py tests/test_media_probe_facts.py tests/test_library_index_v2.py tests/test_media_knowledge.py tests/test_external_media_harvest.py tests/test_wikimedia_duration.py tests/test_installed_artifact_contract.py
+    python3 -m pytest -q tests/test_media_index.py tests/test_media_probe_facts.py tests/test_library_index_v2.py tests/test_media_knowledge.py tests/test_external_media_harvest.py tests/test_wikimedia_duration.py tests/test_catalogue_https.py tests/test_installed_artifact_contract.py
 
 The packaging manifest must cover every Python source module; the installed
 artifact contract and headless import smoke tests are release gates. A real
