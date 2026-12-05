@@ -730,7 +730,15 @@ def test_optional_panels_are_dashboard_children_and_not_login_siblings():
     assert document.parents["meshDetails"] == "meshPanel"
     assert document.parents["localLivePanel"] == "meshPanel"
     assert document.parents["shortcutsHelp"] is None
-    assert document.parents["uploadCard"] == "queuePanel"
+    # The contribution workspace is a visual grouping, never a separate room pane.
+    assert document.parents["queuePanel"] == "dashboard"
+    assert document.parents["queueManagement"] == "queuePanel"
+    assert document.parents["queueContribution"] == "queuePanel"
+    assert document.parents["uploadCard"] == "queueContribution"
+    assert document.parents["linkAcquisition"] == "queueContribution"
+    assert document.parents["videoFile"] == "uploadCard"
+    assert document.parents["transferJourney"] == "uploadCard"
+    assert document.parents["linkForm"] == "linkAcquisition"
     assert document.parents["login"] is None  # main has no id; login is outside dashboard
     assert '#dashboard>#screensPanel' in portal._HTML
     assert '#dashboard>#meshPanel' in portal._HTML
