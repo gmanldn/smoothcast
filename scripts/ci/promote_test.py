@@ -320,7 +320,7 @@ def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
     junit: dict = {}
     for job in jobs:
         name = qb.artifact_name(job, sha)
-        if name is None:
+        if name is None or jobs[job] == "skipped":
             continue
         found = [f for f in sorted((Path(evidence_dir) / name).glob("*.xml"))
                  if f.is_file() and not f.is_symlink()]
@@ -382,7 +382,7 @@ def judge(args, sha: str, test: str, lanes: dict) -> qb.Verdict:
             if grown:
                 return qb.Verdict(False, ["the snapshot widens the baseline file; it may only shrink: "
                                           + ", ".join(sorted(grown))])
-        jobs = run_jobs(args.repo, args.run_id)
+        jobs = qb.gating_jobs(run_jobs(args.repo, args.run_id))
         return qb.evaluate(jobs, load_junit(jobs, sha, args.evidence_dir), baseline)
     except qb.BaselineError as exc:
         return qb.Verdict(False, [str(exc)])
@@ -615,12 +615,13 @@ def cmd_promote(args) -> int:
 def cmd_seed(args) -> int:
     """Write a baseline file from a real run's JUnit. Reads only; never writes to GitHub."""
     sha = _check_sha(args.sha)
-    jobs = run_jobs(args.repo, args.run_id)
+    jobs = qb.gating_jobs(run_jobs(args.repo, args.run_id))
     junit = load_junit(jobs, sha, args.evidence_dir)
-    unreadable = sorted(job for job, ids in junit.items() if ids is None)
-    if unreadable:
-        raise PromoteError("no readable JUnit for: " + ", ".join(unreadable))
     failing = {job: ids for job, ids in junit.items() if ids}
+    # A seed records real complete qualification evidence, not a partial run.
+    verdict = qb.evaluate(jobs, junit, failing)
+    if not verdict.ok:
+        raise PromoteError("cannot seed from incomplete qualification: " + "; ".join(verdict.reasons))
     Path(args.baseline_out).write_text(qb.render_baseline(sha, failing), encoding="utf-8")
     print(f"seeded {sum(map(len, failing.values()))} failing id(s) in {len(failing)} lane(s) -> {args.baseline_out}")
     return 0
