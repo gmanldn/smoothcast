@@ -41,7 +41,7 @@ def unit_text(root: Path, python: str) -> str:
 
 
 def unit_path(config: Path | None = None) -> Path:
-    base = config or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    base = config or install_location.xdg_config_home()
     return base / "systemd" / "user" / UNIT
 
 

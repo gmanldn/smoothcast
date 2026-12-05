@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import install_store
+import paths
 
 _ORIGIN = time.monotonic()  # imported at process start by the daemon entry point
 EVENTS = ("daemon_boot", "daemon_exit", "update_deferred")
@@ -58,9 +59,10 @@ def profile_label(pid: int, proc_root: Path = Path("/proc")) -> str:
         env = (proc_root / str(pid) / "environ").read_bytes().split(b"\0")
     except OSError:
         return "unknown"
+    prefix = paths.CONFIG_HOME_ENV.encode() + b"="
     for item in env:
-        if item.startswith(b"XDG_CONFIG_HOME=") and item[16:]:
-            return "p-" + hashlib.sha256(item[16:]).hexdigest()[:8]
+        if item.startswith(prefix) and item[len(prefix):]:
+            return "p-" + hashlib.sha256(item[len(prefix):]).hexdigest()[:8]
     return "default"
 
 

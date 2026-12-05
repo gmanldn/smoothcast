@@ -43,7 +43,7 @@ def install_runtime(root: Path) -> Path | None:
 
 
 DAEMON_IMPORT_CHECK = (
-    "import sys; sys.path.insert(0, sys.argv[1]); import sc_core_daemon; "
+    "import sys; import sc_core_daemon; "
     "sys.exit(1 if 'gi' in sys.modules else 0)"
 )
 
@@ -57,9 +57,10 @@ def daemon_importable(generation: Path, python: Path | str) -> bool:
     env = {key: value for key, value in os.environ.items()
            if key not in ("PYTHONPATH", "PYTHONHOME")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = str(Path(generation) / "src")  # not a sys.path edit (#690)
     try:
         result = subprocess.run(
-            [str(python), "-c", DAEMON_IMPORT_CHECK, str(Path(generation) / "src")],
+            [str(python), "-c", DAEMON_IMPORT_CHECK],
             cwd=str(generation), env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
