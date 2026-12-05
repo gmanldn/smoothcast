@@ -1202,13 +1202,14 @@ def gather_facts(installed: Path) -> dict:
     return out
 
 
-def _silent_primary(installed: Path) -> tuple[int, str, str] | None:
+def _silent_primary(installed: Path, *, include_callers: bool = False) -> tuple[int, str, str] | None:
     """Identify exactly one live primary of an immutable managed generation."""
     import launch
     import paths
     import version
 
-    pids = launch.gui_instances(all_installations=True)
+    options = {"include_callers": True} if include_callers else {}
+    pids = launch.gui_instances(all_installations=True, **options)
     if len(pids) != 1:
         return None
     pid = pids[0]
@@ -1217,7 +1218,7 @@ def _silent_primary(installed: Path) -> tuple[int, str, str] | None:
     if not birth or not isinstance(loaded, str) or not _SHA.fullmatch(loaded):
         return None
     target = installed / "releases" / loaded / "src" / "cast_control.py"
-    if (launch.gui_instances(target=target) != [pid]
+    if (launch.gui_instances(target=target, **options) != [pid]
             or version._linux_birth(pid, Path("/proc")) != birth
             or version.live_revision(paths.cache_dir(), pid, installed) != loaded):
         return None
@@ -1243,8 +1244,9 @@ def _silent_applied_commit(installed: Path, pid: int) -> str | None:
         return None
 
 
-def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
-    """Ordinary Linux timer only, under its install-wide update lock (#1976).
+def settle_generation(installed: Path, stage: Path, tip: str, *, log=print,
+                      identity_fn=None, facts_fn=None) -> bool:
+    """Under the install-wide update authority (#1976).
 
     No process is killed, signalled, replaced or reloaded. The active managed
     pointer and displayed receipt may advance only after verified equivalence.
@@ -1257,7 +1259,9 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
     installed = Path(installed)
     if not _SHA.fullmatch(tip or "") or not setting_enabled(installed):
         return False
-    identity = _silent_primary(installed)
+    identify = identity_fn or _silent_primary
+    facts = facts_fn or gather_facts
+    identity = identify(installed)
     if identity is None:
         return False
     pid, _birth, loaded = identity
@@ -1279,7 +1283,7 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
             if not ma._equivalent_release(installed, loaded, baseline):
                 return False
         if tip == baseline:
-            if baseline == loaded or _silent_primary(installed) != identity:
+            if baseline == loaded or identify(installed) != identity:
                 return False
             # Recover a receipt lost after the durable pointer switch.
             return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
@@ -1295,17 +1299,74 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
                 return False
             if not ma._equivalent_release(installed, loaded, tip):
                 return False
-            fresh = gather_facts(installed)
+            fresh = facts(installed)
             return (setting_enabled(installed) and fresh.get("transfers") is False
                     and fresh.get("primaries") == 1 and fresh.get("running_commit") == loaded
-                    and _silent_primary(installed) == identity)
+                    and identify(installed) == identity)
 
         ma.activate(installed, tip, probe=probe, runtime=runtime, equivalent_to=baseline)
-        if ma.activation_outcome(installed) != ("settled", tip) or _silent_primary(installed) != identity:
+        if ma.activation_outcome(installed) != ("settled", tip) or identify(installed) != identity:
             return False
         return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
     except (OSError, ValueError, RuntimeError) as exc:
         log(f"SmoothCast update: equivalent generation not applied ({type(exc).__name__}).")
+        return False
+
+
+def settle_service_generation(installed: Path, stage: Path, tip: str, *,
+                              transfers_active, log=print) -> bool | None:
+    """Persistent daemon's delegated activation under supervisor lifetime locks.
+
+    True: verified no-restart settlement. False: defer (unknown or failed proof).
+    None: positively classified as core-changing; existing idle bounce policy.
+    Never pass a failed equivalent proof into the disruptive path.
+    """
+    import install_location
+    import managed_activation as ma
+
+    installed = Path(installed)
+    if (os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") != "1"
+            or not install_location.boot_service_registered(installed)
+            or not setting_enabled(installed) or not _SHA.fullmatch(tip or "")):
+        return False
+
+    def identify(root):
+        result = _silent_primary(root, include_callers=True)
+        return result if result is not None and result[0] == os.getpid() else None
+
+    def facts(root):
+        import paths
+        import portal_uploads
+        current = identify(root)
+        return {"primaries": 1 if current else 0,
+                "running_commit": current[2] if current else None,
+                "transfers": (False if transfers_active() is False
+                              and transfers_busy([portal_uploads.default_upload_root()]) is False
+                              else True)}
+
+    try:
+        identity = identify(installed)
+        if identity is None or ma.pending_transaction(installed) is not None:
+            return False
+        baseline = ma.read_active(installed)["current"]
+        if not baseline or _stage_commit(stage) != tip:
+            return False
+        if baseline != identity[2] and not ma._equivalent_release(installed, identity[2], baseline):
+            return False
+        if baseline != tip:
+            scope = scope_for_stage(installed, stage)
+            if scope.get("scope_for") != tip or scope.get("scope_against") != baseline:
+                return False
+            if scope.get("scope") == "core" and scope.get("reason") == "loaded_path_changed":
+                return None
+            if scope.get("scope") != "none":
+                return False
+        if facts(installed)["transfers"] is not False:
+            return False
+        return settle_generation(installed, stage, tip, log=log,
+                                 identity_fn=identify, facts_fn=facts)
+    except (OSError, ValueError, RuntimeError, ImportError, TypeError) as exc:
+        log(f"SmoothCast update: service settlement deferred ({type(exc).__name__}).")
         return False
 
 
