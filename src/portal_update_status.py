@@ -6,13 +6,19 @@ an update running, and a restart is only mentioned when the runner says one is n
 """
 from __future__ import annotations
 
+import threading
+import time
+
+_CHECK_LOCK = threading.Lock()
+_CHECK_INTERVAL = {"idle": 60, "waiting": 60, "failed": 60, "current": 300, "available": 300}
+
 # state -> (headline, tone, action). Detail comes from the runner's own message.
 _STATES = {
     "idle": ("Updates not checked yet", "info", "check"),
     "checking": ("Checking for updates…", "busy", None),
     "current": ("SmoothCast is up to date", "ok", "check"),
     "available": ("An update is ready", "info", "update"),
-    "waiting": ("Update downloaded, checking it is safe", "busy", None),
+    "waiting": ("Update downloaded, awaiting release verification", "warn", "check"),
     "updating": ("Installing the update…", "busy", None),
     "restarting": ("Restarting. This page reconnects by itself.", "busy", None),
     "failed": ("Update did not finish", "warn", "check"),
@@ -72,21 +78,47 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
     restart recommendation with the live runner's actual blocking reason.
     """
     state = snapshot.get("state")
-    if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable"):
+    if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable", "waiting"):
         return install
     return {**install, "state": "fault", "restart_needed": False, "tone": "warn",
             "headline": "Update staged, but activation is unavailable",
             "detail": _clean(snapshot.get("message")) or "Check for updates before restarting."}
 
 
-def start_first_check(runner: object, snapshot: dict) -> bool:
-    """Start one background check when nothing has checked yet (headless, or the desktop
-    window is unmapped), so the home screen learns about updates. ``check()`` claims its
-    state first, so concurrent polls cannot overlap fetches. Returns whether one started."""
-    import os
-    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1" or snapshot.get("state") != "idle":
-        return False
-    import task_runtime
-    rt = task_runtime.shared()
-    return rt.submit("network", rt.scope(deadline=120.0), lambda _s: runner.check()) is not None
+def schedule_check(runner, snapshot: dict, *, manual: bool = False,
+                   clock=time.monotonic, runtime=None) -> bool:
+    """Coalesce HTTP polls and manual checks into one background request.
 
+    A pending release verdict is not terminal. Recheck while a browser is
+    open, even if the runner previously reported current or failed. The
+    installed runner's transaction and activation fences remain authoritative.
+    """
+    import os
+    if not manual and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+        return False
+    state = snapshot.get("state")
+    if state not in _CHECK_INTERVAL and not (manual and state == "blocked"):
+        return False
+    if runtime is None:
+        import task_runtime
+        runtime = task_runtime.shared()
+    with _CHECK_LOCK:
+        previous = getattr(runner, "_portal_check_request", None)
+        now = clock()
+        if previous is not None:
+            started, future = previous
+            if not future.done():
+                return False
+            if not manual and now - started < _CHECK_INTERVAL[state]:
+                return False
+        future = runtime.submit("network", runtime.scope(deadline=120.0),
+                                lambda _s: runner.check())
+        if future is None:
+            return False
+        runner._portal_check_request = (now, future)
+        return True
+
+
+def start_first_check(runner: object, snapshot: dict) -> bool:
+    """Start or periodically refresh a check on authenticated status polling."""
+    return schedule_check(runner, snapshot)
