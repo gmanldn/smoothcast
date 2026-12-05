@@ -68,6 +68,19 @@ BLOCK
   now+=15001; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Update and restart page");
+  payload={ok:true,state:"deferred",can_start:true,needs_restart:true,auto_restart:true,casting:true,
+    candidate_label:"v2.6.527",home:{headline:"Update prepared"}};
+  now+=15001; idleTick(); await new Promise(setImmediate);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateReady,"queued");
+  assert.equal(btn.textContent,"Update after playback");
+  assert.match(btn.title,/v2.6.527/);
+  assert.equal(sent.length,1); // passive indicator never requests a restart
+  payload={...payload,casting:false};
+  now+=15001; idleTick(); await new Promise(setImmediate);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.textContent,"Update ready");
   csrf="";config={build:"new"};
   now+=15001; idleTick(); await new Promise(setImmediate);
   assert.equal(paths.at(-1),"/api/config");

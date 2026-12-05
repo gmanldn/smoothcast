@@ -205,3 +205,33 @@ def test_service_deferred_and_paused_are_not_activation_faults():
         assert not result["restart_needed"]
         assert result["detail"] == "Service owns activation"
     assert staged["restart_needed"]
+
+
+def test_deferred_update_rechecks_promptly_once_idle_without_bypassing_inflight(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    now, jobs = [0.0], []
+    runner = SimpleNamespace(check=lambda: None)
+
+    def submit(*args):
+        jobs.append(Future())
+        return jobs[-1]
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+
+    def check(casting):
+        return pus.schedule_check(runner, {"state": "deferred", "casting": casting},
+                                  clock=lambda: now[0], runtime=runtime)
+
+    assert check(True)
+    now[0] = 10
+    assert not check(False)  # previous check still in flight
+    jobs[-1].set_result(None)
+    assert not check(True)  # keep backoff while playback active
+    assert check(False)  # idle candidate advances at next service tick
+    jobs[-1].set_result(None)
+    now[0] = 19
+    assert not check(False)
+    now[0] = 20
+    assert check(False)

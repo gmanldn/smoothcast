@@ -4091,8 +4091,10 @@ function syncMediaSession(s){
     // The installed supervisor already retries at idle. A passive status
     // is sufficient when the runner can schedule the restart itself.
     else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
-      btn.hidden=d.casting===true;btn.disabled=true;btn.dataset.updateReady="queued";
-      name("Update queued",d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready");
+      btn.hidden=false;btn.disabled=true;btn.dataset.updateReady="queued";
+      const detail=d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready";
+      name(d.casting===true?"Update after playback":"Update ready",detail);
+      btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
       if(line)line.hidden=true;
     }
     else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Schedule update","Applies after playback and transfers finish")}
