@@ -25,15 +25,15 @@ class Observation:
         self.knowledge = knowledge
         self._key = None
         self.generation = 0
+        # One superseded provider call may still be unwinding. Reserve a second
+        # bounded slot so the current stream need not wait for that network I/O.
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
-                                          max_inflight=1, negative_ttl=2.0,
+                                          max_inflight=2, negative_ttl=2.0,
                                           negative_ttl_max=60.0, clock=clock)
 
     def _lookup(self, identity, generation):
-        if generation != self.generation:
-            return None
         key = self._key
-        if key is None:
+        if key is None or key[1] != identity or generation != self.generation:
             return None
         _receiver, _identity, _session, query, youtube_id, network = key
         cancelled = lambda: generation != self.generation  # noqa: E731
@@ -41,7 +41,8 @@ class Observation:
         cache = self.knowledge
         video_key = identity_key(youtube_id) if youtube_id else None
         seconds = cache.get(video_key) if cache is not None and video_key else None
-        if not _valid_duration(seconds) and youtube_id and callable(getattr(self.provider, "youtube_duration", None)):
+        if (not _valid_duration(seconds) and youtube_id and not cancelled()
+                and callable(getattr(self.provider, "youtube_duration", None))):
             try:
                 seconds = self.provider.youtube_duration(youtube_id, cancelled)
                 if cache is not None and _valid_duration(seconds) and not cancelled():
