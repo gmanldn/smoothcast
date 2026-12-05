@@ -741,6 +741,7 @@ def test_mesh_retry_timer_is_cancelled_on_room_exit_and_tab_resume():
     harness = r"""
 const assert = require("node:assert/strict");
 let retry = null,backoff=3000,tid=0;
+const meshRandom=()=>0;
 const document={hidden:false};
 const scheduled=new Map(),cancellations=[];
 function setTimeout(callback,ms){const id=++tid;scheduled.set(id,{callback,ms});return id}
