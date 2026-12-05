@@ -394,7 +394,8 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env))
     hosted = HostedPortal(host, address,
                           env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
-    host.receivers.restore()  # a no-op while SMOOTHCAST_RECEIVER already attached a receiver
+    host.receivers.restore()
+    host.receivers.start_periodic()
     return hosted
 
 

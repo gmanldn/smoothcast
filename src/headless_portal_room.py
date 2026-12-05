@@ -37,5 +37,6 @@ def start(hosted, uploads_root) -> None:
     hosted.presence.start()
     host._entry_name = hosted.presence.entry  # one house-name claim: the mesh reuses it (cast_mesh)
     hosted.mesh = headless_mesh.DaemonMesh(host, server, name=portal.friendly_name(),
-                                           port=hosted.port, bind_ip=bind_ip, presence=hosted.presence)
+                                           port=hosted.port, bind_ip=bind_ip, presence=hosted.presence,
+                                           discovered=host.receivers.discovered)
     hosted.mesh.start()
