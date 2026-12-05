@@ -146,14 +146,25 @@ def run_service(root: Path, *, start=None) -> int:
         if marker.is_symlink() or not marker.is_file() or marker.read_bytes() != MARKER:
             raise OSError("Boot service not registered; run boot_service.py --enable.")
         if start is None:
+            import auto_update
             import launch
+            # Both lifetime locks are held and no child has been launched yet.
+            auto_update.activate_service_stage(root)
             start = launch.main
         os.environ["SMOOTHCAST_LAUNCH"] = "daemon"
         os.environ["SMOOTHCAST_NO_BROWSER"] = "1"
         os.environ["SMOOTHCAST_BOOT_FOREGROUND"] = "1"
         # Unlike sc.py this internal service entry must not refresh its own
         # sources. The persistent registration fences update transactions.
-        return start(["--boot"])
+        previous = os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER")
+        os.environ["SMOOTHCAST_PNODE_STAGE_OWNER"] = "1"
+        try:
+            return start(["--boot"])
+        finally:
+            if previous is None:
+                os.environ.pop("SMOOTHCAST_PNODE_STAGE_OWNER", None)
+            else:
+                os.environ["SMOOTHCAST_PNODE_STAGE_OWNER"] = previous
 
 
 def main(argv=None) -> int:
