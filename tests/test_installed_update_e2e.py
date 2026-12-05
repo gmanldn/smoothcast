@@ -31,6 +31,8 @@ import managed_fetch  # noqa: E402
 import managed_generations  # noqa: E402
 import managed_probe  # noqa: E402
 
+_REAL_PROBE = managed_probe.default_probe   # the fixture stubs the module attribute
+
 TIP1 = "1" * 39 + "a"       # running build
 TIP2 = "2" * 39 + "b"       # new develop tip on the fake web
 DATE = "2026-12-03T09:00:00Z"
@@ -323,6 +325,40 @@ def test_6_full_cycle_check_to_activate(world):
         log=logs.append)
     assert out == "start", logs
     assert managed_activation.read_active(world.root)["current"] == TIP2
+    assert_decoy_untouched()
+
+
+def test_6b_gtk_era_install_migrates_to_daemon_only_generation_with_real_probe(world, monkeypatch):
+    """GTK-era install plus a retained SMOOTHCAST_REQUIRE_GTK=1 migrates to a daemon-only release (#3761, #3756).
+
+    The real ``managed_probe.default_probe`` runs (the fixture's stub is undone); only host
+    facts (interpreter, cast deps, media tools, daemon import) are stubbed, and any GTK
+    probe fails the test because the candidate has no native entry.
+    """
+    import bootstrap
+    daemon_only = {k: v for k, v in world.web.files[TIP2].items() if k != "src/cast_control.py"}
+    daemon_only["src/sc_core_daemon.py"] = b"print('daemon')\n"
+    world.web.files[TIP2] = daemon_only
+    world.web.green.add(TIP2)
+    monkeypatch.setattr(managed_probe, "default_probe", _REAL_PROBE)
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+    monkeypatch.setattr(bootstrap, "gui_ok", lambda *a, **k: pytest.fail("GTK probed for a daemon-only release"))
+    monkeypatch.setattr(bootstrap, "python_ok", lambda *a, **k: True)
+    monkeypatch.setattr(bootstrap, "works", lambda *a, **k: True)
+    monkeypatch.setattr(bootstrap, "check_tools", lambda *a, **k: [])
+    monkeypatch.setattr(managed_probe, "daemon_importable", lambda *a, **k: True)
+    logs: list[str] = []
+    out = auto_update.run_once(
+        world.root, stage_root=world.stage_root, facts=_facts, flip=lambda s, t: False,
+        apply=lambda stage, tip: auto_update.install_update(world.root, stage, tip, log=logs.append),
+        tip_fn=lambda: auto_update.latest_tip(run=_no_git),
+        verdict_fn=lambda sha: auto_update.qualified_regression(sha, fetch=world.web.verdict),
+        probe_fn=lambda stage: auto_update.health_probe(stage, installed=world.root),
+        validate_fn=lambda stage, tip: True, log=logs.append)
+    assert out == "start", logs
+    assert managed_activation.read_active(world.root)["current"] == TIP2
+    assert not (world.root / "releases" / TIP2 / "src" / "cast_control.py").exists()
+    assert (world.root / "releases" / TIP1 / "src" / "cast_control.py").is_file()   # rollback target intact
     assert_decoy_untouched()
 
 
