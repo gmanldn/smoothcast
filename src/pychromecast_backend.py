@@ -73,7 +73,7 @@ def _metadata_summary(metadata: object) -> dict:
             summary[key] = value
     for key, (alias, maximum) in _METADATA_FACTS.items():
         value = metadata.get(key, metadata.get(alias))
-        if type(value) in (int, float) and 0 < value <= maximum:
+        if isinstance(value, (int, float)) and type(value) in (int, float) and 0 < value <= maximum:
             summary[key] = value
     for key, alias in _METADATA_CODECS.items():
         value = metadata.get(key, metadata.get(alias))
@@ -621,9 +621,24 @@ class PyChromecastBackend:
                 status["supported_media_commands"] = commands
             described = _metadata_summary(metadata)
             # Canonical source facts feed the runtime hint and passive harvester.
-            for key in ("width", "height", *_METADATA_FACTS, *_METADATA_CODECS):
-                if key in described:
-                    status[key] = described[key]
+            if "width" in described:
+                status["width"] = described["width"]
+            if "height" in described:
+                status["height"] = described["height"]
+            if "size_bytes" in described:
+                status["size_bytes"] = described["size_bytes"]
+            if "bitrate_bps" in described:
+                status["bitrate_bps"] = described["bitrate_bps"]
+            if "frame_rate" in described:
+                status["frame_rate"] = described["frame_rate"]
+            if "sample_rate_hz" in described:
+                status["sample_rate_hz"] = described["sample_rate_hz"]
+            if "audio_channels" in described:
+                status["audio_channels"] = described["audio_channels"]
+            if "video_codec" in described:
+                status["video_codec"] = described["video_codec"]
+            if "audio_codec" in described:
+                status["audio_codec"] = described["audio_codec"]
             if set(described) - {"title"} or (described and str(getattr(cast_status, "display_name", "")).strip().casefold() == "chrome mirroring"):
                 # Preserve explicitly reported media title separately from the mirror app label.
                 status["media_metadata"] = described
