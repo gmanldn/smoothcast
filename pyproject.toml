@@ -194,7 +194,6 @@ py-modules = [
     "frozen_entry",
     "frozen_runtime",
     "funding",
-    "gi_lazy",
     "group_sync",
     "growing_file",
     "growing_http",
