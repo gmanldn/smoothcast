@@ -38,7 +38,10 @@ staging for `main`): [coordination](docs/COORDINATION.md).
 ## Version and journal (P0)
 
 Canonical SemVer lives in `src/version.py`. Every integrated ticket PR advances
-exactly one PATCH, the final version-only commit by `agent.py ship` after checks.
+exactly one PATCH, allocated exclusively by the serial integration coordinator.
+All native and hosted ticket agents submit source-only PRs with the
+`sc-integration-ready` label. Classic allocation and independent merge are
+permanently retired (#3910); no flag, environment or outage may revive them.
 Builds record Git commit SHA, date and mnemonic (`smoothcast --version`).
 Hosted agents and version races: [coordination](docs/COORDINATION.md). Main and
 MINOR/MAJOR are owner-directed. Journal: [CHANGELOG](docs/CHANGELOG.md).
