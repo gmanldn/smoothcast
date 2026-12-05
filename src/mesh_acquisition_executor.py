@@ -22,6 +22,7 @@ import guest_messages
 import link_acquisition as links
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
+import mesh_acquisition_transfer as transfer
 import task_runtime
 
 REPORT_INTERVAL = 1.0
@@ -134,8 +135,12 @@ class RemoteExecutor:
         if self.server is None or result is None or result[0] != gen:
             return None
         _, path, _digest, size = result
-        return {"port": self.server.port, "token": self.server.register(job, path, size),
-                "size": size, "ext": path.suffix.lower()}
+        reply = {"port": self.server.port, "token": self.server.register(job, path, size),
+                 "size": size, "ext": path.suffix.lower()}
+        name = transfer.display_name(path.stem)  # optional display title; old hosts ignore it
+        if name:
+            reply["name"] = name
+        return reply
 
     def discard(self, job: str) -> None:
         """Revoke the ticket and delete the verified file (cancel or host-finished)."""

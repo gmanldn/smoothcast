@@ -276,7 +276,10 @@ class RemoteAcquisition:
         """Move the verified incoming file into the job's own directory."""
         source = self.paths.pop(job_id)
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / ("remote" + source.suffix)
+        # The worker's optional display name only renames this private copy (already
+        # sanitised: no separators, bounded); absent (old worker) keeps "remote".
+        stem = self.collector.names.pop(job_id, None) if self.collector is not None else None
+        target = directory / ((stem or "remote") + source.suffix)
         shutil.move(str(source), str(target))
         return links._safe_media(directory, target)
 
