@@ -305,7 +305,6 @@ def _sender_media_title(info):
         if (_generic_external_title(value, info) or len(value) > 256
                 or any(not ch.isprintable() or ch in "/\\@" for ch in value)
                 or re.fullmatch(r"[0-9a-fA-F]{24,}", value.strip())
-                or value == info.get("content_id")
                 or re.match(r"(?i)^(?:https?|file|ftp|data|blob|magnet|chrome|javascript):", value.strip())):
             continue
         return value.strip()
