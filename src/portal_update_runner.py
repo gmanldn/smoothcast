@@ -14,6 +14,28 @@ import settings
 import update_action
 
 
+PORTABLE_UPDATE_MESSAGE = (
+    "SmoothCast is running from its temporary portable cache, not a registered installation. "
+    "Run the original sc.py launcher normally on this computer to restore or install SmoothCast; "
+    "do not update the cache in place."
+)
+
+
+def is_portable_root(root: Path, env) -> bool:
+    """A temporary downloaded tree must never become an installed update target."""
+    try:
+        resolved = root.resolve()
+        marker = env.get("SMOOTHCAST_PORTABLE_TREE")
+        if marker and Path(marker).resolve() == resolved:
+            return True
+        # Also recognise a cache child launched independently of its parent environment.
+        return (resolved.parent.name == "trees" and resolved.parent.parent.name == "portable"
+                and len(resolved.name) == 12
+                and all(c in "0123456789abcdef" for c in resolved.name))
+    except (OSError, ValueError, RuntimeError):
+        return True  # an unverifiable source root is not an update target
+
+
 def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                  quit_app: Callable[[], None], idle_only: bool = False):
     """Pick the frozen, installed or checkout updater for *root*."""
@@ -25,6 +47,8 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
     import update_managed
     intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
               lambda: restart_intent.clear(paths.cache_dir()))
+    if is_portable_root(root, os.environ):
+        return update_action.UnavailableRunner(channel, PORTABLE_UPDATE_MESSAGE)
     frozen = update_action.frozen_runner(channel)
     if frozen is not None:               # MSI build: a newer installer, never git (#533)
         return frozen
@@ -63,9 +87,17 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
-        except Exception:  # noqa: BLE001 - failed installed bootstrap must not fall back to checkout mutation
-            return update_action.UnavailableRunner(
-                channel, "The installed update service is unavailable. Reopen SmoothCast or repair the installation.")
+        except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
+            import error_log
+            # A module name/type is useful; raw exceptions can contain private paths.
+            reason = type(exc).__name__
+            if isinstance(exc, ModuleNotFoundError) and isinstance(exc.name, str):
+                if exc.name.replace(".", "").replace("_", "").isalnum() and len(exc.name) <= 80:
+                    reason += f": {exc.name}"
+            error_log.log_throttled("installed_update_init", f"Installed updater initialization failed ({reason})",
+                                    code="update.init_failed")
+            return RetryableInitRunner(channel, reason, lambda: build_runner(
+                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only))
     repo, bounce = root, None
 
     def preserve() -> bool:
@@ -82,6 +114,43 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
         verify=settings.UpdateSettings.from_config(cfg).verify_updates, busy=busy, quit_app=quit_app,
         preserve=preserve, intent=intent, bounce=bounce)
 
+
+
+class RetryableInitRunner:
+    """Retry initialization explicitly; a staged marker never authorizes activation."""
+
+    def __init__(self, channel, reason, factory):
+        import threading
+        self.channel, self.reason, self.factory = channel, reason, factory
+        self._runner = None
+        self._lock = threading.Lock()
+
+    def snapshot(self):
+        runner = self._runner
+        if runner is not None:
+            return runner.snapshot()
+        return {"state": "failed", "message": f"Update service could not start ({self.reason}). Check again.",
+                "channel": self.channel, "behind": 0, "can_update": False,
+                "target_version": None, "candidate_label": None}
+
+    def check(self):
+        if not self._lock.acquire(blocking=False):
+            return self.snapshot()
+        try:
+            if self._runner is None:
+                result = self.factory()
+                if isinstance(result, RetryableInitRunner):
+                    self.reason = result.reason
+                    return self.snapshot()
+                self._runner = result
+            return self._runner.check()
+        finally:
+            self._lock.release()
+
+    def apply(self, *, confirmed=False):
+        if self._runner is None:
+            return {"ok": False, "message": "Check for updates first; nothing was changed."}
+        return self._runner.apply(confirmed=confirmed)
 
 
 class IdleDaemonRunner:
@@ -111,7 +180,9 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
     root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
     cfg = hosted.host.cfg
     channel = settings.UpdateSettings.from_config(cfg).channel
-    if (root / ".git").exists() or not sys.platform.startswith("linux"):
+    if is_portable_root(root, env):
+        runner = update_action.UnavailableRunner(channel, PORTABLE_UPDATE_MESSAGE)
+    elif (root / ".git").exists() or not sys.platform.startswith("linux"):
         runner = update_action.UnavailableRunner(channel, "Update this copy through its installer.")
     else:
         def quit_when_idle():

@@ -70,3 +70,49 @@ def test_lan_host_session_can_update_but_guest_cannot():
     assert portal_update_http._is_host(handler)
     handler._cookie_token = lambda: "guest"
     assert not portal_update_http._is_host(handler)
+
+
+def test_retry_initialization_only_after_explicit_check():
+    calls = []
+
+    class Ready:
+        def snapshot(self):
+            return {"state": "available", "can_update": True}
+
+        def check(self):
+            calls.append("check")
+            return self.snapshot()
+
+        def apply(self, *, confirmed=False):
+            calls.append("apply")
+            return {"ok": True}
+
+    outcomes = iter([portal_update_runner.RetryableInitRunner("develop", "still missing", None), Ready()])
+    runner = portal_update_runner.RetryableInitRunner("develop", "ModuleNotFoundError: setup", lambda: next(outcomes))
+    assert runner.snapshot()["state"] == "failed"
+    assert not runner.apply()["ok"]
+    assert calls == []
+    assert "still missing" in runner.check()["message"]
+    assert runner.check()["state"] == "available"
+    assert runner.apply()["ok"]
+    assert calls == ["check", "apply"]
+
+
+def test_portable_cache_cannot_be_an_installed_update_target(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    root = tmp_path / "portable" / "trees" / ("a" * 12)
+    root.mkdir(parents=True)
+    assert portal_update_runner.is_portable_root(root, {})
+    assert portal_update_runner.is_portable_root(tmp_path, {"SMOOTHCAST_PORTABLE_TREE": str(tmp_path)})
+    assert not portal_update_runner.is_portable_root(tmp_path, {"SMOOTHCAST_PORTABLE_TREE": str(root)})
+
+    def never_build(*args, **kwargs):
+        raise AssertionError("temporary cache must never receive installed updater")
+
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
+    portal_update_runner.attach_daemon(hosted, None, None, {}, root=root, build=never_build)
+    runner = hosted.server.update_runner
+    assert runner.snapshot()["state"] == "blocked"
+    assert "temporary portable cache" in runner.snapshot()["message"]
+    assert "sc.py" in runner.snapshot()["message"]
+    assert not runner.apply()["ok"]

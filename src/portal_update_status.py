@@ -65,6 +65,20 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
             "busy": tone == "busy"}
 
 
+def reconcile_install_status(install: dict, snapshot: dict) -> dict:
+    """The offline stage is evidence of a download, never authority to restart.
+
+    Keep installation metadata for Settings, but replace any contradictory
+    restart recommendation with the live runner's actual blocking reason.
+    """
+    state = snapshot.get("state")
+    if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable"):
+        return install
+    return {**install, "state": "fault", "restart_needed": False, "tone": "warn",
+            "headline": "Update staged, but activation is unavailable",
+            "detail": _clean(snapshot.get("message")) or "Check for updates before restarting."}
+
+
 def start_first_check(runner: object, snapshot: dict) -> bool:
     """Start one background check when nothing has checked yet (headless, or the desktop
     window is unmapped), so the home screen learns about updates. ``check()`` claims its
