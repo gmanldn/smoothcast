@@ -602,7 +602,8 @@ class PyChromecastBackend:
             if type(commands) is int and commands >= 0:
                 status["supported_media_commands"] = commands
             described = _metadata_summary(metadata)
-            if set(described) - {"title"}:  # a bare title is already ``title`` above
+            if set(described) - {"title"} or (described and str(getattr(cast_status, "display_name", "")).strip().casefold() == "chrome mirroring"):
+                # Preserve explicitly reported media title separately from the mirror app label.
                 status["media_metadata"] = described
         elif cast_status is not None:
             # Receiver app status alone cannot distinguish an idle receiver
