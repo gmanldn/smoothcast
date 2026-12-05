@@ -73,7 +73,9 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertIn("launch.runtime_ready()", script)
         self.assertIn('str(SETUP / "bootstrap.py")', script)
         self.assertIn('"install_desktop.py"', script)
-        self.assertIn("bootstrap.GUI_CHECK", runtime)
+        # The launcher readies the GTK-free daemon runtime; the GUI clause was
+        # retired (#3128, #3756) and must not come back as a launch requirement.
+        self.assertNotIn("bootstrap.GUI_CHECK", runtime)
         self.assertIn("bootstrap.CAST_DEPENDENCIES_CHECK", runtime)
         self.assertIn('for tool in ("ffmpeg", "ffprobe", "ffplay")', runtime)
 
