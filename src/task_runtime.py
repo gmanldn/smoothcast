@@ -15,9 +15,11 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
 # Discovery coordinators, protocol probes and nested description GETs must
-# never wait for work submitted to their own saturated pool.
+# never wait for work submitted to their own saturated pool. Each description
+# GET may hold a worker for the whole scan budget, so keep the former network
+# width (4): a 2-wide lane let two slow renderers starve a fast one (#3872).
 LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
-          "discovery_detail": 2, "disk": 2, "cpu": 2, "media": 2}
+          "discovery_detail": 4, "disk": 2, "cpu": 2, "media": 2}
 
 
 class Cancelled(Exception):
