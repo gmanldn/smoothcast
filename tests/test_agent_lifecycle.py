@@ -2332,3 +2332,42 @@ def test_classic_merge_entry_point_is_permanently_refused(monkeypatch):
     merged, message = agent.complete_ticket_pr({"issue": 584}, "a" * 40, "unverified")
     assert not merged
     assert "retired" in message
+
+
+def test_snapshot_closure_skips_blocked_queue_head_and_reuses_run_evidence(monkeypatch, capsys):
+    tested, source = "c" * 40, "a" * 40
+    held = list(range(1, 36))
+    stale = list(range(36, 46))
+    ready = {n: (source, "Required tests: tests/test_core.py") for n in (46, 47, 48)}
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for=ready)
+    url = f"https://github.com/{agent.REPO}/actions/runs/91"
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: url)
+    walked = []
+    monkeypatch.setattr(agent, "latest_ticket_commits",
+                        lambda numbers, sha: walked.append(numbers) or {})
+    args = agent.build_parser().parse_args(
+        ["reconcile", *map(str, held + stale + list(ready)),
+         "--close-tested", "--tested-sha", tested, "--run-id", "91",
+         "--hold", ",".join(map(str, held)), "--limit", "2"])
+    assert agent.cmd_reconcile(args) == 0
+    assert [c for c in calls if c[0] == "close"] == [("close", 46), ("close", 47)]
+    assert calls.count(("reports", tested, 91)) == 1
+    assert walked == [stale + list(ready)]
+    assert "scanned 47/48 candidates; closed 2/2" in capsys.readouterr().out
+
+
+def test_snapshot_closure_scan_is_bounded_when_no_candidate_is_ready(monkeypatch, capsys):
+    tested = "c" * 40
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for={})
+    url = f"https://github.com/{agent.REPO}/actions/runs/91"
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: url)
+    inspected = []
+    monkeypatch.setattr(agent, "_closure_ready",
+                        lambda n, *a, **kw: inspected.append(n) or None)
+    args = agent.build_parser().parse_args(
+        ["reconcile", *map(str, range(1, 121)), "--close-tested",
+         "--tested-sha", tested, "--run-id", "91", "--limit", "30"])
+    assert agent.cmd_reconcile(args) == 0
+    assert inspected == list(range(1, 101))
+    assert not any(c[0] in ("reports", "close") for c in calls)
+    assert "scanned 100/120 candidates; closed 0/30" in capsys.readouterr().out

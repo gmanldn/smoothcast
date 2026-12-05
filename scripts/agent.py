@@ -3840,12 +3840,22 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     reports = None
     report_error = None
     closed: list[int] = []
-    batch = numbers[:max(1, min(a.limit, 30))]
+    limit = max(1, min(a.limit, 30))
+    # Qualification already paid for the expensive evidence. Do not spend its
+    # entire closure allowance on held/stale/claimed candidates at the queue head.
+    # Keep an independent hard scan bound and retain the normal interactive limit.
+    snapshot_sweep = bool(run_id and close_tested and run)
+    batch = numbers[:100 if snapshot_sweep else limit]
     latest_refs = None
-    if run and not a.close and len(batch) > 1:
+    eligible = [number for number in batch if number not in held]
+    if run and not a.close and len(eligible) > 1:
         snapshot = git("rev-parse", "origin/develop").strip()
-        latest_refs = latest_ticket_commits(batch, snapshot)
+        latest_refs = latest_ticket_commits(eligible, snapshot)
+    scanned = 0
     for number in batch:
+        if snapshot_sweep and len(closed) >= limit:
+            break
+        scanned += 1
         if number in held:
             print(f"#{number}: HOLD — a new failing test in this run touches this ticket's changes")
             continue
@@ -3915,6 +3925,9 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if a.close:
             return 0
     if close_tested:
+        if snapshot_sweep:
+            print(f"qualification closure: scanned {scanned}/{len(numbers)} candidates; "
+                  f"closed {len(closed)}/{limit} (scan cap 100)")
         print(f"closed {len(closed)} finished and tested ticket(s)"
               + (": " + " ".join(f"#{n}" for n in closed) if closed else ""))
         return 0
@@ -4490,7 +4503,7 @@ def build_parser() -> argparse.ArgumentParser:
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
     reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
-    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per sweep (1-30)")
+    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per review or closures per CI snapshot (1-30)")
     reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
     reconcile.add_argument("--check-tests", action="store_true",
                            help="download exact-run JUnit once and check named cases for the sweep")
