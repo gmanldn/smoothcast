@@ -24,8 +24,6 @@ VENV = ROOT / ".venv"
 # lists it (setup/web_first.py); the daemon launch drops it, the GTK path ignores it.
 WEB_ENTRY_FLAG = "--web"
 RUNTIME_CHECK = bootstrap.CAST_DEPENDENCIES_CHECK
-if bootstrap.gtk_required():  # legacy native GUI opt-in
-    RUNTIME_CHECK = bootstrap.GUI_CHECK + "; " + RUNTIME_CHECK
 
 
 def runtime_python() -> Path | None:
@@ -77,7 +75,7 @@ def runtime_ready() -> bool:
 
 
 def _runtime_environment_for(target: str, initial: dict[str, str]) -> dict[str, str]:
-    """Construct a launch environment from the *installed* native GTK prefix."""
+    """Construct a launch environment from the *installed* native runtime prefix."""
     env = dict(initial)
     record = native_runtime.load(VENV, target=target)
     if record is not None:
@@ -101,8 +99,6 @@ def _runtime_environment_for(target: str, initial: dict[str, str]) -> dict[str, 
         env["PATH"] = os.pathsep.join(
             (str(ucrt / "bin"), str(root / "usr" / "bin"), env.get("PATH", "")),
         )
-        env["PYGI_DLL_PATH"] = str(ucrt / "bin")
-        env["GI_TYPELIB_PATH"] = str(ucrt / "lib" / "girepository-1.0")
         env["XDG_DATA_DIRS"] = os.pathsep.join(
             (str(ucrt / "share"), env.get("XDG_DATA_DIRS", "")),
         )
@@ -122,11 +118,6 @@ def _runtime_environment_for(target: str, initial: dict[str, str]) -> dict[str, 
             env["PATH"] = os.pathsep.join(
                 (str(prefix / "bin"), str(prefix / "sbin"), env.get("PATH", "")),
             )
-            typelib = prefix / "lib" / "girepository-1.0"
-            if typelib.is_dir():
-                env["GI_TYPELIB_PATH"] = os.pathsep.join(
-                    (str(typelib), env.get("GI_TYPELIB_PATH", "")),
-                )
     return env
 
 
