@@ -161,12 +161,18 @@ def content_key(path: str | os.PathLike[str], *,
 
 
 def run_probe(path: str | os.PathLike[str], *, cancel: threading.Event | None = None,
-              runner: Callable[..., dict] | None = None) -> MediaSummary | None:
+              runner: Callable[..., dict] | None = None,
+              index=None, key: str | None = None) -> MediaSummary | None:
     """Probe one local file once (reuses the shared bounded ffprobe runner)."""
     if runner is None:
         import streamer
         runner = streamer._run_ffprobe_json
-    return parse_probe(runner(os.fspath(path), cancel=cancel))
+    data = runner(os.fspath(path), cancel=cancel)
+    summary = parse_probe(data)
+    if summary is None and index is not None and key is not None and not (
+            cancel is not None and cancel.is_set()):
+        index.put_facts(key, media_probe_facts.extract(data))
+    return summary
 
 
 class MediaIndexStore:
@@ -205,6 +211,39 @@ class MediaIndexStore:
             except OSError:
                 return False
         return True
+
+    def get_facts(self, key: str) -> dict:
+        """Technical evidence can exist even without a finite timeline."""
+        target = self._file(key)
+        if target is None:
+            return {}
+        try:
+            raw = json.loads(target.read_text("utf-8")).get("facts")
+            return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                    if isinstance(raw, dict) else {})
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def put_facts(self, key: str, facts: dict) -> bool:
+        """Never replace a known finite timeline with a metadata-only record."""
+        target = self._file(key)
+        if target is None or not isinstance(facts, dict):
+            return False
+        clean = media_probe_facts.extract({"format": facts, "streams": facts.get("streams")})
+        if not clean:
+            return False
+        with self._lock:
+            if self.get(key) is not None or self.get_facts(key) == clean:
+                return True
+            try:
+                import cache_privacy
+                cache_privacy.ensure_private_directory(self.root)
+                store.replace_bytes(target, json.dumps({"schema": SCHEMA, "facts": clean}).encode("utf-8"),
+                                    durable=False)
+                self._evict()
+                return True
+            except OSError:
+                return False
 
     def delete(self, key: str) -> None:
         target = self._file(key)
