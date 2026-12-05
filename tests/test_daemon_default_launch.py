@@ -276,3 +276,41 @@ def test_managed_daemon_requires_own_exact_receipt(tmp_path, monkeypatch, alive,
     assert adopted == [(tmp_path, "txn", commit)]
     assert observed == ([(tmp_path, "txn", commit)] if alive else [])
     assert child.stopped is (alive and not ack)
+
+
+@pytest.mark.parametrize("args,expected", [
+    (["--portable"], ["--web-daemon"]),
+    (["--portable", "--minimised"], ["--web-daemon", "--minimised"]),
+])
+def test_ordinary_sc_launch_is_web_first(monkeypatch, args, expected):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    for key in ("SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_LAUNCH", "SMOOTHCAST_UPDATE_APPLIED"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **kw: None)
+    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **kw: pytest.fail("GTK activation"))
+    monkeypatch.setattr(launch, "runtime_ready", lambda: pytest.fail("GTK probe"))
+    monkeypatch.setattr(launch, "main", lambda args, **kw: 7 if args == expected else 99)
+    assert sc.main(args) == 7
+
+
+def test_web_intent_never_hands_off_to_a_pre_daemon_install(monkeypatch, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    (tmp_path / "sc.py").touch()
+    monkeypatch.setattr(sc.subprocess, "call", lambda *a, **kw: pytest.fail("old GTK launcher"))
+    assert sc._launch_installed(tmp_path, ["--web-daemon"]) == 1
+    (tmp_path / "setup").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "setup/daemon_default.py").write_text('FLAG = "--web-daemon"\n')
+    assert not sc._supports_web(tmp_path)
+    (tmp_path / "src/sc_core_daemon.py").touch()
+    assert sc._supports_web(tmp_path)
