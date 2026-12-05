@@ -115,6 +115,9 @@ MAX_PORT = 65535
 DEFAULT_ROOM_PORT = 666
 FALLBACK_ROOM_PORT = 8080
 NODE_HELPER_BUDGET_S = 2.5
+# A restart can overlap the previous generation still releasing the preferred port (#4076).
+PREFERRED_PORT_WAIT_S = 3.0
+PREFERRED_PORT_POLL_S = 0.25
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
@@ -152,6 +155,45 @@ def bind_room_server(address, pin, dispatch, **kwargs):
                 raise
             return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
+    room, fallback = _scan_node_ports(address, pin, dispatch, **kwargs)
+    if fallback and PREFERRED_PORT_WAIT_S > 0:
+        preferred = _await_preferred_port(address, pin, dispatch, **kwargs)
+        if preferred is not None:
+            room.server_close()
+            return preferred, False
+    return room, fallback
+
+
+def _await_preferred_port(address, pin, dispatch, **kwargs):
+    """Briefly retry only the preferred port; None leaves the stand-in listener serving.
+
+    Start-up only: the old generation is releasing it, so adopt it as soon as it frees
+    rather than staying on a fallback until the next launch. Never elevates or changes policy.
+    """
+    from lan80_provider import bind_private_port, node_helper_available
+    deadline = time.monotonic() + PREFERRED_PORT_WAIT_S
+    while True:
+        try:
+            return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch, **kwargs)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM) and node_helper_available(address[0]):
+                listener = bind_private_port(address[0], DEFAULT_ROOM_PORT,
+                                             timeout=min(NODE_HELPER_BUDGET_S, deadline - time.monotonic()))
+                if listener is not None:
+                    try:
+                        return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch,
+                                                 listener=listener, **kwargs)
+                    except BaseException:
+                        listener.close()
+                        raise
+            elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
+                raise
+        if time.monotonic() + PREFERRED_PORT_POLL_S >= deadline:
+            return None
+        time.sleep(PREFERRED_PORT_POLL_S)
+
+
+def _scan_node_ports(address, pin, dispatch, **kwargs):
     from lan80_provider import bind_private_port, node_helper_available
     denied = False
     helper_deadline = None
