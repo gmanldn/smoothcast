@@ -312,3 +312,32 @@ def test_bare_external_film_title_reaches_feature_movie_catalogue():
     assert resolve(movie, dict(movie, trackTimeMillis=5300000)) is None
     assert resolve(dict(movie, trackName="The Iron Giant 2")) is None
     assert resolve(dict(movie, trackTimeMillis=None)) is None
+
+def test_bare_film_duration_survives_unavailable_tv_catalogue():
+    from link_acquisition import _title_duration_result
+
+    movie = {"kind": "feature-movie", "trackName": "The Iron Giant",
+             "releaseDate": "1999-08-06", "trackTimeMillis": 5160000}
+    for failure in (None, {"error": "unavailable"}, OSError("offline"),
+                    ValueError("invalid JSON"), TimeoutError("timed out")):
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            if "tvmaze.com" in url:
+                if isinstance(failure, Exception):
+                    raise failure
+                return failure
+            assert "itunes.apple.com" in url
+            return {"results": [movie]}
+
+        bare = ("programme", "the iron giant", 0, 0)
+        assert _title_duration_result(bare, fetch, lambda: False) == 5160.0
+        assert len(calls) == 2
+        calls.clear()
+        episode = ("episode", "the iron giant", 1, 2)
+        assert _title_duration_result(episode, fetch, lambda: False) is None
+        assert len(calls) == 1
+        calls.clear()
+        assert _title_duration_result(bare, fetch, lambda: bool(calls)) is None
+        assert len(calls) == 1

@@ -746,7 +746,9 @@ def _title_duration_result(query: tuple, fetch, cancelled) -> float | None:
         except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
             rows = None
         if not isinstance(rows, list):
-            return None
+            # A failed TV provider must not prevent independent film metadata.
+            # Explicit episodes still require a verified series identity.
+            return film_duration() if kind == "programme" else None
         ids = {row["show"]["id"] for row in rows[:50]
                if isinstance(row, dict) and isinstance(row.get("show"), dict)
                and normalized(row["show"].get("name")) == normalized(name)
