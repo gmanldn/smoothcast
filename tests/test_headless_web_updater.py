@@ -70,3 +70,29 @@ def test_lan_host_session_can_update_but_guest_cannot():
     assert portal_update_http._is_host(handler)
     handler._cookie_token = lambda: "guest"
     assert not portal_update_http._is_host(handler)
+
+
+def test_retry_initialization_only_after_explicit_check():
+    calls = []
+
+    class Ready:
+        def snapshot(self):
+            return {"state": "available", "can_update": True}
+
+        def check(self):
+            calls.append("check")
+            return self.snapshot()
+
+        def apply(self, *, confirmed=False):
+            calls.append("apply")
+            return {"ok": True}
+
+    outcomes = iter([portal_update_runner.RetryableInitRunner("develop", "still missing", None), Ready()])
+    runner = portal_update_runner.RetryableInitRunner("develop", "ModuleNotFoundError: setup", lambda: next(outcomes))
+    assert runner.snapshot()["state"] == "failed"
+    assert not runner.apply()["ok"]
+    assert calls == []
+    assert "still missing" in runner.check()["message"]
+    assert runner.check()["state"] == "available"
+    assert runner.apply()["ok"]
+    assert calls == ["check", "apply"]
