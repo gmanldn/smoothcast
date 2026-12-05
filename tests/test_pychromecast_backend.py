@@ -1257,3 +1257,34 @@ def test_exited_cast_app_cannot_keep_external_playback_busy():
         assert model.active()
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_receiver_volume_and_mute_after_reconnect_across_timeout_signatures(legacy):
+    receiver = FakeCast()
+    backend, _ = discovered_backend([receiver])
+    calls = []
+    if legacy:
+        receiver.set_volume = lambda level: calls.append(("level", level))
+        receiver.set_volume_muted = lambda muted: calls.append(("mute", muted))
+    else:
+        receiver.set_volume = lambda level, timeout=10: calls.append(("level", level, timeout))
+        receiver.set_volume_muted = lambda muted, timeout=10: calls.append(("mute", muted, timeout))
+    try:
+        backend.scan(timeout=0)
+        ident = str(receiver.uuid)
+        backend._connection_changed(ident, "DISCONNECTED", connection=receiver)
+        assert backend.command("Living Room", "volumemute", "true", timeout=3)[0] is False
+        assert calls == []
+        # The receiver restarted with no active media session. Use receiver
+        # volume rather than addressing a stale stream session.
+        receiver.media_controller.status = SimpleNamespace(media_session_id=None)
+        backend._connection_changed(ident, "CONNECTED", connection=receiver)
+        assert backend.command("Living Room", "volume", "40", timeout=3) == (True, "")
+        assert backend.command("Living Room", "volumemute", "true", timeout=3) == (True, "")
+        assert backend.command("Living Room", "volumemute", "false", timeout=3) == (True, "")
+        expected = [("level", .4), ("mute", True), ("mute", False)]
+        assert calls == (expected if legacy else [(*call, 3) for call in expected])
+        assert receiver.media_controller.calls.count(("update_status",)) >= 1
+    finally:
+        backend.close()
