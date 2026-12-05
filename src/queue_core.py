@@ -103,21 +103,22 @@ def _confirm_pins(host) -> None:
         confirm()
 
 
-def save_checkpoint(host, default_file) -> None:
-    """Persist the shared-room queue so a restart can offer it back."""
+def save_checkpoint(host, default_file) -> bool:
+    """Return True only when the queue snapshot is durably checkpointed."""
     if (getattr(getattr(host, "app", None), "selftest", False)
             or getattr(host, "_portal", None) is None):
-        return
+        return False
     checkpoint = getattr(host, "_room_checkpoint_file", default_file)
     items = tuple(host.queue)
     names = room_checkpoint.queue_display_names(
         items, getattr(host, "_portal_queue_display_names", {}))
     if (items == getattr(host, "_room_checkpoint_last", None)
-            and names == getattr(host, "_room_checkpoint_names_last", ())):
+            and names == getattr(host, "_room_checkpoint_names_last", ())
+            and (not items or checkpoint.exists())):
         _confirm_pins(host)
-        return
+        return True
     if not items and not checkpoint.exists():
-        return
+        return True
     try:
         room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names))
     except (OSError, ValueError) as exc:
@@ -125,7 +126,8 @@ def save_checkpoint(host, default_file) -> None:
             host._room_checkpoint_error_shown = True
             host.toast("Shared room recovery could not be saved", error=True)
             host._console(f"Room queue checkpoint failed: {exc}")
-        return
+        return False
     host._room_checkpoint_last = items
     host._room_checkpoint_names_last = names
     _confirm_pins(host)
+    return True
