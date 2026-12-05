@@ -14,11 +14,13 @@ import threading
 from collections.abc import Callable
 from typing import Protocol
 
+import headless_external
 from headless_owner_status import ReceiverStatusMixin
 from room_service import RoomService
 import task_runtime
 
 OWNER_ID = "core"
+EXTERNAL_COMMANDS = frozenset({"pause", "resume", "stop", "seek", "volume", "mute"})
 
 
 class ReceiverPort(Protocol):
@@ -84,6 +86,13 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._closing = False
         self._load_dispatched = False
         self._init_status(status, settings)  # receiver status watch (#3369)
+        # Another app's cast on the bound receiver (#3920): fed by the hosted room's
+        # ``headless_external.ExternalWatch``; transport commands act on it when we own nothing.
+        self.external = headless_external.ExternalPlayback()
+        self.external_poke: Callable[[], None] | None = None  # re-observe soon after a command
+        # With no receiver bound, the observer port of the discovered receiver showing
+        # external media (``ExternalWatch.port_for``), so its transport still works.
+        self.external_port: Callable[[str | None], object] | None = None
 
     @property
     def has_receiver(self) -> bool:
@@ -247,6 +256,9 @@ class HeadlessOwner(ReceiverStatusMixin):
                 return _refuse("closing", command)
             port = self._port
             if port is None:
+                observer = self._unbound_external_port() if command in EXTERNAL_COMMANDS else None
+                if observer is not None:
+                    return self._external_command(observer, command, args)
                 return _refuse("no_receiver_owner", command)
             if command != "play" and (port is not observed or not self._load_idle.is_set()
                                       or (self._spawn is not None and generation != self._load_generation)
@@ -286,6 +298,14 @@ class HeadlessOwner(ReceiverStatusMixin):
         return ({"accepted": True, "command": "queue.add"} if result["ok"]
                 else _refuse(result["reason"] or "rejected", "queue.add"))
 
+    def bound_port(self) -> ReceiverPort | None:
+        return self._port
+
+    def own_playback(self) -> bool:
+        """The core holds the receiver: our media plays, pauses or is still loading."""
+        state = self.room.snapshot()["playback"]
+        return (state["owner"] == OWNER_ID and state["status"] != "idle") or self.loading()
+
     def _receiver_command(self, port: ReceiverPort, command: str, args: dict) -> dict:
         state = self.room.snapshot()["playback"]
         mine = state["owner"] == OWNER_ID
@@ -293,6 +313,10 @@ class HeadlessOwner(ReceiverStatusMixin):
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
+        # Our finished item leaves the room core-owned but idle: that is not our playback.
+        if (not (mine and state["status"] != "idle") and command in ("pause", "resume", "stop", "seek")
+                and self.external.active(getattr(port, "name", "") or "")):
+            return self._external_command(port, command, args)
         if command == "seek":
             if command == "seek" and (not mine or args["position"] < 0):
                 return _refuse("not_playing" if not mine else "bad_arguments", command)
@@ -326,6 +350,43 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._send("play", item=state["item"] or "")
         else:
             return _refuse("unknown_command", command)
+        return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
+
+    def _unbound_external_port(self):
+        receiver = self.external.receiver()
+        if receiver is None or self.external_port is None:
+            return None
+        return self.external_port(receiver)
+
+    def _external_command(self, port: ReceiverPort, command: str, args: dict) -> dict:
+        """Transport for another app's media (#3920): straight to the receiver. No room
+        claim, release, activity record or LOAD generation: that playback is not ours."""
+        control = getattr(port, "control_external", None)
+        if control is None:
+            return _refuse("not_playing", command)
+        if command == "volume":
+            ok = control("volume", args.get("level"))
+        elif command == "mute":
+            muted = args.get("muted")
+            if muted is None:
+                muted = self.external.muted()
+                if muted is None:
+                    return _refuse("mute_state_unknown", command)
+                muted = not muted
+            ok = control("mute", bool(muted))
+        elif command == "seek":
+            position = args.get("position")
+            if isinstance(position, bool) or not isinstance(position, (int, float)) or position < 0:
+                return _refuse("bad_arguments", command)
+            snapshot = self.external.snapshot() or {}
+            if not snapshot.get("can_seek"):
+                return _refuse("not_seekable", command)
+            ok = control("seek", float(position))
+        else:
+            ok = control(command)
+        if ok:
+            if self.external_poke is not None:
+                self.external_poke()
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _audio_command(self, port: ReceiverPort, command: str, args: dict) -> dict:

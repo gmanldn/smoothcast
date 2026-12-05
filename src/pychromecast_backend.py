@@ -43,6 +43,33 @@ def _media_call(method: Callable[..., Any], *args: Any, timeout: float,
     return method(*args, **kwargs)
 
 
+_METADATA_TEXT = ("title", "subtitle", "artist", "seriesTitle", "albumName")
+_METADATA_INT = ("season", "episode", "width", "height")
+
+
+def _metadata_summary(metadata: object) -> dict:
+    """The small, typed subset of Cast media metadata external playback shows (#3920):
+    text labels, episode/size integers and the first http(s) artwork URL."""
+    if not isinstance(metadata, dict):
+        return {}
+    summary: dict = {}
+    for key in _METADATA_TEXT:
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            summary[key] = value.strip()[:256]
+    for key in _METADATA_INT:
+        value = metadata.get(key)
+        if type(value) is int and 0 <= value <= 100_000:
+            summary[key] = value
+    images = metadata.get("images")
+    for image in images if isinstance(images, list) else ():
+        url = image.get("url") if isinstance(image, dict) else None
+        if isinstance(url, str) and url.startswith(("https://", "http://")) and len(url) <= 2048:
+            summary["images"] = [{"url": url}]
+            break
+    return summary
+
+
 def _stream_volume(media: Any, volume: dict) -> bool:
     """Set this stream's own volume (media namespace SET_VOLUME), leaving the receiver's
     master volume alone. False when there is no live media session that supports it."""
@@ -563,6 +590,20 @@ class PyChromecastBackend:
             status["volume_muted"] = bool(getattr(media_status, "volume_muted", False))
             if getattr(media_status, "supports_stream_volume", False) is True:
                 status["stream_volume"] = True
+            # Facts about media another sender started (#3920): emitted only when the
+            # receiver reported them with the expected type, so absent stays unknown.
+            stream_type = getattr(media_status, "stream_type", None)
+            if isinstance(stream_type, str) and stream_type:
+                status["stream_type"] = stream_type[:64]
+            content_type = getattr(media_status, "content_type", None)
+            if isinstance(content_type, str) and content_type:
+                status["content_type"] = content_type[:64]
+            commands = getattr(media_status, "supported_media_commands", None)
+            if type(commands) is int and commands >= 0:
+                status["supported_media_commands"] = commands
+            described = _metadata_summary(metadata)
+            if set(described) - {"title"}:  # a bare title is already ``title`` above
+                status["media_metadata"] = described
         elif cast_status is not None:
             # Receiver app status alone cannot distinguish an idle receiver
             # from an active media app whose media snapshot has not arrived.
@@ -597,6 +638,9 @@ class PyChromecastBackend:
             if hasattr(cast_status, "app_id"):
                 app_id = cast_status.app_id
                 status["app_id"] = app_id if isinstance(app_id, str) else ""
+            display_name = getattr(cast_status, "display_name", None)
+            if isinstance(display_name, str) and display_name.strip():
+                status["display_name"] = display_name.strip()[:80]
             # A TV in standby or on another input must not be woken or switched.
             stand_by = getattr(cast_status, "is_stand_by", None)
             if isinstance(stand_by, bool):

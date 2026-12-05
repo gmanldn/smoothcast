@@ -131,7 +131,10 @@ class ReceiverStatusMixin:
         state = self.room.snapshot()["playback"]
         owner, status = state["owner"], state["status"]
         port = self._port
-        return {"closing": closing or self._closing, "external": bool(owner) and owner != OWNER_ID,
+        external = getattr(self, "external", None)  # another app's cast (#3920): never reclaim it
+        return {"closing": closing or self._closing,
+                "external": (bool(owner) and owner != OWNER_ID)
+                or bool(external is not None and external.active()),
                 "session_active": owner == OWNER_ID and status != "idle",
                 "current_selection": getattr(port, "name", "") or "",
                 "current_identity": _identity(port)}

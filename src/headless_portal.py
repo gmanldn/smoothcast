@@ -37,6 +37,8 @@ import settings
 import paths
 from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
+import headless_external
+import state_labels
 from headless_owner import HeadlessOwner
 from portal_errors import PortalRequestError
 
@@ -60,7 +62,8 @@ class HeadlessPortalHost(PortalQueueMixin):
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config,
                  scan_source: headless_discovery.ScanSource | None = None,
-                 port_factory: headless_discovery.PortFactory | None = None) -> None:
+                 port_factory: headless_discovery.PortFactory | None = None,
+                 observer_factory: Callable[[str, object], object] | None = None) -> None:
         self.owner = owner
         if cfg is None:  # production: the same profile file the desktop window uses
             configure(paths.config_dir() / "config.json", config_defaults.DEFAULTS,
@@ -80,6 +83,20 @@ class HeadlessPortalHost(PortalQueueMixin):
         self.receivers = headless_discovery.ReceiverDirectory(
             owner, cfg, save, scan_source=scan_source, port_factory=port_factory,
             on_change=self._publish_portal_status)
+        # Another app's cast on the bound receiver (#3920): the owner's model, configured
+        # with this room's settings and duration providers, fed by one observation loop.
+        model = owner.external
+        model.cfg = lambda: self.cfg
+        model.provider = lambda: getattr(getattr(self._portal, "server", None),
+                                         "link_readiness_provider", None)
+        model.indexer = lambda: getattr(self, "_library_indexer", None)
+        model.on_change = self._publish_portal_status
+        # With no receiver selected, every discovered receiver is observed passively.
+        self.external_watch = headless_external.ExternalWatch(
+            model, owner.bound_port, owner.own_playback, self._publish_portal_status,
+            discovered=self.receivers.discovered, observer=observer_factory or self._observer_port)
+        owner.external_poke = self.external_watch.poke
+        owner.external_port = self.external_watch.port_for
 
     # -- the window attribute contract portal_host_receivers.apply expects ----------
     devices: list = []
@@ -183,7 +200,7 @@ class HeadlessPortalHost(PortalQueueMixin):
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
-        return {"session_id": session_id, "revision": revision,
+        doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": media_names.clean_title(os.path.basename(room["item"] or "")),
                 "state": "BUFFERING" if starting else room["status"].upper(),
@@ -196,7 +213,37 @@ class HeadlessPortalHost(PortalQueueMixin):
                 "position": room["position"], "duration": duration, "can_seek": duration > 0,
                 "can_play_pause": active, "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
-                "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None}
+                "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
+                "external": None}
+        external = self._external_status(active)
+        if external is not None:
+            # Another app plays on our receiver (#3920): show it, never as our session
+            # (``active`` stays False so uploads, the fence and recovery keep off it).
+            doc.update(state="EXTERNAL", state_label=state_labels.present("EXTERNAL").label,
+                       title=external["title"] or "", position=external["position"] or 0.0,
+                       duration=external["duration"] or 0.0, can_seek=external["can_seek"],
+                       can_play_pause=external["can_pause"], external=external)
+            if self.owner.bound_port() is None:  # a discovered receiver: its own volume
+                doc.update(volume=external["volume"], muted=self.owner.external.muted())
+        return doc
+
+    def _external_status(self, active: bool) -> dict | None:
+        """The bound receiver's external media, or with none bound, a discovered one's."""
+        if active or self.owner.loading():
+            return None
+        port = self.owner.bound_port()
+        if port is not None and not self.owner.external.active(getattr(port, "name", None)):
+            return None
+        return self.owner.external.snapshot()
+
+    def _observer_port(self, kind: str, device: object) -> object:
+        """A passive observer for a discovered receiver (never launches an app or STOPs)."""
+        if kind == "cast":
+            import cast_receiver_port
+            return cast_receiver_port.CastReceiverPort(
+                headless_discovery.cast_address(device.host, device.port), cfg=self.cfg)
+        import dlna_receiver_port
+        return dlna_receiver_port.DlnaReceiverPort(device, cfg=self.cfg)
 
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
@@ -204,6 +251,9 @@ class HeadlessPortalHost(PortalQueueMixin):
         args: dict = {}
         if operation == "play_pause":
             command = "pause" if status == "playing" else "resume"
+            external = self._external_status(self.now_playing is not None)
+            if external is not None:  # another app's media: toggle from what the receiver shows
+                command = "resume" if external["paused"] else "pause"
         elif operation == "stop":
             command = "stop"
         elif operation == "volume":
@@ -226,6 +276,8 @@ class HeadlessPortalHost(PortalQueueMixin):
         if not reply.get("accepted"):
             if reply.get("reason") == "no_volume_control":
                 raise PortalRequestError(409, f"Receiver {command} is unavailable")
+            if reply.get("reason") == "not_seekable":
+                raise PortalRequestError(409, "This stream cannot be moved from SmoothCast")
             if reply.get("reason") == "mute_state_unknown":
                 raise PortalRequestError(409, "The receiver did not report its mute state")
             raise PortalRequestError(409, NO_RECEIVER_REASON if reply.get("reason") == "no_receiver_owner"
@@ -389,6 +441,7 @@ class HostedPortal:
 
     def close(self) -> None:
         self.host._closing = True
+        self.host.external_watch.close()
         self.host.receivers.close()
         self.sweeper.close()
         self.mesh.close()  # before the entry name it may reuse, as the desktop stops the mesh first
@@ -410,11 +463,15 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
         return None
     # Unset keeps the harness contract (PIN required); the launcher sets "0" for no house PIN.
     required = env.get("SMOOTHCAST_PORTAL_PIN_REQUIRED", "1") != "0"
-    host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env))
+    # Under the test context discovery rows are fixtures: never dial them to observe (#3920).
+    hermetic = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
+    host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env),
+                              observer_factory=(lambda _kind, _device: None) if hermetic else None)
     hosted = HostedPortal(host, address,
                           env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
     host.receivers.restore()
     host.receivers.start_periodic()
+    host.external_watch.start()  # another app's cast on the bound receiver (#3920)
     if env.get("SMOOTHCAST_TEST_CONTEXT") != "1":  # the harness never looks at a real LAN (#710)
         hosted.sweeper.start()
     return hosted

@@ -207,6 +207,7 @@ py-modules = [
     "hdr_tonemap",
     "headless_cast_helper",
     "headless_discovery",
+    "headless_external",
     "headless_library",
     "headless_lifecycle",
     "headless_links",

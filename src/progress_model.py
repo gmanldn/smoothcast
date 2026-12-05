@@ -32,6 +32,12 @@ class ReceiverInfo(TypedDict, total=False):
     is_stand_by: bool
     is_active_input: bool
     app_id: str  # running Cast app; "" = none. Absent = backend cannot tell.
+    # Another sender's media (#3920); each absent when the receiver did not report it.
+    display_name: str  # the running Cast app's name
+    stream_type: str
+    content_type: str
+    supported_media_commands: int
+    media_metadata: dict
 
 
 def _number(raw: object) -> float | None:
