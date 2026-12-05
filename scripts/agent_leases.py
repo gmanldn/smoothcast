@@ -163,7 +163,41 @@ def ship_conflicts(changed, claims: list[dict], me: str, issue: int, lease_paths
     return out
 
 
+_IS_WINDOWS = os.name == "nt"
+
+
+def _pid_alive_windows(pid: int) -> bool:  # pragma: no cover - only a real Windows host reaches this
+    """Query-only probe mirroring ``src/ipc_platform.pid_alive``; never signals."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.GetExitCodeProcess.restype = wintypes.BOOL
+        k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied = exists; invalid parameter = gone
+        try:
+            code = wintypes.DWORD()
+            if not k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(handle)
+    except (OSError, AttributeError, ValueError):
+        return True  # cannot tell: never invent a dead owner
+
+
 def pid_alive(pid: int, started: str | None = None) -> bool:
+    if not pid or pid <= 0:
+        return False
+    if _IS_WINDOWS:
+        # os.kill(pid, 0) on Windows is GenerateConsoleCtrlEvent(CTRL_C_EVENT):
+        # it Ctrl+C's the whole console group (killed the Windows suite, #4139).
+        return pid <= 0xFFFFFFFF and _pid_alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
