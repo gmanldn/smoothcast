@@ -36,7 +36,7 @@ import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence, process_budget, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution  # noqa: E402
 from ci import tmp_clean  # noqa: E402
 from ci import pipeline_lag  # noqa: E402
@@ -3136,6 +3136,22 @@ def warn_own_stash(branch: str | None) -> None:
 
 
 def cmd_ship(a: argparse.Namespace) -> int:
+    """Run one ship under a host-wide slot (default 3, FIFO, --urgent jumps); --dry-run takes none."""
+    if getattr(a, "dry_run", False) or os.environ.get(ship_slots.HELD_ENV):  # nested retry: slot already held
+        return _cmd_ship(a)
+    try:
+        with ship_slots.ship_slot(urgent=ship_slots.urgent_requested(getattr(a, "urgent", False))):
+            os.environ[ship_slots.HELD_ENV] = "1"
+            try:
+                return _cmd_ship(a)
+            finally:
+                os.environ.pop(ship_slots.HELD_ENV, None)
+    except process_budget.BudgetWaitExceeded:
+        print(ship_slots.TIMEOUT_MESSAGE)
+        return 4
+
+
+def _cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
         return 2
@@ -4664,6 +4680,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(fn=cmd_release)
     s = sub.add_parser("ship")
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--urgent", action="store_true", help="take the next free ship slot ahead of queued ships")
     s.add_argument("--message", default="", help="commit tracked edits in a private worktree with this message")
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
