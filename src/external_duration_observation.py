@@ -6,6 +6,8 @@ identity. Provider I/O runs in the caller's existing bounded background worker.
 """
 from __future__ import annotations
 
+import time
+
 from config_defaults import DEFAULTS
 from external_duration import DurationResolver
 from playback_state import (MAX_EXTERNAL_RUNTIME, ExternalDuration, external_display_duration, external_title_identity,
@@ -18,13 +20,13 @@ def _valid_duration(seconds):
 
 
 class Observation:
-    def __init__(self, provider, start, **resolver_options):
+    def __init__(self, provider, start, *, clock=time.monotonic):
         self.provider = provider
         self._key = None
         self.generation = 0
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
                                           max_inflight=1, negative_ttl=2.0,
-                                          negative_ttl_max=60.0, **resolver_options)
+                                          negative_ttl_max=60.0, clock=clock)
 
     def _lookup(self, identity, generation):
         if generation != self.generation:
