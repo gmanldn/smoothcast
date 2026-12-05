@@ -314,3 +314,27 @@ def test_web_intent_never_hands_off_to_a_pre_daemon_install(monkeypatch, tmp_pat
     assert not sc._supports_web(tmp_path)
     (tmp_path / "src/sc_core_daemon.py").touch()
     assert sc._supports_web(tmp_path)
+
+
+def test_plain_sc_refreshes_registered_install_then_carries_web_intent(monkeypatch, tmp_path):
+    import importlib.util
+    import explicit_launch
+
+    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
+    sc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sc)
+    for key in ("SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_LAUNCH",
+                "SMOOTHCAST_HANDOFF", "SMOOTHCAST_UPDATE_APPLIED"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(sc, "_target", lambda: "linux")
+    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **kw: None)
+    monkeypatch.setattr(sc, "_installed_root", lambda *a, **kw: tmp_path)
+    calls = []
+    monkeypatch.setattr(explicit_launch, "refresh",
+                        lambda root, target, source: calls.append(("refresh", root, target)) or 0)
+    monkeypatch.setattr(sc, "_launch_installed",
+                        lambda root, args, **kw: calls.append(("handoff", root, args, kw)) or 7)
+    monkeypatch.setattr(launch, "main", lambda *a, **kw: pytest.fail("checkout launched"))
+    assert sc.main([]) == 7
+    assert calls == [("refresh", tmp_path, "linux"),
+                     ("handoff", tmp_path, ["--web-daemon"], {"updated": True})]
