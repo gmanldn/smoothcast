@@ -1330,12 +1330,16 @@ def settle_service_generation(installed: Path, stage: Path, tip: str, *,
             or not setting_enabled(installed) or not _SHA.fullmatch(tip or "")):
         return False
 
+    supervisor = os.getppid()
+
     def identify(root):
+        if (os.getppid() != supervisor or not install_location.boot_service_registered(root)
+                or not install_location.supervisor_holds_boot_locks(root, supervisor)):
+            return None
         result = _silent_primary(root, include_callers=True)
         return result if result is not None and result[0] == os.getpid() else None
 
     def facts(root):
-        import paths
         import portal_uploads
         current = identify(root)
         return {"primaries": 1 if current else 0,
