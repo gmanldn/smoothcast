@@ -263,8 +263,10 @@ class ExternalPlayback:
             can_pause, can_seek = capabilities(info, self._provenance)
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
+            from portal_cover import external_art_url
             return {
                 "title": title if reported else None,
+                "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
                 "position": round(position, 3) if position is not None else None,

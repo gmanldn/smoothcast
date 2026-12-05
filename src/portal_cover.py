@@ -4,9 +4,10 @@ When a local movie, show or track loads the control owner publishes only an
 opaque ``cover_id`` plus a parsed title and year. A background worker then
 looks the art up ON THE HOST'S OWN FILES (a poster beside the file, or the
 track's embedded picture) and the browser fetches it with ``POST /api/cover``.
-Nothing leaves the machine, no client path is accepted, one lookup runs per
-media change, and a miss is a normal answer (the page draws a bordered
-placeholder), never an error and never a playback delay.
+Local files never leave the host. External playback can use fixed public image
+CDN identities through the qualified metadata worker when the relevant owner
+lookup policy is enabled. No client path or arbitrary URL is accepted, lookup
+is bounded and a miss is a normal answer, never a playback delay.
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from pathlib import Path
 import re
 import secrets
 from threading import Lock
+import time
+from urllib.parse import urlsplit
 from typing import NamedTuple
 
 from portal_errors import PortalRequestError
@@ -40,6 +43,75 @@ class Cover(NamedTuple):
     year: int | None
     audio: bool
     embedded: bool
+
+
+class ExternalCover(NamedTuple):
+    url: str
+    title: str
+    year: int | None
+    receiver: str
+
+
+def canonical_external_art(url: object) -> str | None:
+    """Only fixed image-CDN paths; strip all query strings and reject credentials."""
+    if not isinstance(url, str) or len(url) > 2048:
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        if (parts.scheme != "https" or not host or parts.netloc != host
+                or parts.username or parts.password or parts.port is not None):
+            return None
+    except ValueError:
+        return None
+    if host == "i.ytimg.com":
+        match = re.fullmatch(r"/vi/([A-Za-z0-9_-]{11})/(?:default|mqdefault|hqdefault|sddefault|maxresdefault|[0-3])\.jpg", parts.path)
+        if match:
+            return f"https://i.ytimg.com/vi/{match.group(1)}/hqdefault.jpg"
+    if host == "image.tmdb.org":
+        match = re.fullmatch(r"/t/p/(?:w185|w342|w500|w780|original)/([A-Za-z0-9_-]{1,160}\.jpg)", parts.path)
+        if match:
+            return f"https://image.tmdb.org/t/p/w500/{match.group(1)}"
+    if host == "static.tvmaze.com" and re.fullmatch(
+            r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/[0-9]{1,10}/[0-9]{1,12}\.jpg",
+            parts.path):
+        return f"https://static.tvmaze.com{parts.path}"
+    return None
+
+
+def external_art_url(info: dict) -> str | None:
+    """Exact public YouTube ID, otherwise a narrowly validated reported image."""
+    from playback_state import external_video_identity
+    video = external_video_identity(info)
+    if video:
+        return f"https://i.ytimg.com/vi/{video}/hqdefault.jpg"
+    metadata = info.get("media_metadata")
+    images = metadata.get("images") if isinstance(metadata, dict) else None
+    for image in images[:8] if isinstance(images, list) else ():
+        url = canonical_external_art(image.get("url")) if isinstance(image, dict) else None
+        if url:
+            return url
+    return None
+
+
+def fetch_external(cover: ExternalCover, provider, cancelled) -> Art | None:
+    """Fetch only canonical public thumbnails through qualified isolation."""
+    url = canonical_external_art(cover.url)
+    launcher = getattr(provider, "launcher", None)
+    curl = getattr(provider, "archive_curl", None)
+    if not url or url != cover.url or not launcher or not curl or cancelled():
+        return None
+    import link_sandbox_probe
+    from link_acquisition import _archive_fetch
+    if not link_sandbox_probe.is_verified(launcher, {"curl": curl}):
+        return None
+    try:
+        data = _archive_fetch(launcher, curl, url, MAX_ART_BYTES, cancelled,
+                              time.monotonic() + 6)
+    except (OSError, ValueError):
+        return None
+    mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
+    return Art(data, mime) if mime and not cancelled() else None
 
 
 def parse_title(name: str) -> tuple[str, int | None]:
@@ -113,25 +185,43 @@ class CoverBridge:
     def __init__(self, start, *, resolve=find_art):
         self._start, self._resolve = start, resolve
         self._lock = Lock()
-        self._cover: Cover | None = None
+        self._cover: Cover | ExternalCover | None = None
         self._token: str | None = None
         self._result: tuple[str, Art | None] | None = None
+        self._attempts = 0
+        self._retry_at = 0.0
 
-    def publish(self, cover: Cover | None) -> str | None:
+    def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None,
+                retry_after: float = 0.0) -> str | None:
         with self._lock:
             if cover == self._cover:
-                return self._token
+                if (cover is None or retry_after <= 0 or self._result is None
+                        or self._result[1] is not None or self._attempts >= 3
+                        or time.monotonic() < self._retry_at):
+                    return self._token
+            else:
+                self._attempts = 0
+            self._attempts += 1
+            self._retry_at = time.monotonic() + retry_after
             self._cover = cover
             self._token = secrets.token_hex(16) if cover is not None else None
             self._result = None
             token = self._token
         if cover is not None:
-            self._start(lambda: self._lookup(token, cover))
+            try:
+                (start or self._start)(lambda: self._lookup(token, cover, resolve))
+            except Exception:  # noqa: BLE001 - rejected work must not break status
+                with self._lock:
+                    if token == self._token:
+                        self._result = (token, None)
         return token
 
-    def _lookup(self, token: str, cover: Cover) -> None:
+    def _lookup(self, token: str, cover: Cover | ExternalCover, resolve=None) -> None:
+        if not self.current(token):
+            return
         try:
-            art = self._resolve(cover)
+            art = (resolve(cover, lambda: not self.current(token))
+                   if resolve is not None else self._resolve(cover))
         except Exception:  # noqa: BLE001
             art = None
         with self._lock:
