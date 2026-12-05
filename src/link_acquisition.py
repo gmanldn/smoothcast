@@ -1161,8 +1161,14 @@ class _Job:
 
 
 JOURNAL_SCHEMA = 1
-INTERRUPTED_MESSAGE = "Interrupted by a room restart. Submit it again to retry."
+INTERRUPTED_MESSAGE = "Interrupted by a room restart. Use Retry to download it again."
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def _adoptable(job: _Job) -> bool:
+    """A restart-interrupted row lost its owner (sessions are not persisted), so
+    any active guest may retry it (#3900). Crash-restored failed rows never qualify."""
+    return not job.owner and job.interrupted and job.stage == "cancelled"
 
 
 def _sha256(path: Path, cancelled: Callable[[], bool]) -> str:
@@ -1444,7 +1450,7 @@ class LinkJobs:
             if self._journal_error:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
             job = self._jobs.get(job_id) if isinstance(job_id, str) else None
-            if job is None or job.owner != owner:
+            if job is None or (job.owner != owner and not _adoptable(job)):
                 raise LinkError(404, "That download is not available to retry.")
             if job.stage not in {"failed", "cancelled"}:
                 raise LinkError(409, "Only a failed or cancelled download can be retried.")
@@ -1705,6 +1711,8 @@ class LinkJobs:
         return None
 
     def snapshot(self, owner=None):
+        # Checked outside _lock: the session authority has its own lock.
+        adopter = isinstance(owner, str) and bool(owner) and bool(self.owner_active(owner))
         with self._lock:
             return [{"id": j.id, "kind": j.source.kind, "title": j.title, "stage": j.stage,
                      "received": j.received, "total": j.total, "rate": j.rate, "error": j.error,
@@ -1714,7 +1722,8 @@ class LinkJobs:
                      "executor": "room host", "interrupted": j.interrupted and j.stage == "cancelled",
                      "cancelling": j.cancel.is_set() and j.stage not in TERMINAL,
                      "can_cancel": bool(j.owner) and j.owner == owner and j.stage not in TERMINAL | {"queueing"},
-                     "can_retry": bool(j.owner) and j.owner == owner and j.stage in {"failed", "cancelled"}}
+                     "can_retry": bool(owner) and ((j.owner == owner and j.stage in {"failed", "cancelled"})
+                                                   or (adopter and _adoptable(j)))}
                     for j in self._jobs.values()]
 
     def revision(self):
