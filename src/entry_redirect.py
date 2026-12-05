@@ -5,10 +5,12 @@ client-provided redirect target. The real portal still owns authentication.
 """
 from __future__ import annotations
 
+import errno
 import ipaddress
 import socket
 import time
 
+import error_log
 import lan_guard
 import task_runtime
 
@@ -16,6 +18,21 @@ MAX_HEADER = 4096
 REQUEST_BUDGET = 1.0
 ENTRY_PORT = 80
 LAN_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+LAST_FAILURE: dict[str, str] = {}   # reason code and operator hint of the latest failed bind
+_REPORTED: set[tuple[str, str]] = set()
+SETUP_HINT = "see docs/LAN_PORTAL.md (Port 80 on Linux)"
+
+
+def _fail(bind_ip: str, reason: str, hint: str) -> None:
+    """Record why the bare URL is unavailable; log once per (address, reason)."""
+    LAST_FAILURE.clear()
+    LAST_FAILURE.update(reason=reason, hint=hint)
+    if (bind_ip, reason) not in _REPORTED:
+        _REPORTED.add((bind_ip, reason))
+        error_log.log(f"Port 80 entry unavailable on {bind_ip} ({reason}): {hint}; "
+                      "the numeric room URL still works", code=f"entry.port80.{reason}")
 
 
 def response(header: bytes, peer: str, name: str, port: int) -> bytes:
@@ -98,12 +115,20 @@ def start(bind_ip: str, name: str, port: int) -> EntryRedirect | None:
         listener.close()
         # A privileged-port denial may be serviced by the narrow Linux
         # provider; a collision is never permission to replace a listener.
-        import errno
-        if exc.errno not in (errno.EACCES, errno.EPERM) or ENTRY_PORT != 80:
+        if exc.errno == errno.EADDRINUSE:
+            _fail(bind_ip, "in_use", "another program already listens on port 80; it is left alone")
             return None
-        from lan80_provider import bind_private_port80
-        provided = bind_private_port80(bind_ip)
+        if exc.errno not in (errno.EACCES, errno.EPERM) or ENTRY_PORT != 80:
+            _fail(bind_ip, "bind_failed", f"bind error {exc.errno}")
+            return None
+        import lan80_provider
+        provided = lan80_provider.bind_private_port80(bind_ip)
         if provided is None:
+            if lan80_provider.trusted_helper(lan80_provider.HELPER):
+                _fail(bind_ip, "helper_failed", "the installed port-80 helper did not hand over a listener")
+            else:
+                _fail(bind_ip, "needs_setup", "this user may not bind port 80 and the port-80 helper "
+                      f"is not installed ({SETUP_HINT})")
             return None
         listener = provided
         try:
@@ -138,4 +163,5 @@ def start(bind_ip: str, name: str, port: int) -> EntryRedirect | None:
     if thread is None:
         listener.close()
         return None
+    LAST_FAILURE.clear()
     return EntryRedirect(listener, scope, thread)

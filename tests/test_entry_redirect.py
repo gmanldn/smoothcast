@@ -62,3 +62,50 @@ def test_redirect_rebinds_after_serving_a_connection(monkeypatch):
     replacement = entry_redirect.start(address, "smoothcast.local", 58960)
     assert replacement is not None
     replacement.close()
+
+
+def _denied(monkeypatch, errno_value, logged):
+    import errno
+    real = socket.socket
+
+    class Denied(real):
+        def bind(self, addr):
+            raise OSError(getattr(errno, errno_value), "refused")
+
+    monkeypatch.setattr(entry_redirect.socket, "socket", Denied)
+    monkeypatch.setattr(entry_redirect, "LAN_NETS", (ipaddress.ip_network("127.0.0.1"),))
+    monkeypatch.setattr(entry_redirect.error_log, "log", lambda m, **k: logged.append((m, k["code"])))
+    monkeypatch.setattr(entry_redirect, "_REPORTED", set())
+
+
+def test_unprivileged_bind_without_helper_reports_needs_setup_once(monkeypatch):
+    import lan80_provider
+    logged = []
+    _denied(monkeypatch, "EACCES", logged)
+    monkeypatch.setattr(lan80_provider, "bind_private_port80", lambda ip: None)
+    monkeypatch.setattr(lan80_provider, "trusted_helper", lambda p: False)
+    assert entry_redirect.start("127.0.0.1", "smoothcast.local", 8080) is None
+    assert entry_redirect.start("127.0.0.1", "smoothcast.local", 8080) is None
+    assert entry_redirect.LAST_FAILURE["reason"] == "needs_setup"
+    assert [code for _, code in logged] == ["entry.port80.needs_setup"]
+    assert "numeric room URL" in logged[0][0]
+
+
+def test_failing_installed_helper_is_distinguished(monkeypatch):
+    import lan80_provider
+    logged = []
+    _denied(monkeypatch, "EPERM", logged)
+    monkeypatch.setattr(lan80_provider, "bind_private_port80", lambda ip: None)
+    monkeypatch.setattr(lan80_provider, "trusted_helper", lambda p: True)
+    assert entry_redirect.start("127.0.0.1", "smoothcast.local", 8080) is None
+    assert entry_redirect.LAST_FAILURE["reason"] == "helper_failed"
+
+
+def test_collision_is_reported_and_never_uses_the_helper(monkeypatch):
+    import lan80_provider
+    logged = []
+    _denied(monkeypatch, "EADDRINUSE", logged)
+    monkeypatch.setattr(lan80_provider, "bind_private_port80",
+                        lambda ip: pytest.fail("helper must not service a collision"))
+    assert entry_redirect.start("127.0.0.1", "smoothcast.local", 8080) is None
+    assert entry_redirect.LAST_FAILURE["reason"] == "in_use"
