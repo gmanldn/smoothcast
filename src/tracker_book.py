@@ -299,11 +299,17 @@ class Book:
     def snapshot(self) -> dict:
         self.bootstrap()
         data = self.store.read()
-        ranked = self.ranked()
+        rows = self._rows(data)
+        now = self.clock()
+        ranked = [(u, round(score(row, now), 2)) for u, row in
+                  sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))][:MAX_BOOK]
         return {"enabled": data.get("enabled", True) is True, "count": len(ranked),
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
-                "top": [{"url": u, "score": s} for u, s in ranked[:10]]}
+                "top": [{"url": u, "score": s} for u, s in ranked[:10]],
+                "entries": [{"url": u, "score": s, "ready": self.ready(rows[u], now),
+                             "last_seen": rows[u]["last_seen"]}
+                            for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
 def refresh(fetch, book: Book | None = None) -> int:

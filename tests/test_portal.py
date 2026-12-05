@@ -2486,6 +2486,19 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
     assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+    # The dedicated host route accepts the entire bounded tracker list, even
+    # when its JSON exceeds the generic action body limit.
+    many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
+    full = {**policy, "trackers": many}
+    status, body, _ = rig.request("POST", path, full, cookie=host_cookie,
+                                  csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(body)["policy"] == full
+    assert decode(body)["tracker_limit"] == 32
+    status, _, _ = rig.request("POST", path, {**full, "trackers": many + ["https://extra.example.org/announce"]},
+                               cookie=host_cookie, csrf=host_csrf, origin=origin)
+    assert status == 400
+    status, body, _ = rig.request("GET", path, cookie=host_cookie)
+    assert status == 200 and decode(body)["policy"] == full
 
 
 def test_qualified_discovery_without_download_jobs(rig):
