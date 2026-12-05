@@ -198,6 +198,7 @@ py-modules = [
     "frozen_entry",
     "frozen_runtime",
     "funding",
+    "generation_prune",
     "group_sync",
     "growing_file",
     "growing_http",
