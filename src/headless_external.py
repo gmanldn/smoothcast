@@ -255,14 +255,15 @@ class ExternalPlayback:
         local = callable(getattr(self.indexer(), "search_rows", None))
         if not ((enabled and callable(getattr(base, "youtube_duration", None)))
                 or (title_enabled and callable(getattr(base, "title_duration", None))) or local
-                or (self.duration_cache is not None and (enabled or title_enabled))):
+                or self.duration_cache is not None):
             if self._observer is not None:
                 self._observer.reset()
             return None, None
         if self._wrapper is None or self._wrapper.base is not base:
             from library_runtime import LibraryDurationProvider
             self._wrapper = LibraryDurationProvider(base, self.indexer)
-        if self._observer is None or self._observer.provider is not self._wrapper:
+        if (self._observer is None or self._observer.provider is not self._wrapper
+                or self._observer.knowledge is not self.duration_cache):
             def start(work):
                 return self._submit(work, done=self._refresh)
             self._observer = observation.Observation(self._wrapper, start, knowledge=self.duration_cache)

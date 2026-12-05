@@ -57,14 +57,14 @@ class Observation:
                 seconds = local(query, cancelled)  # local library: no third party, no consent
             except (OSError, ValueError, TimeoutError):
                 pass
+        if not _valid_duration(seconds) and query and cache is not None and not cancelled():
+            seconds = cache.title_duration(query)
         if not _valid_duration(seconds) and query and network and not cancelled():
-            title_key = identity_key(query=query)
-            seconds = cache.get(title_key) if cache is not None and title_key else None
             lookup = getattr(self.provider, "title_duration", None)
-            if not _valid_duration(seconds) and callable(lookup) and not cancelled():
+            if callable(lookup):
                 seconds = lookup(query, cancelled)
                 if cache is not None and _valid_duration(seconds) and not cancelled():
-                    cache.put(title_key, seconds)
+                    cache.put_title(query, seconds)
         if not _valid_duration(seconds) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds)
@@ -77,7 +77,7 @@ class Observation:
     def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
         youtube_id = external_video_identity(info) if enabled else None
         local = callable(getattr(self.provider, "library_duration", None))
-        query = external_title_query(info) if (title_enabled or local) else None
+        query = external_title_query(info) if (title_enabled or local or self.knowledge is not None) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
         finite_hint = bool(youtube_id and isinstance(info, dict) and info.get("stream_type") == "BUFFERED")
