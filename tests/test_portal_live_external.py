@@ -608,3 +608,23 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
         expect(page.locator("#youtubeResults")).to_contain_text("Sintel trailer")
     assert not page.locator("#magnetAuthorised").is_checked()
     assert not page.locator("#youtubeAuthorised").is_checked()
+
+
+def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_media(external_page):
+    from playwright.sync_api import expect
+    page = external_page.page
+    expect(page.locator("#scBoot > .sc-cityscape")).to_have_count(1)
+    assert page.locator("#scBoot").is_hidden()
+    page.evaluate("window.scLivePoster.update({active:false,title:''},null,{})")
+    poster = page.locator("#livePoster")
+    expect(poster).to_have_attribute("data-idle", "true")
+    expect(poster.locator(".lp-card strong")).to_have_text("SmoothCast")
+    expect(poster.locator(".lp-card span")).to_have_text("Ready to play")
+    expect(poster.locator(".sc-cityscape")).to_be_visible()
+    expect(poster.locator(".lp-brand-mark")).to_be_visible()
+    page.evaluate("window.scLivePoster.update({active:true,title:'Actual film',session_id:'brand-regression'},null,{})")
+    expect(poster).to_have_attribute("data-idle", "false")
+    expect(poster.locator(".sc-cityscape")).to_be_hidden()
+    expect(poster.locator(".lp-brand-mark")).to_be_hidden()
+    expect(poster.locator(".lp-card strong")).to_have_text("Actual film")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

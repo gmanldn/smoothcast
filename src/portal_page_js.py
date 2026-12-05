@@ -4150,8 +4150,11 @@ function syncMediaSession(s){
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
   function show(d){
     if(!d||!d.ok){
-      btn.hidden=true;
-      if(line){line.hidden=false;line.dataset.tone="warn";line.textContent="Update status unavailable. Open Settings or retry after reconnecting."}
+      btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="warn";btn.dataset.statusDetail="Reconnecting";
+      delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.stash;
+      name("Update status unavailable","Open Settings or retry after reconnecting.");
+      btn.title="Update status unavailable. Open Settings or retry after reconnecting.";
+      if(line)line.hidden=true;
       return;
     }
     const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
@@ -4162,6 +4165,8 @@ function syncMediaSession(s){
       badge.textContent=label;badge.setAttribute("aria-label","Host version "+label);
     }
     const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
+    if(line){line.hidden=true;line.textContent="";delete line.dataset.tone}
+    delete btn.dataset.statusDetail;delete btn.dataset.statusTone;
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     const inst=d.install;
     if(line&&inst&&inst.available&&inst.restart_needed&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
@@ -4195,6 +4200,24 @@ function syncMediaSession(s){
       btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.updateAction="check";
     }
     else btn.hidden=true;
+    // Move routine state and full diagnostic copy into the header control.
+    const detail=line?.textContent||d.message||"";
+    const tone=line?.dataset.tone||h?.tone||"";
+    if(btn.hidden){
+      btn.hidden=false;btn.disabled=true;
+      name(h?.headline||(d.state==="current"?"Up to date":"Update status"),detail);
+    }
+    if(d.state==="current"){btn.dataset.statusDetail="Up to date";btn.dataset.statusTone="ok"}
+    else if(d.state==="available"||d.state==="deferred"){
+      btn.dataset.statusDetail=d.target_version||"Ready";
+      btn.dataset.statusTone="warn";
+    }else if(d.state==="checking"||d.state==="updating"||d.state==="restarting"){
+      btn.dataset.statusDetail="In progress";
+    }else if(tone==="warn"){btn.dataset.statusDetail="See details";btn.dataset.statusTone="warn"}
+    if(tone==="warn")btn.dataset.statusTone="warn";
+    btn.title=[btn.title,detail].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" — ");
+    if(detail)btn.setAttribute("aria-label",btn.textContent+". "+detail);
+    if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
   async function load(){
@@ -4244,14 +4267,14 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
-      if(d.armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent=d.message||"Restart armed: it happens automatically when casting stops."}
+      if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
       if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       rollOver();
     }catch(e){
       showError("errorDash",e.message);
-      if(line){line.hidden=false;line.dataset.tone="warn";line.textContent=e.message||"Update request failed."}
+      btn.dataset.statusTone="warn";btn.dataset.statusDetail="Retry";btn.title=e.message||"Update request failed.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true;
       busy=false;btn.disabled=false;
     }
   });

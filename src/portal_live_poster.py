@@ -15,6 +15,9 @@ it room snapshots through ``window.scLivePoster.update`` and scrub positions thr
 """
 from __future__ import annotations
 
+import portal_brand_scene
+import smoothcast_assets
+
 SETTLE_MS = 250
 RETRY_MS = 500
 MAX_TRIES = 8
@@ -50,7 +53,10 @@ fig.setAttribute("role","img");fig.setAttribute("aria-label","Preview");
 const layers=[document.createElement("canvas"),document.createElement("canvas")];
 const card=document.createElement("div"),cardTitle=document.createElement("strong"),cardNote=document.createElement("span");
 const caption=document.createElement("figcaption");
-card.className="lp-card";card.append(cardTitle,cardNote);
+card.className="lp-card";
+const brand=document.getElementById("scIdleBrand")?.content?.cloneNode(true);
+if(brand)card.append(brand);
+card.append(cardTitle,cardNote);
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
 let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
     frameFlight=null,retryTimer=null,settleTimer=null,front=0,coverTries=0;
@@ -169,8 +175,8 @@ window.scLivePoster={
       external?"external:"+String(s.title):"idle";
     if(next===key)return; // the same media: never repaint, whatever the status says
     key=next;coverToken=nextCover;fig.dataset.external=String(external);
-    fig.hidden=false;lpReset(s);
-    if(!active&&!external){cardTitle.textContent="No media loaded";cardNote.textContent="Choose something to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","Preview: no media loaded")}
+    fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s);
+    if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
     else if(external){
       cardTitle.textContent="";
       cardNote.textContent=coverToken?"Finding artwork…":"Preview unavailable";
@@ -195,4 +201,7 @@ window.scLivePoster={
 
 def panel_html() -> str:
     """Style and script; the script moves its figure into the Now Playing card."""
-    return f"<style>{CSS}</style><script type=\"text/javascript\">{SCRIPT}</script>"
+    scene = portal_brand_scene.city_svg("idle")
+    mark = smoothcast_assets.brand_svg("scIdle")
+    return (f'<template id="scIdleBrand">{scene}<div class="lp-brand-mark">{mark}</div></template>'
+            f'<style>{CSS}</style><script type="text/javascript">{SCRIPT}</script>')

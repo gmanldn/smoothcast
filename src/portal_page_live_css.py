@@ -99,3 +99,37 @@ LIVE_CSS += r"""
   #homePanel .home-player-column{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr)}
 }
 """
+
+
+LIVE_CSS += r"""
+/* Shared cinematic scene: decoration only, no external assets or loading delay. */
+#scBoot{overflow:hidden;isolation:isolate;background:#071326}
+#scBoot>.sc-cityscape{position:absolute;inset:0;width:100%;height:100%;margin:0;z-index:-2;pointer-events:none}
+#scBoot::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 43%,rgba(3,10,24,.82),rgba(3,10,24,.28) 48%,rgba(3,10,24,.14) 70%);pointer-events:none}
+#scBoot>strong,#scBoot>span,#scBootHint{position:relative;color:#f2f7ff;text-shadow:0 2px 16px #030a18}
+#scBoot>svg:not(.sc-cityscape){filter:drop-shadow(0 0 18px #168dcc66)}
+#scBoot>span{font-size:clamp(.86rem,2.5vw,1.12rem);letter-spacing:.08em}
+#scBoot #scBootHint{color:#d8e7f8}
+#livePoster .lp-card>.sc-cityscape,#livePoster .lp-brand-mark{display:none}
+#livePoster[data-idle="true"] .lp-card{isolation:isolate;gap:3px;background:#09172b;padding:8px;color:#f2f7ff}
+#livePoster[data-idle="true"] .lp-card>.sc-cityscape{display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-2;pointer-events:none}
+#livePoster[data-idle="true"] .lp-card::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at center,#030a18bd,transparent 90%)}
+#livePoster[data-idle="true"] .lp-brand-mark{display:block;width:clamp(28px,5vw,44px);line-height:0;filter:drop-shadow(0 0 8px #168dcc66)}
+#livePoster .lp-brand-mark svg{width:100%;height:auto}
+#livePoster[data-idle="true"] .lp-card strong{font-size:clamp(.85rem,1.4vw,1.1rem);letter-spacing:-.02em}
+#livePoster[data-idle="true"] .lp-card span{color:#d8e7f8;font-size:.72rem}
+#playback #livePoster[data-idle="true"]{border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));box-shadow:0 4px 18px #030a1833}
+#dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{padding:12px 14px;border-radius:var(--r-md)}
+#dashboard #homePanel #quickCastCard .actions{gap:6px}
+#dashboard #homePanel #quickCastCard #identifyExternal{grid-column:1/-1;min-height:44px;font-size:.84rem;text-wrap:balance}
+#dashboard #homePanel #quickCastCard .primary-action{min-height:44px}
+#playback .np-timeline{padding:6px 9px;margin:8px 0}
+#playback .np-audio{margin-top:6px;padding-top:6px}
+#playback .np-fine{margin-top:6px}
+#appBar #updateBtn{border-radius:var(--sc-radius-pill);min-height:44px;max-width:13rem;line-height:1.16}
+#appBar #updateBtn:not([hidden]){display:inline-block}
+#appBar #updateBtn[data-status-detail]:not([data-status-detail=""])::after{content:attr(data-status-detail);display:block;font-size:.67rem;font-weight:500;opacity:.85;margin-top:2px}
+#appBar #updateBtn[data-status-tone="warn"]{border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn[data-status-tone="ok"]{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));color:var(--text)}
+@media(max-width:560px){#appBar #updateBtn{max-width:34%}#appBar #updateBtn::after{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+"""
