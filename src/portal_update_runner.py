@@ -8,6 +8,7 @@ caller injects the checkout/installation ``root``, a ``busy`` probe and a
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 import time
 from typing import Callable
 
@@ -40,7 +41,8 @@ def is_portable_root(root: Path, env) -> bool:
 
 
 def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
-                 quit_app: Callable[[], None], idle_only: bool = False):
+                 quit_app: Callable[[], None], idle_only: bool = False,
+                 transfers_active: Callable[[], bool] | None = None):
     """Pick the frozen, installed or checkout updater for *root*."""
     channel = settings.UpdateSettings.from_config(cfg).channel
     import os
@@ -105,7 +107,10 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 return PersistentStageRunner(
                     runner, lambda: auto_update.setting_enabled(install_root),
                     bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
-                    busy=busy, quit_app=quit_app)
+                    busy=busy, quit_app=quit_app,
+                    settle=(lambda tip: auto_update.settle_service_generation(
+                        install_root, stage_root / tip[:12], tip, transfers_active=transfers_active))
+                    if transfers_active is not None else None)
             return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
             import error_log
@@ -117,7 +122,8 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
             error_log.log_throttled("installed_update_init", f"Installed updater initialization failed ({reason})",
                                     code="app.update_init_failed")
             return RetryableInitRunner(channel, reason, lambda: build_runner(
-                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only),
+                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only,
+                transfers_active=transfers_active),
                 service_owned=idle_only and os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") == "1")
     repo, bounce = root, None
 
@@ -195,9 +201,11 @@ class PersistentStageRunner:
     MIN_UPTIME_S = 120.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
-                 clock=time.monotonic, min_uptime=MIN_UPTIME_S):
+                 clock=time.monotonic, min_uptime=MIN_UPTIME_S, settle=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
+        self._settle = settle
+        self._cycle = threading.Lock()
         self._restarting = False
         self._clock, self._min_uptime = clock, min_uptime
         self._started = clock()
@@ -215,11 +223,26 @@ class PersistentStageRunner:
         return result
 
     def check(self):
-        if self.enabled() and not self._restarting:
-            self.runner.check()
-            if self.runner.snapshot().get("state") == "available":
-                self._try_bounce()
-        return self.snapshot()
+        if not self._cycle.acquire(blocking=False):
+            return self.snapshot()
+        try:
+            if self.enabled() and not self._restarting:
+                self.runner.check()
+                if self.runner.snapshot().get("state") == "available":
+                    if self._settle is None:
+                        self._try_bounce()
+                    else:
+                        tip = self.runner.tip
+                        if tip and self.enabled():
+                            try:
+                                result = self._settle(tip)
+                            except Exception:  # noqa: BLE001 - uncertain is never permission to bounce
+                                result = False
+                            if result is None:
+                                self._try_bounce()
+            return self.snapshot()
+        finally:
+            self._cycle.release()
 
     def _try_bounce(self):
         if self._bounce is None or self._busy is None or self._quit is None:
@@ -305,5 +328,6 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
             stop.set()
 
         runner = IdleDaemonRunner((build or build_runner)(
-            cfg, root=root, busy=busy, quit_app=quit_when_idle, idle_only=True))
+            cfg, root=root, busy=busy, quit_app=quit_when_idle, idle_only=True,
+            transfers_active=lambda: room_transfers_active(hosted.server)))
     hosted.server.update_runner = runner
