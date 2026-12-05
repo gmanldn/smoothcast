@@ -570,6 +570,7 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
 # Pin the published infohash; never trust a replacement torrent or its trackers.
 _WEBTORRENT_FILMS = (
     ("Big Buck Bunny", "big-buck-bunny", "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
+    ("Cosmos Laundromat", "cosmos-laundromat", "c9e15763f722f23e98a29decdfae341b98d53056"),
     ("Sintel", "sintel", "08ada5a7a6183aae1e09d831df6748d566095a10"),
     ("Tears of Steel", "tears-of-steel", "209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
 )
