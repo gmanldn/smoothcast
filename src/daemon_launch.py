@@ -93,7 +93,7 @@ def portal_environment(cfg: dict, env: Mapping[str, str], *,
     """``SMOOTHCAST_PORTAL_*`` for the daemon, from the same settings the window used.
 
     Same choices as the GTK portal: the private LAN address, the persisted
-    ``portal_port`` (0 = pick one and let the daemon persist it) and the house PIN
+    ``portal_port`` (automatic 8080 unless explicitly chosen) and the house PIN
     setting. Variables the caller already set win, so the headless harness keeps working.
     """
     if pick_ip is None:
@@ -102,7 +102,8 @@ def portal_environment(cfg: dict, env: Mapping[str, str], *,
     portal = settings.PortalSettings.from_config(cfg)
     chosen = {
         "SMOOTHCAST_PORTAL_BIND": pick_ip() or "127.0.0.1",  # no LAN: still serve this machine
-        "SMOOTHCAST_PORTAL_PORT": str(portal.port),
+        "SMOOTHCAST_PORTAL_PORT": str(portal.port if cfg.get("portal_port_custom") is True
+                                      and 49152 <= portal.port <= 65535 else 8080),
         "SMOOTHCAST_PORTAL_PIN_REQUIRED": "1" if portal.house_pin else "0",
     }
     return {key: env.get(key) or value for key, value in chosen.items()}

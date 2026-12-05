@@ -336,6 +336,9 @@ class HostedPortal:
         host._portal = SimpleNamespace(server=self.server)
         self.port = int(self.server.server_address[1])
         self.url = f"http://{self.server.server_address[0]}:{self.port}/"
+        if self.port_fallback:
+            print(f"SmoothCast: requested room port {address[1]} is occupied; using {self.url}. "
+                  "The preferred port will be retried on the next launch.", file=sys.stderr, flush=True)
         # Links, library, serve thread, presence and mesh, in the desktop room's order.
         headless_portal_room.start(self, uploads.root)
 
@@ -356,9 +359,9 @@ class HostedPortal:
                           code="runtime.background_job_failed")
 
     def persist_port(self) -> None:
-        """Remember the bound port (as the window did) so the URL stays stable."""
-        if settings.PortalSettings.from_config(self.host.cfg).port != self.port:
-            self.host.cfg["portal_port"] = self.port
+        """Migrate legacy automatically saved ports, never persist a fallback."""
+        if self.host.cfg.get("portal_port_custom") is not True and self.host.cfg.get("portal_port", 0):
+            self.host.cfg["portal_port"] = 0
             self.host._save(self.host.cfg)
 
     def close(self) -> None:

@@ -62,6 +62,8 @@ def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
     except settings_catalog.HostSettingError as exc:
         raise PortalRequestError(400, exc.message) from exc
     cfg[key] = value
+    if key == "portal_port":
+        cfg["portal_port_custom"] = value != 0
     if key == "color_scheme":
         # A fixed scheme ends time-of-day switching, as in desktop Preferences.
         cfg["auto_theme"] = False

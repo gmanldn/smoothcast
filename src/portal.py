@@ -104,14 +104,15 @@ QUEUE_COMMAND_CAPACITY = 512
 CLIENT_SCHEMA = 1
 MIN_PORT = 49152
 MAX_PORT = 65535
+DEFAULT_ROOM_PORT = 8080
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
-    """First install chooses a high-range port; later installs reuse saved port."""
+    """Automatic startup uses the canonical port; fixed high ports remain supported."""
     if type(value) is not int:
         raise ValueError("Room port must be an integer")
     if value == 0:
-        return MIN_PORT + pick(MAX_PORT - MIN_PORT + 1)
+        return DEFAULT_ROOM_PORT
     if not MIN_PORT <= value <= MAX_PORT:
         raise ValueError("Room port must be between 49152 and 65535")
     return value
@@ -134,6 +135,13 @@ def bind_room_server(address, pin, dispatch, **kwargs):
     except OSError as exc:
         if not _port_is_taken(exc):
             raise
+        if address[1] == DEFAULT_ROOM_PORT:
+            for port in range(DEFAULT_ROOM_PORT + 1, DEFAULT_ROOM_PORT + 10):
+                try:
+                    return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), True
+                except OSError as collision:
+                    if not _port_is_taken(collision):
+                        raise
         return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
 
