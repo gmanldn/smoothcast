@@ -32,6 +32,7 @@ from collections.abc import Callable
 import cast_first_paint
 import castctl
 import external_duration_observation as observation
+import media_knowledge
 import playback_state
 from config_defaults import DEFAULTS
 
@@ -121,7 +122,7 @@ class ExternalPlayback:
         self.on_change = on_change
         self._clock = clock
         self._lock = threading.RLock()
-        self.duration_cache = None
+        self.duration_cache: media_knowledge.MediaKnowledge | None = None
         self._observer: observation.Observation | None = None
         self._wrapper = None
         self._own_content: str | None = None
