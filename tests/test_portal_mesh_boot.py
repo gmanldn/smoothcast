@@ -97,6 +97,11 @@ class EventSource{
   tick();assert.equal(pending.length,4,"new session can retry");
   document.hidden=true;vis();
   assert.equal(pending[3].signal.aborted,true,"tab hide aborts discovery");
+  document.hidden=false;vis();assert.equal(pending.length,5);
+  const deadline=[...timers.values()].find(t=>t.ms===10000);
+  assert.ok(deadline,"snapshot has a bounded deadline");deadline.fn();
+  assert.equal(pending[4].signal.aborted,true,"stalled snapshot is aborted");
+  assert.ok([...timers.values()].some(t=>t.ms===3000),"retry is scheduled");
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(
@@ -215,6 +220,11 @@ class EventSource{
   assert.equal(applied.length,2);assert.equal(scheduled,0);
   dash.hidden=true;close();syncHeartbeat();
   assert.equal(second.closed,true);
+  dash.hidden=false;csrf=meshSession="four";
+  open();const third=streams[2];third.readyState=0;third.onerror();
+  assert.equal(third.closed,true,"native reconnect must be cancelled");
+  assert.equal(scheduled,1,"one controlled recovery");
+  third.onerror();assert.equal(scheduled,1,"obsolete errors cannot schedule another recovery");
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     result = subprocess.run(["node", "-"], input=harness + methods + scenario,
