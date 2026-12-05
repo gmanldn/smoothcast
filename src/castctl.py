@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+import errors
 import frozen_runtime
 import paths
 import task_runtime
@@ -245,8 +246,6 @@ def _catt_info(device: str, timeout: float = 8) -> ReceiverInfo | None:
 
 def _record_code(code: str, context: object) -> None:
     """Tag catt failures with the same catalogue codes as the PyChromecast backend (#207)."""
-    import errors
-
     errors.record(code, context)
 
 
