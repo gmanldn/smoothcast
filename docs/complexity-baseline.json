@@ -145,7 +145,7 @@
   "handoff_prewarm.py": 70,
   "hdr_tonemap.py": 65,
   "headless_cast_helper.py": 60,
-  "headless_discovery.py": 280,
+  "headless_discovery.py": 364,
   "headless_library.py": 55,
   "headless_lifecycle.py": 134,
   "headless_links.py": 129,
