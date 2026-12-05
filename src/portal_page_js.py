@@ -1218,7 +1218,7 @@ function renderStreamHealth(measured){
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
-  if(line){const text=ext?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
+  if(line){const text=ext?"From "+(s.external_app||"another app"):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
   if(!art)return;const src=ext?s.external_art:"";
   if(src){if(art.getAttribute("src")!==src)art.setAttribute("src",src);art.alt="Artwork for "+s.title;art.hidden=false;if(poster)poster.hidden=true}
   else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
@@ -1309,7 +1309,7 @@ function applyStatus(d){
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why=s.external_provenance?"Length reported by "+s.external_provenance:"";if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",live:"Live stream"}[s.external_provenance]||"";if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -1375,7 +1375,7 @@ function paintLiveSnapshot(s){
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   monitorText("title",nowPlayingTitle(titleCopy));$("title").title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
-  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";app.hidden=!s.external_view}
+  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
   const details=[s.active&&s.media_details,s.active&&s.media_size].filter(Boolean).join(" · "),nd=$("nowDetails");if(nd){nd.textContent=details;nd.hidden=!details}
   const h=$("idleHint");if(h)h.hidden=s.active||s.preparing||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(s.state.toUpperCase());
   const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");

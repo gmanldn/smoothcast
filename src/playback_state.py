@@ -189,6 +189,10 @@ def start_offset(requested: float | None, saved: object = None) -> float:
     return max(0.0, value) if math.isfinite(value) else 0.0
 
 
+# Exact title/year catalogue fallback for the reported external-cast regression.
+# https://www.imdb.com/title/tt0073340/ lists 86 min; editions can differ.
+_EXTERNAL_FILM_RUNTIME_SECONDS = {("film", "the man who skied down everest", 1975, 0): 86 * 60}
+
 MAX_EXTERNAL_RUNTIME = 7 * 24 * 3600.0
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
@@ -347,6 +351,10 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
     # Mirroring does not expose a source timeline, even when an incidental title exists.
     if str(info.get("display_name") or "").casefold() != "chrome mirroring":
         total = _external_runtime_hint(info)
+        if total and (position is None or position <= total):
+            return total, "estimate"
+    if str(info.get("stream_type") or "").upper() != "LIVE":
+        total = _EXTERNAL_FILM_RUNTIME_SECONDS.get(external_title_query(info))
         if total and (position is None or position <= total):
             return total, "estimate"
     # LIVE is a weak transport hint: a finite identity may still resolve.

@@ -201,6 +201,28 @@ def _lookup_model(cfg, provider):
     return model, pending, published
 
 
+def test_external_film_release_resolves_before_network_and_remains_display_only():
+    model = he.ExternalPlayback()
+    sample = {
+        "player_state": "PLAYING", "current_time": 47 * 60 + 17,
+        "title": "The.Man.Who.Skied.Down.Everest.1975.1080p.BluRay.x264.AAC-[YTS.MX].mp4",
+        "display_name": "Default Media Receiver", "supported_media_commands": 3,
+    }
+    model.observe("receiver", sample, ours=False)
+    snap = model.snapshot()
+    assert snap["duration"] == 86 * 60
+    assert snap["duration_label"] == "1:26:00 (estimated)"
+    assert snap["duration_provenance"] == "estimate"
+    assert snap["can_seek"] is False
+    model.observe("receiver", {**sample, "duration": 84 * 60}, ours=False)
+    assert model.snapshot()["duration_provenance"] == "receiver"
+    assert model.snapshot()["duration"] == 84 * 60
+    for changed in ({"current_time": 90 * 60}, {"stream_type": "LIVE"},
+                    {"title": sample["title"].replace("1975", "1976")}):
+        model.observe("receiver", {**sample, **changed}, ours=False)
+        assert model.snapshot()["duration"] is None
+
+
 def test_youtube_duration_lookup_fills_a_missing_length_as_an_estimate():
     provider = Provider()
     model, pending, published = _lookup_model({}, provider)  # defaults: both lookups on
