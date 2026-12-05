@@ -516,3 +516,18 @@ def test_paired_sender_browser_timeline_pause_expiry_and_new_source(external_pag
     expect(page.locator("#duration")).to_have_text("2:00:00")
     assert page.evaluate("window.senderJourney === document.querySelector('#playback')")
     assert not room.actions
+
+
+def test_external_acquisition_action_is_on_home_and_only_accepts_current_external_identity():
+    assert "ID External Stream &amp; Download Automatically" in _home()
+    assert _home().count('id="identifyExternal"') == 1
+    assert _home().index('id="homeAddToggle"') < _home().index('id="identifyExternal"')
+    source = _function("externalAcquireIdentity")
+    checks = r"""
+const assert=require("node:assert/strict");
+assert.equal(externalAcquireIdentity({state:"IDLE"}),null);
+assert.equal(externalAcquireIdentity({state:"PLAYING",external:{acquisition:{youtube_id:"abcdefghijk"}}}),null);
+assert.deepEqual(externalAcquireIdentity({state:"EXTERNAL",external:{acquisition:{youtube_id:"abcdefghijk",query:"film (2020)"}}}),{id:"abcdefghijk",query:"film (2020)",mirror:false});
+assert.deepEqual(externalAcquireIdentity({state:"EXTERNAL",external:{duration_provenance:"mirroring",acquisition:{youtube_id:"http://private",query:null}}}),{id:null,query:null,mirror:true});
+"""
+    subprocess.run(["node", "-"], input=source+checks, text=True, check=True, timeout=10)
