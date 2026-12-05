@@ -294,6 +294,21 @@ def _generic_external_title(value, info):
         isinstance(app, str) and name == app.strip().casefold())
 
 
+def _mirror_media_title(info):
+    """Sender evidence only: never use an app label or raw source URL as a title."""
+    meta = info.get("media_metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    status = info.get("status_text")
+    sender = re.fullmatch(r"(?i)casting\s*:\s*(.+)", status.strip()) if isinstance(status, str) else None
+    for value in (meta.get("title"), info.get("title"), sender[1] if sender else None):
+        if (_generic_external_title(value, info) or len(value) > 256
+                or any(not ch.isprintable() or ch in "/\\@" for ch in value)
+                or "://" in value):
+            continue
+        return value.strip()
+    return None
+
+
 # Only explicit technical release markers, not words such as "web" or "proper"
 # which may be part of a real title. No source URLs or paths are parsed.
 _RELEASE_NOISE = re.compile(
@@ -316,9 +331,7 @@ def external_title_query(info: dict | None) -> tuple | None:
     if external_is_mirroring(info):
         # The generic receiver title is not the mirrored tab's content.
         # Only explicit media metadata can identify a catalogue candidate.
-        title = meta.get("title")
-        if _generic_external_title(title, info):
-            title = None
+        title = _mirror_media_title(info)
         if external_video_identity(info):
             return None  # inconsistent app/media status: do not borrow a previous video ID
     else:
@@ -516,6 +529,8 @@ def external_display_clock(info: dict | None, state: str,
 def _external_title(fields: dict) -> str:
     meta = fields.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
+    if external_is_mirroring(fields):
+        return _mirror_media_title(fields) or "Title unavailable"
     values = (meta.get("title"), fields.get("title"), meta.get("subtitle"), meta.get("artist"))
     for value in values:
         if not _generic_external_title(value, fields):
