@@ -191,7 +191,7 @@ def test_completed_media_is_enumerable_after_manager_restart(tmp_path):
         entries = recovered.completed_media()
         assert entries == [{"id": upload_id, "name": "film.mkv", "size": 3,
                             "path": tmp_path / f"{upload_id}.mkv"}]
-        assert recovered._uploads == {}  # Inventory does not recreate playback intent.
+        assert recovered.status("owner", upload_id)["dispatch_state"] == "not_submitted"  # No playback replay.
     finally:
         recovered.close()
 
@@ -481,3 +481,47 @@ def test_cancel_is_not_undone_by_graceful_bounce(tmp_path):
         assert not (tmp_path / f"{uid}.partial").exists()
     finally:
         second.close()
+
+
+def test_accepted_receipt_survives_restart_and_does_not_redispatch(tmp_path, monkeypatch):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    old, new = "p" * 43, "n" * 43
+    uid = first.create(old, "film.mkv", 3)["id"]
+    first.append(old, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    path, _, dispatch = first.finalize(old, uid)
+    assert dispatch
+    first.finish_dispatch(old, uid, accepted=True)
+    assert first.status(old, uid)["receipt_saved"]
+    first.close()
+    second = portal_uploads.UploadManager(tmp_path, clock=lambda: 101.0)
+    try:
+        assert second.rebind_recovered_owner(old, new) == 1
+        with pytest.raises(portal_uploads.UploadError):
+            second.status(old, uid)
+        status = second.status(new, uid)
+        assert status["complete"] and status["receipt_saved"]
+        assert status["dispatch_state"] == "accepted"
+        assert second.finalize(new, uid) == (path, "film.mkv", False)
+        assert path.read_bytes() == b"abc"
+    finally:
+        second.close()
+
+
+def test_receipt_write_failure_retries_storage_not_room_action(tmp_path, monkeypatch):
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
+    uid = first.create("owner", "film.mkv", 3)["id"]
+    first.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    assert first.finalize("owner", uid)[2]
+    write = first._write_metadata
+
+    def fail(_upload):
+        raise OSError("simulated disk full")
+
+    monkeypatch.setattr(first, "_write_metadata", fail)
+    with pytest.raises(portal_uploads.UploadError, match="receipt"):
+        first.finish_dispatch("owner", uid, accepted=True)
+    assert not first.status("owner", uid)["receipt_saved"]
+    monkeypatch.setattr(first, "_write_metadata", write)
+    assert first.finalize("owner", uid)[2] is False
+    assert first.status("owner", uid)["receipt_saved"]
+    first.close()

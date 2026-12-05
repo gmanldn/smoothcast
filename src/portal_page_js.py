@@ -2567,6 +2567,18 @@ async function restoreUpload(){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
+        if(state.complete===true&&state.receipt_saved===true&&state.dispatch_state==="accepted"){
+          monitorText("transferFileName",record.name);
+          monitorText("transferDelivery",state.queue_only?"Queue addition previously accepted":"Playback request previously accepted");
+          transferView("deliver",record.size,record.size,"Recovered saved delivery receipt",state.queue_only);
+          monitorText("transferOperation","Verified media saved");
+          $("transferEta").textContent="Receipt recovered";
+          showError("uploadStatus",state.queue_only?"Upload safely saved; queue addition previously accepted.":"Upload safely saved; playback request previously accepted. Check Now Playing.");
+          transferEvent("Recovered saved delivery receipt after reconnect");
+          await uploadStorage("readwrite",store=>store.delete(record.id));
+          void refresh();
+          continue;
+        }
         const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
         pendingUpload={...record,chunkSize:initialUploadChunkSize(serverLimit,record.chunkSize),
           received:state.received,queueOnly:state.queue_only??record.queueOnly,roomTransferId:state.room_transfer_id};

@@ -307,6 +307,7 @@ class _Upload:
     cast_submitted: bool = False
     dispatch_pending: bool = False
     dispatch_queue_only: bool | None = None
+    receipt_saved: bool = False
     # "idle" -> "requested" -> "active"/"declined"; early casting state.
     early_cast: str = "idle"
     early_retry_at: float = 0.0
@@ -636,6 +637,8 @@ class UploadManager:
             "batch_index": upload.batch_index,
             "batch_total": upload.batch_total,
         }
+        if upload.cast_submitted and upload.media_catalogued:
+            metadata["accepted_queue"] = upload.dispatch_queue_only
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         store.replace_bytes(self._metadata_path(upload.upload_id), raw)
         self._sync_directory()
@@ -681,7 +684,39 @@ class UploadManager:
                         or type(data.get("audio_only")) is not bool
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
+                accepted = data.get("accepted_queue")
+                if "accepted_queue" in data:
+                    if type(accepted) is not bool or committed != size:
+                        raise ValueError("invalid delivery receipt")
                 partial = self.root / f"{upload_id}.partial"
+                if accepted is not None:
+                    # A receipt records historical acceptance, not live playback.
+                    # Keep its identity separate from resumable partial slots.
+                    try:
+                        record = self._media_catalogue().get(upload_id)
+                    except (OSError, ValueError, sqlite3.Error):
+                        continue
+                    if (record is None or record.state != "published"
+                            or (record.location_key, record.display_name, record.byte_length)
+                            != (upload_id, name, size)):
+                        continue
+                    final = self.root / f"{upload_id}{suffix}"
+                    if not final.exists():
+                        final = partial  # completed progressive source on non-link filesystem
+                    info = final.lstat()
+                    if final.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                        continue
+                    receipt = _Upload(
+                        upload_id, data["owner"], name, suffix, size, partial,
+                        created_at=float(created_at), last_at=float(last_at),
+                        received=size, committed=size, queue_only=accepted,
+                        audio_only=audio_only, recovered=True, complete_path=final,
+                        directory_synced=True, media_validated=True, media_catalogued=True,
+                        media_digest=record.digest, cast_submitted=True,
+                        dispatch_queue_only=accepted, receipt_saved=True)
+                    with self._lock:
+                        self._uploads[upload_id] = receipt
+                    continue
                 promoted = None
                 recovered_digest = None
                 try:
@@ -730,7 +765,7 @@ class UploadManager:
                     batch_total=(data.get("batch_total") if type(data.get("batch_total")) is int else 0),
                 )
                 with self._lock:
-                    if len(self._uploads) < MAX_ACTIVE_UPLOADS:
+                    if sum(row.complete_path is None for row in self._uploads.values()) < MAX_ACTIVE_UPLOADS:
                         self._uploads[upload_id] = upload
             except FileNotFoundError:
                 # A finalized or cancelled upload may have lost its partial
@@ -971,8 +1006,10 @@ class UploadManager:
         rebound = 0
         for upload in uploads:
             with upload.lock:
-                if (upload.cancelled or not upload.recovered or not upload.queue_only
-                        or (upload.complete_path is not None and upload.recovered_final_digest is None)
+                if (upload.cancelled or not upload.recovered
+                        or (not upload.queue_only and not upload.receipt_saved)
+                        or (upload.complete_path is not None and upload.recovered_final_digest is None
+                            and not upload.receipt_saved)
                         or upload.last_at > now or now - upload.last_at > PARTIAL_TTL_SECONDS
                         or not hmac.compare_digest(upload.owner, previous_key)):
                     continue
@@ -1025,6 +1062,7 @@ class UploadManager:
                     "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
+                    "receipt_saved": upload.receipt_saved,
                     "dispatch_state": ("accepted" if upload.cast_submitted else
                                        "pending" if upload.dispatch_pending else "not_submitted")}
 
@@ -1488,13 +1526,25 @@ class UploadManager:
             if not upload.media_catalogued:
                 self._persist_media_record(upload, "published")
                 upload.media_catalogued = True
-            # Complete uploads no longer need a partial-transfer checkpoint.
-            self._remove_metadata(upload_id)
+            # Keep the owner-bound checkpoint until acceptance is persisted.
+            # A failed receipt write must retry the write, never the room action.
+            if upload.cast_submitted and not upload.receipt_saved:
+                self._save_receipt(upload)
             should_dispatch = not upload.cast_submitted
             if should_dispatch:
                 upload.dispatch_pending = True
                 upload.dispatch_queue_only = intent
             return upload.complete_path, upload.name, should_dispatch
+
+    def _save_receipt(self, upload: _Upload) -> None:
+        if not upload.media_catalogued or not upload.directory_synced:
+            raise UploadError(409, "Media storage is not committed")
+        try:
+            upload.last_at = self._clock()
+            self._write_metadata(upload)
+        except OSError as exc:
+            raise UploadError(507, "Media saved; delivery receipt could not be saved. Retry shortly.") from exc
+        upload.receipt_saved = True
 
     def finish_dispatch(self, owner: str, upload_id: str, *, accepted: bool) -> None:
         upload = self._get(owner, upload_id)
@@ -1506,6 +1556,8 @@ class UploadManager:
                 upload.cast_submitted = accepted
                 if not accepted:
                     upload.dispatch_queue_only = None
+            if accepted and upload.cast_submitted and not upload.receipt_saved:
+                self._save_receipt(upload)
 
     def cancel(self, owner: str, upload_id: str) -> None:
         upload = self._get(owner, upload_id)
@@ -1543,7 +1595,15 @@ class UploadManager:
                     targets.append(upload)
                     self._uploads.pop(upload_id, None)
         for upload in targets:
-            if upload.cast_submitted or upload.dispatch_pending or upload.keep_partial:
+            if upload.cast_submitted:
+                # Invalidate the historical receipt without deleting the media.
+                if upload.lock.acquire(blocking=False):
+                    try:
+                        self._remove_metadata(upload.upload_id)
+                    finally:
+                        upload.lock.release()
+                continue
+            if upload.dispatch_pending or upload.keep_partial:
                 continue  # May be in use by a locally owned receiver session.
             if not upload.lock.acquire(blocking=False):
                 continue
