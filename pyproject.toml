@@ -244,6 +244,7 @@ py-modules = [
     "known_nodes",
     "lan_address",
     "lan_budget",
+    "lan_entry_check",
     "lan_guard",
     "lan_interfaces",
     "lan_tls_policy",

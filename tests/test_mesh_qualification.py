@@ -1,6 +1,6 @@
-"""Seeded virtual-time mesh qualification under concurrent bulk traffic (#1236).
+"""Mesh qualification under concurrent bulk traffic and loop saturation (#1236).
 
-Models only: no sockets, threads, wall clock or hardware. Control messages
+The virtual-time cases use no sockets, threads, wall clock or hardware. Control messages
 (ACK, receipt, commit fan-out, votes) cross a LAN link with RTT <= 10 ms that
 also carries 0-3 bulk transfers. Two transports are compared: the shared FIFO
 (bulk frames head-of-line block control) and the reserved urgent lane (#1230),
@@ -8,12 +8,17 @@ which is bounded by one in-flight bulk frame. Gates: p95 local ACK < 50 ms,
 control receipt < 100 ms, slowest-subscriber commit convergence < 250 ms,
 election recovery <= 2 s after dead detection. Failed/unknown samples are
 counted, never filtered. Results are simulated, not a real-network number.
+The loopback case exercises real HTTP dispatch with both routine timer heaps full.
 """
+from concurrent.futures import Future
+from contextlib import ExitStack
 import random
 from dataclasses import dataclass, field
 
 import pytest
 
+import mesh_http
+import mesh_udp
 from mesh_roles import VoteRequest, VoteState, VoterConfig, consider_vote, election_majority
 from mesh_sim import percentile
 
@@ -101,6 +106,40 @@ def test_reserved_control_lane_meets_gates_under_bulk_traffic(nodes, bulk):
 def test_shared_fifo_fails_the_gate_so_the_harness_can_fail():
     rep = run_control(5, 3, seed=1, urgent=False)
     assert percentile(rep.receipt, 95) >= 100
+
+
+@pytest.mark.integration
+def test_loopback_urgent_probe_survives_saturated_routine_timers(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 8)
+    received = []
+    routine, probe = Future(), Future()
+    with ExitStack() as cleanup:
+        client_loop, peer_loop = mesh_udp.MeshLoop(), mesh_udp.MeshLoop()
+        for loop in (client_loop, peer_loop):
+            cleanup.callback(loop.stop)
+            for _ in range(mesh_udp.MAX_PENDING_TIMERS):
+                assert not loop.call_later(60, lambda: None).cancelled
+            loop.start()
+
+        client = mesh_http.HttpRpc(client_loop, "127.0.0.1")
+        cleanup.callback(client.close)
+        peer = mesh_http.HttpRpc(peer_loop, "127.0.0.1")
+        cleanup.callback(peer.close)
+        peer.set_handler(lambda _source, payload: received.append(payload) or b"{}")
+        address = f"127.0.0.1:{peer.port}"
+
+        client.request(address, b"sync\n{}", lambda *result: routine.set_result(result))
+        # The peer refuses routine dispatch. The client still delivers the
+        # admitted request's outcome through its reserved completion lane.
+        assert routine.result(timeout=5) == (None, mesh_http.RETRYABLE_BUSY)
+        assert not received
+        assert peer_loop.timers_refused == 1
+        assert client_loop.timers_refused == 1
+
+        client.request(address, b"ping\n{}", lambda *result: probe.set_result(result))
+        assert probe.result(timeout=5) == (b"{}", None)
+        assert received == [b"ping\n{}"]
+        assert peer_loop.timers_refused == client_loop.timers_refused == 1
 
 
 @pytest.mark.parametrize("bulk", [0, 3])

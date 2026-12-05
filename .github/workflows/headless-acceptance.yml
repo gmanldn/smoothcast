@@ -8,13 +8,23 @@ on:
       - '.github/workflows/headless-acceptance.yml'
       - 'sc.py'
       - 'setup/daemon_default.py'
+      - 'setup/launch.py'
+      - 'src/sc_core_daemon.py'
+      - 'src/daemon_launch.py'
+      - 'src/daemon_service.py'
+      - 'tests/test_headless_e2e.py'
+      - 'tests/test_headless_e2e_fakecast.py'
+      - 'tests/test_daemon_default_launch.py'
   pull_request:
     branches: [develop]
     paths:
       - '.github/workflows/headless-acceptance.yml'
       - 'sc.py'
       - 'setup/daemon_default.py'
+      - 'setup/launch.py'
       - 'src/sc_core_daemon.py'
+      - 'src/daemon_launch.py'
+      - 'src/daemon_service.py'
       - 'tests/test_headless_e2e.py'
       - 'tests/test_headless_e2e_fakecast.py'
       - 'tests/test_daemon_default_launch.py'
