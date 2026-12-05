@@ -17,6 +17,7 @@ import lan_guard
 
 SERVICE_TYPE = "_http._tcp.local."
 MAX_ALTERNATES = 5
+REDIRECT_RETRY_S = 30.0
 
 
 def candidate_names(base: str = lan_guard.ENTRY_NAME) -> list[str]:
@@ -35,6 +36,7 @@ class EntryName:
         self._info_factory = info_factory
         self._redirect_factory = redirect_factory
         self._redirect: Any = None
+        self._retry_scope: Any = None
         self._zc: object | None = None
         self._info: object | None = None
         self._lock = threading.Lock()
@@ -90,15 +92,11 @@ class EntryName:
             except Exception:  # noqa: BLE001 - name taken or refused: try the next candidate
                 continue                                    # taken or refused: try the next name
             self._zc, self._info, self.name = zeroconf, info, name
-            factory = self._redirect_factory
-            if factory is None and self._zc_factory is None and self._info_factory is None:
-                import entry_redirect
-                factory = entry_redirect.start
-            if factory is not None:
-                try:
-                    self._redirect = factory(self.bind_ip, name, self.port)
-                except (OSError, RuntimeError, ValueError):
-                    self._redirect = None  # the existing explicit port remains available
+            self._try_redirect()
+            # Real LAN owners retry in the background. Injected discovery fakes
+            # remain deterministic and never start a native listener.
+            if self._zc_factory is None and self._info_factory is None:
+                self._start_redirect_retry()
             return
         try:
             zeroconf.close()                                # type: ignore[attr-defined]
@@ -106,7 +104,58 @@ class EntryName:
             error_log.log("Entry name zeroconf close failed", exc_info=True,
                           code="discovery.cleanup_failed")
 
+    def _try_redirect(self) -> None:
+        """Called under the name lock; never bind without the current lease."""
+        if not self.name or self.port == 80 or getattr(self._redirect, "active", False):
+            return
+        factory = self._redirect_factory
+        if factory is None:
+            if self._zc_factory is not None or self._info_factory is not None:
+                return
+            import entry_redirect
+            factory = entry_redirect.start
+        old, self._redirect = self._redirect, None
+        if old is not None:
+            try:
+                old.close()
+            except (OSError, RuntimeError):
+                error_log.log_throttled("entry.redirect.close", "Inactive LAN redirect could not close",
+                                        code="discovery.cleanup_failed")
+                return
+        try:
+            self._redirect = factory(self.bind_ip, self.name, self.port)
+        except (OSError, RuntimeError, ValueError):
+            self._redirect = None  # explicit room port remains usable
+
+    def _start_redirect_retry(self) -> None:
+        if self.port == 80 or self._retry_scope is not None:
+            return
+        import task_runtime
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._retry_scope = scope
+
+        def retry(active_scope):
+            while not active_scope.wait(REDIRECT_RETRY_S):
+                with self._lock:
+                    # Cancellation and lease identity fence a stale worker after
+                    # release/reacquisition, even if it was waiting for the lock.
+                    if active_scope.cancelled or self._retry_scope is not active_scope:
+                        return
+                    self._try_redirect()
+
+        try:
+            thread = runtime.spawn_daemon("entry-redirect-retry", scope, retry)
+        except (OSError, RuntimeError):
+            thread = None
+        if thread is None:
+            scope.cancel()
+            self._retry_scope = None
+
     def _release(self) -> None:
+        scope, self._retry_scope = self._retry_scope, None
+        if scope is not None:
+            scope.cancel()
         redirect, self._redirect = self._redirect, None
         if redirect is not None:
             try:
