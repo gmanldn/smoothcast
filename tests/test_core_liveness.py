@@ -226,3 +226,42 @@ def test_the_module_is_gtk_and_transport_free_and_declared_core():
     loaded = modules_loaded_by_import("core_liveness") - modules_loaded_by_import("pathlib")
     assert not loaded & banned, sorted(loaded & banned)
     assert "core_liveness" in CORE, "declare the new core module in the purity ratchet"
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("schema", True), ("schema", 2), ("seq", False), ("seq", 0),
+    ("seq", core_liveness.MAX_SEQ + 1), ("seq", "1"), ("pid", 0),
+    ("pid", True), ("epoch", "nothex!!"), ("epoch", ""), ("at", "100"),
+    ("at", float("nan")), ("at", float("inf")), ("at", 10 ** 350),
+    ("interval_s", False), ("interval_s", -1), ("interval_s", 3601),
+    ("interval_s", float("nan")), ("interval_s", float("inf")),
+])
+def test_malformed_mirror_never_reports_alive(tmp_path, key, value):
+    path = tmp_path / core_liveness.FILE_NAME
+    record = {"schema": core_liveness.FILE_SCHEMA, "epoch": "abcdef01",
+              "seq": 1, "pid": os.getpid(), "at": 100.0, "interval_s": 1.0}
+    record[key] = value
+    path.write_text(json.dumps(record), encoding="utf-8")
+    result = core_liveness.read_beat(path, now=100.1)
+    assert result["alive"] is False
+    assert result["reason"] == "corrupt"
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), 10 ** 350, True])
+def test_invalid_reader_clock_is_not_alive(tmp_path, now):
+    path = tmp_path / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(path=path, wall=lambda: 100.0)
+    beat.beat()
+    result = core_liveness.read_beat(path, now=now)
+    assert result["alive"] is False
+    assert result["reason"] == "corrupt"
+
+
+def test_extreme_finite_age_is_bounded(tmp_path):
+    path = tmp_path / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(path=path, wall=lambda: 100.0)
+    beat.beat()
+    result = core_liveness.read_beat(path, now=1e300)
+    assert result["alive"] is False
+    assert result["reason"] == "stale"
+    assert result["age_ms"] == core_liveness.MAX_AGE_MS
