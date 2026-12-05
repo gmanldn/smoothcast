@@ -215,7 +215,10 @@ class QueueCrawler:
             if not self._allowed():
                 job.state = "waiting"
                 return
-            summary = self._probe(job.path, cancel=job.cancel)
+            if self._probe is media_index.run_probe:
+                summary = self._probe(job.path, cancel=job.cancel, index=self.store, key=job.key)
+            else:
+                summary = self._probe(job.path, cancel=job.cancel)
             if cancelled():
                 return
             if summary is None:
