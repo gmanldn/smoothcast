@@ -374,6 +374,44 @@ class FakeCastTests(unittest.TestCase):
             self.skipTest(f"unrelated receiver on the LAN: {names}")
         self.assertEqual(names, expected)
 
+    def test_portless_homepage_fetch_follows_real_entry_to_webui(self):
+        # The fake receiver's wget-equivalent GET uses the literal canonical
+        # URL, with only DNS and the privileged bind port virtualised to loopback.
+        # No host network, administrator capability or real receiver is used.
+        import ipaddress
+        import urllib.request
+        import entry_redirect
+        import headless_owner
+        import headless_portal
+
+        owner = headless_owner.HeadlessOwner()
+        host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
+        served = headless_portal.HostedPortal(host, ("127.0.0.1", 0), "246810")
+        try:
+            with mock.patch.object(entry_redirect, "LAN_NETS", (ipaddress.ip_network("127.0.0.1"),)), \
+                 mock.patch.object(entry_redirect, "ENTRY_PORT", 0):
+                landing = entry_redirect.start("127.0.0.1", "smoothcast.local", served.port)
+                self.assertIsNotNone(landing)
+                try:
+                    port80 = landing.listener.getsockname()[1]
+                    real_resolver = socket.getaddrinfo
+
+                    def resolve(name, port, *args, **kwargs):
+                        if name == "smoothcast.local":
+                            return real_resolver("127.0.0.1", port80 if port == 80 else port, *args, **kwargs)
+                        return real_resolver(name, port, *args, **kwargs)
+
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with mock.patch.object(socket, "getaddrinfo", resolve):
+                        with opener.open("http://smoothcast.local/", timeout=3) as reply:
+                            self.assertEqual(reply.status, 200)
+                            self.assertEqual(reply.url, f"http://smoothcast.local:{served.port}/")
+                            self.assertIn(b"<title>SmoothCast</title>", reply.read())
+                finally:
+                    landing.close()
+        finally:
+            served.close()
+
     def test_control_commands_change_receiver_state_and_report_it(self):
         self.cast.update("Living Room", player_state="PLAYING", current_time=65, duration=600, title="Film")
         info = castctl.info("Living Room")
