@@ -456,3 +456,43 @@ def test_busy_probe_is_not_evidence_of_peer_failure(monkeypatch, goodbye):
         assert membership.tombstone(b.node_id).reason == "goodbye"
     else:
         assert member.status == mem.SUSPECT
+
+
+@pytest.mark.parametrize("grace", ["indirect", "wake"])
+def test_witness_requires_recent_direct_evidence(grace):
+    w = settled(3)
+    a, b, _ = w.running()
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    query = {"target": b.node_id, "boot_id": b.boot_id}
+    assert membership._on_pingreq("x", query) == {"ok": True}
+    # Model silence without running unrelated network timers.
+    member.last_direct_heard = w.running()[0].clock.monotonic() - 10
+    if grace == "indirect":
+        member.status = mem.SUSPECT
+        token = membership._next_token(member)
+        membership._indirect_verdict(b.node_id, token, True, indirect=True)
+    else:
+        membership.notify_wake()
+    assert member.status == mem.ALIVE
+    assert membership._on_pingreq("x", query) == {"ok": False}
+    membership.on_beacon_event(mb.PeerBeat(
+        b.node_id, b.boot_id, b.address, member.incarnation, member.rev,
+        False, member.port, member.boot_epoch))
+    assert membership._on_pingreq("x", query) == {"ok": True}
+    assert membership._on_pingreq("x", {"target": b.node_id, "boot_id": "bad"}) == {"ok": False}
+
+
+def test_direct_ack_refreshes_witness_evidence(monkeypatch):
+    w = settled(3)
+    a, b, _ = w.running()
+    membership = a.node.membership
+    member = membership.member(b.node_id)
+    member.last_direct_heard = None
+    held = []
+    monkeypatch.setattr(membership._rpc, "call",
+                        lambda _address, _kind, _body, callback, _timeout: held.append(callback))
+    membership._begin_probe(member)
+    held[0]({"node_id": b.node_id, "boot_id": b.boot_id,
+             "incarnation": member.incarnation}, None)
+    assert membership._on_pingreq("x", {"target": b.node_id}) == {"ok": True}
