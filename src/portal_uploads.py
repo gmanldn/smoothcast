@@ -722,9 +722,11 @@ class UploadManager:
                 created_at, last_at = data.get("created_at"), data.get("last_at")
                 if (type(created_at) not in (int, float) or type(last_at) not in (int, float)
                         or not math.isfinite(created_at) or not math.isfinite(last_at)
-                        or created_at > last_at or last_at > now
-                        or now - last_at > PARTIAL_TTL_SECONDS):
+                        or created_at > last_at or now - last_at > PARTIAL_TTL_SECONDS):
                     raise ValueError("expired or invalid upload metadata timestamps")
+                # A host clock stepped backwards must not discard resumable bytes.
+                last_at = min(last_at, now)
+                created_at = min(created_at, last_at)
                 if (type(size) is not int or not 0 < size <= MAX_UPLOAD_BYTES
                         or type(committed) is not int or not 0 <= committed <= size
                         or suffix != data.get("suffix")
