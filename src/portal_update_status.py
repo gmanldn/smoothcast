@@ -10,7 +10,8 @@ import threading
 import time
 
 _CHECK_LOCK = threading.Lock()
-_CHECK_INTERVAL = {"idle": 60, "waiting": 60, "failed": 60, "current": 60, "available": 300, "paused": 60, "deferred": 120}
+# Fast current-build discovery; keep ready candidates stable and retain retry backoff.
+_CHECK_INTERVAL = {"idle": 60, "waiting": 60, "failed": 60, "current": 30, "available": 300, "paused": 60, "deferred": 120}
 
 # state -> (headline, tone, action). Detail comes from the runner's own message.
 _STATES = {

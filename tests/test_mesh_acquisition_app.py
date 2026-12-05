@@ -24,6 +24,7 @@ class WorkerProvider:
     def __init__(self):
         self.calls = []
         self.gate = None  # a test may hold the download open
+        self.filename = "clip.mp4"
 
     def capabilities(self):
         return {"youtube": True, "magnet": False}
@@ -34,8 +35,8 @@ class WorkerProvider:
             self.gate.wait(5)
         stage("downloading")
         progress(7, 14)
-        (directory / "clip.mp4").write_bytes(DATA)
-        return directory / "clip.mp4"
+        (directory / self.filename).write_bytes(DATA)
+        return directory / self.filename
 
 
 class Stage:
@@ -323,4 +324,109 @@ def test_unpersistable_ledger_refuses_and_leaves_no_blocking_job(tmp_path, monke
         assert err.value.status == 503
         assert all(j.state in core.TERMINAL for j in remote.ledger.jobs.values())
     finally:
+        srv.close()
+
+
+def _acquire_named(tmp_path, filename, *, strip_name=False):
+    remote, provider, ex, srv = make(tmp_path)
+    try:
+        provider.filename = filename
+        if strip_name:  # an old worker's ticket carries no "name"
+            original = ex.ticket
+            ex.ticket = lambda job, gen: {k: v for k, v in (original(job, gen) or {}).items() if k != "name"}
+            remote.host._send = lambda node, msg, _s=remote.host._send: _s(node, msg)
+            worker = wire.WorkerService(ex.start, ex.stop, 1, ticket=ex.ticket)
+            ex.bind(worker)
+            remote.bridge.send = lambda node, msg: worker.handle(msg, sender="host")
+        path = remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job", Stage(),
+                              lambda r, t: None, lambda: False)
+        ex.join()
+        return path
+    finally:
+        srv.close()
+
+
+def test_adopted_file_keeps_the_workers_real_title(tmp_path):
+    path = _acquire_named(tmp_path, "Some Song - Artist.mp4")
+    assert path.name == "Some Song - Artist.mp4" and path.read_bytes() == DATA
+    assert path.parent == tmp_path / "job"
+
+
+def test_legacy_worker_without_a_name_keeps_remote_filename(tmp_path):
+    path = _acquire_named(tmp_path, "Some Song.mp4", strip_name=True)
+    assert path.name == "remote.mp4"
+
+
+def test_ticket_reply_is_additive_so_an_old_host_still_reads_it(tmp_path):
+    remote, provider, ex, srv = make(tmp_path)
+    try:
+        provider.filename = "Song.mp4"
+        remote.collector.collect = lambda job: "unavailable"
+        with pytest.raises(links.LinkError):
+            remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job", Stage(),
+                           lambda r, t: None, iter([False] * 3 + [True] * 50).__next__)
+        ex.join()
+        job, (gen, _path, _digest, _size) = next(iter(ex.results.items()))
+        reply = ex.ticket(job, gen)
+        # Keys an old host reads are unchanged; "name" is only an extra optional key.
+        assert {"port", "token", "size", "ext"} <= set(reply) and reply["ext"] == ".mp4"
+        assert reply["name"] == "Song"
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("hostile,expected", [
+    ("../../etc/passwd", "_.._etc_passwd"),
+    ("a\x00b", "ab"),
+    ("evil\u202egnp.exe", "evilgnp.exe"),
+    ("tab\tnew\nline", "tab new line"),
+    ("zero\u200bwidth", "zerowidth"),
+    ("C:\\dir\\f", "C_dir_f"),
+    ("..", None), (".", None), ("   ", None), ("", None), ("NUL", None), ("con.txt", None),
+    (None, None), (7, None), (["x"], None),
+])
+def test_display_name_sanitiser_rejects_hostile_values(hostile, expected):
+    assert transfer.display_name(hostile) == expected
+
+
+def test_display_name_is_length_bounded_in_chars_and_bytes():
+    assert len(transfer.display_name("a" * 5000)) == transfer.MAX_NAME_CHARS
+    wide = transfer.display_name("\U0001f3b5" * 500)
+    assert wide and len(wide.encode("utf-8")) <= transfer.MAX_NAME_BYTES
+
+
+def test_hostile_ticket_name_never_escapes_the_job_directory(tmp_path):
+    remote, provider, ex, srv = make(tmp_path)
+    try:
+        original = ex.ticket
+        ex.ticket = lambda job, gen: {**(original(job, gen) or {}), "name": "../../../evil\x00\u202e"}
+        worker = wire.WorkerService(ex.start, ex.stop, 1, ticket=ex.ticket)
+        ex.bind(worker)
+        remote.bridge.send = lambda node, msg: worker.handle(msg, sender="host")
+        path = remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job", Stage(),
+                              lambda r, t: None, lambda: False)
+        assert path.parent == tmp_path / "job" and path.suffix == ".mp4"
+        assert path.name == "_.._.._evil.mp4"
+    finally:
+        srv.close()
+
+
+def test_queue_row_title_uses_the_adopted_name(tmp_path):
+    """LinkJobs titles the Up Next row and queue_add name from the provider's path."""
+    import time
+    remote, provider, ex, srv = make(tmp_path)
+    delivered = []
+    jobs = links.LinkJobs(tmp_path / "links", remote,
+                          lambda owner, path: delivered.append(path), lambda owner: True)
+    try:
+        provider.filename = "Real Title.mp4"
+        jobs.submit("owner", "https://www.youtube.com/watch?v=" + VIDEO, "req-1")
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and not (jobs.snapshot() and jobs.snapshot()[0]["stage"] == "ready"):
+            time.sleep(0.02)
+        row = jobs.snapshot()[0]
+        assert row["stage"] == "ready" and row["title"] == "Real Title.mp4"
+        assert delivered and delivered[0].name == "Real Title.mp4"
+    finally:
+        jobs.close()
         srv.close()

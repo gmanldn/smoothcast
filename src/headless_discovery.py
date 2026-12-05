@@ -50,7 +50,7 @@ def default_scan_source() -> ScanSource:
 
     def source():
         return device_discovery_core.scan_receivers(
-            lambda: castctl.scan(5.0), dlna.discover, task_runtime.shared())
+            lambda: castctl.scan(20.0), dlna.discover, task_runtime.shared())
     return source
 
 
@@ -81,8 +81,8 @@ def scan_source_from_env(env: Mapping[str, str]) -> ScanSource:
 def _background(work, *, done, failed, domain: str = "") -> None:
     """Run one scan off-thread on the shared task runtime (ARCH-08, #696).
 
-    The outer scan has its own pool so the two protocol probes it fans out to
-    (``network``) can never be starved by scans waiting on them.
+    The outer scan, protocol probes and nested description requests occupy
+    independent bounded pools, so mesh/updater traffic cannot starve them.
     """
     import task_runtime
 

@@ -239,3 +239,29 @@ def test_missing_dlna_receiver_does_not_fall_through_to_google_cast():
         window._poll_device()
     window._poll_done.assert_called_once_with(None)
     namespace["Async"].run.assert_not_called()
+
+
+def test_empty_passive_scan_retries_compatibility_with_remaining_budget():
+    tv = castctl.Device("TV", "192.168.1.20", 8009, uuid="u1")
+    backend = castctl.CattBackend()
+    with mock.patch.object(castctl, "_passive_cast_scan", return_value=[]), \
+         mock.patch.object(castctl, "_catt_scan", return_value=[tv]) as fallback:
+        assert backend.scan(timeout=20) == [tv]
+        assert 0 < fallback.call_args.args[0] <= 20
+    assert backend.receiver_route("TV") == "TV"
+
+
+def test_successful_passive_scan_does_not_launch_compatibility_scan():
+    tv = castctl.Device("TV", "192.168.1.20", 8009, uuid="u1")
+    with mock.patch.object(castctl, "_passive_cast_scan", return_value=[tv]), \
+         mock.patch.object(castctl, "_catt_scan") as fallback:
+        assert castctl.CattBackend().scan(timeout=20) == [tv]
+        fallback.assert_not_called()
+
+
+def test_empty_passive_scan_at_deadline_does_not_extend_budget():
+    with mock.patch.object(castctl, "_passive_cast_scan", return_value=[]), \
+         mock.patch.object(castctl.time, "monotonic", side_effect=[10.0, 15.0]), \
+         mock.patch.object(castctl, "_catt_scan") as fallback:
+        assert castctl.CattBackend().scan(timeout=5) == []
+        fallback.assert_not_called()

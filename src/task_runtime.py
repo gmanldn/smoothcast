@@ -14,7 +14,10 @@ import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
-LIMITS = {"network": 4, "network_probe": 2, "disk": 2, "cpu": 2, "media": 2}
+# Discovery coordinators, protocol probes and nested description GETs must
+# never wait for work submitted to their own saturated pool.
+LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
+          "discovery_detail": 2, "disk": 2, "cpu": 2, "media": 2}
 
 
 class Cancelled(Exception):
