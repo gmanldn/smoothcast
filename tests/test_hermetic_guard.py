@@ -87,3 +87,12 @@ with socket.socket() as sock:
                             env={**os.environ, "PYTHONPATH": str(tmp_path)},
                             capture_output=True, text=True, timeout=10, check=True)
     assert result.stdout.strip() == "blocked"
+
+
+def test_self_hosted_ci_is_not_a_receiver_safety_exemption(monkeypatch):
+    import sys
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    monkeypatch.setenv("SMOOTHCAST_RUN_CATT_CONTRACT", "1")
+    with pytest.raises(PermissionError, match="native catt refused"):
+        sys.audit("subprocess.Popen", "catt", ["catt", "scan"], None, None)
