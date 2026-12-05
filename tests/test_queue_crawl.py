@@ -79,6 +79,7 @@ def test_remove_cancels_pending_and_running(tmp_path):
     running = env.crawler._jobs["/m/a.mkv"]
     env.crawler.sync(["/m/b.mkv"])                           # a removed mid-flight
     assert running.cancel.is_set() and env.crawler.status("/m/a.mkv") is None
+    assert len(env.tasks) == 1  # cancelled but not yet exited: still occupies its slot
     env.run_tasks()
     assert "/m/a.mkv" not in env.probes
     assert not any(p == "/m/a.mkv" for p, _ in env.decodes)
@@ -224,3 +225,73 @@ def test_preview_bridge_uses_crawl_index_and_ui_shows_state(tmp_path):
     assert bridge.request(token, 12.0).position == 10.0
     js = (Path(__file__).resolve().parents[1] / "src" / "portal_page_js.py").read_text("utf-8")
     assert 'item.crawl.state==="ready"?" · ready"' in js and '" · indexing"' in js
+
+
+def test_platform_without_getloadavg_can_import_and_check_memory(monkeypatch):
+    import os
+    monkeypatch.delattr(os, "getloadavg", raising=False)
+    assert queue_crawl.host_load_ok(meminfo=lambda: "MemAvailable:  2097152 kB\n")
+    assert not queue_crawl.host_load_ok(meminfo=lambda: "MemAvailable:  300000 kB\n")
+
+
+def test_explicit_worker_refusal_releases_slot_and_retries(tmp_path):
+    env = Env(tmp_path, inline=False)
+    env.crawler._submit = lambda _: False
+    env.crawler.sync(["/m/a.mkv"])
+    assert env.crawler._running == 0
+    assert env.crawler.status("/m/a.mkv")["state"] == "queued"
+    assert len(env.timers) == 1 and not env.tasks
+    env.crawler._submit = env.submit
+    env.timers.pop()()
+    assert env.crawler._running == 1 and len(env.tasks) == 1
+    env.run_tasks()
+    assert env.crawler._running == 0
+    assert env.crawler.status("/m/a.mkv")["state"] == "ready"
+
+
+def test_worker_exception_releases_slot_and_close_fences_retry(tmp_path):
+    env = Env(tmp_path, inline=False)
+    def refused(_):
+        raise RuntimeError("worker unavailable")
+    env.crawler._submit = refused
+    env.crawler.sync(["/m/a.mkv"])
+    assert env.crawler._running == 0 and len(env.timers) == 1
+    env.crawler.close()
+    env.crawler._submit = env.submit
+    env.timers.pop()()
+    assert not env.tasks and env.crawler._running == 0
+
+
+def test_remove_readd_cannot_exceed_concurrency(tmp_path):
+    env = Env(tmp_path, inline=False)
+    for _ in range(20):
+        env.crawler.sync(["/m/a.mkv"])
+        env.crawler.sync([])
+    env.crawler.sync(["/m/a.mkv"])
+    assert len(env.tasks) == 1 and env.crawler._running == 1
+    env.run_tasks()
+    assert env.probes == ["/m/a.mkv"]
+    assert env.crawler._running == 0
+    assert env.crawler.status("/m/a.mkv")["state"] == "ready"
+
+
+def test_dedicated_worker_admission_uses_runtime(monkeypatch):
+    import task_runtime
+    from types import SimpleNamespace
+
+    scope = object()
+    calls = []
+    def spawn(name, owner, work, **options):
+        assert name == "queue-crawl" and owner is scope
+        assert options == {"thread_name": "queue-crawl", "run_after_cancel": True}
+        calls.append(work)
+        return object()
+    runtime = SimpleNamespace(scope=lambda: scope, spawn_daemon=spawn)
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    ran = []
+    assert queue_crawl.thread_submit(lambda: ran.append(True)) is True
+    assert not ran
+    calls.pop()(scope)
+    assert ran == [True]
+    runtime.spawn_daemon = lambda *args, **kw: None
+    assert queue_crawl.thread_submit(lambda: None) is False
