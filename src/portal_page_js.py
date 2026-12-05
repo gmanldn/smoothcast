@@ -3415,8 +3415,8 @@ function syncMediaSession(s){
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="updating"?"Updating…":"Restarting…"}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
-    else if(d.can_start&&(d.state==="checking"||d.state==="waiting")){
-      btn.hidden=false;btn.disabled=true;btn.textContent=d.state==="checking"?"Checking updates…":"Checking update safety…";
+    else if(d.can_start&&d.state==="checking"){
+      btn.hidden=false;btn.disabled=true;btn.textContent="Checking updates…";
     }
     else if(d.can_start&&h?.action==="check"){
       btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.updateAction="check";

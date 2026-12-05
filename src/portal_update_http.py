@@ -88,9 +88,8 @@ def route(handler, method: str, path: str) -> bool:
         handler._error(403, "Only the computer running SmoothCast can update it")
         return True
     if body.get("action") == "check":
-        import task_runtime
-        rt = task_runtime.shared()
-        rt.submit("network", rt.scope(deadline=120.0), lambda _s: runner.check())
+        import portal_update_status
+        portal_update_status.schedule_check(runner, runner.snapshot(), manual=True)
         handler._send(202, {"ok": True, **runner.snapshot()})
         return True
     if body.get("action") == "stash_update":

@@ -99,11 +99,12 @@ class _Runtime:
 
 def _patch_runtime(monkeypatch, runtime):
     import task_runtime
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
 
 
-@pytest.mark.parametrize("state", ["checking", "current", "available", "failed", None, ""])
-def test_start_first_check_only_when_idle(monkeypatch, state):
+@pytest.mark.parametrize("state", ["checking", "updating", "restarting", "blocked", "unavailable", None, ""])
+def test_start_first_check_skips_busy_or_blocked_states(monkeypatch, state):
     rt = _Runtime(object())
     _patch_runtime(monkeypatch, rt)
     assert pus.start_first_check(SimpleNamespace(check=lambda: None), {"state": state}) is False

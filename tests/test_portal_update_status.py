@@ -20,7 +20,8 @@ def test_downloaded_is_never_described_as_an_update_running():
     for state in ("waiting", "available"):
         block = pus.home_status({"state": state}, can_start=True)
         assert "Installing" not in block["headline"] and block["state"] == state
-    assert pus.home_status({"state": "waiting"}, can_start=True)["action"] is None
+    assert pus.home_status({"state": "waiting"}, can_start=True)["action"] == "check"
+    assert pus.home_status({"state": "waiting"}, can_start=False)["action"] is None
 
 
 def test_only_the_host_gets_an_action_everyone_gets_the_status():
@@ -105,7 +106,7 @@ def test_install_status_never_raises_when_facts_fail(monkeypatch):
 def test_live_blocker_overrides_offline_restart_recommendation():
     staged = {"available": True, "state": "ready", "restart_needed": True,
               "headline": "Restart now", "settings": {"channel": "develop"}}
-    for state in ("blocked", "failed", "unavailable"):
+    for state in ("blocked", "failed", "unavailable", "waiting"):
         live = {"state": state, "message": "Repair the registered installation."}
         result = pus.reconcile_install_status(staged, live)
         assert result["state"] == "fault" and not result["restart_needed"]
@@ -113,3 +114,52 @@ def test_live_blocker_overrides_offline_restart_recommendation():
         assert result["settings"] == staged["settings"]
     assert pus.reconcile_install_status(staged, {"state": "available"}) == staged
     assert staged["restart_needed"]
+
+
+def test_update_rechecks_are_coalesced_and_waiting_is_not_terminal(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    requests = []
+    runner = SimpleNamespace(check=lambda: None)
+    now = [100.0]
+
+    def submit(kind, scope, work):
+        result = Future()
+        requests.append((result, work))
+        return result
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+
+    def schedule(state, *, manual=False):
+        return pus.schedule_check(runner, {"state": state}, manual=manual,
+                                  clock=lambda: now[0], runtime=runtime)
+
+    assert schedule("idle")
+    assert not schedule("idle")
+    assert not schedule("waiting", manual=True)
+    requests[0][0].set_result(None)
+    now[0] += 59
+    assert not schedule("waiting")
+    now[0] += 1
+    assert schedule("waiting")
+    requests[1][0].set_result(None)
+    assert not schedule("failed")
+    assert schedule("waiting", manual=True)
+    requests[2][0].set_result(None)
+    now[0] += 300
+    for state in ("checking", "updating", "restarting", "blocked", "unavailable"):
+        assert not schedule(state)
+    assert schedule("current")
+    assert len(requests) == 4
+
+
+def test_queue_refusal_does_not_permanently_suppress_check(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    runner = SimpleNamespace(check=lambda: None)
+    results = iter([None, Future()])
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=lambda *a: next(results))
+    assert not pus.schedule_check(runner, {"state": "idle"}, runtime=runtime)
+    assert pus.schedule_check(runner, {"state": "idle"}, runtime=runtime)
