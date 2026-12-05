@@ -707,7 +707,8 @@ def test_cached_bare_external_title_publishes_runtime_without_network():
         assert published[-1]["duration"] == 6480
 
 
-def test_mirroring_never_invents_a_source_timeline(tmp_path):
+@pytest.mark.parametrize("warm", [True, False], ids=["warm-exact-cache", "cold-disk-cache"])
+def test_mirroring_never_invents_a_source_timeline(tmp_path, warm):
     from media_knowledge import MediaKnowledge, identity_key
 
     cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
@@ -716,27 +717,63 @@ def test_mirroring_never_invents_a_source_timeline(tmp_path):
     model = he.ExternalPlayback(
         submit=lambda work, done: pending.append((work, done)) or True,
         on_change=lambda: published.append(model.snapshot()))
-    model.duration_cache = cache
+    model.duration_cache = cache if warm else MediaKnowledge(cache.path)
     sample = {"player_state": "PLAYING", "title": "Chrome tab casting",
               "display_name": "Chrome Mirroring", "stream_type": "LIVE",
               "current_time": 50.0}
-    model.observe("tv", sample, ours=False)
+    port = FakePort(info=sample)
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: published.append(model.snapshot()))
+    assert watch.tick()
     snap = model.snapshot()
     assert snap["duration"] is None and snap["duration_label"] == "Tab mirroring"
     assert not pending and not snap["can_seek"]
-    model.observe("tv", {**sample, "media_metadata": {"title": "Deadpool (2016)"}}, ours=False)
+    port.info = {**sample, "media_metadata": {"title": "Deadpool (2016)"}}
+    assert watch.tick()
+    label = "1:48:00 film runtime (estimated)"
+    assert published[-1]["duration_label"] == (label if warm else "Tab mirroring")
+    before = len(published)
+    assert pending  # the worker can refine local/provider evidence
     while pending:
         work, done = pending.pop(0)
         work()
         done()
     snap = model.snapshot()
     assert snap["title"] == "Deadpool (2016)"
-    assert snap["duration_label"] == "1:48:00 film runtime (estimated)"
+    assert snap["duration_label"] == label
     assert snap["duration"] is None and not snap["can_seek"]
     assert snap["position"] >= 50
-    assert published[-1]["duration_label"] == snap["duration_label"]
-    model.observe("tv", sample, ours=False)
-    assert model.snapshot()["duration_label"] == "Tab mirroring"
+    assert published[-1]["duration_label"] == label
+    # Warm exact evidence has already been published by tick; cold disk
+    # evidence must push the late result without waiting for another read.
+    assert len(published) == before + (0 if warm else 1)
+    port.info = sample
+    assert watch.tick()
+    assert published[-1]["duration_label"] == "Tab mirroring"
+
+
+@pytest.mark.parametrize("mirroring", [True, False], ids=["mirror", "content-less"])
+def test_source_switch_within_transport_rearms_bounded_fast_observation(mirroring):
+    sample = {"player_state": "PLAYING", "title": "Heat (1995)", "current_time": 10.0,
+              "display_name": "Chrome Mirroring" if mirroring else "Default Media Receiver",
+              "media_session_id": 7, "content_id": "mirror-transport" if mirroring else None}
+    model = he.ExternalPlayback(clock=Clock())
+    port = FakePort(info=sample)
+    published = []
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: published.append(model.snapshot()))
+    assert watch.tick()
+    assert all(watch.next_interval() == he.NEW_MEDIA_INTERVAL for _ in range(he.NEW_MEDIA_READS))
+    assert watch.next_interval() == he.ACTIVE_INTERVAL
+    # Repeated samples and moving playhead must not indefinitely restart the burst.
+    port.info = {**sample, "current_time": 11.0}
+    assert watch.tick()
+    assert watch.next_interval() == he.ACTIVE_INTERVAL
+    port.info = {**sample, "title": "Deadpool (2016)", "current_time": 11.0}
+    assert watch.tick()
+    assert published[-1]["title"] == "Deadpool (2016)"
+    assert watch.next_interval() == he.NEW_MEDIA_INTERVAL
+    assert not port.sent and not port.loaded
 
 
 def test_headless_nested_title_survives_generic_receiver_and_late_runtime():
