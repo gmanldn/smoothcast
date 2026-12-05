@@ -1,7 +1,6 @@
 """Live (Home) quick-action links collapse behind one compact, accessible Add control."""
 from __future__ import annotations
 
-import re
 from html.parser import HTMLParser
 
 import portal
