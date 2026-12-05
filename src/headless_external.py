@@ -123,6 +123,7 @@ class ExternalPlayback:
         self._clock = clock
         self._lock = threading.RLock()
         self.duration_cache: media_knowledge.MediaKnowledge | None = None
+        self._harvester = None
         self._observer: observation.Observation | None = None
         self._wrapper = None
         self._own_content: str | None = None
@@ -204,6 +205,11 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            if self.duration_cache is not None:
+                from external_media_harvest import ExternalHarvester
+                if self._harvester is None or self._harvester.store is not self.duration_cache:
+                    self._harvester = ExternalHarvester(self.duration_cache, self._submit)
+                self._harvester.observe(info)
             metadata, generation = self._lookup(info, receiver)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
