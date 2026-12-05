@@ -1330,7 +1330,7 @@ function applyStatus(d){
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
-    if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;

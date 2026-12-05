@@ -75,7 +75,8 @@ class Observation:
             self.generation += 1
 
     def observe(self, info, receiver, *, enabled, title_enabled=False, request=True):
-        youtube_id = external_video_identity(info) if enabled else None
+        from playback_state import external_is_mirroring
+        youtube_id = external_video_identity(info) if enabled and not external_is_mirroring(info) else None
         local = callable(getattr(self.provider, "library_duration", None))
         query = external_title_query(info) if (title_enabled or local or self.knowledge is not None) else None
         identity = youtube_id or (external_title_identity(info) if query else None)
@@ -96,9 +97,14 @@ LOOKUP_KEY = "external_duration_lookup"
 TITLE_LOOKUP_KEY = "external_title_duration_lookup"
 
 
-def label(info, total, provenance):
+def label(info, total, provenance, *, catalogue_runtime=0.0):
     from playback_state import external_length_label
 
+    if provenance == "mirroring":
+        if catalogue_runtime > 0:
+            text = external_length_label({"duration": catalogue_runtime})
+            return f"{text} film runtime (estimated)"
+        return "Tab mirroring"
     if provenance == "live":
         return "Live"
     if total <= 0:
