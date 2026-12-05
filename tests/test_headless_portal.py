@@ -215,3 +215,45 @@ def test_served_portal_offers_and_runs_one_click_recovery_after_a_refused_load()
         assert status == 409 and tv.loads == ["/m/a.wav", "/m/a.wav"], reply
     finally:
         served.close()
+
+
+def test_status_read_right_after_an_accepted_command_carries_the_new_fence():
+    """#3756 / #2354: an accepted command rotates the playback fence; the next status read must
+    carry that fence. A guest's Seek used right after Pause/Resume was refused 409 ("Playback
+    changed before your command") because the published status still held the pre-command one."""
+    class TV:
+        name, host = "fake-tv", "127.0.0.1"
+        load = pause = resume = stop = seek = set_volume = lambda self, *a: True
+
+    owner = headless_owner.HeadlessOwner(port=TV())
+    served = hp.HostedPortal(hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None),
+                             ("127.0.0.1", 0), "246810")
+    try:
+        csrf = {}
+
+        def call(method, path, body=None, cookie=""):
+            conn = http.client.HTTPConnection("127.0.0.1", served.port, timeout=10)
+            head = {"Host": f"127.0.0.1:{served.port}", "Origin": f"http://127.0.0.1:{served.port}",
+                    "Content-Type": "application/json", **({"Cookie": cookie} if cookie else {}),
+                    **csrf}
+            conn.request(method, path, json.dumps(body) if body is not None else None, head)
+            reply = conn.getresponse()
+            return reply.status, json.loads(reply.read() or b"{}"), reply.getheader("Set-Cookie", "")
+
+        _, login, cookie = call("POST", "/api/login", {"pin": "246810", "name": "Host"})
+        csrf["X-CSRF-Token"] = login["csrf"]
+        cookie = cookie.split(";", 1)[0]
+        assert owner.handle("play", {"media": "/m/a.wav"})["accepted"]
+        served.publish()
+        for number in range(3):  # back to back, each against the fence the last receipt returned
+            _, data, _ = call("GET", "/api/status", cookie=cookie)
+            state = data["state"]
+            status, reply, _ = call("POST", "/api/action", {
+                "client_id": "phone", "command_id": f"c{number}", "action": "play_pause",
+                "expected_session_id": state["session_id"], "expected_revision": state["revision"],
+                "payload": {}}, cookie=cookie)
+            assert status == 202, reply
+            _, data, _ = call("GET", "/api/status", cookie=cookie)
+            assert (data["state"]["session_id"], data["state"]["revision"]) == (reply["session_id"], reply["revision"])
+    finally:
+        served.close()
