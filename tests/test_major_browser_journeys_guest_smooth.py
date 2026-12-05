@@ -122,6 +122,19 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                         except Exception:  # noqa: BLE001 - diagnostics only
                             pass
                         problems.append(line)
+                def check_cover_misses():
+                    # Only the documented miss is normal. A missing route or
+                    # any other 404 body remains a failure.
+                    while cover_misses:
+                        reply = cover_misses.pop(0)
+                        try:
+                            body = reply.json()
+                        except Exception as exc:  # noqa: BLE001 - unreadable body is a failure
+                            problems.append(f"POST /api/cover -> 404 unreadable: {exc}")
+                            continue
+                        if body != {"ok": False, "error": "No cover art"}:
+                            problems.append(f"POST /api/cover -> 404 unexpected body: {body!r}")
+
                 page.on("response", response)
                 seek_posts: list[int] = []
                 page.on("response", lambda r: seek_posts.append(r.status) if (
@@ -224,6 +237,9 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 _wait(page, "() => document.getElementById('volumeText').textContent.includes('37')")
                 steps.measure("volume 37 -> readout shows 37", started)
 
+                # Read before navigation releases Chromium's old response bodies.
+                check_cover_misses()
+
                 # 7. Reload and rejoin: the room is back, not blank, still the same track.
                 started = time.monotonic()
                 with page.expect_response(lambda r: r.url.endswith("/api/status") and r.status == 200,
@@ -241,17 +257,7 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page.locator('nav a[href="#queuePanel"]').first.click()
                 _wait(page, "(t) => document.getElementById('queuePanel').innerText.includes(t)", TRACKS[1])
                 steps.measure("reload -> Up Next intact", started)
-                # Generated WAV fixtures have no embedded artwork. Only the
-                # documented no-art reply is normal; a missing route or any
-                # other 404 body must still fail the journey.
-                for reply in cover_misses:
-                    try:
-                        body = reply.json()
-                    except Exception as exc:  # noqa: BLE001 - report unreadable HTTP body as failure
-                        problems.append(f"POST /api/cover -> 404 unreadable: {exc}")
-                        continue
-                    if body != {"ok": False, "error": "No cover art"}:
-                        problems.append(f"POST /api/cover -> 404 unexpected body: {body!r}")
+                check_cover_misses()
             finally:
                 browser.close()
     finally:
