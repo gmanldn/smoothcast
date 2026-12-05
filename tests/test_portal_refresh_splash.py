@@ -189,6 +189,32 @@ assert.equal(reloads,1);assert.equal(stops,1);
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
 
+def test_header_update_control_contains_status_without_banner():
+    source = JS[JS.index("  function name(text,detail)"):JS.index("  async function load(){", JS.index("  function name(text,detail)"))]
+    harness = r"""
+const assert=require("node:assert/strict");
+const btn={hidden:true,disabled:false,dataset:{},title:"",textContent:"",
+ setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
+const line={hidden:true,dataset:{},textContent:""};
+const badge={textContent:"",setAttribute(){}};
+const document={getElementById:id=>id==="scVersion"?badge:null};
+const window={};
+let busy=false,stashFiles=[],timer=0,checkUntil=0;
+function rollOver(){}
+"""
+    checks = r"""
+show({ok:true,state:"current",can_start:true,home:{state:"current",action:"check",action_label:"Check for updates",headline:"Up to date",tone:"ok"}});
+assert.equal(btn.textContent,"Check for updates");assert.equal(btn.dataset.statusDetail,"Up to date");
+assert.equal(btn.dataset.updateAction,"check");assert.equal(line.hidden,true);
+show({ok:true,state:"deferred",needs_restart:true,auto_restart:true,message:"Restart automatically when safe",target_version:"2.6.553",home:{state:"deferred",headline:"Update ready",tone:"warn"}});
+assert.equal(btn.textContent,"Update ready");assert.equal(btn.disabled,true);assert.equal(btn.dataset.statusDetail,"2.6.553");
+assert.equal(line.hidden,true);assert.match(btn.title,/automatically when safe/);
+show(null);assert.equal(btn.hidden,false);assert.equal(btn.disabled,true);assert.equal(line.hidden,true);
+assert.equal(btn.dataset.statusDetail,"Reconnecting");assert.equal(btn.dataset.updateReady,undefined);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):
