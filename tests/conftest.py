@@ -120,6 +120,13 @@ from unittest import mock  # noqa: E402
 
 import pytest  # noqa: E402
 
+from receiver_test_fence import install as _install_receiver_fence, install_child as _install_child_fence  # noqa: E402
+
+_install_receiver_fence()
+_FENCE_DIR = Path(_HOME) / "receiver-fence"
+_install_child_fence(_FENCE_DIR)
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_FENCE_DIR), os.environ.get("PYTHONPATH", ""))))
+
 # Put ``src`` on the path once. The fixtures below used to insert it on every
 # test; that grew ``sys.path`` by an entry per test, and ``test_demo_mode``
 # joins ``sys.path`` into ``PYTHONPATH`` for a child process, which then fails
