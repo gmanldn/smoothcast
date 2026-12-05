@@ -229,6 +229,21 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert page.evaluate("document.getElementById('elapsed').textContent") == held, "paused clock moved"
 
 
+def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
+    page = external_page.page
+    for width in (320, 1280):
+        page.set_viewport_size({"width": width, "height": 850})
+        assert page.locator("#title").is_visible()
+        assert page.locator('#playback [data-action="play_pause"]').is_visible()
+        assert page.locator("#volume").is_visible()
+        assert page.locator("#uploadCastNow").is_visible()
+        assert page.locator("#toggleMute").is_hidden()
+        assert page.evaluate("() => document.documentElement.scrollWidth === innerWidth")
+        page.locator("#npFine > summary").click()
+        assert page.locator("#toggleMute").is_visible()
+        page.locator("#npFine > summary").click()
+
+
 def test_external_film_shows_estimated_end_and_moving_read_only_playhead(external_page):
     from headless_external import ExternalPlayback
 

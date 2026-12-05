@@ -871,3 +871,34 @@ body:has(#dashboard[hidden]) #barTransfers{display:none}
 CSS += r"""
 #dashboard>section{grid-column:1/-1;min-width:0}
 """
+
+CSS += r"""
+/* Live front page: the existing room colours carry through the player, timeline and cast rail. */
+#dashboard>#homePanel{gap:clamp(12px,1.5vw,20px)}
+#homePanel .home-player-column{gap:clamp(12px,1.5vw,20px)}
+#dashboard #homePanel #playback{
+  padding:clamp(16px,2.1vw,28px);
+  background:radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 65%),var(--card);
+  border-color:color-mix(in srgb,var(--accent) 30%,var(--line));
+  box-shadow:0 16px 38px color-mix(in srgb,var(--media-surface) 22%,transparent);
+}
+#playback .np-overview{gap:clamp(10px,2vw,20px);align-items:center}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.35rem,2.75vw,2.05rem);line-height:1.12;letter-spacing:-.026em}
+#playback .np-timeline{margin:16px 0 12px;padding:10px 12px;border:var(--hair);border-radius:var(--r-md);background:color-mix(in srgb,var(--media-surface) 16%,transparent)}
+#playback .np-time-labels{font-size:.9rem}
+#playback #progress{margin:8px 0 4px}
+#playback .np-fine{margin-top:10px;border:var(--hair);border-radius:var(--r-md);padding:0 10px;background:var(--tint)}
+#playback .np-fine>summary{min-height:44px;align-content:center;color:var(--text)}
+#playback .np-fine .help-body{padding-bottom:8px}
+#dashboard #homePanel #quickCastCard{
+  padding:clamp(14px,1.7vw,22px);
+  background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 10%,var(--card)),var(--card) 72%);
+  border-color:color-mix(in srgb,var(--accent) 23%,var(--line));
+}
+#dashboard #homePanel #quickCastCard .primary-action{box-shadow:0 6px 15px color-mix(in srgb,var(--accent) 23%,transparent)}
+#appBar #updateBtn[data-update-ready="queued"]:disabled{opacity:1;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 52%,var(--line))}
+@media(max-width:480px){
+  #playback .np-timeline{padding:8px}
+  #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:4px}
+}
+"""

@@ -83,6 +83,7 @@ def test_casting_waits_and_reports_casting(gate):
     runner = _runner(lambda: busy[0], calls)
     snap = runner.check()
     assert snap["state"] == "deferred" and snap["casting"] is True and snap["needs_restart"] is True
+    assert snap["auto_restart"] is True
     result = runner.apply(confirmed=True)  # the click never interrupts a live cast (#3989 pending)
     assert result["restarted"] is False and result["armed"] is True and not calls
     assert "automatically when casting stops" in result["message"]
@@ -163,11 +164,19 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.match(attrs["aria-label"],/^Update ready\\. .*automatically/);
   assert.deepEqual(sent,[]);
   assert.deepEqual(events,[]);
-  // restart needed while casting: exact label, waits for the click
+  // The persistent runner schedules itself; showing this state never writes or hides Live.
+  await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
+  assert.equal(btn.textContent,"Update queued");
+  assert.equal(btn.disabled,true);
+  assert.equal(line.hidden,true);
+  await btn.click();
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(events,[]);
+  // A legacy runner can still be asked to schedule the update.
   await tick({state:"deferred",needs_restart:true,casting:true,home:{state:"deferred",headline:"Update prepared",action:"check"}});
-  assert.equal(btn.textContent,"Click For UI Restart");
+  assert.equal(btn.textContent,"Schedule update");
   assert.equal(btn.dataset.updateReady,"cast");
-  assert.match(attrs["aria-label"],/^Click For UI Restart\\. .*casting/);
+  assert.match(attrs["aria-label"],/^Schedule update\\. .*playback/);
   assert.deepEqual(sent,[]);
   // a click during the cast arms the restart instead: no bounce, no splash, short message
   applied={ok:true,restarted:false,armed:true,message:"Restart armed: it happens automatically when casting stops."};
@@ -175,10 +184,11 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Click For UI Restart");
-  assert.match(attrs["aria-label"],/^Click For UI Restart\\. Restart armed/);
-  assert.equal(line.textContent,"Restart armed: it happens automatically when casting stops.");
-  // the cast ended: the click restarts behind the splash with drafts saved first
+  assert.equal(btn.textContent,"Update queued");
+  assert.ok(attrs["aria-label"].includes("Applies automatically"));
+  assert.equal(line.hidden,true);
+  // An explicitly requested non-supervisor restart still saves drafts.
+  await tick({state:"available",can_update:true});
   applied={ok:true,restarted:true,message:"Restarting SmoothCast for the update…"};
   await btn.click();
   assert.deepEqual(events,["drafts","splash"]);
