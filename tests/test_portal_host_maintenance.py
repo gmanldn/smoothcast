@@ -60,6 +60,8 @@ def test_diagnostics_write_failure_and_concurrency(monkeypatch, tmp_path):
 def test_first_status_read_starts_a_check_only_while_the_runner_is_idle(monkeypatch):
     import portal_update_http as http
     import task_runtime
+    # The coalescer is bypassed under the suite-wide test context; this exercises it for real (#2285).
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     started = []
 
     class Runtime:
@@ -87,8 +89,8 @@ def test_first_status_read_starts_a_check_only_while_the_runner_is_idle(monkeypa
         def _body(self): return {}
 
     assert http.route(H(), "GET", "/api/update") and len(runs) == 1
-    state["state"] = "current"
-    assert http.route(H(), "GET", "/api/update") and len(runs) == 1, "settled runners are not re-checked"
+    state["state"] = "checking"
+    assert http.route(H(), "GET", "/api/update") and len(runs) == 1, "a runner mid-check is not started again"
 
 
 def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
@@ -104,12 +106,16 @@ def test_update_route_serves_notes_and_routes_diagnostics(monkeypatch):
             self._b = body
         def _body(self): return self._b
 
-    get = H({})
+    get = H({}, host=False)
     assert http.route(get, "GET", "/api/update")
     assert get.sent[0][1]["notes"] == ["Faster seeks"]
     # A paired guest sees the status in plain words but is never offered an action (#2285).
     home = get.sent[0][1]["home"]
     assert home["state"] == "idle" and home["headline"] and home["action"] is None
+    # The host session (#3429 headless wiring) is offered the check.
+    host_get = H({})
+    assert http.route(host_get, "GET", "/api/update")
+    assert host_get.sent[0][1]["home"]["action"] == "check"
     ok = H({"action": "diagnostics"})
     assert http.route(ok, "POST", "/api/update") and ok.sent == [(200, {"ok": True, "file": "f.json"})]
     denied = H({"action": "diagnostics"}, host=False)

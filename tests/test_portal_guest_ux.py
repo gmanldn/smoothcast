@@ -738,6 +738,7 @@ def test_mesh_retry_timer_is_cancelled_on_room_exit_and_tab_resume():
     harness = r"""
 const assert = require("node:assert/strict");
 let retry = null,backoff=3000,tid=0;
+const document={hidden:false};
 const scheduled=new Map(),cancellations=[];
 function setTimeout(callback,ms){const id=++tid;scheduled.set(id,{callback,ms});return id}
 function clearTimeout(id){cancellations.push(id);scheduled.delete(id)}
@@ -758,6 +759,10 @@ assert.equal(scheduled.size,0,"cancelling twice must be harmless");
 backoff=3000;
 schedule();
 assert.equal(scheduled.get(retry).ms,3000,"rejoining starts with short retry delay");
+document.hidden=true;
+schedule();
+assert.equal(retry,null,"a hidden tab never keeps a retry timer");
+assert.equal(scheduled.size,0);
 """
     subprocess.run(["node", "-"], input=functions + harness,
                    check=True, text=True, timeout=30)
@@ -987,7 +992,7 @@ def test_incoming_transfer_updates_reuse_rows_and_remove_only_finished_items():
     if not shutil.which("node"):
         pytest.skip("Node is needed for the browser contract")
     source = portal._HTML
-    start = source.index("let roomTransferSignature=null")
+    start = source.index("let queueLinkJobs=[]")
     end = source.index("function playbackFeedback", start)
     harness = r"""
 const assert=require("node:assert/strict");
@@ -997,6 +1002,8 @@ class Node{
   get firstChild(){return this.children[0]||null}
   append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n)}}
   setAttribute(){}
+  addEventListener(){}
+  getAttribute(){return null}
   querySelectorAll(){return this.children.filter(n=>n.className.includes("pinned"))}
   querySelector(){return null}
   insertBefore(n,b){moves++;if(n.parent)n.remove();n.parent=this;this.children.splice(b?this.children.indexOf(b):this.children.length,0,n)}
@@ -1005,6 +1012,8 @@ class Node{
 const queueElement=new Node(),document={createElement(){made++;return new Node()}};
 const requestAnimationFrame=f=>{f();return 0};
 const mediaKindLabel=x=>x,fileUnits=x=>String(x);
+const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"",clock=x=>String(x),performance={now:()=>0};
+let cancelUpload=false,batchTotal=0;
 """
     scenario = r"""
 const a={id:"a",title:"Film",intent:"cast",stage:"receiving",received:0,size:100};

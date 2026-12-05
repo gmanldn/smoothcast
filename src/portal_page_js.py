@@ -922,6 +922,8 @@ function renderLibraryCopies(state){
   }));
 }
 let queueLinkJobs=[];const linkCancelling=new Set();
+// Declared before paintIncoming() prunes it: a later top-level const would be in its TDZ if a paint ran during load.
+const transferMeters=new Map();
 // Cancel from the queue row itself: the same owner-checked endpoint as the Downloads panel.
 async function cancelLinkJob(id){
   const say=text=>{showError("linkFeedback",text);const f=$("queueFeedback");if(f)f.textContent=text};
@@ -2341,7 +2343,6 @@ function transferLine(received,total,rate,elapsed){
   return parts.filter(Boolean).join(" · ");
 }
 // Client-side meter for rows the host does not time: a 1 s window, smoothed, reset if bytes go backwards.
-const transferMeters=new Map();
 function meterTransfer(id,received,now){
   let m=transferMeters.get(id);
   if(!m||received<m.base){m={first:now,at:now,base:received,rate:null};transferMeters.set(id,m)}

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import threading
 import time
 
-CATEGORIES = ("app", "cast", "discovery", "dlna", "ffmpeg", "media", "network", "portal",
+CATEGORIES = ("app", "cast", "discovery", "dlna", "entry", "ffmpeg", "media", "network", "portal",
               "room", "runtime", "subtitle", "ui", "upload", "internal")
 SEVERITIES = ("info", "warning", "error")
 
@@ -229,6 +229,10 @@ CATALOGUE: dict[str, ErrorSpec] = {s.code: s for s in (
           "That subtitle format is not supported.",
           "Use an SRT or other supported subtitle file.",
           "Turn subtitles off."),
+    _spec("entry.node_port_needs_setup", "warning", False,
+          "SmoothCast could not use its usual node port, so it is using a different one.",
+          "No action is needed to keep using SmoothCast on this computer.",
+          "Run the LAN listener setup so other devices can reach the usual node port."),
     _spec("portal.missing_capability", "warning", False,
           "This action needs a permission you do not have. Choose another action.",
           "Try a different action.", "Ask the room owner for access."),

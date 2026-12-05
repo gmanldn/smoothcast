@@ -58,7 +58,7 @@ def test_privileged_range_unavailable_reports_safe_fallback(monkeypatch):
     room, fallback = portal.bind_room_server(("192.168.1.9", 666), "123456", None)
     assert attempts == [*range(666, 676), 8080]
     assert room.server_address[1] == 8080 and fallback
-    assert errors == ["entry.node_port.needs_setup"]
+    assert errors == ["entry.node_port_needs_setup"]
 
 
 def test_explicit_port_is_preserved(monkeypatch):
