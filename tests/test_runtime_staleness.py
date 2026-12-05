@@ -84,7 +84,7 @@ def test_header_shows_runtime_notice_above_install_status(runtime, expect):
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
     block = js[start:js.index("\n})();", start) + len("\n})();")]
     payload = {"ok": True, "state": "current", "can_start": True,
-               "home": {"headline": "Up to date", "tone": "ok"},
+               "home": {"state": "current", "headline": "Up to date", "tone": "ok"},
                "install": {"available": True, "restart_needed": True, "tone": "info",
                            "headline": "Staged update ready"} if runtime["stale"] else None,
                "runtime": runtime}

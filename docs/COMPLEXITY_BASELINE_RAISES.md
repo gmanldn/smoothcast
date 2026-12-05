@@ -14,6 +14,7 @@ are trim candidates for a follow-up ticket (extract helpers, then lower).
 | `portal_update_runner.py` | 80 | 235 | Headless daemon updater wiring and live-update authority (#3429, #3802, #3848). |
 | `portal_update_status.py` | 77 | 128 | Update status, discovery cadence and deferred state for the web UI (#2285, #3802, #3832, #3848). |
 | `headless_discovery.py` | 280 | 364 | Continuous Cast/DLNA discovery with a real mesh catalogue (#3849) and DLNA receiver selection (#3335). |
+| `process_identity.py` | 173 | 237 | Scoped bounce tagging of core/media subprocesses (#3865); trim candidate: extract the tagging helpers, then lower. |
 
 Open PRs (#3852, #3853, lane R's link-acquisition guard) may push
 `portal_update_runner.py` and `link_acquisition.py` higher; each needs its own
