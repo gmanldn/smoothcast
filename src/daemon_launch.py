@@ -207,11 +207,20 @@ def announce(endpoint: Mapping[str, object], *, out: TextIO | None = None,
         build = endpoint.get("build")
         if isinstance(build, str) and build and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
             entry, reason = verified_entry_url(url, build)
+            print(f"SmoothCast node access: {url}", file=stream, flush=True)
             if entry:
+                print(f"LAN entry {entry}: VERIFIED on this machine.", file=stream, flush=True)
                 print(f"SmoothCast direct LAN fallback: {url}", file=stream, flush=True)
                 url = entry
             else:
-                print(f"SmoothCast: {reason}", file=stream, flush=True)
+                print(f"LAN entry http://smoothcast.local/: NOT VERIFIED. {reason}",
+                      file=stream, flush=True)
+                print("Use the node access URL above. Check private-network access and mDNS resolution; "
+                      "do not open router WAN ports.", file=stream, flush=True)
+        elif os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
+            print(f"SmoothCast node access: {url}", file=stream, flush=True)
+            print("LAN entry http://smoothcast.local/: NOT VERIFIED (build identity unavailable).",
+                  file=stream, flush=True)
         web_launch.open_web_ui(url, out=stream, **({"opener": opener} if opener else {}))
     else:
         print(f"SmoothCast web UI: {url}", file=stream, flush=True)

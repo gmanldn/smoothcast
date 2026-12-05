@@ -77,3 +77,16 @@ def test_stage_capability_before_no_clobber_publication(tmp_path, monkeypatch):
     assert commands[2] == ["setcap", "cap_net_bind_service=ep", staged]
     assert commands[3] == ["ln", "-T", staged, str(helper)]
     assert commands[4] == ["rm", "-f", "--", staged]
+
+
+def test_explicit_install_reoffers_declined_helper_but_never_implicit_elevation(tmp_path, monkeypatch):
+    provision = Mock()
+    ask = Mock(return_value="yes")
+    monkeypatch.setattr(install, "provision", provision)
+    monkeypatch.setattr(install, "ready", lambda: False)
+    (tmp_path / install.CHOICE).write_text("declined\n", encoding="utf-8")
+    install.offer(tmp_path, interactive=False, retry_declined=True, ask=ask)
+    ask.assert_not_called()
+    install.offer(tmp_path, interactive=True, retry_declined=True, ask=ask)
+    ask.assert_called_once()
+    provision.assert_called_once_with(tmp_path / "setup" / "lan80_bind.c")
