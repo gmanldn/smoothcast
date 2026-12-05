@@ -107,9 +107,9 @@ class ProfileCheckpoint:
     def restore(self) -> dict | None:
         return self.inner.restore() if self.owned else None
 
-    def save(self) -> None:
-        if self.owned:
-            self.inner.save()
+    def save(self) -> bool:
+        """The inner durability result; a core that does not own the profile owes no save."""
+        return self.inner.save() if self.owned else True
 
     def bind_portal(self, portal_host) -> None:
         portal_host.queue_delivery_authorised = self.owned
