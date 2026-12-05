@@ -56,7 +56,7 @@ def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
             continue
         texts = []
         try:
-            if entry.stat().st_uid != os.getuid():
+            if hasattr(os, "getuid") and entry.stat().st_uid != os.getuid():
                 continue
             texts.append((entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"))
         except FileNotFoundError:

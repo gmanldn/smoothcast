@@ -1271,7 +1271,7 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
         if ma.activation_outcome(installed) != ("settled", tip) or _silent_primary(installed) != identity:
             return False
         return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
-    except (OSError, ValueError, RuntimeError, ma.ActivationError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         log(f"SmoothCast update: equivalent generation not applied ({type(exc).__name__}).")
         return False
 
@@ -1413,6 +1413,15 @@ def installation_primaries(installed: Path) -> list[int]:
     found = set()
     for target in targets:
         found.update(launch.gui_instances(target=target))
+    if not found:
+        # Silent updates can advance selected/previous beyond the live release.
+        # The original process must remain discoverable for manual maintenance.
+        try:
+            identity = _silent_primary(installed)
+            if identity is not None:
+                found.add(identity[0])
+        except (AttributeError, ImportError, OSError, ValueError):
+            pass
     return sorted(found)
 
 

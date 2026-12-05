@@ -84,3 +84,13 @@ def test_default_keeps_current_previous_and_three_rollbacks(tmp_path):
     assert mr.DEFAULT_KEEP == 5
     kept = set(C) - set(mr.retirement_candidates(root, live=set()))
     assert kept == set(C[4:])
+
+
+def test_missing_cwd_does_not_discard_live_command_line(tmp_path):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    proc = tmp_path / "proc"
+    (proc / "42").mkdir(parents=True)
+    (proc / "42" / "cmdline").write_bytes(
+        f"python\\0{root}/releases/{C[0]}/src/sc_core_daemon.py\\0".replace("\\0", "\0").encode())
+    assert mr.live_generations(root, proc) == {C[0]}
+    assert C[0] not in mr.retirement_candidates(root, live=mr.live_generations(root, proc), keep=0)
