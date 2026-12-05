@@ -189,6 +189,10 @@ paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
 
+## Ship slots (#3271)
+
+`agent.py ship` takes one of `SMOOTHCAST_SHIP_SLOTS` (default 3) host-wide slots, FIFO; `--urgent` or `SMOOTHCAST_SHIP_URGENT=1` goes next. It prints `ship queued: position N of M` every 15 s and exits 4 `ship queue timeout: UNVERIFIED` after `SMOOTHCAST_SHIP_WAIT` (default 1200 s); `--dry-run` takes none.
+
 ## Host test permits (#3271, #3444)
 
 - A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
