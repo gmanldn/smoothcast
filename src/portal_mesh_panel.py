@@ -349,15 +349,16 @@ _PANEL = r"""
     close();
     const session=csrf,source=new EventSource("/api/mesh/events");
     es=source;
+    let openedAt=0;
     const current=()=>es===source&&meshSession===session&&csrf===session&&dash&&!dash.hidden;
     markMesh("Connecting live feed");
-    source.onopen=()=>{if(current()){markMesh("Live feed connected");conn("")}};
-    source.addEventListener("mesh",e=>{if(!current())return;try{apply(JSON.parse(e.data));conn("");markMesh("Live feed connected");backoff=3000}catch(_){markMesh("Invalid update · last known state")}});
-    source.onerror=()=>{if(!current())return;markMesh("Reconnecting · last known state");conn("Reconnecting to the room…");if(source.readyState===2){close();schedule()}};
+    source.onopen=()=>{if(current()){openedAt=Date.now();markMesh("Synchronising live feed")}};
+    source.addEventListener("mesh",e=>{if(!current())return;try{apply(JSON.parse(e.data));conn("");markMesh("Live feed connected");if(!openedAt)openedAt=Date.now()}catch(_){markMesh("Invalid update · last known state");close();schedule()}});
+    source.onerror=()=>{if(!current())return;if(openedAt&&Date.now()-openedAt>=30000)backoff=3000;markMesh("Mesh feed interrupted · last known state");conn("Refreshing network status…");close();schedule()};
   }
   function close(){if(es){const source=es;es=null;source.close()}}
   function cancelMeshRetry(){if(retry!==null){clearTimeout(retry);retry=null}}
-  function schedule(){cancelMeshRetry();retry=setTimeout(boot,backoff);backoff=Math.min(30000,backoff*2)}
+  function schedule(){cancelMeshRetry();if(document.hidden)return;retry=setTimeout(()=>{retry=null;boot()},backoff);backoff=Math.min(30000,backoff*2)}
   function cancelMeshBoot(){
     bootEpoch++;
     if(bootRequest){bootRequest.abort();bootRequest=null}
@@ -368,6 +369,7 @@ _PANEL = r"""
     cancelMeshRetry();
     const session=csrf,request=new AbortController(),epoch=++bootEpoch;
     bootRequest=request;
+    const deadline=setTimeout(()=>{if(bootRequest===request){request.abort();bootRequest=null;put("meshAvailability","Mesh snapshot timed out · retrying.");schedule()}},10000);
     const current=()=>epoch===bootEpoch&&!request.signal.aborted&&csrf===session&&!document.hidden&&!dash.hidden;
     try{
       const r=await fetch("/api/mesh",{credentials:"same-origin",cache:"no-store",signal:request.signal});
@@ -377,10 +379,10 @@ _PANEL = r"""
       const d=await r.json();
       if(!current())return;
       nodes=new Map((d.mesh.nodes||[]).map(n=>[n.node_id,n]));local=d.mesh.local;primary=d.mesh.primary||"";
-      meshSession=session;panel.hidden=false;showNetworkNavigation(true);put("meshAvailability","Mesh service available · see network diagnostics below.");started=true;backoff=3000;lastMeshAt=Date.now();render();open();
+      meshSession=session;panel.hidden=false;showNetworkNavigation(true);put("meshAvailability","Mesh service available · see network diagnostics below.");started=true;lastMeshAt=Date.now();render();open();
       put("meshHeartbeat",heartbeatText(d.mesh&&d.mesh.heartbeat));syncHeartbeat();syncProfiles();
     }catch(_){if(current()){put("meshAvailability","Mesh status unavailable · retrying.");schedule()}}
-    finally{if(bootRequest===request)bootRequest=null}
+    finally{clearTimeout(deadline);if(bootRequest===request)bootRequest=null}
   }
   function profilesVisible(){
     return !document.hidden&&started&&!panel.hidden&&dash&&!dash.hidden&&
