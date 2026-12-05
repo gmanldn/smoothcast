@@ -114,7 +114,8 @@ def provision(source: Path) -> None:
 
 def offer(root: Path, *, interactive=None, ask=None) -> None:
     """Ask separately from persistent-node consent; never elevate unattended."""
-    if not sys.platform.startswith("linux") or (root / ".git").exists():
+    if (not sys.platform.startswith("linux") or (root / ".git").exists()
+            or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1"):
         return
     if interactive is None:
         interactive = bool(sys.stdin and sys.stdin.isatty())
@@ -142,7 +143,7 @@ def offer(root: Path, *, interactive=None, ask=None) -> None:
         return
     try:
         provision(root / "setup" / "lan80_bind.c")
-        print("SmoothCast: port-80 helper provisioned; LAN access will be checked at launch.",
+        print("SmoothCast: port-80 helper provisioned; portless LAN access still needs verification.",
               file=sys.stderr, flush=True)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"SmoothCast: port-80 provisioning failed ({exc}); use the displayed explicit room URL.",
