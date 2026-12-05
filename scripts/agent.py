@@ -3631,7 +3631,11 @@ def qualification_run(sha: str) -> str | None:
         rows = jobs.get("jobs") if isinstance(jobs, dict) else None
         if not isinstance(rows, list) or len(rows) >= 100:
             continue
-        if results_pass(rows, "Regressions / ", promote=True):
+        advisory_red = any(isinstance(job, dict)
+                           and job.get("name") in closure_evidence.STAGING_ADVISORIES
+                           and job.get("conclusion") == "failure" for job in rows)
+        if (run["conclusion"] == "success" or advisory_red) and results_pass(
+                rows, "Regressions / ", promote=True):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
         if run["conclusion"] == "failure" and baseline_promoted(rows, "Regressions / "):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
