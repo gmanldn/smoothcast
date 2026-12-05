@@ -68,17 +68,19 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
             # A loaded release directory is immutable. The scheduler and
             # manual update must lock and activate the same installation.
             install_root = version.installation_root(root)
-            if idle_only and install_location.boot_service_registered(install_root):
-                return update_action.UnavailableRunner(channel, "This persistent node requires service maintenance "
-                                                       "to update. Automatic service updates are not yet enabled.")
-            stage_root = paths.cache_dir() / "staged-develop"
-            return update_installed.InstalledRunner(
+            persistent = idle_only and install_location.boot_service_registered(install_root)
+            if persistent and os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") != "1":
+                return update_action.UnavailableRunner(channel, "Restart the registered SmoothCast service "
+                                                       "to enable service-owned update checks.")
+            from contextlib import nullcontext
+            stage_root = auto_update.service_stage_root() if persistent else paths.cache_dir() / "staged-develop"
+            runner = update_installed.InstalledRunner(
                 install_root, stage_root=stage_root,
                 channel=channel,
                 installed_rev=lambda _root: version.RUNNING_REVISION,
                 latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
                 stage=auto_update.stage_installed, busy=busy, intent=intent, quit_app=quit_app,
-                transaction=lambda: install_location.update_lock(install_root),
+                transaction=nullcontext if persistent else lambda: install_location.update_lock(install_root),
                 outcome_path=paths.state_dir() / "last-manual-update.json",
                 preserve=(lambda: False) if idle_only else lambda: auto_update.qualified_handoff(install_root),
                 qualified=lambda tip: auto_update.update_eligible(install_root, tip),
@@ -87,6 +89,9 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
+            if persistent:
+                return PersistentStageRunner(runner, lambda: auto_update.setting_enabled(install_root))
+            return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
             import error_log
             # A module name/type is useful; raw exceptions can contain private paths.
@@ -153,11 +158,46 @@ class RetryableInitRunner:
         return self._runner.apply(confirmed=confirmed)
 
 
+class PersistentStageRunner:
+    """The supervisor owns the installation locks; the child may only stage.
+
+    Activation occurs at the next legitimate service start, never by quitting
+    this child or starting a competing installer.
+    """
+
+    service_owned = True
+
+    def __init__(self, runner, enabled):
+        self.runner, self.enabled = runner, enabled
+
+    def snapshot(self):
+        result = dict(self.runner.snapshot())
+        if not self.enabled():
+            result.update(state="paused", message="Enable automatic installed updates in Settings.",
+                          can_update=False, target_version=None, candidate_label=None, behind=0)
+        elif result.get("state") == "available":
+            result.update(state="deferred", message="Installs automatically on the next service start.",
+                          can_update=False)
+        return result
+
+    def check(self):
+        if self.enabled():
+            self.runner.check()
+        return self.snapshot()
+
+    def apply(self, *, confirmed=False):
+        return {"ok": False, "message": "The persistent service applies staged updates on its next start."}
+
+
 class IdleDaemonRunner:
     """Installed updates only: never interrupt or promise handoff of an active cast."""
 
     def __init__(self, runner):
         self.runner = runner
+
+    @property
+    def service_owned(self):
+        return getattr(self.runner, "service_owned", False)
 
     def snapshot(self):
         return self.runner.snapshot()
