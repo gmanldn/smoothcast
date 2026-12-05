@@ -163,6 +163,32 @@ function fetch(path,options){
                    text=True, check=True, timeout=10)
 
 
+def test_build_rollover_rejects_unproven_identity_and_reloads_once():
+    source = JS[JS.index("function showUpdateNotice(){"):JS.index("const clientHeaders=")]
+    harness = r"""
+const assert=require("node:assert/strict");
+const PAGE_BUILD="loaded-511",CLIENT_SCHEMA=1;
+let stalePage=false,uploading=false,casting=false,reloads=0,stops=0;
+const nodes={};
+const document={getElementById:id=>nodes[id]||(nodes[id]={hidden:true,files:[],addEventListener(){},focus(){}})};
+const location={reload(){reloads++}},window={scSaveDrafts(){},scBootShow(){},scHasDrafts:()=>false};
+const roomEvents={stop(){}};
+function stopPlayhead(){stops++}
+function syncRemoteWakeLock(){}
+"""
+    checks = r"""
+for(const bad of [null,{}, {display_identity:{version:"2.6.529"}}, {build:"new"}, {build:"new",client_schema:"1"}]){
+  assert.equal(reloadForChangedBuild(bad),false);
+}
+assert.equal(reloadForChangedBuild({build:PAGE_BUILD,client_schema:1,display_identity:{version:"2.6.529"}}),false);
+assert.equal(reloads,0);
+assert.equal(reloadForChangedBuild({build:"loaded-529",client_schema:1}),true);
+assert.equal(reloadForChangedBuild({build:"loaded-530",client_schema:1}),true);
+assert.equal(reloads,1);assert.equal(stops,1);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):
