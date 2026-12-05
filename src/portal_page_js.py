@@ -2656,6 +2656,32 @@ function scQuickKey(file,{onProgress,timeoutMs=20000}={}){
     }catch(_){worker=null;inline()}
   });
 }
+const SC_PROBE_BUDGET_MS=1500,SC_PROBE_TIERS=new Set(["library","cache","mesh"]);
+// "Already on the house library" (#1244): before any bytes move, ask the host whether it holds this
+// exact content. Only a "have" in a redeemable tier whose key echoes ours skips the upload; "seen",
+// "upload" (the normal reuse path handles it), errors, timeouts and forgeries all return null so the
+// ordinary upload runs unchanged.
+async function probeAlreadyHave(file,session){
+  if(!(file.size>0)||!csrf||csrf!==session)return null;
+  const key=await scQuickKey(file,{onProgress:(done,total)=>monitorText("transferOperation","Checking the house library · "+Math.floor(done*100/total)+"%")});
+  if(!key||cancelUpload||csrf!==session)return null;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),SC_PROBE_BUDGET_MS);
+  try{
+    const response=await fetch("/api/uploads/probe",{method:"POST",credentials:"same-origin",cache:"no-store",
+      headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify({key,size:file.size}),signal:controller.signal});
+    const data=await response.json();
+    if(!response.ok||!data||data.ok===false||data.status!=="have"||!SC_PROBE_TIERS.has(data.tier)||data.key!==key)return null;
+    return{tier:data.tier,key};
+  }catch(_){return null}finally{clearTimeout(timer)}
+}
+// Redeem through the authorised queue/play actions (the host verifies bytes before promotion).
+async function redeemAlreadyHave(hit,queueOnly,session){
+  try{
+    const reply=await post("/api/action",{action:queueOnly?"queue_add_key":"play_key",key:hit.key,queue_revision:queueRevision,
+      queue_command_id:"uh"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+    return csrf===session&&!!reply&&reply.ok!==false;
+  }catch(_){return false}
+}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
@@ -3092,6 +3118,24 @@ $("uploadButton").addEventListener("click",async()=>{
         monitorText("transferOperation","Reading local file fingerprint");
         const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
         if(cancelUpload){await discardUpload();break}
+        const hit=await probeAlreadyHave(file,session);
+        if(cancelUpload){await discardUpload();break}
+        if(hit&&await redeemAlreadyHave(hit,queueOnly,session)){
+          // Nothing sent: the house already holds these bytes (library, cache or mesh).
+          const note="Already on the house library — "+(queueOnly?"added instantly":"playing instantly");
+          monitorText("transferOperation","Already on the house library — nothing to send");
+          monitorText("transferDelivery",queueOnly?"Added to Up Next":"Play requested — waiting for the TV or speaker");
+          monitorText("transferAck",fileUnits(file.size));
+          transferEvent(note+" ("+hit.tier+")");
+          transferView("deliver",file.size,file.size,note,queueOnly);
+          monitorText("transferStage",note);
+          retireLocalUpload(batchIndex);
+          batchIndex++;
+          batchAdded++;
+          showError("uploadStatus",note+".");
+          void refresh();
+          continue;
+        }
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.
