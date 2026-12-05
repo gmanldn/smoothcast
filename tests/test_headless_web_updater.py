@@ -169,3 +169,18 @@ def test_daemon_update_waits_for_an_in_flight_link_download(monkeypatch, tmp_pat
     uploads.transfers_active = lambda: False
     args["quit_app"]()
     assert stop.is_set()
+
+
+def test_persistent_init_failure_keeps_background_retry_eligibility():
+    ready = SimpleNamespace(service_owned=True, check=lambda: {"state": "current"},
+                            snapshot=lambda: {"state": "current"})
+    attempts = iter([portal_update_runner.RetryableInitRunner("develop", "still missing", None),
+                     ready])
+    retry = portal_update_runner.RetryableInitRunner(
+        "develop", "initial failure", lambda: next(attempts), service_owned=True)
+    runner = portal_update_runner.IdleDaemonRunner(retry)
+    assert runner.service_owned
+    assert runner.check()["state"] == "failed"
+    assert runner.service_owned
+    assert runner.check()["state"] == "current"
+    assert runner.service_owned

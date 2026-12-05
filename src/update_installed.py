@@ -290,6 +290,9 @@ class InstalledRunner:
         except OSError:
             self._set("failed", "Another update is in progress. Check again shortly.", 0)
             return self.snapshot()
+        except Exception:  # noqa: BLE001 - release the checking reservation on transaction failure
+            self._set("failed", "Update check could not finish. Check again shortly.", 0)
+            return self.snapshot()
 
     def _check_owned(self) -> dict:
         try:

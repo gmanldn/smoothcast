@@ -85,6 +85,10 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
     state = snapshot.get("state")
     if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable", "waiting", "paused", "deferred"):
         return install
+    if state in ("paused", "deferred"):
+        return {**install, "state": "off" if state == "paused" else "awaiting_idle",
+                "restart_needed": False, "tone": "info",
+                "headline": _STATES[state][0], "detail": _clean(snapshot.get("message"))}
     return {**install, "state": "fault", "restart_needed": False, "tone": "warn",
             "headline": "Update staged, but activation is unavailable",
             "detail": _clean(snapshot.get("message")) or "Check for updates before restarting."}

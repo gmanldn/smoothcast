@@ -195,3 +195,13 @@ def test_current_build_rechecks_at_30_seconds_but_ready_candidate_is_stable(monk
     now[0] = 330
     assert check("available")
     assert len(calls) == 3
+
+
+def test_service_deferred_and_paused_are_not_activation_faults():
+    staged = {"state": "ready", "restart_needed": True}
+    for state, expected in (("deferred", "awaiting_idle"), ("paused", "off")):
+        result = pus.reconcile_install_status(staged, {"state": state, "message": "Service owns activation"})
+        assert result["state"] == expected and result["tone"] == "info"
+        assert not result["restart_needed"]
+        assert result["detail"] == "Service owns activation"
+    assert staged["restart_needed"]
