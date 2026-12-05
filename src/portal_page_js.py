@@ -584,7 +584,11 @@ function renderQueue(items,revision=queueRevision){
       select.className="queue-select";
       select.dataset.queueSelect=id;
       text.append(select);
+      const position=document.createElement("span");
+      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      text.append(position);
     }
+    set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -592,12 +596,10 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
-    set(li.children[0].children[1],"textContent",(index+1)+(item.votes?" · ▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"")
-      +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
-      +(item.duration?" · "+clock(item.duration):"")
-      +(item.crawl&&item.crawl.state==="ready"?" · ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?" · indexing":"")
-      +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
-      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
+      item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
+      item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
     set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"");
     set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
@@ -616,7 +618,7 @@ function renderQueue(items,revision=queueRevision){
       "Play "+itemTitle+" next",
       "Remove "+itemTitle+" from Up Next",
     ];
-    const captions=[item.voted?"Voted":"Vote","Play now","↑","↓","Play next","Remove"];
+    const captions=[item.voted?"Voted":"Vote","▶ Play","↑","↓","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
