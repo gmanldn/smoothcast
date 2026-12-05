@@ -1437,16 +1437,47 @@ async function saveHostSetting(key,input){
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }
-// Settings jump links and filter (#3148): only Settings selectors; hidden sections drop their link.
+// Settings sub-navigation, one section at a time, and filter (#3148). Only Settings selectors; every
+// section stays in the document (hidden by class), so no control is ever removed.
 (()=>{
   const nav=$("settingsJump"),box=$("settingsFilter"),status=$("settingsFilterStatus"),panel=$("advancedPanel");
+  const pick=$("settingsGroupSelect");
   if(!nav||!box||!panel)return;
+  const links=[...nav.querySelectorAll("a[data-settings-jump]")];
   const visible=el=>!!el&&!el.hidden&&!el.closest("[hidden]");
-  function syncLinks(){
-    for(const link of nav.querySelectorAll("a[data-settings-jump]")){
-      const target=link.dataset.settingsJump.split(" ").map(id=>$(id)).find(visible);
-      link.hidden=!target;
-      if(target)link.setAttribute("href","#"+target.id);
+  const tag=(el,index)=>{
+    if(!el)return;
+    const list=(el.dataset.settingsGroup||"").split(" ").filter(Boolean);
+    if(!list.includes(String(index)))list.push(String(index));
+    el.dataset.settingsGroup=list.join(" ");
+  };
+  links.forEach((link,index)=>{
+    for(const id of link.dataset.settingsJump.split(" ")){
+      const el=$(id);if(!el)continue;
+      const split=el.closest("#hostSettingsControls");
+      if(split&&el!==split){tag(el,index);tag(split,index)}
+      else tag(el.closest("#advancedPanel>*,.preference-catalog>*")||el,index);
+    }
+  });
+  tag($("hostStorageReadout"),links.findIndex(l=>l.dataset.settingsJump.includes("hostFolders")));
+  let current=0;
+  const groupVisible=index=>links[index]&&[...panel.querySelectorAll("[data-settings-group]")]
+    .some(el=>el.dataset.settingsGroup.split(" ").includes(String(index))&&visible(el));
+  function show(index){
+    if(!groupVisible(index))index=links.findIndex((_l,i)=>groupVisible(i));
+    if(index<0)index=0;
+    current=index;
+    const searching=box.value.trim()!=="";
+    for(const el of panel.querySelectorAll("[data-settings-group]")){
+      el.classList.toggle("sc-pane-off",!searching&&!el.dataset.settingsGroup.split(" ").includes(String(index)));
+    }
+    links.forEach((link,i)=>{
+      link.hidden=!groupVisible(i);
+      if(i===index&&!searching)link.setAttribute("aria-current","true");else link.removeAttribute("aria-current");
+    });
+    if(pick){
+      [...pick.options].forEach((option,i)=>{option.hidden=!groupVisible(i)});
+      pick.value=links[index]?.dataset.settingsJump.split(" ")[0]||pick.value;
     }
   }
   function applyFilter(){
@@ -1462,10 +1493,26 @@ async function saveHostSetting(key,input){
       group.classList.toggle("sc-filtered",!!needle&&own.length>0&&![...own].some(r=>!r.classList.contains("sc-filtered")));
     }
     status.textContent=needle?(shown?shown+(shown===1?" setting matches.":" settings match."):"No settings match."):"";
+    show(current);
   }
+  const openFor=id=>{
+    const el=$(id);if(!el||!panel.contains(el))return;
+    const owner=el.closest("[data-settings-group]");
+    if(!owner)return;
+    const index=Number(owner.dataset.settingsGroup.split(" ")[0]);
+    if(!Number.isNaN(index))show(index);
+  };
+  for(const link of links)link.addEventListener("click",event=>{
+    event.preventDefault();box.value="";applyFilter();
+    show(links.indexOf(link));
+    const heading=$("roomSettingsHeading");if(heading?.scrollIntoView)heading.scrollIntoView({block:"start"});
+  });
+  if(pick)pick.addEventListener("change",()=>{box.value="";applyFilter();openFor(pick.value)});
   box.addEventListener("input",applyFilter);
-  if(typeof MutationObserver==="function")new MutationObserver(syncLinks).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
-  syncLinks();
+  window.addEventListener("hashchange",()=>openFor(location.hash.slice(1)));
+  if(typeof MutationObserver==="function")new MutationObserver(()=>show(current)).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
+  show(0);
+  if(location.hash)openFor(location.hash.slice(1));
 })();
 function renderRoomIdentity(room){
   const canRename=room?.can_rename===true;
