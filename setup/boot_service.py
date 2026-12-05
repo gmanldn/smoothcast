@@ -26,14 +26,17 @@ def unit_text(root: Path, python: str) -> str:
     return (
         f"# SmoothCast boot service root: {root}\n"
         "[Unit]\nDescription=SmoothCast headless media service\n"
-        "StartLimitIntervalSec=300\nStartLimitBurst=8\n\n"
+        # Permit routine idle updates while still bounding genuine crash storms.
+        "StartLimitIntervalSec=60\nStartLimitBurst=8\n\n"
         "[Service]\nType=exec\n"
         f"WorkingDirectory={_unit_path(root)}\n"
         "Environment=SMOOTHCAST_LAUNCH=daemon\n"
         "Environment=SMOOTHCAST_NO_BROWSER=1\n"
         "Environment=SMOOTHCAST_BOOT_FOREGROUND=1\n"
         f"ExecStart=:{_unit_quote(python)} -u {_unit_quote(root / 'setup/boot_service.py')} --run\n"
-        "Restart=on-failure\nRestartSec=15s\nRestartPreventExitStatus=3\n"
+        # The existing service bounce claim/rollback fences prevent repeated
+        # attempts at the same candidate; no extra 15-second dead time.
+        "Restart=on-failure\nRestartSec=2s\nRestartPreventExitStatus=3\n"
         "KillMode=mixed\nTimeoutStopSec=150s\nUMask=0077\n"
         "StandardOutput=journal\nStandardError=journal\n\n"
         "[Install]\nWantedBy=default.target\n"
