@@ -274,6 +274,10 @@ _EPISODE_MARKER = re.compile(
     r"(\d{1,2})x(\d{1,3})|Season[ ._-]+(\d{1,2})[ ._-]+Episode[ ._-]+(\d{1,3}))(?!\d)")
 
 
+def external_is_mirroring(info: dict | None) -> bool:
+    return isinstance(info, dict) and str(info.get("display_name") or "").strip().casefold() == "chrome mirroring"
+
+
 def external_title_query(info: dict | None) -> tuple | None:
     """Recognise an episode, year-qualified film, or candidate programme title.
 
@@ -284,10 +288,19 @@ def external_title_query(info: dict | None) -> tuple | None:
         return None
     meta = info.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    if str(info.get("display_name") or "").casefold() == "chrome mirroring":
-        return None
     structured = _structured_episode(meta)
-    title = info.get("title") or meta.get("title")
+    if external_is_mirroring(info):
+        # The generic receiver title is not the mirrored tab's content.
+        # Only explicit media metadata can identify a catalogue candidate.
+        title = meta.get("title")
+        if isinstance(title, str) and title.strip().casefold() in {
+                "chrome", "chrome mirroring", "chrome tab casting", "tab casting",
+                "casting tab", "casting desktop", "screen mirroring", "default media receiver"}:
+            title = None
+        if external_video_identity(info):
+            return None  # inconsistent app/media status: do not borrow a previous video ID
+    else:
+        title = info.get("title") or meta.get("title")
     if not title:
         return structured
     if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
@@ -378,6 +391,10 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
     """
     if not isinstance(info, dict):
         return 0.0, "unknown"
+    if external_is_mirroring(info):
+        # A mirror transport is not the video's source clock. The separately
+        # resolved catalogue length may be shown, but must not cap this clock.
+        return 0.0, "mirroring"
     reported = _display_seconds(info.get("duration"))
     if reported:
         return reported, "receiver"
@@ -403,6 +420,15 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
             and not (external_video_identity(info) or external_title_identity(info))):
         return 0.0, "live"
     return 0.0, "unknown"
+
+
+def external_mirror_catalogue_duration(info, metadata, generation) -> float:
+    """A known mirrored title's catalogue length, never a source timeline."""
+    if (external_is_mirroring(info) and metadata is not None
+            and type(generation) is int and metadata.generation == generation
+            and metadata.video_id == external_title_identity(info)):
+        return _display_seconds(metadata.seconds) or 0.0
+    return 0.0
 
 
 def external_runtime(info: dict | None) -> tuple[float, float] | None:
