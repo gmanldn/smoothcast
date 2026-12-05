@@ -35,7 +35,7 @@ assert.equal(updateLinkControls(),false);assert($("linkAvailability").textConten
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_download_progress_preserves_pending_cancel_control():
     page = portal._HTML
-    render = page[page.index("function renderLinkJobs("):
+    render = page[page.index("function transferLine("):page.index("// Client-side meter")] + page[page.index("function renderLinkJobs("):
                   page.index("if(linkForm&&", page.index("function renderLinkJobs("))]
     harness = r"""
 class Node{
