@@ -163,7 +163,7 @@ jobs:
         with:
           name: browser-journeys-${{ github.sha }}
           path: ${{ runner.temp }}/browser-journeys.xml
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
   # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
@@ -201,18 +201,32 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - name: Download exact-SHA regression and Verify evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-${{ github.sha }}-*'
+          path: ${{ runner.temp }}/strict-junit
+      - name: Download exact-SHA browser JUnit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/strict-browser
       - name: Require exact-SHA three-platform, browser and fake receiver evidence
         env:
           GH_TOKEN: ${{ github.token }}
           REGRESSIONS: ${{ needs.regressions.result }}
           VERIFY: ${{ needs.verify.result }}
           BROWSER: ${{ needs.browser-journeys.result }}
+          EVIDENCE: ${{ runner.temp }}/strict-junit
+          BROWSER_JUNIT: ${{ runner.temp }}/strict-browser/browser-journeys.xml
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import os
+          from pathlib import Path
           from scripts.ci import promote_test as pt
+          from scripts.ci import major_browser_smoke as browser
 
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
@@ -221,7 +235,15 @@ jobs:
           if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
                   or run.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
               raise SystemExit("Strict release: run identity does not match candidate")
-          failures = pt.qb.strict_required_failures(pt.run_jobs(repo, run_id))
+          jobs = pt.run_jobs(repo, run_id)
+          failures = pt.qb.strict_required_failures(jobs)
+          verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"]),
+                                   None, strict=True)
+          failures.extend(verdict.reasons)
+          counts = browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))
+          ok, detail = browser.verdict(0, counts)
+          if not ok:
+              failures.append(f"Browser JUnit: {detail}")
           failures += [f"{key}: {os.environ.get(key, 'missing')}"
                        for key in ("REGRESSIONS", "VERIFY", "BROWSER")
                        if os.environ.get(key) != "success"]
