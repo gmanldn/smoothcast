@@ -9,6 +9,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 
 HELPER = Path("/usr/libexec/smoothcast/lan-bind-v2")
 LEGACY_HELPER = Path("/usr/libexec/smoothcast/lan80-bind")
@@ -65,10 +66,24 @@ def receive_listener(channel: socket.socket, expected: tuple[str, int]) -> socke
             os.close(fd)
 
 
-def bind_private_port(bind_ip: str, port: int) -> socket.socket | None:
+def node_helper_available(bind_ip: str) -> bool:
+    """Cheap eligibility probe, not proof that a privileged bind will succeed."""
+    try:
+        address = ipaddress.IPv4Address(bind_ip)
+        return (sys.platform.startswith("linux")
+                and any(address in network for network in LAN_NETS)
+                and trusted_helper(HELPER))
+    except (ValueError, TypeError):
+        return False
+
+
+def bind_private_port(bind_ip: str, port: int, *, timeout: float = 2.25) -> socket.socket | None:
     """Only the fixed LAN entry and node-port ABI; never elevate or bind arbitrary ports."""
     if not sys.platform.startswith("linux") or type(port) is not int or (port != 80 and port not in NODE_PORTS):
         return None
+    if timeout <= 0:
+        return None
+    deadline = time.monotonic() + min(timeout, 2.25)
     try:
         address = ipaddress.IPv4Address(bind_ip)
         if not any(address in network for network in LAN_NETS):
@@ -80,17 +95,23 @@ def bind_private_port(bind_ip: str, port: int) -> socket.socket | None:
             helper = LEGACY_HELPER
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         with parent, child:
-            parent.settimeout(0.25)
             args = [str(helper), str(address), str(child.fileno())]
             if helper == HELPER:
                 args.append(str(port))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
             result = subprocess.run(
                 args, pass_fds=(child.fileno(),),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                env={"PATH": "/usr/bin:/bin"}, timeout=2, check=False,
+                env={"PATH": "/usr/bin:/bin"}, timeout=min(2.0, remaining), check=False,
             )
             if result.returncode != 0:
                 return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            parent.settimeout(min(0.25, remaining))
             return receive_listener(parent, (str(address), port))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
