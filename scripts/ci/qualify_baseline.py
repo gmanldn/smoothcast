@@ -33,6 +33,18 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
+# These exact jobs are orchestration or explicitly nonblocking in the workflow.
+# In particular the promoter is still running when it asks for its own verdict.
+ADVISORY_JOBS = frozenset({
+    "Plan qualification", "Close verified tickets (advisory)",
+    "Browser journeys (advisory evidence)", "Promote test or record red",
+    "Mark covered tickets tested", "Verify / Startup import budget (GTK, non-blocking)",
+})
+
+
+def gating_jobs(jobs: Mapping[str, Optional[str]]) -> dict:
+    """Exclude only named non-gates; unrecognised jobs remain fail-closed."""
+    return {name: conclusion for name, conclusion in jobs.items() if name not in ADVISORY_JOBS}
 _SUITE = re.compile(r"Regression suite \((.+)\)\Z")
 # Verify's two full-suite lanes (verify.yml portable-tests) upload JUnit too.
 _FOCUSED = "Verify / Focused behavioural contracts"
@@ -129,11 +141,15 @@ def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[fro
     ``jobs`` maps job name to its conclusion; ``junit`` maps job name to its
     failing ids, or None when that job has no readable JUnit.
     """
+    jobs = gating_jobs(jobs)
+    required = set(required)
     reasons, new, failing = [], {}, {}
     known = 0
     for job in sorted(required):
         if jobs.get(job) is None:
             reasons.append(f"required lane missing: {job}")
+        elif jobs.get(job) == "skipped":
+            reasons.append(f"required lane skipped: {job}")
     aggregators = set(aggregate)
     attributed = False
     for job, conclusion in sorted(jobs.items()):
@@ -157,6 +173,14 @@ def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[fro
                 new[job] = fresh
     if any(jobs.get(job) == _FAILED for job in aggregators) and not attributed and not reasons:
         reasons.append("the regression verdict failed with no attributed test failure")
+    # Successful suite jobs also need their receipts. A red sibling cannot
+    # excuse a missing report or an inconsistent success conclusion.
+    for job, conclusion in sorted(jobs.items()):
+        if conclusion == "success" and artifact_name(job, "") is not None:
+            if junit.get(job) is None:
+                reasons.append(f"{job}: successful suite has no JUnit evidence")
+            elif junit[job]:
+                reasons.append(f"{job}: successful suite reports failing tests")
     if baseline is None and (new or failing):
         reasons.append("no baseline at the test tip: strict rule applies")
         new = new or {job: sorted(ids) for job, ids in failing.items()}
