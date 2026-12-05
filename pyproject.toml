@@ -415,6 +415,7 @@ py-modules = [
     "portal_room_access",
     "portal_room_core",
     "portal_room_lock",
+    "portal_route_label",
     "portal_routing",
     "portal_screen_page",
     "portal_screens",
