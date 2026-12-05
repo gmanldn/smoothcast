@@ -86,6 +86,13 @@ portless URL, the room page and its build identity. A check from the installer
 host confirms its view of the LAN. Native qualification also opens the URL
 from a second device on the same network.
 
+A primary with failed mDNS initialisation or registration retries every 30
+seconds while it retains the primary role, including when port 80 is the room
+port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
+`entry.mdns.unavailable`, `entry.mdns.init_failed` and
+`entry.mdns.registration_failed`; repeated identical failures in a primary
+session are logged once. Numeric node access remains available during recovery.
+
 ### Port 80 on Linux
 
 A stock Linux user may not bind ports below 1024 (`net.ipv4.ip_unprivileged_port_start`
