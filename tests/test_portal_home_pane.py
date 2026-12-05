@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 
 import pytest
 import portal
+from test_portal_pane_contract import room_nav_links
 
 
 class _Home(HTMLParser):
@@ -61,7 +62,8 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
     assert page.parent["queuePanel"] == "dashboard"
     assert "homePanel" not in page.ancestors["queuePanel"]
     assert page.parent["screensPanel"] == "dashboard"
-    assert '<a href="#queuePanel">Queue</a>' in portal._HTML
+    assert [(a.get("href"), label) for a, label, _ in room_nav_links(portal._page().decode("utf-8"))
+            if a.get("href") == "#queuePanel"] == [("#queuePanel", "Queue")]
     assert page.tags["homeHeading"] == "h2"
     assert '<a href="#playback">Now Playing</a>' not in portal._HTML
     assert 'id="homeHeading" tabindex="-1"' in portal._HTML
@@ -69,14 +71,21 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
 
 def test_home_pane_has_a_nav_entry_and_the_four_workflow_actions():
     page = _page()
-    assert any(a.get("href") == "#homePanel" for a in page.anchors), "Home is in the section nav"
-    html = portal._HTML
-    for action_id in ("homeUpload", "homeYoutube", "homeMagnet", "homeFind"):
-        assert f'id="{action_id}"' in html
-    assert html.count('class="home-action"') == 4
-    # Every action carries a native tooltip explaining the workflow step.
-    segment = html[html.index('class="home-actions"'):html.index('<div class="home-grid">')]
-    assert segment.count("title=") == 4
+    nav = room_nav_links(portal._page().decode("utf-8"))
+    assert [(a.get("href"), label) for a, label, _ in nav if a.get("href") == "#homePanel"] == [
+        ("#homePanel", "Live")]
+    expected = [
+        ("homeUpload", "#uploadCard", None),
+        ("homeYoutube", "#queuePanel", "youtube"),
+        ("homeMagnet", "#queuePanel", "magnet"),
+        ("homeFind", "#findPanel", None),
+    ]
+    actions = [a for a in page.anchors if "home-action" in a.get("class", "").split()
+               and "homeActions" in page.ancestors.get(a.get("id"), [])]
+    assert [(a.get("id"), a.get("href"), a.get("data-home-link")) for a in actions] == expected
+    assert "homePanel" in page.ancestors["homeActions"]
+    assert all(a.get("title", "").strip() for a in actions)
+    assert all(target[1:] in page.ids for _, target, _ in expected)
 
 
 def test_home_pane_surfaces_device_queue_and_people():
@@ -250,7 +259,10 @@ def test_mesh_combines_local_and_remote_activity():
 
 def test_queue_embeds_the_complete_uploader_without_a_separate_blade():
     page = _page()
-    assert page.parent["uploadCard"] == "queuePanel"
+    assert page.parent["queueContribution"] == "queuePanel"
+    assert page.parent["uploadCard"] == "queueContribution"
+    assert "queuePanel" in page.ancestors["uploadCard"]
+    assert page.parent["queuePanel"] == "dashboard"
     assert page.tags["uploadHeading"] == "h3"
     assert '<a href="#uploadCard">Add files</a>' not in portal._HTML
     assert '#dashboard[data-room-blade="uploadCard"]' not in portal._HTML

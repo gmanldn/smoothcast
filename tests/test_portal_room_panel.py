@@ -7,6 +7,7 @@ import pytest
 import portal
 import portal_page_css
 import ui_tokens
+from test_portal_pane_contract import room_nav_links
 
 HTML = portal._HTML
 SCRIPT = HTML.split("<script>", 1)[1].split("</script>", 1)[0]
@@ -22,8 +23,8 @@ def test_people_label_is_room_everywhere_guests_look():
     panel = HTML[HTML.index('<section id="peoplePanel"'):HTML.index('<section id="advancedPanel"')]
     assert '<h2 id="peopleHeading" tabindex="-1">Room</h2>' in panel
     assert "People in the room" not in HTML and "Participants" not in panel
-    assert '<a href="#peoplePanel">Room</a>' in ui_tokens.web_room_nav_html()
-    assert '<a href="#peoplePanel">People</a>' not in ui_tokens.web_room_nav_html()
+    nav = room_nav_links(ui_tokens.web_room_nav_html())
+    assert [label for attrs, label, _ in nav if attrs.get("href") == "#peoplePanel"] == ["Room"]
     assert '<option value="people">Room</option>' in HTML
 
 
