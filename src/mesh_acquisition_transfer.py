@@ -24,6 +24,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
@@ -41,6 +42,34 @@ MEDIA_EXTENSIONS = frozenset({
     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts",
     ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav",
 })
+MAX_NAME_CHARS = 100
+MAX_NAME_BYTES = 200
+_NAME_BAD = re.compile(r'[<>:"/\\|?*]+')
+_RESERVED = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
+                       *(f"lpt{n}" for n in range(1, 10))})
+
+
+def display_name(value: object) -> str | None:
+    """Sanitise an untrusted, optional title for DISPLAY and as a file stem.
+
+    Returns None when nothing usable remains (callers keep the legacy name).
+    Control/format/bidi/unassigned characters and path separators are removed,
+    the result is bounded, and it is never a dot name or a Windows device name.
+    Never use the raw peer value for a filesystem path.
+    """
+    if not isinstance(value, str):
+        return None
+    text = unicodedata.normalize("NFC", value[:4 * MAX_NAME_CHARS])
+    text = "".join(" " if ch.isspace() else ch for ch in text
+                   if ch.isspace() or not unicodedata.category(ch).startswith("C"))
+    text = _NAME_BAD.sub("_", text)
+    text = re.sub(r" {2,}", " ", text).strip(" .")[:MAX_NAME_CHARS]
+    while len(text.encode("utf-8")) > MAX_NAME_BYTES:
+        text = text[:-1]
+    text = text.strip(" .")
+    if not text or text.split(".")[0].strip().lower() in _RESERVED:
+        return None
+    return text
 
 
 class TransferError(RuntimeError):
@@ -245,6 +274,7 @@ class TransferHost:
                  address_of: Callable[[str], str | None],
                  deliver: Callable[[str, Path], None], *,
                  fetcher: Callable[..., Path] = fetch) -> None:
+        self.names: dict[str, str] = {}  # job -> sanitised display stem (optional, display only)
         self.coordinator, self.directory = coordinator, Path(directory)
         self._address_of, self._deliver, self._fetch = address_of, deliver, fetcher
 
@@ -281,6 +311,9 @@ class TransferHost:
             return "failed"
         if not first:
             return "not_ready"
+        name = display_name(reply.get("name"))  # optional: old workers omit it
+        if name:
+            self.names[job_id] = name
         self._deliver(job_id, path)
         try:  # tell the worker it may revoke the ticket and free its copy; best effort
             self.coordinator._send(job.node, wire.build("cancel", job=job_id, gen=job.generation))
