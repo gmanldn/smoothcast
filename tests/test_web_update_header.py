@@ -31,7 +31,9 @@ def test_header_state_and_check_click_in_isolated_javascript():
                "home": portal_update_status.home_status({"state": "current"}, can_start=True)}
     harness = """
 const assert=require("node:assert/strict");
-const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){this.click=fn}};
+const attributes={};
+const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){this.click=fn},
+  setAttribute(name,value){attributes[name]=value},removeAttribute(name){delete attributes[name]}};
 const line={hidden:true,dataset:{}};
 const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
 const window={addEventListener(){}},clientHeaders={};
@@ -58,11 +60,21 @@ BLOCK
   assert.deepEqual(sent,[["/api/update",{action:"check"}]]);
   payload={ok:true,state:"available",can_start:false,home:{headline:"Update ready",action:null}};
   now+=60001; window.updateTick(); await new Promise(setImmediate);
-  assert.equal(btn.hidden,true);
-  assert.match(line.textContent,/SmoothCast computer/);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateAction,undefined);
+  assert.match(btn.title,/SmoothCast computer/);
+  assert.match(attributes["aria-label"],/SmoothCast computer/);
+  assert.equal(line.hidden,true);
+  await btn.click();
+  assert.equal(sent.length,1,"unauthorised clients cannot send update commands");
   payload={ok:false}; now+=60001; window.updateTick(); await new Promise(setImmediate);
-  assert.equal(line.hidden,false);
-  assert.match(line.textContent,/Update status unavailable/);
+  assert.equal(line.hidden,true);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.statusDetail,"Reconnecting");
+  assert.match(btn.textContent,/Update status unavailable/);
+  assert.match(attributes["aria-label"],/retry after reconnecting/);
   const idleTick=ticks.find(([,ms])=>ms===15000)[0];
   payload={ok:true,state:"available",can_start:true,home:{headline:"Update ready",restarts:true}};
   now+=15001; idleTick(); await new Promise(setImmediate);
@@ -74,13 +86,19 @@ BLOCK
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
   assert.equal(btn.dataset.updateReady,"queued");
-  assert.equal(btn.textContent,"Update after playback");
+  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.dataset.statusTone,"warn");
+  assert.equal(line.hidden,true);
   assert.match(btn.title,/v2.6.527/);
   assert.equal(sent.length,1); // passive indicator never requests a restart
   payload={...payload,casting:false};
   now+=15001; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateReady,"queued");
+  await btn.click();
+  assert.equal(sent.length,1,"automatic restart status remains passive while idle");
   csrf="";config={build:"new"};
   now+=15001; idleTick(); await new Promise(setImmediate);
   assert.equal(paths.at(-1),"/api/config");
