@@ -343,3 +343,19 @@ def test_preparation_runs_during_the_minimum_uptime_wait_but_the_bounce_waits(ga
     now[0] = 500.0
     runner.check()
     assert calls == ["prepare", "bounce", "quit"]
+
+
+def test_settle_failure_is_recorded_and_advance_continues(gate, monkeypatch):
+    import error_log
+    logged, calls = [], []
+    monkeypatch.setattr(error_log, "log_throttled",
+                        lambda key, message, *, code, interval=60.0: logged.append((key, code)))
+    runner = _runner(lambda: False, calls)
+
+    def settle(tip):
+        raise OSError("proof unavailable")
+
+    runner._settle = settle
+    assert runner._advance() is False
+    assert logged == [("update_settle", "app.update_prepare_failed")]
+    assert calls == [runner.runner.tip, "quit"]  # the gated bounce still ran
