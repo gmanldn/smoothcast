@@ -31,9 +31,15 @@ _FILE = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py")
 
 # Opt-in browser journeys (#3595). The portable lanes always skip them, so a selector
 # naming one is proved only when the receipt scopes it to ``linux:``, against the JUnit
-# that qualify-test's advisory browser-journeys job uploads for the same run.
+# that qualify-test's browser-journeys job uploads for the same run.
 BROWSER = "browser"
-BROWSER_JOB = "Browser journeys (advisory evidence)"
+BROWSER_JOB = "Browser journeys (release evidence)"
+# Historical qualification receipts retain their original job name. These lanes
+# do not independently decide portable ticket evidence; strict staging separately
+# requires a successful promotion job and strict verdict.
+STAGING_ADVISORIES = frozenset({"Close verified tickets (advisory)", BROWSER_JOB,
+                                "Browser journeys (advisory evidence)",
+                                "Strict release qualification verdict"})
 BROWSER_XML = "browser-journeys.xml"
 
 
