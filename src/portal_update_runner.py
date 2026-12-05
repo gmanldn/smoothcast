@@ -14,6 +14,28 @@ import settings
 import update_action
 
 
+PORTABLE_UPDATE_MESSAGE = (
+    "SmoothCast is running from its temporary portable cache, not a registered installation. "
+    "Run the original sc.py launcher normally on this computer to restore or install SmoothCast; "
+    "do not update the cache in place."
+)
+
+
+def is_portable_root(root: Path, env) -> bool:
+    """A temporary downloaded tree must never become an installed update target."""
+    try:
+        resolved = root.resolve()
+        marker = env.get("SMOOTHCAST_PORTABLE_TREE")
+        if marker and Path(marker).resolve() == resolved:
+            return True
+        # Also recognise a cache child launched independently of its parent environment.
+        return (resolved.parent.name == "trees" and resolved.parent.parent.name == "portable"
+                and len(resolved.name) == 12
+                and all(c in "0123456789abcdef" for c in resolved.name))
+    except (OSError, ValueError, RuntimeError):
+        return True  # an unverifiable source root is not an update target
+
+
 def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                  quit_app: Callable[[], None], idle_only: bool = False):
     """Pick the frozen, installed or checkout updater for *root*."""
@@ -25,6 +47,8 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
     import update_managed
     intent = (lambda: restart_intent.write(paths.cache_dir(), os.getpid()),
               lambda: restart_intent.clear(paths.cache_dir()))
+    if is_portable_root(root, os.environ):
+        return update_action.UnavailableRunner(channel, PORTABLE_UPDATE_MESSAGE)
     frozen = update_action.frozen_runner(channel)
     if frozen is not None:               # MSI build: a newer installer, never git (#533)
         return frozen
@@ -156,7 +180,9 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
     root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
     cfg = hosted.host.cfg
     channel = settings.UpdateSettings.from_config(cfg).channel
-    if (root / ".git").exists() or not sys.platform.startswith("linux"):
+    if is_portable_root(root, env):
+        runner = update_action.UnavailableRunner(channel, PORTABLE_UPDATE_MESSAGE)
+    elif (root / ".git").exists() or not sys.platform.startswith("linux"):
         runner = update_action.UnavailableRunner(channel, "Update this copy through its installer.")
     else:
         def quit_when_idle():
