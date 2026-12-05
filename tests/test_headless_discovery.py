@@ -296,3 +296,91 @@ def test_saved_dlna_receiver_is_rebound_by_name_after_a_scan():
                                        cfg={"device": "Bedroom TV", "device_uuid": ""})
     d.refresh()
     assert [p.name for p in ports] == [renderer.key] and owner.has_receiver
+
+
+def test_attached_receiver_does_not_skip_initial_catalogue():
+    d, owner, *_ = make()
+    owner.attach(FakePort("192.168.1.99:8009"))
+    d.restore()
+    assert d.rows()[0]["name"] == "Living Room"
+    assert owner.snapshot()["receiver"] == "192.168.1.99:8009"
+
+
+def test_automatic_refresh_adds_late_targets_and_ages_out_empty_scans():
+    now = [1000.0]
+    scans = [([], []), ([TV], []), ([], []), ([], [])]
+    d, *_ = make(clock=lambda: now[0])
+    d._source = lambda: scans.pop(0)
+    d.restore()
+    assert d.rows() == []
+    d.refresh_if_stale()
+    assert len(scans) == 3
+    now[0] += hd.STALE_AFTER
+    d.refresh_if_stale()
+    assert d.rows()[0]["name"] == "Living Room"
+    now[0] += hd.STALE_AFTER
+    d.refresh_if_stale()
+    assert d.rows()[0]["name"] == "Living Room"
+    now[0] += hd.EMPTY_GRACE
+    d.refresh_if_stale()
+    assert d.rows() == []
+    d.close()
+    d.refresh()
+    assert scans == []
+
+
+def test_periodic_worker_recovers_late_receiver_and_cancels(monkeypatch):
+    import task_runtime
+    now = [1000.0]
+    callbacks = []
+    scans = [([], []), ([TV], [])]
+    d, *_ = make(clock=lambda: now[0])
+    d._source = lambda: scans.pop(0)
+
+    class Scope:
+        cancelled = False
+        ticks = 0
+
+        def cancel(self):
+            self.cancelled = True
+
+        def wait(self, seconds):
+            self.ticks += 1
+            now[0] += hd.STALE_AFTER
+            return self.cancelled or self.ticks > 1
+
+    runtime = SimpleNamespace(scope=Scope,
+                              spawn_daemon=lambda name, scope, fn: callbacks.append((scope, fn)) or object())
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    d.restore()
+    d.start_periodic()
+    d.start_periodic()
+    assert len(callbacks) == 1
+    scope, tick = callbacks[0]
+    tick(scope)
+    assert d.rows()[0]["name"] == "Living Room"
+    d.close()
+    assert scope.cancelled
+
+
+def test_automatic_refresh_never_queues_while_busy():
+    d, *_ = make()
+    d.scan_busy = True
+    d.refresh_if_stale()
+    assert not d._scan_again
+    d.refresh()
+    assert d._scan_again
+
+
+def test_default_source_uses_active_cast_backend_not_private_passive_probe(monkeypatch):
+    import castctl
+    import dlna
+    import device_discovery_core
+
+    monkeypatch.setattr(castctl, "scan", lambda timeout: [TV])
+    monkeypatch.setattr(castctl, "_passive_cast_scan",
+                        lambda *_: pytest.fail("bypassed configured Cast backend"))
+    monkeypatch.setattr(dlna, "discover", lambda: [])
+    monkeypatch.setattr(device_discovery_core, "scan_receivers",
+                        lambda cast_scan, dlna_scan, runtime: (cast_scan(), dlna_scan()))
+    assert hd.default_scan_source()() == ([TV], [])
