@@ -18,10 +18,10 @@ import shutil
 import threading
 from typing import Callable, Iterable
 
-MIN_STEP = 5.0
-MAX_STEP = 60.0
-TARGET_COUNT = 100
-MAX_COUNT = 240
+# Density constants (owner decision): one still every STEP_SECONDS for short
+# items, thinning so a long film never exceeds MAX_STILLS.
+STEP_SECONDS = 10.0
+MAX_STILLS = 200
 MAX_JPEG_BYTES = 256 * 1024
 DEFAULT_CAP_BYTES = 256 * 1024 * 1024
 _KEY = re.compile(r"[A-Za-z0-9:_-]{1,96}")
@@ -29,12 +29,12 @@ _STILL = re.compile(r"(\d{1,9})\.jpg")
 
 
 def plan(duration: float) -> tuple[float, tuple[float, ...]]:
-    """Adaptive (step, times): ~100 stills, a still every 5 s to 60 s."""
+    """Adaptive (step, times): every 10 s, thinned to at most 200 stills."""
     if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
-        return MIN_STEP, ()
-    step = min(MAX_STEP, max(MIN_STEP, duration / TARGET_COUNT))
-    count = min(MAX_COUNT, max(1, math.ceil(duration / step)))
-    return step, tuple(round(i * step, 3) for i in range(count) if i * step < duration)
+        return STEP_SECONDS, ()
+    step = max(STEP_SECONDS, duration / MAX_STILLS)
+    times = tuple(round(i * step, 3) for i in range(MAX_STILLS) if i * step < duration)
+    return step, times
 
 
 def coarse_first(times: Iterable[float]) -> list[float]:
@@ -124,7 +124,7 @@ class StillStore:
         if not stills:
             return None
         if tolerance is None:
-            tolerance = self.meta(key).get("step", MAX_STEP)
+            tolerance = self.meta(key).get("step", STEP_SECONDS)
         when, item = min(stills, key=lambda s: abs(s[0] - position))
         if abs(when - position) > tolerance:
             return None
