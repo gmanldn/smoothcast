@@ -91,3 +91,47 @@ def _login(rig):
 
     _status, data, cookie = login(rig)
     return cookie, data["csrf"]
+
+
+def test_video_poster_fallback_is_lazy_and_sidecar_wins(tmp_path, monkeypatch):
+    import screenshot
+    calls = []
+    jpeg = b"\xff\xd8\xff" + b"sample" + b"\xff\xd9"
+    monkeypatch.setattr(screenshot, "poster_frame", lambda path: calls.append(path) or jpeg)
+    cover = pc.Cover(tmp_path / "film.mp4", "Film", None, False, False)
+    jobs = []
+    bridge = pc.CoverBridge(jobs.append)
+    token = bridge.publish(cover)
+    assert not calls
+    jobs.pop()()
+    assert bridge.request(token) == pc.Art(jpeg, "image/jpeg")
+    assert calls == [cover.path]
+    assert bridge.publish(cover) == token and not jobs
+    (tmp_path / "poster.png").write_bytes(PNG)
+    assert pc.find_art(cover) == pc.Art(PNG, "image/png")
+    assert calls == [cover.path]
+
+
+def test_video_poster_filters_black_frames_and_bounds_decode(tmp_path, monkeypatch):
+    import screenshot
+    import subprocess
+    path = tmp_path / "film.mp4"
+    path.write_bytes(b"fixture")
+    calls = []
+    jpeg = b"\xff\xd8\xff" + b"fixture" + b"\xff\xd9"
+    monkeypatch.setattr(screenshot.media_tools, "resolve_media_tool", lambda _: "ffmpeg")
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, stdout=jpeg)
+    monkeypatch.setattr(screenshot.subprocess, "run", run)
+    assert screenshot.poster_frame(path) == jpeg
+    cmd, kwargs = calls[0]
+    assert "blackframe=amount=0:threshold=32" in cmd[cmd.index("-vf") + 1]
+    assert "function=less" in cmd[cmd.index("-vf") + 1]
+    assert cmd[cmd.index("-map") + 1] == "0:V:0"
+    assert cmd[cmd.index("-t") + 1] == "30" and kwargs["timeout"] <= 6
+    assert cmd[cmd.index("-protocol_whitelist") + 1] == "file,pipe"
+    monkeypatch.setattr(screenshot.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=b""))
+    with pytest.raises(screenshot.CaptureError, match="No non-black frame"):
+        screenshot.poster_frame(path)
