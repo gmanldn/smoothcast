@@ -6,6 +6,7 @@ import json
 import math
 import re
 import threading
+import time
 
 import media_knowledge
 import playback_state
@@ -63,7 +64,7 @@ class ExternalHarvester:
         if record is None:
             return
         with self._lock:
-            if record in self._recent:
+            if record in self._recent and time.monotonic() - self._recent[record] < 86400:
                 self._recent.move_to_end(record)
                 return
             self._pending[record] = None
@@ -81,16 +82,20 @@ class ExternalHarvester:
                 self._active = False
 
     def _drain(self):
-        # At most one bounded batch per admission. New observations after the
-        # batch will admit the next worker, without monopolising a runtime slot.
-        with self._lock:
-            batch = list(self._pending)
-            self._pending.clear()
+        # Drain a bounded backlog; each admission remains finite even during
+        # rapid source changes. Repeat samples cannot amplify DB writes.
         try:
-            for record in batch:
+            for _ in range(MAX_PENDING):
+                with self._lock:
+                    if not self._pending:
+                        break
+                    record, _ = self._pending.popitem(last=False)
+                    if record in self._recent and time.monotonic() - self._recent[record] < 86400:
+                        continue
                 if self.store.record_observation(*record):
                     with self._lock:
-                        self._recent[record] = None
+                        self._recent[record] = time.monotonic()
+                        self._pending.pop(record, None)
                         while len(self._recent) > MAX_RECENT:
                             self._recent.popitem(last=False)
         finally:
