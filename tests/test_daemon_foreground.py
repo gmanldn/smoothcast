@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "setup"))
 import daemon_default  # noqa: E402
 import daemon_launch  # noqa: E402
 import daemon_service as dl  # noqa: E402
+import daemon_spawn  # noqa: E402
 
 
 class FakeProcess:
@@ -115,22 +116,22 @@ def test_spawn_attached_keeps_child_in_service_group_with_inherited_output(monke
         seen.update(kw)
         return FakeProcess(None)
     monkeypatch.setattr(daemon_launch.subprocess, "Popen", popen)
-    monkeypatch.setattr(dl, "is_windows", lambda: False)
+    monkeypatch.setattr(daemon_spawn, "is_windows", lambda: False)
     daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert seen["start_new_session"] is True and "stdout" in seen  # detached default unchanged
     seen.clear()
     holder: list = []
-    monkeypatch.setattr(dl, "_attached", holder)
+    monkeypatch.setattr(daemon_spawn, "_attached", holder)
     process, _ = daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert holder == [process]
     assert "start_new_session" not in seen and "stdout" not in seen and "stderr" not in seen
-    monkeypatch.setattr(dl, "is_windows", lambda: True)
+    monkeypatch.setattr(daemon_spawn, "is_windows", lambda: True)
     monkeypatch.setattr(daemon_launch.subprocess, "DETACHED_PROCESS", 8, raising=False)
     monkeypatch.setattr(daemon_launch.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, raising=False)
     seen.clear()
     daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert seen["creationflags"] == 512  # attached: no DETACHED_PROCESS, so Ctrl+Break works
-    monkeypatch.setattr(dl, "_attached", None)
+    monkeypatch.setattr(daemon_spawn, "_attached", None)
     daemon_launch.spawn(["x"], cwd=tmp_path, env={})
     assert seen["creationflags"] == 8 | 512
 
@@ -140,7 +141,7 @@ def _fake_start(child, *, result=0, record=None):
     def start(command, *, cwd, env, opener, quiet):
         if record is not None:
             record.update(command=command, env=env, quiet=quiet)
-        dl._attached.append(child)  # what spawn does while foreground
+        daemon_spawn._attached.append(child)  # what spawn does while foreground
         return result
     return start
 
@@ -150,7 +151,7 @@ def test_run_foreground_supervises_the_spawned_child_and_restores_handlers():
     restored = []
     code = dl.run_foreground(_fake_start(child), ["d"], cwd=Path("."), env={}, opener=None,
                              quiet=True, install=lambda cb: lambda: restored.append(True))
-    assert code == dl.RESTART_STATUS and restored == [True] and dl._attached is None
+    assert code == dl.RESTART_STATUS and restored == [True] and daemon_spawn._attached is None
 
 
 def test_run_foreground_forwards_a_signal_arriving_during_startup():
@@ -162,7 +163,7 @@ def test_run_foreground_forwards_a_signal_arriving_during_startup():
         return lambda: None
 
     def start(command, **kw):
-        dl._attached.append(child)
+        daemon_spawn._attached.append(child)
         callbacks[0]()  # SIGTERM while waiting for the endpoint
         return 0
     assert dl.run_foreground(start, ["d"], cwd=Path("."), env={}, opener=None, quiet=True,
@@ -209,14 +210,14 @@ def test_boot_without_foreground_is_unchanged_and_detached(tmp_path):
     code = daemon_default.run(["--boot"], python="/py", root=tmp_path, env={},
                               running=lambda: False,
                               start=lambda command, **kw: calls.append(kw) or 0)
-    assert code == 0 and len(calls) == 1 and dl._attached is None
+    assert code == 0 and len(calls) == 1 and daemon_spawn._attached is None
 
 
 def test_foreground_flag_requires_boot(tmp_path):
     calls = []
     daemon_default.run(["--foreground"], python="/py", root=tmp_path, env={},
                        running=lambda: False, start=lambda c, **k: calls.append(1) or 0)
-    assert dl._attached is None and calls == [1]
+    assert daemon_spawn._attached is None and calls == [1]
 
 
 def test_foreground_with_existing_daemon_is_already_running_not_attach(tmp_path, capsys):

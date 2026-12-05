@@ -95,7 +95,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 if exc.name.replace(".", "").replace("_", "").isalnum() and len(exc.name) <= 80:
                     reason += f": {exc.name}"
             error_log.log_throttled("installed_update_init", f"Installed updater initialization failed ({reason})",
-                                    code="update.init_failed")
+                                    code="app.update_init_failed")
             return RetryableInitRunner(channel, reason, lambda: build_runner(
                 cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only))
     repo, bounce = root, None

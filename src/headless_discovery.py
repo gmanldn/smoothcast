@@ -77,14 +77,22 @@ def scan_source_from_env(env: Mapping[str, str]) -> ScanSource:
 
 
 def _background(work, *, done, failed, domain: str = "") -> None:
-    def run() -> None:
-        try:
-            result = work()
-        except Exception as exc:  # noqa: BLE001 - discovery must never crash the daemon
-            failed(str(exc))
-            return
-        done(result)
-    threading.Thread(target=run, name="sc-core-discovery", daemon=True).start()
+    """Run one scan off-thread on the shared task runtime (ARCH-08, #696).
+
+    The outer scan has its own pool so the two protocol probes it fans out to
+    (``network``) can never be starved by scans waiting on them.
+    """
+    import task_runtime
+
+    def finished(result, error) -> None:
+        if error is not None:  # discovery must never crash the daemon
+            failed(str(error))
+        else:
+            done(result)
+
+    runtime = task_runtime.shared()
+    if runtime.submit("network_probe", runtime.scope(deadline=60.0), lambda _scope: work(), finished) is None:
+        failed("task runtime is closed")
 
 
 def cast_address(host: str, port: int) -> str:

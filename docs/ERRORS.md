@@ -87,6 +87,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Check for updates again.
   2. Use Copy diagnostics if it keeps happening.
 
+<a id="errors-app-update-init-failed"></a>
+## `app.update_init_failed`
+
+- Severity: warning; retryable: yes
+- Message: The installed updater could not start; SmoothCast will retry it.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-app-save-failed"></a>
 ## `app.save_failed`
 
