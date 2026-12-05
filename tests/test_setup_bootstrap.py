@@ -197,15 +197,13 @@ class SetupContractTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_dependency_matrix_explicit_on_all_three_platforms(self):
-        self.assertIn("gir1.2-adw-1", bootstrap.LINUX_PACKAGES["apt-get"])
-        self.assertIn("libadwaita", bootstrap.LINUX_PACKAGES["dnf"])
-        self.assertIn("libadwaita", bootstrap.LINUX_PACKAGES["pacman"])
-        self.assertIn("mingw-w64-ucrt-x86_64-libadwaita",
-                      bootstrap.WINDOWS_PACKAGES)
+        self.assertEqual(bootstrap.LINUX_PACKAGES, bootstrap.LINUX_CORE_PACKAGES)
+        for names in bootstrap.LINUX_PACKAGES.values():
+            self.assertFalse(any("gtk" in name or "adwaita" in name for name in names))
         self.assertIn("mingw-w64-ucrt-x86_64-ffmpeg",
                       bootstrap.WINDOWS_PACKAGES)
-        self.assertIn("mingw-w64-ucrt-x86_64-python-gobject",
-                      bootstrap.WINDOWS_PACKAGES)
+        self.assertNotIn("mingw-w64-ucrt-x86_64-python-gobject",
+                         bootstrap.WINDOWS_PACKAGES)
 
     def test_optional_link_tools_use_native_packages_and_recheck(self):
         env = {"PATH": "/trusted/bin"}
@@ -292,7 +290,7 @@ class SetupContractTests(unittest.TestCase):
         self.assertIn("ffmpeg", run.call_args.args[0])
         self.assertNotIn("gir1.2-adw-1", run.call_args.args[0])  # GTK is optional
 
-    def test_linux_legacy_gtk_opt_in_installs_gtk_packages(self):
+    def test_linux_stale_gtk_opt_in_does_not_install_gtk_packages(self):
         with mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1"}), \
              mock.patch.object(bootstrap, "check_tools", return_value=["ffmpeg"]), \
              mock.patch.object(bootstrap, "python_ok", return_value=True), \
@@ -302,7 +300,7 @@ class SetupContractTests(unittest.TestCase):
              mock.patch.object(bootstrap, "privileged", side_effect=lambda x: x), \
              mock.patch.object(bootstrap, "checked_run") as run:
             bootstrap.install_linux(check=False)
-        self.assertIn("gir1.2-adw-1", run.call_args.args[0])
+        self.assertNotIn("gir1.2-adw-1", run.call_args.args[0])
 
     def test_linux_readonly_check_refuses_incomplete_install(self):
         with mock.patch.object(bootstrap, "check_tools", return_value=["ffmpeg"]), \
@@ -456,8 +454,7 @@ class SetupContractTests(unittest.TestCase):
         self.assertIn("python3-venv", run.call_args.args[0])
 
     def test_windows_native_packages_avoid_cpython_binary_wheels(self):
-        for name in ("python-psutil", "python-zeroconf", "gstreamer",
-                     "gst-plugins-base", "gst-plugins-good", "gst-libav"):
+        for name in ("python-psutil", "python-zeroconf", "ffmpeg"):
             self.assertIn("mingw-w64-ucrt-x86_64-" + name, bootstrap.WINDOWS_PACKAGES)
 
     def test_web_only_windows_and_venv_export_no_gi_paths(self):
@@ -466,15 +463,14 @@ class SetupContractTests(unittest.TestCase):
             self.assertEqual(bootstrap.venv_site_flags(), [])
         self.assertNotIn("GI_TYPELIB_PATH", env)
         self.assertNotIn("PYGI_DLL_PATH", env)
-        self.assertEqual(bootstrap.venv_site_flags({"SMOOTHCAST_REQUIRE_GTK": "1"}),
-                         ["--system-site-packages"])
+        self.assertEqual(bootstrap.venv_site_flags({"SMOOTHCAST_REQUIRE_GTK": "1"}), [])
 
-    @mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1"})
-    def test_windows_runtime_paths_expose_native_gtk_dlls(self):
+    @mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1", "GI_TYPELIB_PATH": "stale", "PYGI_DLL_PATH": "stale"})
+    def test_windows_runtime_paths_scrub_legacy_gtk_dlls(self):
         env = bootstrap.windows_env(Path("C:/msys64"))
         self.assertIn("ucrt64", env["PATH"])
-        self.assertIn("girepository-1.0", env["GI_TYPELIB_PATH"])
-        self.assertIn("ucrt64", env["PYGI_DLL_PATH"])
+        self.assertNotIn("GI_TYPELIB_PATH", env)
+        self.assertNotIn("PYGI_DLL_PATH", env)
         self.assertEqual(env["MSYSTEM"], "UCRT64")
 
     def test_windows_check_rejects_missing_native_packages_without_installing(self):
