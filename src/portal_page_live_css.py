@@ -103,22 +103,22 @@ LIVE_CSS += r"""
 
 LIVE_CSS += r"""
 /* Shared cinematic scene: decoration only, no external assets or loading delay. */
-#scBoot{overflow:hidden;isolation:isolate;background:#071326}
+#scBoot{overflow:hidden;isolation:isolate;background:var(--scene-bg)}
 #scBoot>.sc-cityscape{position:absolute;inset:0;width:100%;height:100%;margin:0;z-index:-2;pointer-events:none}
-#scBoot::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 43%,rgba(3,10,24,.82),rgba(3,10,24,.28) 48%,rgba(3,10,24,.14) 70%);pointer-events:none}
-#scBoot>strong,#scBoot>span,#scBootHint{position:relative;color:#f2f7ff;text-shadow:0 2px 16px #030a18}
-#scBoot>svg:not(.sc-cityscape){filter:drop-shadow(0 0 18px #168dcc66)}
+#scBoot::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 43%,color-mix(in srgb,var(--scene-ink) 82%,transparent),color-mix(in srgb,var(--scene-ink) 28%,transparent) 48%,color-mix(in srgb,var(--scene-ink) 14%,transparent) 70%);pointer-events:none}
+#scBoot>strong,#scBoot>span,#scBootHint{position:relative;color:var(--scene-text);text-shadow:0 2px 16px var(--scene-ink)}
+#scBoot>svg:not(.sc-cityscape){filter:drop-shadow(0 0 18px color-mix(in srgb,var(--scene-glow) 40%,transparent))}
 #scBoot>span{font-size:clamp(.86rem,2.5vw,1.12rem);letter-spacing:.08em}
-#scBoot #scBootHint{color:#d8e7f8}
+#scBoot #scBootHint{color:var(--scene-muted)}
 #livePoster .lp-card>.sc-cityscape,#livePoster .lp-brand-mark{display:none}
-#livePoster[data-idle="true"] .lp-card{isolation:isolate;gap:3px;background:#09172b;padding:8px;color:#f2f7ff}
+#livePoster[data-idle="true"] .lp-card{isolation:isolate;gap:3px;background:var(--scene-card);padding:8px;color:var(--scene-text)}
 #livePoster[data-idle="true"] .lp-card>.sc-cityscape{display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-2;pointer-events:none}
-#livePoster[data-idle="true"] .lp-card::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at center,#030a18bd,transparent 90%)}
-#livePoster[data-idle="true"] .lp-brand-mark{display:block;width:clamp(28px,5vw,44px);line-height:0;filter:drop-shadow(0 0 8px #168dcc66)}
+#livePoster[data-idle="true"] .lp-card::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at center,color-mix(in srgb,var(--scene-ink) 74%,transparent),transparent 90%)}
+#livePoster[data-idle="true"] .lp-brand-mark{display:block;width:clamp(28px,5vw,44px);line-height:0;filter:drop-shadow(0 0 8px color-mix(in srgb,var(--scene-glow) 40%,transparent))}
 #livePoster .lp-brand-mark svg{width:100%;height:auto}
 #livePoster[data-idle="true"] .lp-card strong{font-size:clamp(.85rem,1.4vw,1.1rem);letter-spacing:-.02em}
-#livePoster[data-idle="true"] .lp-card span{color:#d8e7f8;font-size:.72rem}
-#playback #livePoster[data-idle="true"]{border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));box-shadow:0 4px 18px #030a1833}
+#livePoster[data-idle="true"] .lp-card span{color:var(--scene-muted);font-size:.72rem}
+#playback #livePoster[data-idle="true"]{border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));box-shadow:0 4px 18px color-mix(in srgb,var(--scene-ink) 20%,transparent)}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{padding:12px 14px;border-radius:var(--r-md)}
 #dashboard #homePanel #quickCastCard .actions{gap:6px}
 #dashboard #homePanel #quickCastCard #identifyExternal{grid-column:1/-1;min-height:44px;font-size:.84rem;text-wrap:balance}
@@ -136,7 +136,7 @@ LIVE_CSS += r"""
 
 
 LIVE_CSS += r"""
-/* Restrained cinematic refinement (#4305): geometry and light, not another theme. */
+/* Restrained cinematic refinement (issue 4305): geometry and light, not another theme. */
 #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:6px}
 #dashboard nav{border-radius:8px;gap:3px;padding:3px;background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
 #dashboard nav a{border-radius:5px;border:1px solid transparent}
@@ -158,25 +158,36 @@ LIVE_CSS += r"""
 #playback #livePoster[data-idle="true"]{border-color:color-mix(in srgb,var(--accent) 28%,var(--line))}
 #scBoot>.sc-cityscape,#livePoster[data-idle="true"] .sc-cityscape{filter:saturate(.76) brightness(.9)}
 #scBoot>svg:not(.sc-cityscape),#livePoster[data-idle="true"] .lp-brand-mark{filter:none}
-#scBoot>strong,#scBoot>span,#scBootHint{text-shadow:0 2px 8px #030a18}
+#scBoot>strong,#scBoot>span,#scBootHint{text-shadow:0 2px 8px var(--scene-ink)}
 /* Reconnection is a normal lifecycle state; diagnostic controls are secondary. */
 #scBoot{overflow:auto;padding:24px 16px}
 #scBoot>strong{font-weight:680;letter-spacing:-.045em}
 #scBoot>.sc-boot-status{width:min(78vw,22rem);margin:30px auto 0;display:grid;gap:10px;text-align:center}
-#scBoot .sc-boot-track{height:3px;overflow:hidden;background:#b8d8fa30;border-radius:2px}
-#scBoot .sc-boot-track i{display:block;width:38%;height:100%;background:linear-gradient(90deg,transparent,#6ad6f2,#a0c2ff,transparent);animation:sc-boot-flow 1.65s ease-in-out infinite}
+#scBoot .sc-boot-track{height:3px;overflow:hidden;background:color-mix(in srgb,var(--scene-track) 19%,transparent);border-radius:2px}
+#scBoot .sc-boot-track i{display:block;width:38%;height:100%;background:linear-gradient(90deg,transparent,var(--scene-accent),var(--scene-accent-end),transparent);animation:sc-boot-flow 1.65s ease-in-out infinite}
 @keyframes sc-boot-flow{from{transform:translateX(-100%)}to{transform:translateX(365%)}}
-#scBootState{margin:0;color:#eef5ff;font-size:clamp(.95rem,2.5vw,1.12rem);font-weight:600;letter-spacing:.01em}
-#scBoot #scBootHint{margin:0;color:#b8cde3;font-size:.82rem;font-variant-numeric:tabular-nums;line-height:1.5}
-#scBoot #scBootRetry{background:#12273c;color:#e5f0ff;border:1px solid #7ba6cd88;border-radius:6px;padding:0 18px;min-height:44px;font-size:.85rem}
+#scBootState{margin:0;color:var(--scene-status);font-size:clamp(.95rem,2.5vw,1.12rem);font-weight:600;letter-spacing:.01em}
+#scBoot #scBootHint{margin:0;color:var(--scene-hint);font-size:.82rem;font-variant-numeric:tabular-nums;line-height:1.5}
+#scBoot #scBootRetry{background:var(--scene-button);color:var(--scene-button-text);border:1px solid color-mix(in srgb,var(--scene-border) 53%,transparent);border-radius:6px;padding:0 18px;min-height:44px;font-size:.85rem}
 #scBoot:not(.sc-boot-late) .recovery-strip{display:none}
-#scBoot .recovery-strip{width:min(88vw,26rem);border:1px solid #91b5d544;border-radius:8px;background:#0b1b2de8;color:#d4e3f4;margin:12px auto 0;padding:10px 14px}
-#scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:#d4e3f4}
-#scBoot .recovery-strip button,#scBoot .recovery-strip a{color:#a7d9fb}
+#scBoot .recovery-strip{width:min(88vw,26rem);border:1px solid color-mix(in srgb,var(--scene-panel-border) 27%,transparent);border-radius:8px;background:color-mix(in srgb,var(--scene-panel) 91%,transparent);color:var(--scene-panel-text);margin:12px auto 0;padding:10px 14px}
+#scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:var(--scene-panel-text)}
+#scBoot .recovery-strip button,#scBoot .recovery-strip a{color:var(--scene-link)}
 @media(prefers-reduced-motion:reduce){#scBoot .sc-boot-track i{animation:none;transform:translateX(82%)}}
 #appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-color:var(--warn);color:var(--warn)}
 #appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
 @media(prefers-contrast:more){
   #dashboard nav a[aria-current="page"],#appBar #updateBtn[data-update-ready]:not(:disabled){border-width:2px;color:var(--text)}
+}
+"""
+
+LIVE_CSS += r"""
+@media(prefers-contrast:more),(forced-colors:active){
+  #scBoot>.sc-cityscape,#scBoot::before,#livePoster[data-idle="true"] .lp-card>.sc-cityscape,#livePoster[data-idle="true"] .lp-card::before{display:none}
+  #scBoot>strong,#scBoot>span,#scBootHint{text-shadow:none}
+  #scBoot .sc-boot-track{background:var(--scene-track)}
+  #scBoot .sc-boot-track i{background:var(--scene-accent)}
+  #scBoot .recovery-strip{background:var(--scene-panel);border-color:var(--scene-panel-border)}
+  #scBoot #scBootRetry{border-color:var(--scene-border)}
 }
 """

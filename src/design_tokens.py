@@ -87,6 +87,30 @@ LIGHT = {
     "boot_title": "#FFFFFF",
     "boot_text": "#B7D6FF",
 }
+# Cinematic media surfaces intentionally retain their dark palette in both schemes.
+# Decorative imagery is suppressed when the user requests higher contrast.
+_CINEMATIC = {
+    "scene_bg": "#071326",
+    "scene_card": "#09172B",
+    "scene_text": "#F2F7FF",
+    "scene_muted": "#D8E7F8",
+    "scene_ink": "#030A18",
+    "scene_glow": "#168DCC",
+    "scene_track": "#B8D8FA",
+    "scene_accent": "#6AD6F2",
+    "scene_accent_end": "#A0C2FF",
+    "scene_status": "#EEF5FF",
+    "scene_hint": "#B8CDE3",
+    "scene_button": "#12273C",
+    "scene_button_text": "#E5F0FF",
+    "scene_border": "#7BA6CD",
+    "scene_panel_border": "#91B5D5",
+    "scene_panel": "#0B1B2D",
+    "scene_panel_text": "#D4E3F4",
+    "scene_link": "#A7D9FB",
+}
+DARK.update(_CINEMATIC)
+LIGHT.update(_CINEMATIC)
 SCHEMES = {"dark": DARK, "light": LIGHT}
 # Overrides applied on top of the active scheme for prefers-contrast: more.
 HIGH_CONTRAST = {"muted": "text", "dim": "text", "border": "text", "header_line": "text"}
@@ -104,6 +128,24 @@ FORCED = {
     "on_vote": "CanvasText", "vote_on": "Highlight", "nav": "ButtonFace",
     "nav_hover": "ButtonFace", "on_nav": "ButtonText",
     "media_surface": "Canvas", "media_text": "CanvasText",
+    "scene_bg": "Canvas",
+    "scene_card": "Canvas",
+    "scene_text": "CanvasText",
+    "scene_muted": "CanvasText",
+    "scene_ink": "Canvas",
+    "scene_glow": "Highlight",
+    "scene_track": "ButtonBorder",
+    "scene_accent": "Highlight",
+    "scene_accent_end": "Highlight",
+    "scene_status": "CanvasText",
+    "scene_hint": "CanvasText",
+    "scene_button": "ButtonFace",
+    "scene_button_text": "ButtonText",
+    "scene_border": "ButtonBorder",
+    "scene_panel_border": "ButtonBorder",
+    "scene_panel": "Canvas",
+    "scene_panel_text": "CanvasText",
+    "scene_link": "LinkText",
 }
 
 
