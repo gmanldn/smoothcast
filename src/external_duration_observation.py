@@ -18,12 +18,13 @@ def _valid_duration(seconds):
 
 
 class Observation:
-    def __init__(self, provider, start):
+    def __init__(self, provider, start, **resolver_options):
         self.provider = provider
         self._key = None
         self.generation = 0
         self._resolver = DurationResolver(self._lookup, start, generation_aware=True,
-                                          max_inflight=1)
+                                          max_inflight=1, negative_ttl=2.0,
+                                          negative_ttl_max=60.0, **resolver_options)
 
     def _lookup(self, identity, generation):
         if generation != self.generation:
