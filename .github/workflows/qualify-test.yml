@@ -109,6 +109,14 @@ jobs:
         run: |
           python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' -e '.[dev]'
           python -m playwright install --with-deps chromium
+      - name: Install FFmpeg with bounded signed-mirror failover
+        # Guest upload journeys probe the uploaded file with the real ffprobe;
+        # without it every upload stalls at "Up Next requested" and the smoke
+        # asserts "Install FFmpeg first" (#3944, as #3604 for verify).
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
       - name: Run every browser journey (skips and failures are recorded, never passed)
         run: |
           set -euo pipefail
