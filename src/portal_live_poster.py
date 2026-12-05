@@ -163,7 +163,7 @@ window.scLivePoster={
     key=next;coverToken=nextCover;
     fig.hidden=false;lpReset(s);
     if(!active&&!external){cardTitle.textContent="No media loaded";cardNote.textContent="Choose something to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","Preview: no media loaded")}
-    else if(external){cardNote.textContent="External source · still unavailable";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","External source preview unavailable")}
+    else if(external){cardNote.textContent=coverToken?"External source · finding artwork":"External source · still unavailable";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label",coverToken?"External source artwork pending":"External source preview unavailable")}
     if(coverToken)void lpFetchCover();
   },
   // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).
