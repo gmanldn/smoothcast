@@ -1269,6 +1269,11 @@ class _JobJournal:
                 error = "Previous queue delivery was not confirmed. Check recovered Up Next; not replayed."
             elif stage == "ready":
                 error = "Previously accepted by the room; check recovered Up Next."
+            elif stage == "cancelled":
+                # close() records cancelled for jobs a restart cut short; a restored
+                # receipt has no owner, so say what happened rather than show nothing.
+                error = "Interrupted by a room restart. Submit a new authorised request to retry."
+                stage = "failed"
             elif stage not in TERMINAL:
                 stage = "failed"
                 error = "Interrupted by a room restart. Submit a new authorised request to retry."

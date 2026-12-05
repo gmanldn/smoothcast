@@ -285,3 +285,18 @@ def test_disk_full_before_staging_preserves_existing_media_and_retries(tmp_path,
         assert deliveries[1].read_bytes() == b"testdata"
     finally:
         jobs.close()
+
+
+def test_restart_reports_a_cut_short_job_as_interrupted(tmp_path):
+    """close() records 'cancelled' for a cut-short job; a restart must say so honestly (#588)."""
+    records = [{"id": "a" * 24, "kind": "youtube", "identity": "abcdefghijk", "stage": "cancelled"},
+               {"id": "b" * 24, "kind": "youtube", "identity": "bbbbbbbbbbb", "stage": "ready"}]
+    (tmp_path / JOURNAL).write_text(json.dumps({"schema": acquisition.JOURNAL_SCHEMA, "jobs": records}))
+    jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
+    try:
+        rows = {row["id"]: row for row in jobs.snapshot()}
+        assert rows["a" * 24]["stage"] == "failed"
+        assert "Interrupted by a room restart" in rows["a" * 24]["error"]
+        assert rows["b" * 24]["stage"] == "ready"
+    finally:
+        jobs.close()
