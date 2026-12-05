@@ -619,3 +619,85 @@ def test_pending_transaction_exposes_only_open_work(root):
     (root / ma.JOURNAL).write_text("{")
     with pytest.raises(ma.ActivationError):
         ma.pending_transaction(root)
+
+
+def _equivalent_fixture(tmp_path, *, changed_code=False):
+    install = tmp_path / "equivalent-install"
+    install.mkdir(mode=0o700)
+    runtime = install / "python"
+    runtime.write_bytes(b"test interpreter")
+    for commit, patch in ((A, 1), (B, 2)):
+        source = tmp_path / f"equivalent-{patch}"
+        source.mkdir()
+        files = {
+            "src/version.py": f"MAJOR = 2\nMINOR = 6\nPATCH = {patch}\n".encode(),
+            "src/app.py": b"print('different')" if patch == 2 and changed_code else b"print('same')",
+            "docs/readme.md": str(patch).encode(),
+        }
+        for name, payload in files.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(payload)
+        mg.stage_local_snapshot(install, source, commit, {
+            name: {"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+            for name, payload in files.items()})
+    clock = Clock()
+    txn = ma.activate(install, A, probe=ok, runtime=runtime, clock=clock)
+    ma.acknowledge(install, txn, A, clock=clock)
+    return install, runtime, clock
+
+
+def test_equivalent_activation_settles_without_new_primary(tmp_path):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+    before = tree_digest(install)
+    ma.activate(install, B, probe=ok, runtime=runtime, equivalent_to=A, clock=clock)
+    assert ma.read_active(install)["current"] == B
+    assert ma.read_active(install)["previous"] == A
+    assert ma.activation_outcome(install) == ("settled", B)
+    assert ma.pending_transaction(install) is None
+    assert ma.recover(install, clock=clock) == "settled"
+    assert tree_digest(install) == before
+
+
+@pytest.mark.parametrize("failure", ["changed_code", "wrong_baseline", "runtime_changed", "probe_mutation"])
+def test_equivalent_activation_refuses_unsafe_candidate(tmp_path, failure):
+    install, runtime, clock = _equivalent_fixture(tmp_path, changed_code=failure == "changed_code")
+    before = ma.read_active(install)
+    if failure == "runtime_changed":
+        runtime.write_bytes(b"changed interpreter")
+    def probe(path):
+        if failure == "probe_mutation":
+            (path / "src" / "app.py").write_bytes(b"tampered")
+        return True
+    with pytest.raises(ma.ActivationError):
+        ma.activate(install, B, probe=probe, runtime=runtime,
+                    equivalent_to=C if failure == "wrong_baseline" else A, clock=clock)
+    assert ma.read_active(install) == before
+    assert ma.pending_transaction(install) is None
+
+
+@pytest.mark.parametrize("step", ["after_switch", "state:settled"])
+def test_equivalent_activation_crash_recovery(tmp_path, step):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+    def hook(name):
+        if name == step:
+            raise Crash(name)
+    with pytest.raises(Crash):
+        ma.activate(install, B, probe=ok, runtime=runtime, equivalent_to=A,
+                    clock=clock, hook=hook)
+    clock.now += 10_000
+    expected = ("settled", B) if step == "state:settled" else ("rolled_back", A)
+    assert (ma.recover(install, clock=clock), ma.read_active(install)["current"]) == expected
+
+
+def test_equivalent_activation_expired_lease_never_switches(tmp_path):
+    install, runtime, clock = _equivalent_fixture(tmp_path)
+    before = ma.read_active(install)
+    def probe(_path):
+        clock.now += 100
+        return True
+    with pytest.raises(ma.ActivationError, match="lease expired"):
+        ma.activate(install, B, probe=probe, runtime=runtime, equivalent_to=A,
+                    clock=clock, ack_seconds=60)
+    assert ma.read_active(install) == before
+    assert ma.pending_transaction(install) is None

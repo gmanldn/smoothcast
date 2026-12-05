@@ -282,3 +282,22 @@ def test_version_fixture_hashes_are_inline_and_parseable():
         source = text.encode("utf-8")
         assert hashlib.sha256(source).hexdigest()
         assert rs.version_identity_only(source, source)
+
+
+@pytest.mark.parametrize("value", ["compute_version()", "True", "-1", "1.0", "'40'", "39 + 1"])
+def test_executable_or_noncanonical_version_identity_requires_core(value):
+    changed = VERSION_OLD.replace("PATCH = 39", f"PATCH = {value}")
+    assert not rs.version_identity_only(VERSION_OLD.encode(), changed.encode())
+
+
+def test_duplicate_identity_and_invalid_allocation_require_core():
+    duplicate = VERSION_OLD.replace("PATCH = 39", "PATCH = 39\nPATCH = 40")
+    assert not rs.version_identity_only(duplicate.encode(), duplicate.encode())
+    allocation = VERSION_OLD.replace('"1c56bf789c853f51dd7bd97589625d9ef8edbf03"', '"not-a-sha"')
+    assert not rs.version_identity_only(VERSION_OLD.encode(), allocation.encode())
+
+
+def test_encoding_cookie_that_changes_code_semantics_requires_core():
+    old = ("# coding: utf-8\n" + VERSION_OLD + "\nmessage = 'café'\n").encode()
+    new = old.replace(b"coding: utf-8", b"coding: latin-1")
+    assert not rs.version_identity_only(old, new)
