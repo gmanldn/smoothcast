@@ -474,3 +474,21 @@ def test_room_dialogs_take_focus_meet_contrast_and_return_focus_on_escape(scheme
             ann.assert_clean()
     finally:
         room.close()
+
+
+def test_live_desktop_uses_workspace_and_keeps_title_compact():
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (1760, 900))
+            guest.open("homePanel")
+            page = guest.page
+            main_width = page.locator("main").bounding_box()["width"]
+            assert main_width >= 0.90 * 1760
+            assert page.locator("#title").evaluate(
+                "el => parseFloat(getComputedStyle(el).fontSize)") <= 24
+            guest.open("queuePanel")
+            assert page.locator("main").bounding_box()["width"] <= 1120
+            guest.assert_clean()
+    finally:
+        room.close()
