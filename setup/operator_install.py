@@ -85,7 +85,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
                     "SMOOTHCAST_INSTALL_NONINTERACTIVE"):
             env.pop(key, None)
         env.update(SMOOTHCAST_HANDOFF="1", SMOOTHCAST_UPDATE_APPLIED="1",
-                   SMOOTHCAST_LATEST_DEVELOP_TIP=tip)
+                   SMOOTHCAST_LATEST_DEVELOP_TIP=tip, SMOOTHCAST_OPERATOR_INSTALL="1")
         if yes:
             env["SMOOTHCAST_INSTALL_NONINTERACTIVE"] = "1"
         result = subprocess.run([sys.executable, str(root / "sc.py"), *launch_args],
