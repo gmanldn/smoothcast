@@ -239,3 +239,14 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
     assert page.ids["openFindEntry"]["href"] == "#findPanel"
     assert 'main:has(#dashboard:not([hidden])[data-room-blade="queuePanel"]){max-width:1680px' in html
+
+
+def test_queue_feedback_has_no_idle_approval_message():
+    html = portal._HTML
+    page = Layout()
+    page.feed(html)
+    assert page.ids["queueFeedback"]["role"] == "status"
+    assert page.ids["queueFeedback"]["aria-live"] == "polite"
+    assert 'id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>' in html
+    assert "#queuePanel #queueFeedback:empty{" in html
+    assert "Changes are confirmed by the room." not in html

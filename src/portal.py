@@ -2591,7 +2591,7 @@ __SC_ROOM_GLANCE__
 </div>
 <div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
 </div>
-<p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Changes are confirmed by the room.</p>
+<p id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>
 
 <section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>

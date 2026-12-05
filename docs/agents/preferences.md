@@ -21,6 +21,11 @@ plumbing must remain elegant, fast and largely invisible to the user.
   timers. Bound retained data, queues and retries. Fence stale results against
   session and generation changes. Never add a second controller or poller just
   to make a new view work.
+- **Shared room control (5 December 2026):** authenticated house guests have
+  direct upload, queue and playback control by default; no host approval step.
+  Administration remains host-only. Explicit restrictive room policies remain
+  opt-in. Do not show idle approval notices; show actual action results and
+  failures only.
 - **Truthful feedback and recovery:** distinguish requested, queued, transferring,
   verifying, accepted, confirmed, failed and uncertain. Show real progress and
   units only when reported; preserve user input and unrelated playback. Retry

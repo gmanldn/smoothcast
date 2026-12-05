@@ -454,7 +454,7 @@ function queueAction(button){
     pendingQueueAnnouncement={id,title:item.title||"Selected item",position:index,revision:queueRevision,
       accepted:false,updated:false};
     if(feedback)feedback.textContent="Moving "+pendingQueueAnnouncement.title+" from position "+
-      (index+1)+" of "+queueState.length+" to position "+(position+1)+". Waiting for the room to accept the move.";
+      (index+1)+" of "+queueState.length+" to position "+(position+1)+". Updating Up Next…";
   }else if(feedback&&verb)feedback.textContent=verb+" · "+(item.title||"selected item")+" · sending request…";
   switch(button.dataset.queueAction){
     case "vote":return act("queue_vote",!item.voted,{id});

@@ -101,6 +101,8 @@ CSS += r"""
 #queuePanel .queue-management #queueSelectionCount{flex:0 1 auto;margin-right:var(--sc-space-sm)}
 #queuePanel .queue-management .quick-links{margin:0;min-width:0}
 #queuePanel .queue-management #queueFeedback{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
+/* Keep the live region mounted for assistive technology, with no idle visual footprint. */
+#queuePanel #queueFeedback:empty{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #queuePanel .queue-contribution>.contribute,#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
 #queuePanel .queue-contribution>.contribute{padding-top:0}
 #queuePanel .queue-contribution>.contribute h3{font-size:1.05rem;letter-spacing:0;text-transform:none;color:var(--text)}
