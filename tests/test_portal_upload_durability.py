@@ -426,6 +426,10 @@ def test_restart_after_rename_before_catalogue_publish(tmp_path, monkeypatch, ch
             assert path == final and name == "film.mkv" and dispatch
             assert second.status(replacement, uid)["complete"]
             assert MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid).state == "published"
+    finally:
+        second.close()
+
+
 def test_orderly_bounce_preserves_identity_and_committed_bytes(tmp_path, monkeypatch):
     now = [100.0]
     first = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0])
