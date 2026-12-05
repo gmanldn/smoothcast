@@ -304,7 +304,7 @@ def admit_prepared_service(step: ServiceStep, *, expected: MediaHandoff,
                    for value in (expected.operation, expected.service,
                                  expected.media_epoch, expected.worker_instance))):
         return _result("handoff_identity_changed")
-    if not isinstance(step, ServiceStep):
+    if not isinstance(step, ServiceStep) or type(step.requires_buffer) is not bool:
         return _result("invalid_service_view")
     # Preserve every existing structural fence; buffering is now sourced
     # solely from the acknowledged reservation, not the caller's estimate.
