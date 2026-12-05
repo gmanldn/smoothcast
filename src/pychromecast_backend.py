@@ -38,7 +38,7 @@ def _fail(code: str) -> tuple[bool, str]:
 
 def _media_call(method: Callable[..., Any], *args: Any, timeout: float,
                 **kwargs: Any) -> Any:
-    """Call media APIs across PyChromecast 13 and 14 timeout signatures."""
+    """Call Cast APIs across PyChromecast 13 and 14 timeout signatures."""
     if "timeout" in inspect.signature(method).parameters:
         kwargs["timeout"] = timeout
     return method(*args, **kwargs)
@@ -527,11 +527,11 @@ class PyChromecastBackend:
             elif action == "volume" and len(args) > 1:
                 level = max(0.0, min(1.0, float(args[1]) / 100.0))
                 if not _stream_volume(media, {"level": level}):
-                    cast.set_volume(level, timeout=timeout)    # receiver master: only without stream volume
+                    _media_call(cast.set_volume, level, timeout=timeout)  # receiver master fallback
             elif action == "volumemute" and len(args) > 1:
                 muted = args[1].lower() == "true"
                 if not _stream_volume(media, {"muted": muted}):
-                    cast.set_volume_muted(muted, timeout=timeout)
+                    _media_call(cast.set_volume_muted, muted, timeout=timeout)
             elif action == "subs":
                 if len(args) > 1 and args[1] == "-n":
                     _media_call(media.disable_subtitle, timeout=timeout)
