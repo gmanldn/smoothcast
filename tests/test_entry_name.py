@@ -215,3 +215,78 @@ def test_release_cancels_retry_and_stale_worker_cannot_bind(monkeypatch):
     assert len(attempts) == 2  # only the two legitimate initial binds
     entry.close()
     assert callbacks[1][0].cancelled
+
+
+def test_initial_mdns_failure_retries_under_same_primary_intent(monkeypatch):
+    import task_runtime
+    callbacks, errors, attempts = [], [], []
+
+    class Scope:
+        cancelled = False
+        ticks = 0
+
+        def cancel(self):
+            self.cancelled = True
+
+        def wait(self, seconds):
+            assert seconds == entry_name.REDIRECT_RETRY_S
+            self.ticks += 1
+            return self.cancelled or self.ticks > 2
+
+    runtime = SimpleNamespace(scope=Scope,
+                              spawn_daemon=lambda name, scope, fn: callbacks.append((scope, fn)) or object())
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(entry_name.error_log, "log", lambda msg, **kw: errors.append(kw["code"]))
+
+    def factory(ip):
+        attempts.append(ip)
+        if len(attempts) <= 2:
+            raise OSError("temporary discovery failure")
+        return FakeZeroconf(ip)
+
+    entry = entry_name.EntryName("192.168.1.5", 80)
+    monkeypatch.setattr(entry, "_factories", lambda: (factory, Info))
+    entry.apply(True)
+    assert entry.name is None and len(callbacks) == 1
+    scope, retry = callbacks[0]
+    retry(scope)
+    assert len(attempts) == 3
+    assert entry.url == "http://smoothcast.local/"
+    assert errors == ["entry.mdns.init_failed"]
+    assert FakeZeroconf.registered == ["smoothcast.local"]
+    entry.close()
+    assert FakeZeroconf.registered == []
+
+
+def test_demote_after_failed_claim_cancels_discovery_retry(monkeypatch):
+    import task_runtime
+    callbacks, attempts = [], []
+
+    class Scope:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+        def wait(self, seconds):
+            return self.cancelled
+
+    runtime = SimpleNamespace(scope=Scope,
+                              spawn_daemon=lambda name, scope, fn: callbacks.append((scope, fn)) or object())
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(entry_name.error_log, "log", lambda *a, **k: None)
+
+    def factories():
+        attempts.append(True)
+        return None
+
+    entry = entry_name.EntryName("192.168.1.5", 8080)
+    monkeypatch.setattr(entry, "_factories", factories)
+    entry.apply(True)
+    scope, retry = callbacks[0]
+    assert entry.name is None
+    entry.apply(False)
+    assert scope.cancelled
+    retry(scope)
+    assert attempts == [True]
+    assert entry.url is None
