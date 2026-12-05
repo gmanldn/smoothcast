@@ -130,3 +130,37 @@ def test_failed_install_restores_verified_previous_service(world, monkeypatch):
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
     assert world.events == ["verify", "--disable", "stop", "--enable"]
     assert registered[0]
+
+
+def test_persistent_interactive_offer_precedes_service_enable(world, monkeypatch):
+    registered = [True]
+    def service(root, action):
+        world.events.append(action)
+        registered[0] = action == "--enable"
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: registered[0])
+    monkeypatch.setattr(operator_install, "_service", service)
+    monkeypatch.setattr(operator_install, "_offer_lan_before_restore",
+                        lambda root, **kw: world.events.append("offer-lan") or True)
+    monkeypatch.setattr(auto_update, "await_live_build",
+                        lambda *a: world.events.append("verified-live") or True)
+    assert operator_install.run("linux", world.source, clean=True) == 0
+    assert world.events[:7] == ["verify", "--disable", "stop", ("install", True),
+                                "offer-lan", "--enable", "verified-live"]
+    assert world.events[7][2]["SMOOTHCAST_LAN_OFFER_DONE"] == "1"
+
+
+def test_pre_restore_offer_never_elevates_noninteractive(world, monkeypatch):
+    monkeypatch.setattr(operator_install.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert not operator_install._offer_lan_before_restore(world.root, yes=False)
+    monkeypatch.setattr(operator_install.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    assert not operator_install._offer_lan_before_restore(world.root, yes=True)
+    assert not world.events
+
+
+def test_optional_helper_failure_does_not_block_restore(world, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(operator_install.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    def failed(*a, **kw):
+        raise subprocess.TimeoutExpired("helper", 300)
+    monkeypatch.setattr(operator_install.subprocess, "run", failed)
+    assert operator_install._offer_lan_before_restore(world.root, yes=False)
