@@ -279,3 +279,121 @@ def test_service_bounce_attempt_is_durable_and_rate_limited(world, monkeypatch, 
     enabled[0] = True
     assert updater.claim_service_bounce(root, stage, next_tip)
     assert not updater.claim_service_bounce(root, stage, next_tip)
+
+
+def _real_release_world(monkeypatch, tmp_path, root, events, *, real_export=False):
+    """_prepare_world with the real hash-verified release export instead of stubs (#4070 hardening)."""
+    import hashlib
+    import managed_activation
+    import managed_generations
+    import auto_update
+    real_verify, real_prepare = managed_activation.verify_release, auto_update.prepare_generation
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    monkeypatch.setattr(managed_activation, "verify_release", real_verify)
+    root.chmod(0o700)  # the release store requires a private installation root
+    source = tmp_path / "candidate"
+    (source / "src").mkdir(parents=True)
+    body = b"print('new generation')\n"
+    (source / "src" / "app.py").write_bytes(body)
+    entries = {"src/app.py": {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}}
+
+    def export(installed, stage, commit, log=print):
+        events.append("export")
+        managed_generations.stage_local_snapshot(installed, source, commit, entries)
+        return True
+    monkeypatch.setattr(updater, "prepare_generation", real_prepare if real_export else export)
+    return updater, stage_root, old, tip, root / "releases" / tip
+
+
+def test_tampered_prepared_release_forces_the_full_window_path(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    release.joinpath("src", "app.py").chmod(0o600)
+    release.joinpath("src", "app.py").write_bytes(b"print('evil generation')\n")  # same size, other hash
+    events.clear()
+    assert updater.activate_service_stage(root)  # full path ran; tampered release is never trusted as prepared
+    assert events[:2] == ["validate", "probe"]
+    assert not updater._prepared_for_window(root, stage_root, tip, old)
+
+
+def test_extra_file_in_prepared_release_is_not_trusted(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    release.joinpath("src", "extra.py").write_text("import os\n")
+    assert not updater._prepared_for_window(root, stage_root, tip, old)
+
+
+def test_partial_release_directory_is_never_reported_prepared(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events, real_export=True)
+    (release / "src").mkdir(parents=True)  # an interrupted export left a directory with no manifest
+    (release / "src" / "app.py").write_text("half")
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+    assert not updater._prepared_for_window(root, stage_root, tip, old)
+
+
+def test_disk_full_during_export_leaves_no_receipt_and_no_release(world, monkeypatch, tmp_path):
+    import errno
+    import managed_generations
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip, release = _real_release_world(monkeypatch, tmp_path, root, events)
+
+    def full(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(managed_generations, "_copy_one", full)
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+    assert not release.exists()
+    assert not list((root / "releases").glob("*"))  # no half-built staging directory left
+
+
+def test_stale_receipt_after_develop_moved_is_ignored(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    assert updater.prepare_service_candidate(root, stage_root, tip)
+    newer = "e" * 40
+    monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": newer})
+    monkeypatch.setattr(updater, "latest_tip", lambda: newer)
+    events.clear()
+    assert updater.activate_service_stage(root)
+    assert events[:2] == ["validate", "probe"]  # a receipt for the older tip never short-cuts the newer one
+
+
+@pytest.mark.parametrize("case", ["already_running", "retry_blocked", "pending_transaction", "bad_sha"])
+def test_prepare_refuses_candidates_the_bounce_would_refuse(world, monkeypatch, tmp_path, case):
+    import managed_activation
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+    if case == "already_running":
+        monkeypatch.setattr(updater, "selected_revision", lambda _: tip)
+    elif case == "retry_blocked":
+        monkeypatch.setattr(updater, "automatic_retry_blocked", lambda *_: True)
+    elif case == "pending_transaction":
+        monkeypatch.setattr(managed_activation, "pending_transaction", lambda _: {"to": tip})
+    else:
+        tip = "not-a-sha"
+        monkeypatch.setattr(updater, "_stage_state", lambda _: {"commit": tip})
+    assert not updater.prepare_service_candidate(root, stage_root, tip)
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+    assert "export" not in events
+
+
+def test_export_failure_means_no_receipt_so_no_bounce(world, monkeypatch, tmp_path):
+    root, _, _, _ = world
+    events = []
+    updater, stage_root, old, tip = _prepare_world(monkeypatch, tmp_path, root, events)
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(updater, "prepare_generation", full)
+    assert updater.prepare_service_candidate(root, stage_root, tip) is False
+    assert not (stage_root / updater.PREPARED_RECEIPT).exists()
