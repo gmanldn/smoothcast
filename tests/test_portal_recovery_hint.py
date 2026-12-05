@@ -1,0 +1,78 @@
+"""#3932: the room page leaves a private-safe recovery hint and a compact unreachable strip."""
+from __future__ import annotations
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import portal
+
+HTML = portal._HTML
+SCRIPT = HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+BLOCK = SCRIPT[SCRIPT.index("const scRecovery="):SCRIPT.index("async function refresh(){")]
+
+
+def test_strip_markup_is_one_line_plus_a_disclosure_with_both_recovery_actions():
+    strip = HTML[HTML.index('<div id="recoveryStrip"'):HTML.index("</details></div>", HTML.index('id="recoveryStrip"'))]
+    assert 'role="status"' in strip and "hidden" in strip.split(">", 1)[0]
+    assert 'id="recoveryRetry"' in strip and "Try again now" in strip
+    assert 'id="recoveryDirect"' in strip and "Open direct address" in strip
+    assert strip.count("<details") == 1
+    # It sits on the reconnect splash, which covers every pane while the room is unreachable.
+    splash = HTML[HTML.index('<div id="scBoot"'):HTML.index("</div>", HTML.index('id="recoveryStrip"'))]
+    assert 'id="recoveryStrip"' in splash
+    assert "noteRecovery();renderRecoveryStrip(true);" in SCRIPT
+
+
+HARNESS = r"""
+const assert=require("node:assert/strict");
+let now=1000000,timers=[],store={};
+Date.now=()=>now;
+const setTimeout=(fn,ms)=>{timers.push([now+ms,fn]);return timers.length},clearTimeout=()=>{};
+const localStorage={setItem:(k,v)=>{store[k]=v}};
+const nodes={};const $=id=>nodes[id]||(nodes[id]={id,hidden:true,textContent:"",attrs:{},addEventListener(){},getAttribute(k){return this.attrs[k]},setAttribute(k,v){this.attrs[k]=v}});
+function setText(n,t){n.textContent=t}
+const location={origin:"http://smoothcast.local:8080"};const window={};
+let lastRoomStatusAt=now-125000;
+"""
+
+SCENARIO = r"""
+noteRecovery({version:"v2.6.350",build:"abc1234",update:null,target_version:null,service:true});
+let saved=JSON.parse(store["sc.recovery"]);
+assert.deepEqual(Object.keys(saved).sort(),["at","build","direct_url","service","target_version","update","v","version"]);
+assert.equal(saved.v,1);assert.equal(saved.at,now);assert.equal(saved.version,"v2.6.350");assert.equal(saved.service,true);
+// Throttled: a change within 5 s is written once, by the trailing timer, not immediately.
+now+=1000;noteRecovery({update:"restarting",target_version:"v2.6.351"});noteRecovery();noteRecovery();
+assert.equal(JSON.parse(store["sc.recovery"]).update,null);assert.equal(timers.length,1);
+now=timers[0][0];timers[0][1]();
+saved=JSON.parse(store["sc.recovery"]);assert.equal(saved.update,"restarting");assert.equal(saved.target_version,"v2.6.351");
+assert.equal(recoveryUrl("http://192.168.0.200:8080/join?x=1"),"http://192.168.0.200:8080/");
+assert.equal(recoveryUrl("javascript:alert(1)"),null);assert.equal(recoveryUrl("http://u:p@h/"),null);
+now+=6000;noteRecovery({direct_url:"http://192.168.0.200:8080/room?x=1"});
+assert.equal(JSON.parse(store["sc.recovery"]).direct_url,"http://192.168.0.200:8080/");
+noteRecovery({direct_url:"javascript:alert(1)"});assert.equal(scRecovery.direct_url,null);
+scRecovery.direct_url="http://192.168.0.200:8080/";
+renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").hidden,false);
+assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351 · last update \d+ min ago\. Showing the room as it was\.$/);
+assert.equal($("recoveryDirect").hidden,false);assert.equal($("recoveryDirect").attrs.href,"http://192.168.0.200:8080/");
+scRecovery.update=null;renderRecoveryStrip(false,"");
+assert.match($("recoveryLine").textContent,/^Can't reach SmoothCast/);
+assert.match($("recoveryDetail").textContent,/v2\.6\.350/);
+scRecovery.direct_url="http://smoothcast.local:8080/";renderRecoveryStrip(false,"");
+assert.equal($("recoveryDirect").hidden,true,"same origin: no direct link");
+renderRecoveryStrip(true);assert.equal($("recoveryStrip").hidden,true);
+const text=JSON.stringify(store);for(const bad of ["pin","csrf","token","session","room"])assert.ok(!text.toLowerCase().includes(bad),bad);
+console.log("ok");
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_recovery_hint_is_throttled_private_and_drives_the_strip_in_node():
+    script = HARNESS + BLOCK + SCENARIO
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout
