@@ -375,40 +375,61 @@ class FakeCastTests(unittest.TestCase):
         self.assertEqual(names, expected)
 
     def test_portless_homepage_fetch_follows_real_entry_to_webui(self):
-        # The fake receiver's wget-equivalent GET uses the literal canonical
-        # URL, with only DNS and the privileged bind port virtualised to loopback.
-        # No host network, administrator capability or real receiver is used.
+        # Real HTTP across both hops. Keep the public URL and its ports
+        # literal while mapping the socket connections to unprivileged loopback.
         import ipaddress
         import urllib.request
+        import entry_name
         import entry_redirect
         import headless_owner
         import headless_portal
+        import portal
 
+        self.assertEqual(portal.preferred_room_port(0), 666)
         owner = headless_owner.HeadlessOwner()
         host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
         served = headless_portal.HostedPortal(host, ("127.0.0.1", 0), "246810")
+        real_resolver = socket.getaddrinfo
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with mock.patch.object(entry_redirect, "LAN_NETS", (ipaddress.ip_network("127.0.0.1"),)), \
-                 mock.patch.object(entry_redirect, "ENTRY_PORT", 0):
-                landing = entry_redirect.start("127.0.0.1", "smoothcast.local", served.port)
-                self.assertIsNotNone(landing)
-                try:
-                    port80 = landing.listener.getsockname()[1]
-                    real_resolver = socket.getaddrinfo
+            for web_port in (666, 667):
+                with self.subTest(web_port=web_port), \
+                     mock.patch.object(entry_redirect, "LAN_NETS", (ipaddress.ip_network("127.0.0.1"),)), \
+                     mock.patch.object(entry_redirect, "ENTRY_PORT", 0):
+                    zeroconf = mock.Mock()
+                    make_info = mock.Mock()
+                    lease = entry_name.EntryName(
+                        "127.0.0.1", web_port, zeroconf_factory=lambda _: zeroconf,
+                        info_factory=make_info, redirect_factory=entry_redirect.start,
+                    )
+                    try:
+                        lease.apply(True)
+                        self.assertEqual(lease.url, "http://smoothcast.local/")
+                        self.assertEqual(make_info.call_args.kwargs["server"], "smoothcast.local.")
+                        self.assertEqual(make_info.call_args.kwargs["port"], web_port)
+                        landing = lease._redirect
+                        port80 = landing.listener.getsockname()[1]
+                        requests = []
 
-                    def resolve(name, port, *args, **kwargs):
-                        if name == "smoothcast.local":
-                            return real_resolver("127.0.0.1", port80 if port == 80 else port, *args, **kwargs)
-                        return real_resolver(name, port, *args, **kwargs)
+                        def resolve(name, port, *args, **kwargs):
+                            self.assertEqual(name, "smoothcast.local")
+                            requests.append(port)
+                            mapped = {80: port80, web_port: served.port}[port]
+                            return real_resolver("127.0.0.1", mapped, *args, **kwargs)
 
-                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                    with mock.patch.object(socket, "getaddrinfo", resolve):
-                        with opener.open("http://smoothcast.local/", timeout=3) as reply:
-                            self.assertEqual(reply.status, 200)
-                            self.assertEqual(reply.url, f"http://smoothcast.local:{served.port}/")
-                            self.assertIn(b"<title>SmoothCast</title>", reply.read())
-                finally:
-                    landing.close()
+                        with mock.patch.object(socket, "getaddrinfo", resolve):
+                            with opener.open("http://smoothcast.local/", timeout=3) as reply:
+                                self.assertEqual(reply.status, 200)
+                                self.assertEqual(reply.url, f"http://smoothcast.local:{web_port}/")
+                                self.assertIn(b"<title>SmoothCast</title>", reply.read())
+                        self.assertEqual(requests, [80, web_port])
+                        lease.apply(False)
+                        self.assertIsNone(lease.url)
+                        self.assertFalse(landing.active)
+                        self.assertEqual(landing.listener.fileno(), -1)
+                        zeroconf.unregister_service.assert_called_once_with(make_info.return_value)
+                    finally:
+                        lease.close()
         finally:
             served.close()
 
