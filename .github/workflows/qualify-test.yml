@@ -194,8 +194,9 @@ jobs:
           # (cancelled, skipped) never reaches here (job condition above).
           common=(--sha "$GITHUB_SHA" --run-url "$RUN_URL" --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
                   --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE" $STRICT)
+          # The shrunken baseline rides develop-ward as a PR; test itself is never written to.
           status=0
-          python3 scripts/ci/promote_test.py promote "${common[@]}" $SEED | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          python3 scripts/ci/promote_test.py promote "${common[@]}" --baseline-pr $SEED | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # 11 means new failures or missing evidence: record red, develop is untouched.
           if [ "$status" = 11 ]; then
             python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

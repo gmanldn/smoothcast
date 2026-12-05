@@ -28,6 +28,7 @@ Only git and the ``gh`` CLI are needed; no third-party packages.
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime
 import json
 import os
@@ -331,6 +332,39 @@ def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
     return junit
 
 
+def baseline_update_pr(repo: str, sha: str, failing: dict, call=api) -> Optional[int]:
+    """Open a develop PR that shrinks the baseline file to this snapshot's failures.
+
+    ``test`` must stay a prefix of develop, so the file travels develop-ward and
+    rides the next snapshot; nothing is committed to ``test`` itself. Returns the
+    PR number, or None when there is no file to shrink or nothing changed. Never
+    writes a baseline that grew: that is refused.
+    """
+    old = qb.parse_baseline(read_at(sha, qb.BASELINE_PATH))
+    if old is None:
+        return None  # seeding is a one-time owner action (docs/RELEASE_FLOW.md)
+    new = {job: frozenset(ids) for job, ids in failing.items() if ids}
+    if qb.widened(old, new):
+        raise PromoteError("refusing to write a baseline that grew")
+    if new == {job: ids for job, ids in old.items() if ids}:
+        return None
+    branch = f"sc/test-baseline-{sha[:12]}"
+    if call(f"repos/{repo}/git/refs", "POST", {"ref": f"refs/heads/{branch}", "sha": sha},
+            ok_missing=True) is None:
+        raise PromoteError(f"{branch} already exists; leaving it for review")
+    current = call(f"repos/{repo}/contents/{qb.BASELINE_PATH}?ref={branch}")
+    text = qb.render_baseline(sha, new)
+    call(f"repos/{repo}/contents/{qb.BASELINE_PATH}", "PUT", {
+        "message": f"chore(test): shrink the test baseline to {sum(map(len, new.values()))} known-red id(s)",
+        "content": base64.b64encode(text.encode("utf-8")).decode("ascii"),
+        "sha": current["sha"], "branch": branch})
+    pull = call(f"repos/{repo}/pulls", "POST", {
+        "title": f"chore(test): shrink test baseline after promoting {sha[:12]}",
+        "body": f"Written by the promoter after `test` advanced to `{sha}`: this snapshot's failing set "
+                "is the next baseline (it may only shrink).", "head": branch, "base": DEVELOP})
+    return pull["number"]
+
+
 def judge(args, sha: str, test: str, lanes: dict) -> qb.Verdict:
     """Baseline-relative verdict for a snapshot with failing lanes; never raises on red."""
     if any(result not in ("success", "failure") for result in lanes.values()) or not lanes:
@@ -549,6 +583,12 @@ def cmd_promote(args) -> int:
     if args.baseline_out:
         # The shrunken baseline for the next cycle: exactly this snapshot's failing set.
         Path(args.baseline_out).write_text(qb.render_baseline(sha, failing), encoding="utf-8")
+    if args.baseline_pr:
+        try:
+            number_pr = baseline_update_pr(repo, sha, failing)
+            print(f"baseline PR #{number_pr}" if number_pr else "baseline unchanged or not seeded")
+        except (PromoteError, qb.BaselineError, KeyError) as exc:
+            print(f"::warning::promotion succeeded but the baseline PR was not opened: {exc}")
 
     # 3. Bookkeeping. test is already correct; failures here are reported, not fatal.
     try:
@@ -619,6 +659,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                                  help="owner-invoked: when test has no baseline, trust the snapshot's file")
         if name == "promote":
             command.add_argument("--merge-wait", type=int, default=30, help="polls, 2 s apart")
+            command.add_argument("--baseline-pr", action="store_true",
+                                 help="after promoting, open a develop PR shrinking docs/test-baseline.json")
             command.add_argument("--baseline-out", help="write the next baseline JSON here after promoting")
         if name == "mark":
             command.add_argument("--from", dest="previous", required=True,

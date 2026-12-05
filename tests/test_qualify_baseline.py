@@ -242,3 +242,81 @@ def test_promote_exits_blocked_without_touching_test(monkeypatch, capsys):
     code = pt.main(["promote", "--sha", sha, "--run-url", "u", "--lane", "regressions=failure",
                     "--lane", "verify=success", "--run-id", "5", "--evidence-dir", "d"])
     assert code == pt.BLOCKED and "blocked: 1 new failing" in capsys.readouterr().out
+
+
+# ---- the baseline travels develop-ward as a PR, never onto test ----
+
+def _baseline_api(calls, *, branch_exists=False):
+    def call(path, method="GET", payload=None, ok_missing=False):
+        calls.append((method, path, payload))
+        if path.endswith("/git/refs"):
+            return None if branch_exists else {}
+        if "/contents/" in path and method == "GET":
+            return {"sha": "blob"}
+        if path.endswith("/pulls"):
+            return {"number": 42}
+        return {}
+    return call
+
+
+def _file(ids):
+    return qb.render_baseline("s" * 40, {LINUX: ids})
+
+
+def test_baseline_pr_shrinks_through_a_develop_pr_and_never_touches_test(monkeypatch):
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: _file(["a::1", "a::2"]))
+    calls = []
+    number = pt.baseline_update_pr("o/r", "a" * 40, {LINUX: frozenset({"a::1"})}, call=_baseline_api(calls))
+    assert number == 42
+    put = next(c for c in calls if c[0] == "PUT")
+    assert put[2]["branch"] == "sc/test-baseline-" + "a" * 12 and put[2]["sha"] == "blob"
+    assert qb.parse_baseline(__import__("base64").b64decode(put[2]["content"]).decode()) == {LINUX: frozenset({"a::1"})}
+    assert next(c for c in calls if c[1].endswith("/pulls"))[2]["base"] == "develop"
+    assert not any("heads/test" in c[1] for c in calls)
+
+
+def test_baseline_pr_skips_unchanged_and_unseeded_and_refuses_growth(monkeypatch):
+    calls = []
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: _file(["a::1"]))
+    assert pt.baseline_update_pr("o/r", "a" * 40, {LINUX: frozenset({"a::1"})}, call=_baseline_api(calls)) is None
+    with pytest.raises(pt.PromoteError):
+        pt.baseline_update_pr("o/r", "a" * 40, {LINUX: frozenset({"a::1", "a::9"})}, call=_baseline_api(calls))
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: None)
+    assert pt.baseline_update_pr("o/r", "a" * 40, {}, call=_baseline_api(calls)) is None
+    assert calls == []
+
+
+def test_baseline_pr_empties_the_file_when_everything_is_green(monkeypatch):
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: _file(["a::1"]))
+    calls = []
+    assert pt.baseline_update_pr("o/r", "a" * 40, {}, call=_baseline_api(calls)) == 42
+    assert next(c for c in calls if c[0] == "PUT")[2]["message"].endswith("0 known-red id(s)")
+
+
+def test_a_failed_baseline_write_only_warns_after_test_moved(monkeypatch, capsys):
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: sha if branch == "develop" else test)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: (old, new) in {(test, sha), (sha, sha)})
+    monkeypatch.setattr(pt, "judge", lambda *a: qb.Verdict(True, [], {}, {LINUX: frozenset({"a::1"})}, 1))
+    monkeypatch.setattr(pt, "git", lambda *a: {"rev-list": "1", "log": "a subject"}[a[0]] if a[0] != "show" else 'MAJOR = 1\nMINOR = 2\nPATCH = 3')
+    monkeypatch.setattr(pt, "set_output", lambda **k: None)
+    seen = []
+    def fake_api(path, method="GET", payload=None, ok_missing=False):
+        seen.append((method, path))
+        if path.endswith("/pulls") and method == "POST":
+            return {"number": 7, "head": {"sha": sha}, "base": {"ref": "test"}}
+        if "/pulls?" in path:
+            return []
+        if "git/ref/heads/test" in path:
+            return {"object": {"sha": sha}}
+        if "/pulls/7" in path:
+            return {"merged": True}
+        return {}
+    monkeypatch.setattr(pt, "api", fake_api)
+    monkeypatch.setattr(pt, "_tracking_issues", lambda repo: [])
+    monkeypatch.setattr(pt, "baseline_update_pr", lambda *a: (_ for _ in ()).throw(pt.PromoteError("boom")))
+    code = pt.main(["promote", "--sha", sha, "--run-url", "u", "--lane", "regressions=failure",
+                    "--lane", "verify=success", "--run-id", "5", "--evidence-dir", "d", "--baseline-pr",
+                    "--merge-wait", "1"])
+    assert code == 0 and "baseline PR was not opened: boom" in capsys.readouterr().out
+    assert ("PATCH", "repos/gmanldn/smoothcast/git/refs/heads/test") in seen
