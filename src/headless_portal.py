@@ -13,10 +13,12 @@ import ipaddress
 import secrets
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
+import cast_first_paint
 import error_log
 import headless_portal_room
 import portal
@@ -56,6 +58,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     selected_index = None
     _upload_contributor: str | None = None  # the guest behind the cast-now upload (#3507)
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
+    _cast_accepted: tuple[tuple, float] | None = None  # ((item, LOAD generation), monotonic) (#4000)
 
     def __init__(self, owner: HeadlessOwner, *, cfg: dict | None = None,
                  save: Callable[[dict], object] = save_config,
@@ -194,7 +197,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def status(self) -> dict:
         room = self.owner.room.snapshot()["playback"]
         active = room["owner"] == "core" and room["status"] != "idle"
-        duration = self.owner.playback_duration(room["item"]) if active else 0.0
+        confirmed = self.owner.playback_duration(room["item"]) if active else 0.0
         queue = self._portal_queue_status()
         item = room["item"]
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
@@ -207,6 +210,18 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
+        # #4000 rulings 1/3: until the LOAD reports a length, show the one we already
+        # know (host probe first, the browser's provisional length last); never seekable.
+        duration, provisional = (confirmed, False) if confirmed > 0 or not active else (
+            cast_first_paint.known_duration(self, item))
+        # The clock runs from the first starting frame of this LOAD, however the play
+        # arrived (page, local socket, recovery); it is forgotten once the LOAD settles.
+        load = (item, getattr(self.owner, "_load_generation", None))
+        accepted = self._cast_accepted if starting else None
+        if starting and (accepted is None or accepted[0] != load):
+            accepted = (load, time.monotonic())
+        self._cast_accepted = accepted
+        starting_age_ms = int(max(0.0, time.monotonic() - accepted[1]) * 1000) if accepted else 0
         playing_state = "BUFFERING" if starting else room["status"].upper()
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed
@@ -220,7 +235,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
-                "position": position, "rate": rate, "duration": duration, "can_seek": duration > 0,
+                "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
+                "duration_provisional": provisional, "starting": starting,
+                "starting_age_ms": starting_age_ms,
                 "can_play_pause": active, "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
@@ -231,6 +248,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             # (``active`` stays False so uploads, the fence and recovery keep off it).
             doc.update(state="EXTERNAL", state_label=state_labels.present("EXTERNAL").label,
                        title=external["title"] or "", position=external["position"] or 0.0,
+                       duration_provisional=False, starting=False, starting_age_ms=0,
                        duration=external["duration"] or 0.0, can_seek=external["can_seek"],
                        can_play_pause=external["can_pause"], external=external)
             if self.owner.bound_port() is None:  # a discovered receiver: its own volume

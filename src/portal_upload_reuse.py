@@ -30,7 +30,7 @@ def reuse_existing(server, token: str, body: dict, *, queue_only: bool,
     server.dispatch("queue_add" if queue_only else "cast_upload", {
         # No upload_id: the original receipt's dedupe must not swallow a new request.
         "path": str(match["path"]), "name": match["name"],
-        "upload_id": None, "early": False,
+        "upload_id": None, "early": False, "duration": body.get("duration"),
         "cast_target": None if queue_only else cast_target,
         "_portal_source": "upload", "client": client,
         "_portal_auth_key": key,

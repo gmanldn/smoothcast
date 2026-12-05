@@ -28,6 +28,7 @@ import actions
 import api_spec
 import lan_guard
 import latency_stats
+import cast_first_paint
 import portal_upload_reuse
 import portal_commands
 import room_policy
@@ -480,6 +481,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         # Copy request data before the HTTP handler returns; never retain its socket.
         payload = {"path": result["cast_path"], "name": result["name"],
                    "upload_id": upload_id, "early": True,
+                   "duration": cast_first_paint.upload_seconds(self, upload_id),
                    "client": result.get("client", ""), "_portal_auth_key": key}
 
         started = []
@@ -1224,6 +1226,7 @@ class _Handler(BaseHTTPRequestHandler):
         items = state.get("queue")
         fields = tuple(state.get(k) for k in (
             "title", "state", "receiver", "duration", "volume", "muted", "can_seek", "active", "busy",
+            "duration_provisional", "starting",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
             "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",
@@ -1780,6 +1783,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self.server.uploads.revoke_owner_keys({key})
                     return self._error(403, guest_messages.ACCESS_REMOVED)
                 portal_pool.note_started(self.server, created.get("id"), token)
+                # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
+                cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
             except PortalRequestError as exc:
                 return self._exception_error(exc)
             except portal_uploads.UploadError as exc:
@@ -1817,6 +1822,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.dispatch("queue_add" if queue_only else "cast_upload", {
                             "path": str(media_path), "name": name,
                             "upload_id": upload_id, "early": False,
+                            "duration": cast_first_paint.upload_seconds(self.server, upload_id),
                             "cast_target": self.server.uploads.cast_target(token, upload_id),
                             "_portal_source": "upload",
                             "client": self.client_address[0],
