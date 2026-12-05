@@ -67,11 +67,16 @@ jobs:
             # relaxed, so a release PR fails the ticket rules rather than passing.
             BRANCH=""
           else
+            # github.event.pull_request.base.sha is only refreshed lazily when
+            # develop moves, so a PR the coordinator re-pushed just after a
+            # merge carries a stale value and could never pass (deadlock).
+            # The merge commit's first parent is the develop tip GitHub merged
+            # into; the exact-tip fence below still rejects a moved develop.
+            BASE="$(git rev-parse HEAD^1)"
             test "$remote_base" = "$(printf '%s\trefs/heads/develop' "$BASE")" || {
               echo "Develop advanced; refresh this PR and rerun the check" >&2
               exit 1
             }
-            test "$(git rev-parse HEAD^1)" = "$BASE"
             test "$(git rev-parse HEAD^2)" = "$HEAD"
           fi
           # Use the trusted base's guard, not the candidate's implementation.
