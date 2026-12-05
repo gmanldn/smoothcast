@@ -265,6 +265,14 @@ class HeadlessPortalHost(PortalQueueMixin):
                     and duration > 0 and type(info.video_stream_index) is int
                     and info.video_stream_index >= 0):
                 source = Source(generation, info.path, duration, info.video_stream_index)
+        external = doc.get("external")
+        provider = getattr(server, "link_readiness_provider", None)
+        if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
+            url = portal_cover.canonical_external_art(external.get("artwork"))
+            policy = "external_duration_lookup" if url and url.startswith("https://i.ytimg.com/") else "external_title_duration_lookup"
+            if url and self.cfg.get(policy, config_defaults.DEFAULTS[policy]) is True:
+                cover = portal_cover.ExternalCover(url, external.get("title") or "External stream",
+                                                  None, external.get("receiver") or "")
         preview = getattr(server, "preview_bridge", None)
         art = getattr(server, "cover_bridge", None)
         if preview is not None:
@@ -272,7 +280,14 @@ class HeadlessPortalHost(PortalQueueMixin):
                 doc["can_seek"] and not doc["busy"] and doc["state"] in {"PLAYING", "PAUSED"}))
             doc["can_preview"] = doc["preview_id"] is not None
         if art is not None:
-            doc["cover_id"] = art.publish(cover)
+            if isinstance(cover, portal_cover.ExternalCover):
+                doc["cover_id"] = art.publish(
+                    cover, start=lambda work: self._preview_submit(work, "network"),
+                    retry_after=60.0,
+                    resolve=lambda c, cancelled: portal_cover.fetch_external(
+                        c, provider, lambda: self._closing or cancelled()))
+            else:
+                doc["cover_id"] = art.publish(cover)
             doc["cover_title"] = cover.title if cover else None
             doc["cover_year"] = cover.year if cover else None
 

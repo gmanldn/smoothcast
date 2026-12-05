@@ -47,9 +47,9 @@ MAX_AUDIO_UPLOAD_BYTES = 512 * 1024 * 1024
 MAX_AUDIO_DURATION_SECONDS = 24 * 60 * 60
 MAX_ACTIVE_UPLOADS = 3
 MIN_FREE_BYTES = 512 * 1024 * 1024
-PARTIAL_TTL_SECONDS = 24 * 60 * 60
-# Finished uploads neither written nor read (cast) for two weeks are stale and
-# reclaimed; without this the private upload folder grows without bound.
+PARTIAL_TTL_SECONDS = 7 * 24 * 60 * 60
+# Age-only cleanup applies to unregistered legacy/orphan files, never to
+# verified catalogue media. Published media requires an explicit storage policy.
 COMPLETED_TTL_SECONDS = 14 * 24 * 60 * 60
 # Long-running hosts never restart, so the TTL is evaluated while serving rather
 # than only at start-up. Checking hourly bounds work while expiring promptly.
@@ -491,10 +491,32 @@ class UploadManager:
             # not filesystem timestamps (a paused decoder may not touch disk).
             self._expire_uploads()
             pinned = pinned | active | frozenset(self._pending_queue_pins)
-            self._remove_expired_partials(pinned)
-            self._remove_stale_completed(pinned)
+            # Verified and published catalogue records survive age-only sweeps,
+            # including a completed progressive source with no hard-link alias.
+            retained = self._catalogue_pins()
+            if retained is not None:
+                self._remove_expired_partials(pinned | retained)
+                self._remove_stale_completed(pinned | retained)
         finally:
             self._lock.release()
+
+    def _catalogue_pins(self) -> frozenset[str] | None:
+        """Fail closed on an unreadable catalogue; never rehash media in a sweep."""
+        path = self.root / ".media-catalogue.sqlite3"
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return frozenset()
+        except OSError:
+            return None
+        try:
+            catalogue = self._media_catalogue()
+            return frozenset(record.location_key
+                             for state in ("verified", "published")
+                             for record in catalogue.list(state=state)
+                             if record.location_key == record.media_id)
+        except (OSError, ValueError, sqlite3.Error, UploadError):
+            return None
 
     def transfers_active(self) -> bool:
         """True while any browser upload is still receiving bytes (an update must wait)."""
@@ -795,6 +817,7 @@ class UploadManager:
                 # A pending/active progressive cast still owns this path.
                 # Reclaim it only after the receiver outcome is reconciled.
                 if (upload.complete_path is None and upload.last_at <= cutoff
+                        and upload.media_digest is None
                         and upload.early_cast not in {"requested", "active"}):
                     try:
                         upload.partial_path.unlink(missing_ok=True)
@@ -1535,20 +1558,17 @@ class UploadManager:
         return len(targets)
 
     def close(self) -> None:
-        """Discard unfinished transfers not owned by a progressive cast."""
+        """Detach live transfers without deleting their crash-safe checkpoints.
+
+        A graceful version bounce is not a user cancellation. Keep the partial
+        and last durable owner-bound sidecar exactly as written by append.
+        Recovery will truncate any volatile suffix; don't introduce a new
+        blocking fsync or rewrite a checkpoint during shutdown. Wake progressive
+        readers, but never replay their receiver command on the next start.
+        """
         with self._lock:
             uploads = list(self._uploads.values())
             self._uploads.clear()
         for upload in uploads:
             with upload.lock:
                 _cancel_progress(upload)
-                if (upload.complete_path is None
-                        and upload.early_cast not in {"requested", "active"}):
-                    try:
-                        upload.partial_path.unlink()
-                    except OSError:
-                        # A locked or inaccessible partial must not prevent
-                        # cleanup of the remaining transfers. Startup expiry
-                        # can reclaim it once the filesystem permits removal.
-                        continue
-                    self._remove_metadata(upload.upload_id)
