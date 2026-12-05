@@ -314,7 +314,15 @@ jobs:
         env:
           SMOOTHCAST_PERF: '1'
           SMOOTHCAST_PERF_SLACK: '3'
-        run: python -m pytest -q tests/perf -s -p no:cacheprovider
+        run: python -m pytest -q tests/perf -s -p no:cacheprovider --junitxml=search-performance.xml
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ github.sha }}-search-performance
+          path: search-performance.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
   # GTK LANE (#961): non-blocking; DELETE or retarget to sc_core_daemon at cutover
   # (docs/GTK_DELETION_MANIFEST.md C2, step 8).

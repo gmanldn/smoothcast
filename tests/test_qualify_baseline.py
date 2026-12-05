@@ -147,6 +147,10 @@ def test_artifact_names_follow_the_regression_workflow_uploads():
     setup = workflow.split("\n  setup-contract:\n", 1)[1].split("\n  installed-artifact:", 1)[0]
     assert setup.count("--junitxml=setup-junit/") == 4
     assert "if: always()" in setup
+    assert (qb.artifact_name("Verify / Search performance gates", sha)
+            == f"verify-{sha}-search-performance")
+    assert "name: verify-${{ github.sha }}-search-performance" in workflow
+    assert "--junitxml=search-performance.xml" in workflow
 
 
 def test_failed_setup_contract_with_junit_is_attributed_not_soft():
