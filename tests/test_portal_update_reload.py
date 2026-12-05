@@ -15,7 +15,7 @@ let reloads=0,calls=0,steps=[];
 const location={reload:()=>{reloads++}};
 const realSetTimeout=setTimeout;
 global.setTimeout=(f)=>realSetTimeout(f,0);
-async function fetch(){const step=steps[calls++];if(step==="down")throw new Error("refused");return {ok:true}}
+async function fetch(){const step=steps[calls++];if(step==="down")throw new Error("refused");return {ok:true,json:async()=>step==="new"?{build:"new",client_schema:1}:step==="invalid"?{}:{build:"old",client_schema:1}}}
 """
 
 
@@ -39,7 +39,7 @@ def test_reloads_once_the_portal_comes_back_after_going_down():
 def test_a_portal_that_never_went_down_is_not_reloaded_and_the_caller_is_told():
     _run(r"""
 (async()=>{
-  steps=Array(40).fill("up");let gaveUp=0;
+  steps=Array(50).fill("up");let gaveUp=0;
   await scReloadWhenBack(()=>{gaveUp++});
   assert.equal(reloads,0);assert.equal(gaveUp,1);
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -63,3 +63,31 @@ def test_settings_panel_shows_the_same_home_headline_as_the_home_screen():
     assert "d.home" in panel and "h.headline" in panel and "h.detail" in panel
     # the raw runner message is only the fallback for an older host without ``home``
     assert 'words=h?h.headline' in panel and '(d.message||"Not checked yet.")' in panel
+
+
+def test_fast_restart_detected_without_observed_outage():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=["up","invalid","new"];let gaveUp=0;
+  await scReloadWhenBack(()=>{gaveUp++});
+  assert.equal(reloads,1);assert.equal(gaveUp,0);assert.equal(calls,3);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_same_build_or_missing_identity_does_not_trigger_reload():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=Array(50).fill("invalid");let gaveUp=0;
+  await scReloadWhenBack(()=>{gaveUp++});
+  assert.equal(reloads,0);assert.equal(gaveUp,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
