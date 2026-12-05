@@ -240,6 +240,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.pin_required = bool(pin_required)
         self.status_snapshot = status_snapshot
         self.status_peek: Callable[[], tuple[int, dict] | None] | None = None
+        # Republishes the status after a command rotated the fence (headless host), so the next
+        # status read carries the new session id and revision, not the pre-command ones.
+        self.after_command: Callable[[], object] | None = None
         self.stopping = threading.Event()
         self._early_cast_slot = threading.BoundedSemaphore(1)
         self.browser_ranges = RangeRegistry()
@@ -304,6 +307,11 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             raise portal_commands.CommandError(
                 503, "SmoothCast could not accept that command") from exc
         session_id, revision, _owner = self.fence.rotate()
+        if self.after_command is not None:
+            try:
+                self.after_command()
+            except Exception:  # noqa: BLE001 - the status publish is best-effort after an applied command
+                pass
         return portal_commands.CommandReceipt(
             envelope.command_id, session_id, revision, result or "Command received; checking receiver state.")
 

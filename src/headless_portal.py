@@ -330,6 +330,7 @@ class HostedPortal:
             uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         self.server.status_peek = host._portal_status.peek
+        self.server.after_command = host._publish_portal_status
         # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
         self.on_pin_rotated: Callable[[str], object] | None = None
         self.server.pin_rotated = self._pin_rotated
