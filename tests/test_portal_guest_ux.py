@@ -1113,7 +1113,13 @@ def test_home_is_media_first_without_duplicate_receiver_card():
     page = room_html()
     assert "homeTarget" not in page.ids
     assert "homeNowPlaying" not in page.ids
-    for name in ("homePanel", "playback", "uploadCastNow", "quickQueueUpload",
+    assert "quickQueueUpload" not in page.ids
+    assert "Add to Up Next" in page.text
+    assert ("button", {"id": "homeAddToggle", "aria-controls": "homeActions"}) in [
+        (tag, {k: v for k, v in attrs.items() if k in ("id", "aria-controls")})
+        for tag, attrs in page.elements if attrs.get("id") == "homeAddToggle"
+    ]
+    for name in ("homePanel", "playback", "uploadCastNow", "homeAddToggle", "identifyExternal",
                  "queue", "queueCount", "homePeople", "roomInvite",
                  "advancedPanel", "localLivePanel", "homeYoutube", "homeMagnet"):
         assert name in page.ids
@@ -1245,7 +1251,7 @@ def test_home_workspace_preserves_all_media_actions_and_queue():
     page = room_html()
     classes = {attrs.get("class") for _, attrs in page.elements}
     assert {"home-workspace", "home-player-column"} <= classes
-    assert {"uploadCastNow", "homeChooseScreen", "quickQueueUpload", "subtitlesOpen",
+    assert {"uploadCastNow", "homeChooseScreen", "homeAddToggle", "identifyExternal", "subtitlesOpen",
             "homeUpload", "homeYoutube", "homeMagnet", "homeFind", "queuePanel",
             "linkAcquisition", "uploadCard", "queueIncomingPanel", "playback"} <= set(page.ids)
     assert len(page.ids) == len(set(page.ids))
