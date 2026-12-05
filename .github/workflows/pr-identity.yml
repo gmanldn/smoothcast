@@ -3,7 +3,7 @@ name: PR identity integrity
 on:
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   # Merge queue (#3889): the same required check runs on the queue's combined
   # commit. Keep pull_request above; both events report this one check name.
   merge_group:
@@ -22,6 +22,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
+      # Legacy ticket clients must not independently integrate. This is a
+      # handoff gate, not proof of coordinator identity; strict required
+      # exact-head checks remain mandatory.
+      - name: Require serial coordinator handoff for ticket PRs
+        if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'sc/issue-') && !contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')
+        run: |
+          echo "Ticket must be handed to the serial integration coordinator (#3910)" >&2
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
