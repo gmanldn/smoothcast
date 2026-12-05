@@ -1,0 +1,266 @@
+"""Live is home (#2076): preview and transport lead; EXTERNAL casts get the full card.
+
+Contract consumed (backend restored separately): ``status["state"] == "EXTERNAL"`` and
+``status["external"] = {title, app, art, position, duration, duration_label,
+duration_provenance, paused, can_pause, can_seek, can_stop, volume, receiver}``; any
+field may be null and the block may be absent. ``volume`` is a 0–100 percentage like
+the top-level ``volume``; ``art`` is shown only when it is a same-origin path (page CSP).
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import portal
+
+HTML = portal._HTML
+SCRIPT = HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+
+
+def _function(name: str) -> str:
+    start = SCRIPT.index(f"function {name}(")
+    end = SCRIPT.index("\nfunction ", start + 1)
+    return SCRIPT[start:end]
+
+
+def _home() -> str:
+    return HTML[HTML.index('<section id="homePanel"'):HTML.index('<section id="queuePanel"')]
+
+
+def test_live_card_leads_with_preview_then_title_timeline_transport_and_volume():
+    home = _home()
+    order = ['id="playback"', 'id="livePoster"', 'id="nowArt"', 'id="title"', 'id="nowApp"', 'id="receiver"',
+             'class="np-timeline"', 'class="actions np-transport"', 'class="np-audio"', 'id="nowMore"',
+             'id="streamHealth"', 'id="quickCastCard"', 'id="glance"', 'class="home-grid"']
+    positions = [home.index(n) for n in order]
+    assert positions == sorted(positions), list(zip(order, positions))
+    transport = home[home.index('class="actions np-transport"'):home.index("</div>", home.index("np-transport"))]
+    actions = [a for a in ("previous", "play_pause", "next", "stop") if f'data-action="{a}"' in transport]
+    assert actions == ["previous", "play_pause", "next", "stop"]
+    assert sorted(transport.index(f'data-action="{a}"') for a in actions) == \
+        [transport.index(f'data-action="{a}"') for a in actions]
+    # Diagnostics stay available but collapsed behind one disclosure.
+    more = home[home.index('id="nowMore"'):home.index("</section>", home.index('id="nowMore"'))]
+    for diag in ('id="streamHealth"', 'id="activityLog"', "Explain playback controls"):
+        assert diag in more
+    assert '<details id="nowMore" class="help np-diagnostics np-more">' in home  # closed by default
+
+
+def test_live_does_not_regrow_queue_management_controls():
+    """Owner: Live must not duplicate the Queue pane; full lists, reordering and batch tools live there."""
+    home = _home()
+    for forbidden in ('id="queue"', 'id="clearQueue"', "queue-toolbar", "data-queue-id", "data-queue-action",
+                      "data-queue-drag", "queue-select", 'id="queueSelectionCount"', "queue_move", "queue_remove"):
+        assert forbidden not in home, forbidden
+    # A one-line Up next summary that links to the Queue pane is the most Live carries.
+    assert 'id="glanceQueue" href="#queuePanel"' in home
+    assert 'id="clearQueue"' in HTML  # the real queue tools still exist in the Queue pane
+
+
+NODE_CASES = r"""
+const assert=require("node:assert/strict");
+const full={state:"EXTERNAL",receiver:"Lounge TV",snapshot_age_ms:0,volume:40,external:{title:"Big Buck Bunny",app:"YouTube",
+  art:"/api/external-art/1",position:62,duration:596,duration_label:"9:56",duration_provenance:"receiver",paused:false,
+  can_pause:true,can_seek:true,can_stop:true,volume:35,receiver:"Living Room TV"}};
+let v=liveView(full);
+assert.equal(v.external_view,true);assert.equal(v.active,true);assert.equal(v.state,"PLAYING");
+assert.equal(v.title,"Big Buck Bunny");assert.equal(v.external_app,"YouTube");assert.equal(v.receiver,"Living Room TV");
+assert.equal(v.position,62);assert.equal(v.duration,596);assert.equal(v.length_label,"9:56");assert.equal(v.volume,35);
+assert.equal(v.can_play_pause,true);assert.equal(v.can_seek,true);assert.equal(v.can_stop,true);
+assert.equal(v.external_art,"/api/external-art/1");assert.equal(v.can_preview,false);assert.equal(v.cover_id,null);
+assert.equal(v.state_label,"External · Playing");
+assert.equal(projectPosition(v,0,2000),64,"the external clock advances smoothly while playing");
+assert.equal(shortcutCommand("next",v,0,0),null,"never skip SmoothCast's queue over another app");
+assert.equal(shortcutCommand("previous",v,0,0),null);
+assert.deepEqual(shortcutCommand("play_pause",v,0,0),{action:"play_pause"});
+v=liveView({...full,external:{...full.external,paused:true}});
+assert.equal(v.state,"PAUSED");assert.equal(v.state_label,"External · Paused");
+assert.equal(projectPosition(v,0,5000),62,"a paused external clock holds");
+v=liveView({...full,external:{...full.external,can_pause:false,can_seek:false,can_stop:false,volume:null,art:"http://tv.local/a.jpg"}});
+assert.equal(v.can_play_pause,false);assert.equal(v.can_seek,false);assert.equal(v.can_stop,false);assert.equal(v.volume,null);
+assert.equal(v.external_art,"","remote artwork is not loaded (page CSP is same-origin)");
+assert.equal(shortcutCommand("play_pause",v,0,0),null);
+const nulls={};for(const k of Object.keys(full.external))nulls[k]=null;
+v=liveView({state:"EXTERNAL",receiver:"Kitchen speaker",title:null,external:nulls});
+assert.equal(v.title,"Another app is playing");assert.equal(v.receiver,"Kitchen speaker");
+assert.equal(v.position,0);assert.equal(v.duration,0);assert.equal(v.length_label,"");assert.equal(v.state,"BUFFERING");
+assert.equal(projectPosition(v,0,5000),0,"an unknown position never runs a clock");
+assert.equal(v.can_seek,false);assert.equal(v.volume,null);assert.equal(v.external_app,"");
+for(const val of Object.values(v))assert.ok(!(typeof val==="number"&&Number.isNaN(val)),"no NaN");
+v=liveView({state:"EXTERNAL",receiver:"Lounge TV",title:"Netflix",active:false,volume:20});
+assert.equal(v.title,"Netflix");assert.equal(v.state,"EXTERNAL");assert.equal(v.external_view,true);
+assert.equal(v.can_play_pause,false);assert.equal(v.can_stop,false);assert.equal(v.can_seek,false);assert.equal(v.volume,20);
+assert.equal(projectPosition(v,0,5000),0,"no clock without an external block");
+const local={state:"PLAYING",title:"Film",active:true};assert.equal(liveView(local),local,"SmoothCast playback is untouched");
+console.log("ok");
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_external_view_maps_contract_fields_and_gates_transport_in_node():
+    script = "\n".join(_function(n) for n in ("liveView", "projectPosition", "shortcutCommand")) + NODE_CASES
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr
+
+
+def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
+    status = SCRIPT[SCRIPT.index("function applyStatus(d)"):SCRIPT.index("let homePeopleKey=null;")]
+    assert "const s=liveView(raw);" in status and "renderExternalCast(s);" in status
+    assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
+    assert "renderSharedQueue(raw)" in status
+    assert 'if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);' in SCRIPT
+    assert 'const ok=a=>{const s=state();return !s.external_view' in SCRIPT  # lock-screen controls
+
+
+# --- real headless browser -------------------------------------------------------------
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # pragma: no cover - environment dependent
+    sync_playwright = None
+
+
+class ExternalRoom:
+    def __init__(self):
+        from test_portal import PortalRig
+        self.rig = PortalRig()
+        self.rig.server.pin_required = False
+        self.actions, self.paused, self.base, self.t0 = [], False, 62.0, time.monotonic()
+        self.external = True
+        self.rig.server.dispatch = self.dispatch
+
+    def position(self):
+        return self.base if self.paused else self.base + time.monotonic() - self.t0
+
+    def dispatch(self, action, payload):
+        if action == "status":
+            status = {"state": "EXTERNAL", "state_label": "External playback", "receiver": "Living Room TV",
+                      "title": "", "active": False, "queue": [], "volume": 35}
+            if self.external:
+                status["external"] = {
+                    "title": "Big Buck Bunny", "app": "YouTube", "art": None, "position": self.position(),
+                    "duration": 596.0, "duration_label": "9:56", "duration_provenance": "receiver",
+                    "paused": self.paused, "can_pause": True, "can_seek": True, "can_stop": False,
+                    "volume": 35, "receiver": "Living Room TV"}
+            return status
+        if action in {"play_pause", "seek", "stop", "next", "previous"}:
+            self.actions.append(action)
+        if action == "play_pause":
+            self.base, self.t0, self.paused = self.position(), time.monotonic(), not self.paused
+        return "accepted"
+
+    def close(self):
+        self.rig.server.shutdown()
+        self.rig.server.server_close()
+
+
+@pytest.fixture()
+def external_page():
+    if sync_playwright is None:
+        pytest.skip("Playwright is not installed")
+    room = ExternalRoom()
+    origin = f"http://{room.rig.host}"
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+        except Exception as exc:  # noqa: BLE001
+            room.close()
+            pytest.skip(f"Chromium is not installed: {exc}")
+        page = browser.new_context(viewport={"width": 320, "height": 800}, service_workers="block").new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+        page.goto(origin + "/", wait_until="domcontentloaded")
+        page.locator("#name").fill("Ext")
+        page.locator("#loginForm button").click()
+        page.locator("#dashboard").wait_for()
+        yield SimpleNamespace(room=room, page=page)
+        browser.close()
+    room.close()
+    assert not errors, errors
+
+
+def _seconds(text: str) -> int:
+    total = 0
+    for part in text.split(":"):
+        total = total * 60 + int(part)
+    return total
+
+
+def test_external_cast_shows_title_app_clock_and_permitted_transport(external_page):
+    page, room = external_page.page, external_page.room
+    page.wait_for_function("() => document.getElementById('title').textContent === 'Big Buck Bunny'")
+    card = page.evaluate("""() => { const t = id => document.getElementById(id).textContent.trim();
+      const btn = a => document.querySelector('#playback [data-action="' + a + '"]');
+      return {app: t('nowApp'), appShown: !document.getElementById('nowApp').hidden, state: t('state'),
+        receiver: t('receiver'), duration: t('duration'), seek: !document.getElementById('seek').hidden
+          && !document.getElementById('seek').disabled,
+        play: !btn('play_pause').disabled, stop: !btn('stop').disabled, next: !btn('next').disabled,
+        previous: !btn('previous').disabled, volume: t('volumeText'),
+        poster: !document.getElementById('livePoster').hidden,
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }""")
+    assert card["appShown"] and card["app"] == "From YouTube on Living Room TV", card
+    assert card["state"] == "External · Playing" and "Living Room TV" in card["receiver"], card
+    assert card["duration"] == "9:56" and card["seek"], card
+    assert card["play"] and not card["stop"] and not card["next"] and not card["previous"], card
+    assert card["volume"] == "35%" and card["poster"] and card["sideways"] == 0, card
+    first = _seconds(page.evaluate("document.getElementById('elapsed').textContent"))
+    page.wait_for_timeout(2200)
+    assert _seconds(page.evaluate("document.getElementById('elapsed').textContent")) - first >= 2, "clock froze"
+
+    page.locator('#playback [data-action="play_pause"]').click()
+    page.wait_for_function("() => document.getElementById('state').textContent.includes('Paused')")
+    assert room.actions == ["play_pause"] and room.paused
+    held = page.evaluate("document.getElementById('elapsed').textContent")
+    page.wait_for_timeout(1300)
+    assert page.evaluate("document.getElementById('elapsed').textContent") == held, "paused clock moved"
+
+
+def test_external_state_without_block_is_named_and_read_only(external_page):
+    page, room = external_page.page, external_page.room
+    room.external = False
+    page.evaluate("refresh()")
+    page.wait_for_function("() => document.getElementById('title').textContent === 'Another app is playing'")
+    state = page.evaluate("""() => ({idle: document.getElementById('idleHint').hidden,
+      app: document.getElementById('nowApp').textContent,
+      disabled: [...document.querySelectorAll('#playback [data-action]')].every(b => b.disabled),
+      text: document.getElementById('playback').innerText})""")
+    assert state["idle"] and state["app"] == "From another app on Living Room TV" and state["disabled"], state
+    for bad in ("undefined", "null", "NaN"):
+        assert bad not in state["text"], state["text"]
+
+
+def test_unreachable_room_shows_compact_recovery_strip_and_retry_recovers(external_page):
+    """#3932: one line plus a disclosure on the reconnect splash; unsent controls never flip the card."""
+    page = external_page.page
+    page.wait_for_function("() => document.getElementById('title').textContent === 'Big Buck Bunny'")
+    page.route("**/api/status", lambda r: r.abort())
+    page.route("**/api/events*", lambda r: r.abort())
+    page.evaluate("roomEvents.stop(); refresh()")
+    page.wait_for_function("() => !document.getElementById('recoveryStrip').hidden")
+    strip = page.evaluate("""() => { const s = document.getElementById('recoveryStrip');
+      const shown = el => !el.hidden && el.offsetParent !== null;
+      return {line: document.getElementById('recoveryLine').textContent,
+        small: [...s.querySelectorAll('button,a,summary')].filter(shown).map(el => [el.id || el.textContent.trim(),
+          Math.round(el.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)])
+          .filter(([, w, h]) => w < 44 || h < 44),
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }""")
+    assert strip["line"].startswith("Can't reach SmoothCast") and "Showing the room as it was" in strip["line"], strip
+    assert strip["small"] == [] and strip["sideways"] == 0, strip
+    # A control refused while the room is down never flips the card (act() guards run first).
+    before = page.evaluate("document.getElementById('state').textContent")
+    page.evaluate("act('play_pause')")
+    assert page.evaluate("document.getElementById('state').textContent") == before, "unsent control flipped the card"
+    page.unroute("**/api/status")
+    page.unroute("**/api/events*")
+    page.locator("#recoveryRetry").click()
+    page.wait_for_function("() => document.getElementById('recoveryStrip').hidden")
+    page.wait_for_function("() => document.getElementById('errorDash').textContent === ''")

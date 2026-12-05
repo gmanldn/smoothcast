@@ -272,6 +272,23 @@ function nowPlayingTitle(title){const text=String(title||"");
   if(episode&&episode[1].includes(".")){const name=episode[4].slice(1).replace(/\./g," ");return episode[1].replace(/\./g," ")+" · S"+episode[2]+" E"+episode[3]+(name?" · "+name:"")}
   const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
   return film&&film[1].includes(".")?film[1].replace(/\./g," ")+" ("+film[2]+")":text}
+// Live card view (#2076): an EXTERNAL cast (another app on the receiver) drives the same
+// card, clock and transport as SmoothCast playback, gated by what the receiver allows.
+// status.external fields may be null; a missing block still names the cast honestly.
+function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")return s;
+  const x=s.external&&typeof s.external==="object"?s.external:null,num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:null,str=v=>typeof v==="string"&&v.trim()?v.trim():"";
+  const app=x?str(x.app):"",title=(x?str(x.title):"")||str(s.title)||"Another app is playing",receiver=(x?str(x.receiver):"")||str(s.receiver);
+  const art=x?str(x.art):"",sameOrigin=art.startsWith("/")&&!art.startsWith("//")&&!art.includes("\\");
+  const v={...s,external_view:true,external_app:app,external_art:sameOrigin?art:"",external_provenance:x?str(x.duration_provenance):"",
+    active:true,preparing:false,title,receiver:receiver||s.receiver,media_kind:null,media_details:"",media_size:"",
+    can_preview:false,preview_id:null,cover_id:null,cover_title:title,cover_year:app,queue_playing_id:null};
+  if(!x)return {...v,state:"EXTERNAL",state_label:"External · "+(app||"another app"),position:0,duration:0,length_label:"",can_play_pause:false,can_stop:false,can_seek:false};
+  const paused=x.paused===true,duration=num(x.duration),position=num(x.position),volume=num(x.volume);
+  // An unknown position never runs a clock: BUFFERING holds it while Pause stays offered.
+  return {...v,state:paused?"PAUSED":position===null?"BUFFERING":"PLAYING",state_label:"External · "+(paused?"Paused":"Playing"),
+    position:position===null?0:position,duration:duration===null?0:duration,length_label:str(x.duration_label),
+    can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
+    volume:volume===null?null:Math.round(Math.min(100,volume))}}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
 let playhead=null,paintedAt=-1,playheadTimer=null;
 function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
@@ -1152,21 +1169,40 @@ function renderStreamHealth(measured){
   monitorText("healthSegments",segments?h.segments_ok+" served / "+h.segments_failed+" failed":missing);
   monitorText("healthRecoveries",count(h.recoveries)?String(h.recoveries):missing);
 }
+// #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
+function renderExternalCast(s){
+  const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
+  if(line){const text=ext?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
+  if(!art)return;const src=ext?s.external_art:"";
+  if(src){if(art.getAttribute("src")!==src)art.setAttribute("src",src);art.alt="Artwork for "+s.title;art.hidden=false;if(poster)poster.hidden=true}
+  else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
+}
+// Transport feels instant: the clock and Play/Pause flip locally at once; the next snapshot confirms or corrects it.
+function optimisticTransport(action){
+  if(!playhead)return;const s=playhead.s;
+  if(action==="play_pause"&&(s.state==="PLAYING"||s.state==="PAUSED")){
+    const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:projectPosition(s,playhead.age,performance.now()-playhead.at),snapshot_age_ms:0};
+    trackPlayhead(next);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
+  }else if(action==="stop"&&(s.state==="PLAYING"||s.state==="PAUSED")){stopPlayhead();monitorText("state","Stopping…")}
+}
 function applyStatus(d){
   if(!matchingBuild(d))return false;
   if(!acceptRoomSnapshot(d))return true;
-    const s=d.state||{};
+    const raw=d.state||{};
     if(!d.state||typeof d.state!=="object")return false;
+    // The Live card reads the normalised view (EXTERNAL casts included); queue, room, mesh and screens read the raw snapshot.
+    const s=liveView(raw);
     renderStreamHealth(s.stream_health);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
+    renderExternalCast(s);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
-    renderSharedQueue(s);renderRoomTransfers(s);renderLibraryCopies(s);renderLinkJobs(s);
+    renderSharedQueue(raw);renderRoomTransfers(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
     // Mesh and room observations are read-only and must remain live during a
     // pending local playback command, just like the shared contribution queue.
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
-    window.scRenderMeshRoom&&window.scRenderMeshRoom(s);window.scRenderNetwork&&window.scRenderNetwork(s);renderNetworkActivity(s.network_activity);
+    window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
     applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();renderExtraTransport(s);
     renderPlaybackToggle(s.state);
@@ -1175,7 +1211,7 @@ function applyStatus(d){
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
       const start=action==="play_pause"?upNextStart(s):null;
-      const allowed=action==="stop"?s.can_stop:action==="play_pause"?(start?start.ok:s.can_play_pause):undefined;
+      const allowed=action==="stop"?s.can_stop:action==="play_pause"?(start?start.ok:s.can_play_pause):s.external_view?false:undefined;
       b.disabled=typeof allowed==="boolean"?!allowed:!!s.busy||!s.active;
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
@@ -1212,6 +1248,7 @@ function applyStatus(d){
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
+    {const why=s.external_provenance?"Length reported by "+s.external_provenance:"";if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -1219,11 +1256,11 @@ function applyStatus(d){
       if(Number(volume.value)!==value)volume.value=value;
       if(volumeText.textContent!==label)volumeText.textContent=label;
     }
-$("musicAutogain").checked=!!s.music_autogain;
-renderQueueDestination(s);
+$("musicAutogain").checked=!!raw.music_autogain;
+renderQueueDestination(raw);
 window.scRenderScreens&&window.scRenderScreens(s);
 if(statusFailures)showError("errorDash","");
-statusFailures=0;lastRoomStatusAt=Date.now();
+statusFailures=0;lastRoomStatusAt=Date.now();noteRecovery();renderRecoveryStrip(true);
 try{if(roomSnapshotEpoch)sessionStorage.setItem("sc_room_epoch",roomSnapshotEpoch)}catch(_){}
 showJoinedRoom();
   return true;
@@ -1242,6 +1279,37 @@ function renderHomePeople(room){
     chip.append(avatar,name);return chip;
   }));
 }
+// Recovery hint for the standalone offline page (#3932). Holds no room name, PIN,
+// session or token; at most one write per 5 s, with one trailing write so a late change
+// (e.g. "restarting" just before the service bounces) is not lost.
+const scRecovery={version:null,build:null,direct_url:null,update:null,target_version:null,service:false,writtenAt:0,timer:0};
+function writeRecovery(){scRecovery.timer=0;scRecovery.writtenAt=Date.now();
+  try{localStorage.setItem("sc.recovery",JSON.stringify({v:1,at:scRecovery.writtenAt,version:scRecovery.version,build:scRecovery.build,
+    direct_url:scRecovery.direct_url,update:scRecovery.update,target_version:scRecovery.target_version,service:!!scRecovery.service}))}catch(_){}}
+function noteRecovery(patch){
+  try{if(patch&&"direct_url" in patch)patch={...patch,direct_url:patch.direct_url?recoveryUrl(patch.direct_url):null};
+    if(patch)Object.assign(scRecovery,patch);
+    const wait=scRecovery.writtenAt+5000-Date.now();
+    if(wait<=0){clearTimeout(scRecovery.timer);writeRecovery()}else if(!scRecovery.timer)scRecovery.timer=setTimeout(writeRecovery,wait);
+  }catch(_){}}
+window.scNoteRecovery=noteRecovery;
+function recoveryUrl(v){try{const u=new URL(String(v));return (u.protocol==="http:"||u.protocol==="https:")&&!u.username&&!u.password?u.origin+"/":null}catch(_){return null}}
+function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":s<3600?Math.round(s/60)+" min":Math.round(s/3600)+" h"}
+// One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
+function renderRecoveryStrip(live,why){
+  const strip=$("recoveryStrip");if(!strip)return;
+  if(live){if(!strip.hidden)strip.hidden=true;return}
+  const updating=scRecovery.update==="restarting",target=scRecovery.target_version;
+  const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Can't reach SmoothCast";
+  setText($("recoveryLine"),head+(lastRoomStatusAt?" · last update "+downFor(Date.now()-lastRoomStatusAt)+" ago":"")+". Showing the room as it was.");
+  setText($("recoveryDetail"),updating?"The SmoothCast computer is installing an update and will be back shortly; this page reconnects by itself.":
+    why==="busy"?"The SmoothCast computer is busy; this page retries by itself.":
+    "Check this device is on the same Wi-Fi as the SmoothCast computer and that the computer is awake. This page keeps retrying."+(scRecovery.version?" Last seen running "+scRecovery.version+".":""));
+  const link=$("recoveryDirect"),direct=scRecovery.direct_url,show=!!direct&&direct!==location.origin+"/";
+  if(link){link.hidden=!show;if(show&&link.getAttribute("href")!==direct)link.setAttribute("href",direct)}
+  strip.hidden=false;
+}
+$("recoveryRetry")?.addEventListener("click",()=>{void refresh()});
 async function refresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||statusRequest)return;
@@ -1270,7 +1338,7 @@ async function refresh(){
   }catch(err){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
-      setRoomLive(false,Date.now()<rateDelayUntil?"busy":"");
+      setRoomLive(false,Date.now()<rateDelayUntil?"busy":"");renderRecoveryStrip(false,Date.now()<rateDelayUntil?"busy":"");
       showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":(err instanceof TypeError||err.message==="Connection lost")?OFFLINE_COPY:err.message);
       window.scBootShow?.();roomEvents.stop();
     }
@@ -1523,6 +1591,8 @@ $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
 function shortcutCommand(action,state,seek,volume){
   if(!state||state.busy||!state.active)return null;
+  // Another app's cast: only what its receiver allows; never SmoothCast's queue skips.
+  if(state.external_view&&(action==="next"||action==="previous"||action==="play_pause"&&!state.can_play_pause))return null;
   if(action==="seek_back"||action==="seek_forward"||action==="seek_back30"||action==="seek_forward30"){
     if(!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0)return null;
     const delta=({seek_back:-10,seek_forward:10,seek_back30:-30,seek_forward30:30})[action];
@@ -1784,6 +1854,8 @@ async function act(action,value,extra={}){
     showError("errorDash","Too many controls at once. "+waitCopy(Math.max(1,Math.ceil((rateDelayUntil-Date.now())/1000))));
     return;
   }
+  // Only a control that is really being sent flips the card early.
+  if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);
   if(!queueEdit)busy=true;
   showError("errorDash",action==="stop"?"Requesting Stop…":action==="queue_play"?"Requesting playback…":"Sending command…");
   if(!queueEdit)statusRequest?.abort("superseded");
@@ -2944,13 +3016,15 @@ function bindMediaSession(){
   if(MEDIA.bound)return;MEDIA.bound=true;
   const ms=navigator.mediaSession,state=()=>shortcutState||{};
   const set=(name,fn)=>{try{ms.setActionHandler(name,fn)}catch(_){}};
-  set("play",()=>{if(state().state!=="PLAYING")act("play_pause")});
-  set("pause",()=>{if(state().state==="PLAYING")act("play_pause")});
-  set("nexttrack",()=>act("next"));
-  set("previoustrack",()=>act("previous"));
-  set("seekto",d=>{if(d&&Number.isFinite(d.seekTime))act("seek",Math.max(0,d.seekTime))});
-  set("seekbackward",d=>act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10))));
-  set("seekforward",d=>act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10)));
+  // An external cast allows only what its receiver reports (#2076).
+  const ok=a=>{const s=state();return !s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false)};
+  set("play",()=>{if(ok("play_pause")&&state().state!=="PLAYING")act("play_pause")});
+  set("pause",()=>{if(ok("play_pause")&&state().state==="PLAYING")act("play_pause")});
+  set("nexttrack",()=>{if(ok("next"))act("next")});
+  set("previoustrack",()=>{if(ok("previous"))act("previous")});
+  set("seekto",d=>{if(ok("seek")&&d&&Number.isFinite(d.seekTime))act("seek",Math.max(0,d.seekTime))});
+  set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10)))});
+  set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
 }
 function mediaAudio(){
   if(!MEDIA.audio){const a=new Audio("/silence.wav");a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
@@ -3508,7 +3582,7 @@ function syncMediaSession(s){
       if(!r.ok)throw Error("Invitation unavailable");
       const d=await r.json();
       if(typeof d.url!=="string"||!d.url){clearInvite("No LAN invitation is available on this machine.");return}
-      link.value=d.url;copy.disabled=false;
+      link.value=d.url;copy.disabled=false;window.scNoteRecovery?.({direct_url:d.direct_url||null});
       hint.textContent=d.direct_url&&d.direct_url!==d.url?
         "If the name does not open, use "+d.direct_url+" — no PIN is in the link.":
         "The link contains no PIN or account information.";
@@ -3549,6 +3623,9 @@ function syncMediaSession(s){
       return;
     }
     const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
+    {const id=d.display_identity||{},ver=typeof id.version==="string"&&id.version?id.version:null,rev=typeof id.revision==="string"&&/^[0-9a-f]{7,40}$/i.test(id.revision)?id.revision.slice(0,7):null;
+      window.scNoteRecovery?.({version:ver?(ver.startsWith("v")?ver:"v"+ver):null,build:rev,update:d.state==="restarting"?"restarting":null,
+        target_version:typeof d.target_version==="string"&&d.target_version?d.target_version:null,service:d.install?.available===true})}
     if(badge&&typeof label==="string"&&label.length<=160&&badge.textContent!==label){
       badge.textContent=label;badge.setAttribute("aria-label","Host version "+label);
     }
