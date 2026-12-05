@@ -231,3 +231,67 @@ class EventSource{
     result = subprocess.run(["node", "-"], input=harness + methods + scenario,
                             capture_output=True, text=True, timeout=30, check=False)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_mesh_reconnect_is_single_inflight_with_bounded_backoff_reset_only_after_sustained_connection():
+    """One retry timer, doubling delay capped at 30s, reset only after a 30s healthy feed (#3854)."""
+    script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
+    methods = script[script.index("  function open(){"):script.index("  function cancelMeshBoot(){")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="s",meshSession="s",es=null,backoff=3000,retry=null,now=1000,boots=0,timeId=0;
+const dash={hidden:false},document={hidden:false};
+const timers=new Map(),streams=[],messages=[];
+const Date={now:()=>now};
+const setTimeout=(fn,ms)=>{const id=++timeId;timers.set(id,{fn,ms});return id};
+const clearTimeout=id=>timers.delete(id);
+const boot=()=>{boots++};
+const markMesh=m=>messages.push(m),conn=()=>{},apply=()=>{};
+class EventSource{
+  constructor(){streams.push(this)}
+  addEventListener(_,fn){this.event=fn}
+  close(){this.closed=true}
+}
+const delays=()=>[...timers.values()].map(t=>t.ms);
+"""
+    scenario = r"""
+(function(){
+  open();
+  // Failures before any healthy period: delay doubles and is capped at 30s.
+  const seen=[];
+  for(let i=0;i<8;i++){
+    const s=streams[streams.length-1];s.onerror();
+    assert.equal(timers.size,1,"exactly one retry timer in flight");
+    seen.push(delays()[0]);
+    const t=[...timers.values()][0];timers.clear();retry=null;t.fn();
+    open();
+  }
+  assert.deepEqual(seen,[3000,6000,12000,24000,30000,30000,30000,30000]);
+  // A short-lived connection does not reset the backoff.
+  open();let s=streams[streams.length-1];
+  s.onopen();now+=5000;s.onerror();
+  assert.equal(delays().at(-1),30000,"short connection keeps the grown backoff");
+  timers.clear();retry=null;
+  // A sustained connection resets the backoff to the base delay.
+  open();s=streams[streams.length-1];
+  s.onopen();now+=30000;s.onerror();
+  assert.equal(delays().at(-1),3000,"sustained connection resets backoff");
+  timers.clear();retry=null;
+  // Hidden tabs do not schedule a retry.
+  open();s=streams[streams.length-1];document.hidden=true;s.onerror();
+  assert.equal(timers.size,0,"no retry while hidden");
+  document.hidden=false;
+  // Two schedules never leave two timers armed.
+  schedule();schedule();assert.equal(timers.size,1,"schedule is single in-flight");
+  // A corrupt update drops the stream and schedules one controlled retry.
+  timers.clear();retry=null;
+  open();s=streams[streams.length-1];s.event({data:"not json"});
+  assert.equal(s.closed,true);assert.equal(timers.size,1,"invalid update schedules recovery");
+  // The timer clears its own handle before booting.
+  [...timers.values()][0].fn();assert.equal(retry,null);assert.equal(boots,9);
+})();
+"""
+    result = subprocess.run(["node", "-"], input=harness + methods + scenario,
+                            capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
