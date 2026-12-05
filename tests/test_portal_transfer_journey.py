@@ -166,6 +166,9 @@ def test_live_monitor_separates_sender_progress_from_host_ack_and_records_failur
                        script.index("function transferView(")]
     validator = script[script.index("function validUploadProgress("):
                        script.index("function validSavedUpload(")]
+    # uploadRequest reads Retry-After through the page-level 429 helpers.
+    retry = script[script.index("function retryAfterSeconds("):
+                   script.index("const STALE_PAGE_COPY=")]
     harness = """
 const assert=require("node:assert/strict");
 const elements={};
@@ -225,7 +228,7 @@ const fetch=async()=>({status:503,ok:false,headers:{get:()=>null},
   assert.equal(transferEvents.length,0);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=harness+formatter+validator+monitor+checks,
+    subprocess.run(["node", "-"], input=harness+retry+formatter+validator+monitor+checks,
                    check=True, timeout=30, text=True)
 
 
