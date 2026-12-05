@@ -1,0 +1,173 @@
+"""Small top-right update button (#3987): states, glow, auto roll-over, cast wait."""
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+import portal_page_css
+import portal_page_js
+import portal_update_runner
+
+
+@pytest.fixture
+def gate(monkeypatch):
+    import update_admission
+    shared = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", shared)
+    return shared
+
+
+def _runner(busy, calls, *, clock=None, scope=None):
+    snap = {"state": "available"} if scope is None else {"state": "available", "restart_scope": scope}
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: dict(snap))
+    kw = {"clock": clock} if clock else {"min_uptime": 0}
+    return portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=busy, bounce=lambda tip: calls.append(tip) or True,
+        quit_app=lambda: calls.append("quit"), **kw)
+
+
+def test_idle_host_rolls_over_without_any_click(gate):
+    calls = []
+    runner = _runner(lambda: False, calls)
+    assert runner.check()["state"] == "restarting"  # no apply() call was needed
+    assert calls == ["c" * 40, "quit"]
+    assert runner.snapshot()["needs_restart"] is True
+
+
+def test_casting_waits_and_reports_casting(gate):
+    calls, busy = [], [True]
+    runner = _runner(lambda: busy[0], calls)
+    snap = runner.check()
+    assert snap["state"] == "deferred" and snap["casting"] is True and snap["needs_restart"] is True
+    result = runner.apply(confirmed=True)  # the click never interrupts a live cast (#3989 pending)
+    assert result["ok"] is False and result["restarted"] is False and not calls
+    busy[0] = False
+    assert runner.apply()["restarted"] is True and calls == ["c" * 40, "quit"]
+
+
+def test_unreadable_busy_probe_counts_as_casting(gate):
+    def broken():
+        raise RuntimeError("probe failed")
+    calls = []
+    runner = _runner(broken, calls)
+    snap = runner.check()
+    assert snap["state"] == "deferred" and snap["casting"] is True and not calls
+
+
+def test_two_minute_spacing_holds_for_clicks_too(gate):
+    now, calls = [0.0], []
+    runner = _runner(lambda: False, calls, clock=lambda: now[0])
+    now[0] = 119.0
+    assert runner.check()["state"] == "deferred" and runner.snapshot()["casting"] is False
+    assert runner.apply()["restarted"] is False and not calls
+    now[0] = 120.0
+    assert runner.check()["state"] == "restarting"
+
+
+def test_no_restart_scope_and_other_states_report_no_restart(gate):
+    runner = _runner(lambda: True, [], scope="none")
+    assert runner.check()["needs_restart"] is False
+    current = portal_update_runner.PersistentStageRunner(
+        SimpleNamespace(snapshot=lambda: {"state": "current"}, check=lambda: None), lambda: True)
+    assert current.snapshot()["needs_restart"] is False and current.snapshot()["casting"] is False
+
+
+def test_glow_uses_warn_token_and_honours_motion_and_contrast():
+    css = portal_page_css.CSS
+    assert '#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn)' in css
+    assert "@media(prefers-reduced-motion:reduce){#appBar #updateBtn[data-update-ready]{animation:none}}" in css
+    assert "@media(prefers-contrast:more){#appBar #updateBtn[data-update-ready]" in css
+    assert "min-width:44px;max-width:12rem;min-height:44px" in css
+    assert "#appBar #updateBtn:focus-visible{outline:2px solid var(--focus)" in css
+
+
+HARNESS = """
+const assert=require("node:assert/strict");
+const attrs={};
+const btn={hidden:true,disabled:false,dataset:{},addEventListener(_e,fn){this.click=fn},
+  setAttribute(k,v){attrs[k]=v},removeAttribute(k){delete attrs[k]}};
+const line={hidden:true,dataset:{}};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
+const events=[];
+const window={addEventListener(){},scSaveDrafts(){events.push("drafts")},scBootShow(){events.push("splash")},
+  scBootReady(){events.push("ready")}},clientHeaders={};
+let csrf="paired",stalePage=false;
+const reloadForChangedBuild=()=>false,showError=()=>{};
+let payload=null,applied=null,sent=[];
+const fetch=async()=>({ok:true,json:async()=>payload});
+const post=async(path,body)=>{sent.push(body);if(applied instanceof Error)throw applied;return applied};
+let waits=0;
+async function scReloadWhenBack(){waits++}
+const setInterval=()=>1,clearInterval=()=>{};
+let now=100000;Date.now=()=>now;
+BLOCK
+const base={ok:true,can_start:true,home:{state:"current",headline:"Up to date",action:"check"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  // idle: small and quiet
+  await tick({state:"current"});
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.dataset.updateReady,undefined);
+  // ready, nothing casting: orange, no click needed, no splash yet
+  await tick({state:"deferred",needs_restart:true,casting:false,home:{state:"deferred",headline:"Update prepared",action:"check"}});
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.dataset.updateReady,"ready");
+  assert.match(attrs["aria-label"],/^Update ready\\. .*automatically/);
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(events,[]);
+  // restart needed while casting: exact label, waits for the click
+  await tick({state:"deferred",needs_restart:true,casting:true,home:{state:"deferred",headline:"Update prepared",action:"check"}});
+  assert.equal(btn.textContent,"Click For UI Restart");
+  assert.equal(btn.dataset.updateReady,"cast");
+  assert.match(attrs["aria-label"],/^Click For UI Restart\\. .*casting/);
+  assert.deepEqual(sent,[]);
+  // the click is refused while the cast runs: no splash, message shown
+  applied=new Error("Casting or a transfer is active. SmoothCast restarts when it finishes.");
+  await btn.click();
+  assert.deepEqual(sent,[{}]);
+  assert.deepEqual(events,[]);
+  assert.match(line.textContent,/Casting or a transfer is active/);
+  // the cast ended: the click restarts behind the splash with drafts saved first
+  applied={ok:true,restarted:true,message:"Restarting SmoothCast for the update…"};
+  await btn.click();
+  assert.deepEqual(events,["drafts","splash"]);
+  assert.equal(waits,1);
+  // restarting (automatic roll-over seen by another open page): splash once, no click
+  await tick({state:"restarting",needs_restart:true,casting:false,home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.equal(btn.textContent,"Restarting…");
+  assert.equal(btn.disabled,true);
+  assert.match(attrs["aria-label"],/^Restarting…\\. /);
+  assert.deepEqual(events,["drafts","splash"]);
+  assert.equal(waits,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+
+
+def _block():
+    js = portal_page_js.JS
+    start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
+    return js[start:js.index("\n})();", start) + len("\n})();")]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_button_states_in_isolated_javascript():
+    harness = HARNESS.replace("BLOCK", _block())
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_restarting_page_shows_splash_without_click():
+    harness = HARNESS.replace("BLOCK", _block()).split("(async()=>{")[0] + """
+(async()=>{
+  await tick({state:"restarting",needs_restart:true,casting:false,home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(events,["drafts","splash"]);
+  assert.equal(waits,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
