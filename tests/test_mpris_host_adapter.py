@@ -49,12 +49,16 @@ def test_owner_step_moves_through_queue_and_refuses_edges():
         ("load", "b.mp4"), ("load", "c.mp4"), ("load", "b.mp4"), ("load", "a.mp4")]
 
 
-def test_owner_step_receiver_rejection_keeps_current_item():
+def test_owner_step_receiver_rejection_follows_the_play_failure_path():
+    """step shares play's ordered LOAD (#3343): a rejected LOAD releases ownership
+    (never held for media that did not start) and reports why, like a rejected play."""
     o, r, _ = make()
     o.handle("play", {"media": "a.mp4"})
     r.load = lambda media: False
     assert o.step(1)["reason"] == "receiver_rejected"
-    assert o.snapshot()["playback"]["item"] == "a.mp4"
+    playback = o.snapshot()["playback"]
+    assert (playback["owner"], playback["status"], playback["item"]) == (None, "idle", None)
+    assert o.last_error == "The receiver did not accept the media."
 
 
 def test_commands_map_to_owner():

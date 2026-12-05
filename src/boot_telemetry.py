@@ -81,7 +81,7 @@ def blocker_suffix(details: dict[str, object]) -> str:
 
 def host_uptime_s(proc_root: Path = Path("/proc")) -> float | None:
     try:
-        return float((proc_root / "uptime").read_text().split()[0])
+        return float((proc_root / "uptime").read_text(encoding="ascii").split()[0])
     except (OSError, ValueError, IndexError):
         return None
 

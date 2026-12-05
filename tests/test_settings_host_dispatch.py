@@ -325,7 +325,9 @@ def test_installed_updater_bootstrap_failure_never_falls_back_to_checkout(tmp_pa
     portal_host_core.attach_update_runner(window, quit_app=lambda: None)
     runner = window.update_runner
     assert runner is window._portal.server.update_runner
-    assert runner.check()["state"] == "blocked"
+    # #3802: an initialisation failure is retryable ("failed", check again), never
+    # a checkout fallback and never an update the user can apply.
+    assert runner.check()["state"] == "failed"
     assert not runner.snapshot()["can_update"]
     assert "private bootstrap error" not in runner.snapshot()["message"]
     assert not runner.apply(confirmed=True)["ok"]
