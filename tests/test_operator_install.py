@@ -37,6 +37,8 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(explicit_launch, "_install", lambda *a, **k: events.append(("install", k["clean_runtime"])))
     monkeypatch.setattr(operator_install.subprocess, "run",
                         lambda *a, **k: events.append(("launch", a[0], k["env"])) or SimpleNamespace(returncode=0))
+    import launch
+    monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
     import install_summary
     monkeypatch.setattr(install_summary, "report", lambda *a, **kw: events.append("summary"))
     return SimpleNamespace(root=root, source=source, stage=stage, events=events)
