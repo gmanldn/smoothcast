@@ -58,6 +58,7 @@ class PortalController:
             return True
         w._stop_portal()
         if not address:
+            self._close_kept_uploads()
             _status_log("SmoothCast web GUI unavailable: no private LAN IPv4 address.")
             return True
         import portal
@@ -74,8 +75,13 @@ class PortalController:
                     owner=w._device)
             commands = portal_commands.CommandDispatcher(w._portal_apply_command, fence=fence)
             pin, w._portal_reuse_pin = getattr(w, "_portal_reuse_pin", None), None
-            uploads = portal_uploads.UploadManager(
-                active_playback_path=lambda: w.now_playing)
+            # An in-place restart carries the manager so an active early cast
+            # keeps reading its growing upload (#4011).
+            uploads = getattr(w, "_portal_kept_uploads", None)
+            w._portal_kept_uploads = None
+            if uploads is None:
+                uploads = portal_uploads.UploadManager(
+                    active_playback_path=lambda: w.now_playing)
             w._portal = portal.Portal(address, w._portal_dispatch, pin=pin,
                                          uploads=uploads,
                                          status_snapshot=snapshot.read,
@@ -87,6 +93,7 @@ class PortalController:
                                                             if w.cfg.get("portal_link_" + kind) is True))
         except (OSError, portal.PortalError):
             retry.failed()
+            self._close_kept_uploads()
             _status_log("SmoothCast web GUI unavailable: room server could not bind.")
             w._portal = None
             w._portal_ip = None
@@ -123,6 +130,29 @@ class PortalController:
         return True
 
 
+    def _keep_uploads(self, current) -> None:
+        """Detach the upload manager so an in-place restart does not cancel readers.
+
+        ``Portal.stop`` closes ``server.uploads``, which cancels every growing-file
+        reader, including one feeding an active early cast (#4011). Only a real
+        shutdown, or a restart that builds no portal, closes it.
+        """
+        server = getattr(current, "server", None)
+        uploads = getattr(server, "uploads", None)
+        if uploads is None:
+            return
+        server.uploads = None
+        self._close_kept_uploads()
+        self.w._portal_kept_uploads = uploads
+
+    def _close_kept_uploads(self) -> None:
+        kept, self.w._portal_kept_uploads = getattr(self.w, "_portal_kept_uploads", None), None
+        if kept is not None:
+            try:
+                kept.close()
+            except Exception as exc:  # noqa: BLE001 - upload cleanup is best-effort and logged
+                _status_log(f"SmoothCast upload shutdown failed: {type(exc).__name__}")
+
     def _stop_portal(self) -> None:
         w = self.w
         import cast_mesh
@@ -131,6 +161,10 @@ class PortalController:
         cast_mesh.stop(w)
         entry, w._entry_name = getattr(w, "_entry_name", None), None
         current, w._portal = getattr(w, "_portal", None), None
+        if getattr(w, "_closing", False):
+            self._close_kept_uploads()
+        else:
+            self._keep_uploads(current)
         goodbye = None
         scope = None
         deadline = 0.0
