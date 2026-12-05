@@ -86,9 +86,8 @@ portless URL, the room page and its build identity. A check from the installer
 host confirms its view of the LAN. Native qualification also opens the URL
 from a second device on the same network.
 
-The portal binds directly to a saved preferred port in the 49152–65535 range,
-chosen at random on first use, and falls back to another port only on a real
-collision. It does not check a port and bind later. It uses Python's
+The portal prefers TCP 8080 on its selected private LAN interface, with a bounded
+fallback on a real collision. Explicit high-port choices are preserved. It does not check a port and bind later. It uses Python's
 standard-library `http.server` module; no web framework, portal package or
 additional runtime dependency is installed. The page, styles and scripts are
 served locally with no external assets.
