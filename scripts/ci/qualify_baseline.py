@@ -33,8 +33,8 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
-# These exact jobs are orchestration or explicitly nonblocking in the workflow.
-# In particular the promoter is still running when it asks for its own verdict.
+# These jobs are orchestration or nonblocking for baseline-relative staging.
+# Browser/strict jobs are checked separately by the strict release verdict.
 ADVISORY_JOBS = frozenset({
     "Plan qualification", "Close verified tickets (advisory)",
     "Browser journeys (advisory evidence)", "Browser journeys (release evidence)",
@@ -49,7 +49,11 @@ STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS,
                        "Browser journeys (release evidence)",
                        "Verify / Fake Cast reliability benchmark",
                        "Verify / Portable regressions (Python 3.10)",
-                       "Verify / Portable regressions (Python 3.13)")
+                       "Verify / Portable regressions (Python 3.13)",
+                       *(f"Verify / Setup contract ({os})" for os in
+                         ("ubuntu-24.04", "macos-15", "windows-2025")),
+                       *(f"Verify / Installed wheel contract ({os})" for os in
+                         ("ubuntu-24.04", "macos-15", "windows-2025")))
 
 
 def strict_required_failures(jobs: Mapping[str, Optional[str]]) -> list[str]:
