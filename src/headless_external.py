@@ -278,6 +278,19 @@ class ExternalPlayback:
             muted = (self._info or {}).get("volume_muted")
             return muted if isinstance(muted, bool) else None
 
+    def harvest(self, info: dict | None) -> None:
+        """Learn passive media facts without changing the room's foreground state."""
+        if not isinstance(info, dict) or castctl.player_state(info) not in EXTERNAL_STATES:
+            return
+        with self._lock:
+            if self.duration_cache is None:
+                return
+            from external_media_harvest import ExternalHarvester
+            if self._harvester is None or self._harvester.store is not self.duration_cache:
+                self._harvester = ExternalHarvester(self.duration_cache, self._submit)
+            harvester = self._harvester
+        harvester.observe(info)
+
     def observe(self, receiver: str, info: dict | None, *, ours: bool, label: str = "") -> bool:
         """Feed one sample of the bound receiver; True when the published contract changed."""
         now = self._clock()
@@ -303,11 +316,7 @@ class ExternalPlayback:
             if receiver == self._receiver:
                 info = _continuous_metadata(self._info, info)
             bridge_changed = self._sender.reconcile(sender_metadata.mirror_key(receiver, info))
-            if self.duration_cache is not None:
-                from external_media_harvest import ExternalHarvester
-                if self._harvester is None or self._harvester.store is not self.duration_cache:
-                    self._harvester = ExternalHarvester(self.duration_cache, self._submit)
-                self._harvester.observe(info)
+            self.harvest(info)
             metadata, generation = self._lookup(info, receiver)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
@@ -471,7 +480,8 @@ class ExternalWatch:
     default: no receiver configured) the receivers discovery found are observed
     instead, through passive observer ports from ``observer(kind, device)`` (``None``
     to skip one), at most ``MAX_OBSERVED`` of them; the receiver already showing
-    external media is read first and alone while it keeps playing. Reads go through
+    external media is read first. A bounded background sweep harvests other
+    receivers without changing the selected stream or acquiring playback authority. Reads go through
     each port's ``external_info`` (never launches an app). ``publish`` runs when the
     contract changed, or while external media plays so the page's position moves."""
 
@@ -490,6 +500,9 @@ class ExternalWatch:
         self._follow = 0  # quick reads left after the last transport command or new media
         self._follow_interval = FOLLOW_INTERVAL
         self._scope = None
+        self._harvest_cursor = 0
+        self._harvest_busy = False
+        self._harvest_at = -math.inf
 
     @staticmethod
     def _read(port) -> dict | None:
@@ -517,13 +530,20 @@ class ExternalWatch:
         port = self._port()
         ours = False
         if port is not None:
-            self._close_observers()  # the bound receiver is observed through its own port
+            bound = str(getattr(port, "name", "") or "")
+            if self.model.duration_cache is not None:
+                observers = self._sync_observers(exclude=bound)
+            else:
+                self._close_observers()
+                observers = {}
             ours = self._ours()
             # While our own media plays, read only a cheap cached status (Cast) to learn
             # our stream's content id; a DLNA renderer is already polled by its own poller.
             info = (None if ours and not getattr(port, "EXTERNAL_READ_IS_CACHED", False)
                     else self._read(port))
-            return self.model.observe(str(getattr(port, "name", "") or ""), info, ours=ours), ours
+            changed = self.model.observe(bound, info, ours=ours)
+            self._sweep_knowledge(observers, exclude=bound)
+            return changed, ours
         return self._observe_discovered(), False
 
     def _observe_discovered(self) -> bool:
@@ -533,10 +553,54 @@ class ExternalWatch:
             port, label = observers[key]
             info = self._read(port)
             if castctl.player_state(info) in EXTERNAL_STATES:
-                return self.model.observe(key, info, ours=False, label=label)
+                changed = self.model.observe(key, info, ours=False, label=label)
+                self._sweep_knowledge(observers, exclude=key)
+                return changed
         return self.model.clear()
 
-    def _sync_observers(self) -> dict[str, tuple[object, str]]:
+    def _sweep_knowledge(self, observers, *, exclude):
+        """One secondary status read per active cadence, at most one in flight."""
+        if self.model.duration_cache is None:
+            return
+        keys = sorted(key for key in observers if key != exclude)
+        if not keys:
+            return
+        now = self.model._clock()
+        with self._lock:
+            if self._harvest_busy or now - self._harvest_at < ACTIVE_INTERVAL:
+                return
+            key = keys[self._harvest_cursor % len(keys)]
+            self._harvest_cursor += 1
+            self._harvest_busy, self._harvest_at = True, now
+        port = observers[key][0]
+
+        def eligible():
+            bound = self._port()
+            if bound is not None and str(getattr(bound, "name", "") or "") == key:
+                return False
+            if self.model.receiver() == key:
+                return False
+            with self._lock:
+                return self._observers.get(key, (None, ""))[0] is port
+
+        def work():
+            if eligible():
+                info = self._read(port)
+                if eligible():
+                    self.model.harvest(info)
+
+        def done():
+            with self._lock:
+                self._harvest_busy = False
+
+        try:
+            admitted = self.model._submit(work, done=done)
+        except Exception:  # noqa: BLE001 - secondary learning never blocks foreground playback
+            admitted = False
+        if admitted is False:
+            done()
+
+    def _sync_observers(self, *, exclude: str = "") -> dict[str, tuple[object, str]]:
         """Observer ports for the discovered receivers, created and retired as they come and go."""
         wanted: dict[str, tuple[str, object, str]] = {}
         if self._observer is not None:
@@ -550,6 +614,7 @@ class ExternalWatch:
                 key = getattr(renderer, "key", "")
                 if key:
                     wanted.setdefault(key, ("dlna", renderer, getattr(renderer, "name", "") or key))
+        wanted.pop(exclude, None)
         wanted = dict(list(wanted.items())[:self.MAX_OBSERVED])
         retired = []
         with self._lock:
