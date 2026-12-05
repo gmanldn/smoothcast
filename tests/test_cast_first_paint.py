@@ -25,6 +25,7 @@ import headless_owner
 import headless_portal as hp
 import portal
 import portal_cast_upload
+import portal_upload_reuse
 import portal_status
 import portal_uploads
 from test_portal import PortalRig, decode, login
@@ -120,7 +121,7 @@ def test_reusing_a_stored_copy_forwards_the_browser_length():
         uploads=SimpleNamespace(find_existing=lambda *a: match, cast_lane_busy=lambda: False),
         _session_key=lambda token: "k", session_key_active=lambda key: True,
         dispatch=lambda op, payload: sent.append((op, payload)))
-    portal_cast_upload.reuse_existing(server, "t", {"fingerprint": "f", "duration": 33.0},
+    portal_upload_reuse.reuse_existing(server, "t", {"fingerprint": "f", "duration": 33.0},
                                       queue_only=False, cast_target=None, client="c")
     assert sent[0][0] == "cast_upload" and sent[0][1]["duration"] == 33.0
 

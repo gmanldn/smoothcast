@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import http.server
+from http.server import SimpleHTTPRequestHandler
 import ipaddress
 import json
 import os
@@ -21,6 +22,7 @@ import time
 from urllib.parse import urlsplit
 
 import error_log
+from http_listener import ThreadingHTTPServer
 import pid_probe
 import stream_health
 from stream_health import StreamHealth
@@ -312,7 +314,7 @@ class H(SimpleHTTPRequestHandler):
             return self.request_version == "HTTP/1.0"
         if len(hosts) != 1:
             return False
-        if not isinstance(self.server, ThreadingHTTPServer):
+        if not isinstance(self.server, http.server.ThreadingHTTPServer):
             return False
         address = self.server.server_address[0]
         if not isinstance(address, str):

@@ -13,11 +13,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import Future
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import sys
 import threading
 import time
 
+from http_listener import ThreadingHTTPServer
 import mesh_model
 from mesh_rpc import MAX_RPC_BYTES, RETRYABLE_BUSY
 from mesh_rpc_timing import HandlerTimes

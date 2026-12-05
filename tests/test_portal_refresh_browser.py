@@ -34,12 +34,13 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                        if route.request.url.startswith(origin + "/") else route.abort())
             try:
                 page.goto(origin + "/", wait_until="domcontentloaded")
-                assert not page.locator("#scBoot").is_visible()
+                page.locator("#loginForm").wait_for(state="visible", timeout=3000)
                 page.locator("#name").fill("Refresh test")
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for()
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.locator("#queue .queue-item").first.wait_for()
+                page.wait_for_function("() => localStorage.getItem('sc.live') !== null")
 
                 # Start a fresh document with a deterministic slow first snapshot.
                 # Observe actual computed visibility on every animation frame,
@@ -56,9 +57,11 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                     };
                     if (document.getElementById("scBoot")) {
                       window.refreshFrames.push({
-                        splash: visible("scBoot"), login: visible("login"),
+                        splash: document.documentElement.classList.contains("sc-boot"),
+                        login: visible("login"),
                         room: visible("dashboard"),
-                        route: location.hash, at: performance.now()
+                        route: location.hash,
+                        queueReady: document.getElementById("queue")?.textContent.includes("Refresh regression clip")
                       });
                     }
                     requestAnimationFrame(sample);
@@ -80,14 +83,14 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
                 page.locator("#queue .queue-item").first.wait_for(timeout=15000)
                 page.locator("#scBoot").wait_for(state="hidden", timeout=15000)
                 page.wait_for_function(
-                    "window.refreshFrames.some(f => f.room && !f.splash)")
+                    "() => window.refreshFrames.some(f => f.room && !f.splash)")
                 frames = page.evaluate("window.refreshFrames.slice()")
                 assert delayed, "refresh must request an initial room snapshot"
                 covered = [f for f in frames if f["splash"]]
                 assert covered, "refresh never painted the branded splash"
                 assert all(not f["login"] and not f["room"] for f in covered)
                 first_room = next(f for f in frames if f["room"] and not f["splash"])
-                assert first_room["at"] >= 950
+                assert first_room["queueReady"], "Queue became visible before its first snapshot"
                 assert first_room["route"] == "#queuePanel"
                 assert not any(f["login"] for f in frames)
                 first_reveal = next(i for i, f in enumerate(frames)

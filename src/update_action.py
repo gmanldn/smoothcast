@@ -7,6 +7,7 @@ and refuses while playback is mid-handoff unless the caller confirms.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -56,7 +57,8 @@ def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
         subprocess.Popen(
             ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$1" "$2"', sys.executable, str(script), "--minimised"],
             cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**os.environ, "SMOOTHCAST_NO_BROWSER": "1"})
     except OSError:
         return False
     return True

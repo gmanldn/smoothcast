@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from functools import lru_cache, wraps
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import guest_messages
 import hashlib
 import errno
@@ -29,7 +29,7 @@ import api_spec
 import lan_guard
 import latency_stats
 import cast_first_paint
-import portal_cast_upload
+import portal_upload_reuse
 import portal_commands
 import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
@@ -41,6 +41,7 @@ import smoothcast_assets
 import error_log
 import exporters
 import failure_boundary
+from http_listener import ThreadingHTTPServer
 import task_runtime
 import peer_discovery
 import participant_panel
@@ -116,6 +117,9 @@ MAX_PORT = 65535
 DEFAULT_ROOM_PORT = 666
 FALLBACK_ROOM_PORT = 8080
 NODE_HELPER_BUDGET_S = 2.5
+# A restart can overlap the previous generation still releasing the preferred port (#4076).
+PREFERRED_PORT_WAIT_S = 3.0
+PREFERRED_PORT_POLL_S = 0.25
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
@@ -133,6 +137,10 @@ def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
 # WSAEADDRINUSE (10048). Python gives those OSErrors errno EACCES / EADDRINUSE and keeps
 # the Windows code in ``winerror``, so check that field; elsewhere only EADDRINUSE counts.
 _WINDOWS_PORT_TAKEN = frozenset({10013, 10048})
+
+
+# The loopback mirror's own addresses (portal_loopback.LOOPBACK_ADDRESSES).
+LOOPBACK_HOST_PEERS = frozenset({"127.0.0.1", "::1"})
 
 
 def _port_is_taken(exc: OSError) -> bool:
@@ -153,6 +161,45 @@ def bind_room_server(address, pin, dispatch, **kwargs):
                 raise
             return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
+    room, fallback = _scan_node_ports(address, pin, dispatch, **kwargs)
+    if fallback and PREFERRED_PORT_WAIT_S > 0:
+        preferred = _await_preferred_port(address, pin, dispatch, **kwargs)
+        if preferred is not None:
+            room.server_close()
+            return preferred, False
+    return room, fallback
+
+
+def _await_preferred_port(address, pin, dispatch, **kwargs):
+    """Briefly retry only the preferred port; None leaves the stand-in listener serving.
+
+    Start-up only: the old generation is releasing it, so adopt it as soon as it frees
+    rather than staying on a fallback until the next launch. Never elevates or changes policy.
+    """
+    from lan80_provider import bind_private_port, node_helper_available
+    deadline = time.monotonic() + PREFERRED_PORT_WAIT_S
+    while True:
+        try:
+            return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch, **kwargs)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM) and node_helper_available(address[0]):
+                listener = bind_private_port(address[0], DEFAULT_ROOM_PORT,
+                                             timeout=min(NODE_HELPER_BUDGET_S, deadline - time.monotonic()))
+                if listener is not None:
+                    try:
+                        return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch,
+                                                 listener=listener, **kwargs)
+                    except BaseException:
+                        listener.close()
+                        raise
+            elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
+                raise
+        if time.monotonic() + PREFERRED_PORT_POLL_S >= deadline:
+            return None
+        time.sleep(PREFERRED_PORT_POLL_S)
+
+
+def _scan_node_ports(address, pin, dispatch, **kwargs):
     from lan80_provider import bind_private_port, node_helper_available
     denied = False
     helper_deadline = None
@@ -348,6 +395,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             f"{self.server_address[0]}:{port}".lower(),
             f"127.0.0.1:{port}",
             f"localhost:{port}",
+            f"[::1]:{port}",  # the loopback mirror (#4075) serves this room on ::1 too
         }
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
@@ -571,7 +619,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 remote = remote.ipv4_mapped
             if isinstance(bound, ipaddress.IPv6Address) and bound.ipv4_mapped:
                 bound = bound.ipv4_mapped
-            return not bound.is_unspecified and remote == bound
+            if bound.is_unspecified:
+                return False
+            if remote == bound:
+                return True
+            # A LAN-bound room is also served on 127.0.0.1 and ::1 for this computer (#4075).
+            return not bound.is_loopback and str(remote) in LOOPBACK_HOST_PEERS
         except ValueError:
             return False
 
@@ -1709,7 +1762,7 @@ class _Handler(BaseHTTPRequestHandler):
                     })
                     if target.get("target_id") != cast_target:
                         raise PortalRequestError(409, "Casting target changed. Confirm the current receiver again.")
-                existing = portal_cast_upload.reuse_existing(
+                existing = portal_upload_reuse.reuse_existing(
                     self.server, token, body, queue_only=queue_only,
                     cast_target=cast_target if not queue_only else None,
                     client=self.client_address[0])
@@ -2359,9 +2412,9 @@ __SC_PAGE_CSS__
 </style><script id="scBootInit">
 (function(){
   const root=document.documentElement;
-  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,routed=false;
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false;
   const node=id=>document.getElementById(id);
-  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer)};
+  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
   function paint(){
     const splash=node("scBoot");
     if(splash){splash.hidden=false;splash.classList.remove("sc-boot-fade")}
@@ -2374,16 +2427,28 @@ __SC_PAGE_CSS__
     if(pending)return;
     pending=true;clear();root.classList.add("sc-boot");paint();
     noticeTimer=setTimeout(()=>{
-      if(!pending)return;
+      if(!pending||tickTimer)return;
       const hint=node("scBootHint");
       if(hint){hint.textContent="Connecting to your SmoothCast room…";hint.hidden=false}
     },3000);
     recoveryTimer=setTimeout(()=>{
       if(!pending)return;
       const hint=node("scBootHint"),retry=node("scBootRetry");
-      if(hint){hint.textContent="Still reconnecting. Check that the SmoothCast computer is online.";hint.hidden=false}
+      if(hint&&!tickTimer){hint.textContent="Still reconnecting. Check that the SmoothCast computer is online.";hint.hidden=false}
       if(retry)retry.hidden=false;
     },30000);
+  };
+  // #3932: an update restart says so and counts up, so the wait is never an unexplained spinner.
+  // The caller's reload-when-back loop is bounded and ends the splash through scBootReady.
+  function paintUpdate(){
+    const hint=node("scBootHint");
+    if(hint){hint.textContent="SmoothCast is restarting (update). "+Math.max(0,Math.floor((Date.now()-updateAt)/1000))+" s elapsed. This page reloads by itself.";hint.hidden=false}
+    tickTimer=setTimeout(paintUpdate,1000);
+  }
+  window.scBootUpdate=()=>{
+    if(!pending)window.scBootShow();
+    if(tickTimer)return;
+    updateAt=Date.now();clearTimeout(noticeTimer);paintUpdate();
   };
   window.scBootReady=()=>{
     if(!pending)return;
@@ -2449,7 +2514,7 @@ __SC_ROOM_NAV__
 <details id="scrubPreview" hidden><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
 </div>
 <div class="actions np-transport" role="group" aria-label="Playback controls"><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
+<details id="npFine" class="help np-fine"><summary>Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div></div></details>
 <div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
 <details id="nowMore" class="help np-diagnostics np-more"><summary>Stream info, activity and help</summary><div class="help-body">

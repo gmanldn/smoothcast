@@ -134,6 +134,35 @@ const response=(status,data)=>({response:{status,ok:status===200},data});
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 
 
+def test_login_deadline_releases_stalled_request():
+    start = JS.index("async function post(")
+    source = JS[start:JS.index("const keepScreenOn=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const stalePage=false,csrf="",clientHeaders={};
+let expire, delay, cleared=false;
+function setTimeout(fn,ms){expire=fn;delay=ms;return 1}
+function clearTimeout(id){assert.equal(id,1);cleared=true}
+function fetch(path,options){
+  assert.equal(path,"/api/login");
+  return new Promise((resolve,reject)=>{
+    options.signal?.addEventListener("abort",()=>reject(options.signal.reason),{once:true});
+  });
+}
+"""
+    checks = r"""
+(async()=>{
+  const pending=post("/api/login",{pin:"",name:"Guest"});
+  assert.equal(delay,5000);
+  expire();
+  await assert.rejects(pending,/Joining timed out/);
+  assert(cleared);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
 if __name__ == "__main__":
     # Fast dependency-free release gate; missing Node is a hard error here.
     if not shutil.which("node"):
@@ -142,3 +171,24 @@ if __name__ == "__main__":
     for test in tests:
         test()
     print(f"Splash readiness: {len(tests)} regression checks passed")
+
+
+def test_update_restart_is_explained_with_elapsed_time_and_never_spins_forever():
+    _run(r"""
+Date.now=()=>now;
+window.scBootUpdate();
+assert(!nodes.scBootHint.hidden);
+assert(/restarting \(update\)\. 0 s elapsed/.test(nodes.scBootHint.textContent));
+tick(3000);assert(/restarting \(update\)\. 3 s elapsed/.test(nodes.scBootHint.textContent));
+tick(30000);assert(/30 s elapsed/.test(nodes.scBootHint.textContent));
+assert(!nodes.scBootRetry.hidden);assert(window.scBootPending());
+window.scBootUpdate();assert(timers.size>=1);
+window.scBootReady();assert(!window.scBootPending());
+tick(30500);assert.equal(timers.size,0);
+""")
+
+
+def test_roll_over_marks_the_splash_as_an_update_restart():
+    roll = JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
+    assert "window.scBootShow?.();window.scBootUpdate?.();" in roll
+    assert "scReloadWhenBack(back)" in roll

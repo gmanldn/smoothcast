@@ -25,9 +25,12 @@ import cache_privacy
 import early_cast_policy
 import growing_http
 import media_catalogue
+from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state  # noqa: F401
+from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
 import store
 import update_admission
+from portal_upload_activity import format_portal_activity, stale_early_casts  # noqa: F401 - re-exported
 
 # Larger HTTP chunks amortise request and sync costs while 64 KiB reads keep RAM bounded.
 # Coalesced durable checkpoint: fsync every N bytes or T seconds instead of per chunk.
@@ -57,6 +60,8 @@ SWEEP_INTERVAL_SECONDS = 60 * 60
 _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
 _UPLOAD_META_SUFFIX = ".upload.json"
 _UPLOAD_META_VERSION = 1
+
+
 ANNOUNCE_TTL_SECONDS = 15 * 60
 ANNOUNCE_MAX = 100
 VIDEO_SUFFIXES = frozenset({
@@ -81,7 +86,6 @@ _NO_HARDLINK_ERRNOS = frozenset(getattr(errno, name) for name in
                                 if hasattr(errno, name))
 _EARLY_CAST_SUFFIXES = frozenset({".mkv", ".ts", ".webm", ".mpeg", ".mpg"})
 _INDEXED_SUFFIXES = frozenset({".mp4", ".m4v", ".mov"})
-_MP4_SCAN_LIMIT = 64 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})\Z")
 _UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
 _SESSION_OWNER_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
@@ -129,80 +133,6 @@ def _content_stat(path: Path) -> tuple[int, int, int]:
     return (info.st_size, info.st_mtime_ns, info.st_ino)
 
 
-@dataclass
-class _Mp4IndexCursor:
-    """Incremental front-index scan state for one growing upload."""
-    offset: int = 0
-    pending_end: int | None = None
-    pending_is_moov: bool = False
-    last_available: int = 0
-    headers_read: int = 0
-
-
-def _mp4_index_state(path: Path, cursor: _Mp4IndexCursor | None = None) -> bool | None:
-    """True for complete front index, False for nonprogressive, None for pending bytes."""
-    try:
-        with open(path, "rb") as handle:
-            available = os.fstat(handle.fileno()).st_size
-            if cursor is None:
-                cursor = _Mp4IndexCursor()
-            # A failed append can truncate the partial back to its prior offset.
-            # Cached boundaries past that point are no longer trustworthy.
-            if available < cursor.last_available:
-                cursor.offset = 0
-                cursor.pending_end = None
-                cursor.pending_is_moov = False
-                cursor.headers_read = 0
-            cursor.last_available = available
-            if cursor.pending_end is not None:
-                if cursor.pending_end > available:
-                    return None
-                cursor.offset = cursor.pending_end
-                cursor.pending_end = None
-                if cursor.pending_is_moov:
-                    cursor.pending_is_moov = False
-                    return True
-                cursor.pending_is_moov = False
-            scanned = cursor.offset
-            handle.seek(scanned)
-            while scanned < _MP4_SCAN_LIMIT:
-                header = handle.read(8)
-                cursor.headers_read += 1
-                if len(header) < 8:
-                    return None
-                size = int.from_bytes(header[:4], "big")
-                kind = header[4:8]
-                header_len = 8
-                if kind == b"mdat":
-                    return False
-                if size == 1:
-                    extended = handle.read(8)
-                    cursor.headers_read += 1
-                    if len(extended) < 8:
-                        return None
-                    size = int.from_bytes(extended, "big")
-                    header_len = 16
-                if size < header_len or scanned + size > _MP4_SCAN_LIMIT:
-                    return False
-                if scanned + size > available:
-                    cursor.pending_end = scanned + size
-                    cursor.pending_is_moov = kind == b"moov"
-                    return None
-                if kind == b"moov":
-                    return True
-                handle.seek(size - header_len, os.SEEK_CUR)
-                scanned += size
-                cursor.offset = scanned
-            return False
-    except OSError:
-        return False
-
-
-def _mp4_index_at_front(path: Path) -> bool:
-    """Only a fully received front index is safe for progressive playback."""
-    return _mp4_index_state(path) is True
-
-
 def is_progressively_castable(name: str, path: Path) -> bool:
     """Whether an incomplete file can start casting before it is fully received.
 
@@ -216,51 +146,6 @@ def is_progressively_castable(name: str, path: Path) -> bool:
     if suffix in _INDEXED_SUFFIXES:
         return _mp4_index_at_front(path)
     return False
-
-
-def _human_rate(value: int) -> str:
-    rate = float(max(0, value))
-    for unit in ("B/s", "KB/s", "MB/s"):
-        if rate < 1024:
-            return f"{rate:.0f} {unit}" if unit == "B/s" else f"{rate:.1f} {unit}"
-        rate /= 1024
-    return f"{rate:.1f} GB/s"
-
-
-def format_portal_activity(uploads: list[dict]) -> str:
-    """One-line summary of LAN client activity for the desktop shared-room card."""
-    if not uploads:
-        return "No client activity"
-    parts = []
-    for item in uploads[-3:]:
-        name = item.get("name") or "video"
-        phase = item.get("phase") or "receiving"
-        client = item.get("client") or ""
-        prefix = f"{client} · " if client else ""
-        percent = int(item.get("percent") or 0)
-        if phase in {"complete", "finalizing"}:
-            parts.append(f"{prefix}{name}: received")
-        elif phase == "casting":
-            parts.append(f"{prefix}{name}: casting now ({percent}% received)")
-        else:
-            parts.append(f"{prefix}{name}: receiving {percent}% "
-                         f"({_human_rate(int(item.get('bytes_per_second') or 0))})")
-    return "  •  ".join(parts)
-
-
-def stale_early_casts(casting: dict, *, now: float, busy: bool,
-                      now_playing: str | None, grace: float) -> list[str]:
-    """Early casts that are neither still starting nor playing, past the grace.
-
-    ``casting`` maps upload id to ``(path, started_monotonic)``. A cast the GUI
-    never actually started is reported so the finished file can be cast instead.
-    """
-    stale = []
-    for upload_id, (path, started) in casting.items():
-        if busy or now_playing == path or now - started < grace:
-            continue
-        stale.append(upload_id)
-    return stale
 
 
 def _room_transfer_id(upload_id: str) -> str:
@@ -750,8 +635,10 @@ class UploadManager:
             upload_id = meta_path.name[:-len(_UPLOAD_META_SUFFIX)]
             if not _UPLOAD_ID.fullmatch(upload_id):
                 continue
+            examined = None
             try:
                 meta_info = meta_path.lstat()
+                examined = sidecar_identity(meta_info)
                 if (not stat.S_ISREG(meta_info.st_mode) or meta_path.is_symlink()
                         or meta_info.st_size > 4096):
                     raise ValueError("unsafe upload metadata")
@@ -766,9 +653,11 @@ class UploadManager:
                 created_at, last_at = data.get("created_at"), data.get("last_at")
                 if (type(created_at) not in (int, float) or type(last_at) not in (int, float)
                         or not math.isfinite(created_at) or not math.isfinite(last_at)
-                        or created_at > last_at or last_at > now
-                        or now - last_at > PARTIAL_TTL_SECONDS):
+                        or created_at > last_at or now - last_at > PARTIAL_TTL_SECONDS):
                     raise ValueError("expired or invalid upload metadata timestamps")
+                # A host clock stepped backwards must not discard resumable bytes.
+                last_at = min(last_at, now)
+                created_at = min(created_at, last_at)
                 if (type(size) is not int or not 0 < size <= MAX_UPLOAD_BYTES
                         or type(committed) is not int or not 0 <= committed <= size
                         or suffix != data.get("suffix")
@@ -864,17 +753,11 @@ class UploadManager:
             except FileNotFoundError:
                 # A finalized or cancelled upload may have lost its partial
                 # before its sidecar cleanup; it is not a resumable transfer.
-                try:
-                    meta_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                discard_examined_sidecar(meta_path, examined)
             except (OSError, UnicodeError, ValueError, TypeError, UploadError):
                 # Torn or malformed metadata never authorizes an arbitrary path
                 # or byte range. Leave its file for the TTL sweep.
-                try:
-                    meta_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                discard_examined_sidecar(meta_path, examined)
 
     def _verify_worker(self) -> None:
         while True:

@@ -2462,17 +2462,36 @@ def test_already_silently_applied_tip_does_not_stage_again(tmp_path):
         flip=lambda *_: False, apply=lambda *_: False) == "none"
 
 
+@pytest.mark.parametrize("service_owner", [False, True], ids=["timer", "persistent"])
 @pytest.mark.parametrize("changed", [None, "scope", "transfer", "identity", "runtime", "consent", "proof"])
-def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed):
+def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed, service_owner):
     import types
     import managed_activation as ma
     loaded, candidate = "b" * 40, TIP
-    identity = (42, "boot:99", loaded)
+    identity = (os.getpid() if service_owner else 42, "boot:99", loaded)
     runtime = tmp_path / "python"
+    options = {"service_owner": service_owner}
+    if service_owner:
+        import install_location
+        import portal_uploads
+        monkeypatch.setenv("SMOOTHCAST_PNODE_STAGE_OWNER", "1")
+        monkeypatch.setattr(install_location, "boot_service_registered", lambda _: True)
+        monkeypatch.setattr(portal_uploads, "default_upload_root", lambda: tmp_path)
+        monkeypatch.setattr(A, "transfers_busy", lambda _: changed == "transfer")
+
     active = {"current": loaded, "runtime": {"python": str(runtime)}}
     state = {"selected": loaded, "outcome": ("acked", loaded), "receipts": [], "calls": []}
     monkeypatch.setattr(A, "setting_enabled", lambda _: changed != "consent")
-    monkeypatch.setattr(A, "_silent_primary", lambda _: identity)
+    samples = []
+
+    def primary(_root, *, include_self=False):
+        assert include_self == service_owner
+        samples.append(None)
+        if service_owner and changed == "identity" and len(samples) > 1:
+            return None
+        return identity
+
+    monkeypatch.setattr(A, "_silent_primary", primary)
     monkeypatch.setattr(A, "scope_for_stage", lambda *_: {
         "scope": "core" if changed == "scope" else "none", "scope_for": candidate,
         "scope_against": state["selected"]})
@@ -2500,14 +2519,14 @@ def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed):
     monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path))
     monkeypatch.setitem(sys.modules, "applied_identity", types.SimpleNamespace(
         record=lambda *a, **k: state["receipts"].append(k["applied"]) or True))
-    assert A.settle_generation(tmp_path, tmp_path, candidate) is (changed is None)
+    assert A.settle_generation(tmp_path, tmp_path, candidate, **options) is (changed is None)
     assert state["calls"] == ([candidate] if changed is None else [])
     assert state["receipts"] == state["calls"]
     if changed is None:
         # A second update still uses the original loaded build for proof.
         next_tip = "c" * 40
         candidate = next_tip
-        assert A.settle_generation(tmp_path, tmp_path, next_tip)
+        assert A.settle_generation(tmp_path, tmp_path, next_tip, **options)
         assert state["receipts"] == [TIP, next_tip]
-        assert A.settle_generation(tmp_path, tmp_path, next_tip)  # receipt recovery only
+        assert A.settle_generation(tmp_path, tmp_path, next_tip, **options)  # receipt recovery only
         assert state["calls"] == [TIP, next_tip]

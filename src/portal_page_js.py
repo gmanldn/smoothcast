@@ -69,8 +69,9 @@ $("roomLinkCopy").addEventListener("click",async()=>{
 async function post(path,body){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   // A missing action response must not indefinitely block every room control.
-  const controller=["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
-  const deadline=controller?setTimeout(()=>controller.abort(),10000):null;
+  const joining=path==="/api/login";
+  const controller=joining||["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
+  const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
@@ -79,6 +80,7 @@ async function post(path,body){
     if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
     return d;
   }catch(error){
+    if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
     if(controller?.signal.aborted)throw Error(path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
@@ -147,8 +149,10 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
-  // #3980: show the last known Live card now; the first status reconciles it in place.
-  if(!lastRoomStatusAt){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
+  // The cached card can hydrate Live, but holds no Queue or other pane data.
+  const anchor=location.hash.slice(1);
+  const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
+  if(!lastRoomStatusAt&&liveRoute){let snap=null;try{snap=readLiveSnapshot(localStorage.getItem(LIVE_SNAPSHOT_KEY),Date.now())}catch(_){}
     if(snap&&paintLiveSnapshot(snap))showJoinedRoom()}
   refresh();
 }
@@ -212,7 +216,7 @@ async function fetchSession(){
           const d=await post("/api/login",{pin:"",name:saved});
           if(matchingBuild(d))enterRoom(d);
           return;
-        }catch(_){restoreTimer=setTimeout(restore,4000);return}
+        }catch(error){if(!stalePage)showError("error",error.message)}
       }
       $("login").hidden=false;
       if(window.scBootReady)window.scBootReady();
@@ -1222,7 +1226,7 @@ function renderStreamHealth(measured){
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
-  if(line){const text=ext?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
+  if(line){const text=ext?"From "+(s.external_app||"another app"):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
   if(!art)return;const src=ext?s.external_art:"";
   if(src){if(art.getAttribute("src")!==src)art.setAttribute("src",src);art.alt="Artwork for "+s.title;art.hidden=false;if(poster)poster.hidden=true}
   else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
@@ -1313,7 +1317,7 @@ function applyStatus(d){
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why=s.external_provenance?"Length reported by "+s.external_provenance:s.duration_provisional?"Length read from the file; the host confirms it":"";if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -1379,7 +1383,7 @@ function paintLiveSnapshot(s){
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   monitorText("title",nowPlayingTitle(titleCopy));$("title").title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
-  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app")+(s.receiver?" on "+s.receiver:""):"";app.hidden=!s.external_view}
+  const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
   const details=[s.active&&s.media_details,s.active&&s.media_size].filter(Boolean).join(" · "),nd=$("nowDetails");if(nd){nd.textContent=details;nd.hidden=!details}
   const h=$("idleHint");if(h)h.hidden=s.active||s.preparing||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(s.state.toUpperCase());
   const receiverCopy=(s.receiver||"—")+(s.active&&mediaKindLabel(s.media_kind)?" · "+mediaKindLabel(s.media_kind):"");
@@ -3930,7 +3934,7 @@ function syncMediaSession(s){
   let rolling=false;
   function rollOver(){
     if(rolling)return;rolling=true;
-    window.scSaveDrafts?.();window.scBootShow?.();
+    window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
     const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
     if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
   }
@@ -3955,14 +3959,20 @@ function syncMediaSession(s){
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
     const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
+    if(line&&d.state==="current"&&d.display_identity?.applied===true)line.hidden=true;
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
     delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
     if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
-    // Downloaded and waiting for a service bounce: idle hosts roll over by themselves
-    // (2-minute spacing, #3922); only a live cast or transfer waits for a click.
-    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Click For UI Restart",d.restart_armed===true?"Restart armed; it happens automatically when casting stops":"Update ready; casting is not interrupted, the restart waits until it finishes");if(d.restart_armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent="Restart armed: it happens automatically when casting stops."}}
+    // The installed supervisor already retries at idle. A passive status
+    // is sufficient when the runner can schedule the restart itself.
+    else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
+      btn.hidden=d.casting===true;btn.disabled=true;btn.dataset.updateReady="queued";
+      name("Update queued",d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready");
+      if(line)line.hidden=true;
+    }
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Schedule update","Applies after playback and transfers finish")}
     else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}

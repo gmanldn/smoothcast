@@ -27,6 +27,92 @@ def _runner(busy, calls, *, clock=None, scope=None):
         quit_app=lambda: calls.append("quit"), **kw)
 
 
+def test_equivalent_update_during_cast_publishes_receipt_without_bounce(gate):
+    calls, applied = [], []
+    tip = "c" * 40
+    inner = SimpleNamespace(
+        tip=tip, check=lambda: None,
+        snapshot=lambda: {"state": "current" if applied else "available"},
+    )
+
+    def settle(candidate):
+        assert candidate == tip
+        applied.append(candidate)
+        return True
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: True,
+        bounce=lambda _: calls.append("bounce"), quit_app=lambda: calls.append("quit"),
+        prepare=lambda _: calls.append("prepare"), settle=settle,
+    )
+    for _ in range(2):
+        assert runner.check()["state"] == "current"
+    assert applied == [tip] and calls == []
+
+
+@pytest.mark.parametrize("error", [False, True])
+def test_failed_silent_proof_cannot_restart_an_active_cast(gate, error):
+    calls = []
+    runner = _runner(lambda: True, calls)
+
+    def settle(tip):
+        calls.append(("proof", tip))
+        if error:
+            raise OSError("proof unavailable")
+        return False
+
+    runner._settle = settle
+    assert runner.check()["state"] == "deferred"
+    assert runner.apply()["restarted"] is False
+    assert calls == [("proof", runner.runner.tip)] * 2
+
+
+def test_persistent_check_cannot_replace_candidate_during_preparation(gate):
+    import threading
+
+    first, second = "a" * 40, "b" * 40
+    calls, results, errors = [], [], []
+    preparing, continue_install = threading.Event(), threading.Event()
+    inner = SimpleNamespace(tip=None, snapshot=lambda: {"state": "available"})
+
+    def discover():
+        inner.tip = first if inner.tip is None else second
+        calls.append(("discover", inner.tip))
+
+    def prepare(tip):
+        calls.append(("prepare", tip))
+        preparing.set()
+        assert continue_install.wait(5)
+        return True
+
+    inner.check = discover
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, min_uptime=0, prepare=prepare,
+        bounce=lambda tip: calls.append(("bounce", tip)) or True,
+        quit_app=lambda: calls.append(("quit", None)),
+    )
+
+    def background():
+        try:
+            results.append(runner.check())
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=background)
+    worker.start()
+    try:
+        assert preparing.wait(5)
+        runner.check()
+        assert runner.apply()["restarted"] is False
+        assert inner.tip == first
+    finally:
+        continue_install.set()
+        worker.join(5)
+    assert not worker.is_alive() and not errors
+    assert results[0]["state"] == "restarting"
+    assert calls == [("discover", first), ("prepare", first), ("bounce", first), ("quit", None)]
+
+
 def test_idle_host_rolls_over_without_any_click(gate):
     calls = []
     runner = _runner(lambda: False, calls)
@@ -83,6 +169,7 @@ def test_casting_waits_and_reports_casting(gate):
     runner = _runner(lambda: busy[0], calls)
     snap = runner.check()
     assert snap["state"] == "deferred" and snap["casting"] is True and snap["needs_restart"] is True
+    assert snap["auto_restart"] is True
     result = runner.apply(confirmed=True)  # the click never interrupts a live cast (#3989 pending)
     assert result["restarted"] is False and result["armed"] is True and not calls
     assert "automatically when casting stops" in result["message"]
@@ -163,11 +250,20 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.match(attrs["aria-label"],/^Update ready\\. .*automatically/);
   assert.deepEqual(sent,[]);
   assert.deepEqual(events,[]);
-  // restart needed while casting: exact label, waits for the click
+  // The persistent runner schedules itself; showing this state never writes or hides Live.
+  await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
+  assert.equal(btn.textContent,"Update queued");
+  assert.equal(btn.hidden,true);
+  assert.equal(btn.disabled,true);
+  assert.equal(line.hidden,true);
+  await btn.click();
+  assert.deepEqual(sent,[]);
+  assert.deepEqual(events,[]);
+  // A legacy runner can still be asked to schedule the update.
   await tick({state:"deferred",needs_restart:true,casting:true,home:{state:"deferred",headline:"Update prepared",action:"check"}});
-  assert.equal(btn.textContent,"Click For UI Restart");
+  assert.equal(btn.textContent,"Schedule update");
   assert.equal(btn.dataset.updateReady,"cast");
-  assert.match(attrs["aria-label"],/^Click For UI Restart\\. .*casting/);
+  assert.match(attrs["aria-label"],/^Schedule update\\. .*playback/);
   assert.deepEqual(sent,[]);
   // a click during the cast arms the restart instead: no bounce, no splash, short message
   applied={ok:true,restarted:false,armed:true,message:"Restart armed: it happens automatically when casting stops."};
@@ -175,10 +271,11 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Click For UI Restart");
-  assert.match(attrs["aria-label"],/^Click For UI Restart\\. Restart armed/);
-  assert.equal(line.textContent,"Restart armed: it happens automatically when casting stops.");
-  // the cast ended: the click restarts behind the splash with drafts saved first
+  assert.equal(btn.textContent,"Update queued");
+  assert.ok(attrs["aria-label"].includes("Applies automatically"));
+  assert.equal(line.hidden,true);
+  // An explicitly requested non-supervisor restart still saves drafts.
+  await tick({state:"available",can_update:true});
   applied={ok:true,restarted:true,message:"Restarting SmoothCast for the update…"};
   await btn.click();
   assert.deepEqual(events,["drafts","splash"]);
@@ -220,3 +317,45 @@ def test_restarting_page_shows_splash_without_click():
     result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
+
+
+def test_preparation_happens_once_per_candidate_even_if_the_bounce_is_refused(gate):
+    calls = []
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, bounce=lambda tip: calls.append("bounce") and False,
+        quit_app=lambda: calls.append("quit"), min_uptime=0, prepare=lambda tip: calls.append("prepare") or True)
+    runner.check()
+    runner.check()
+    assert calls.count("bounce") == 2 and "quit" not in calls  # refused bounces never quit
+    assert calls.count("prepare") == 1  # not re-run (and re-probed) on every check
+
+
+def test_preparation_runs_during_the_minimum_uptime_wait_but_the_bounce_waits(gate):
+    calls, now = [], [0.0]
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, bounce=lambda tip: calls.append("bounce") or True,
+        quit_app=lambda: calls.append("quit"), clock=lambda: now[0], prepare=lambda tip: calls.append("prepare") or True)
+    runner.check()
+    assert "bounce" not in calls and "quit" not in calls  # uptime floor still holds
+    assert calls == ["prepare"]  # the slow work is already done before the window opens
+    now[0] = 500.0
+    runner.check()
+    assert calls == ["prepare", "bounce", "quit"]
+
+
+def test_settle_failure_is_recorded_and_advance_continues(gate, monkeypatch):
+    import error_log
+    logged, calls = [], []
+    monkeypatch.setattr(error_log, "log_throttled",
+                        lambda key, message, *, code, interval=60.0: logged.append((key, code)))
+    runner = _runner(lambda: False, calls)
+
+    def settle(tip):
+        raise OSError("proof unavailable")
+
+    runner._settle = settle
+    assert runner._advance() is False
+    assert logged == [("update_settle", "app.update_prepare_failed")]
+    assert calls == [runner.runner.tip, "quit"]  # the gated bounce still ran

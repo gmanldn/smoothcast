@@ -866,15 +866,15 @@ class CommandProvider:
         return {kind: row["enabled_by_owner"] and not row["missing"]
                 for kind, row in self.readiness().items()}
 
-    def _search_verified(self, kind: str, name: str, executable: str | None) -> bool:
-        # Discovery is read-only HTTPS work; it need not have a torrent
-        # peer-capable engine or a media probe. Keep the owner and isolation
-        # gates independent from download capability.
-        if (kind not in self.kinds or not self._platform_supported()
-                or not self.launcher or not executable):
+    def _read_only_verified(self, name: str, executable: str | None) -> bool:
+        """Verify the exact tool and launcher for read-only metadata."""
+        if not self._platform_supported() or not self.launcher or not executable:
             return False
         import link_sandbox_probe
         return link_sandbox_probe.is_verified(self.launcher, {name: executable})
+
+    def _search_verified(self, kind: str, name: str, executable: str | None) -> bool:
+        return kind in self.kinds and self._read_only_verified(name, executable)
 
     def search_available(self) -> bool:
         return self._search_verified("youtube", "yt-dlp", self.tools["youtube"])
@@ -889,7 +889,9 @@ class CommandProvider:
         """Exact public video metadata only, with the existing qualified sandbox."""
         if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
             return None
-        if not self.search_available():
+        # The observation layer already checks the external metadata switch.
+        # Guest search has a separate permission and remains gated in search_youtube.
+        if cancelled() or not self._read_only_verified("yt-dlp", self.tools["youtube"]):
             return None
         rows = _youtube_search_command(self.launcher, str(self.tools["youtube"]),
                                        video_id, cancelled, exact_video=True)
