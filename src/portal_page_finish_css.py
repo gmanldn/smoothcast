@@ -120,3 +120,23 @@ CSS += r"""
   #queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}
 }
 """
+
+# Adaptive detailed queue: one main transfer surface, no extra polling.
+CSS += r"""
+#queuePanel #queueHeading{font-size:1.25rem;color:var(--text);font-weight:800}
+#queuePanel #queue>.queue-item{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
+#queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
+#queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .18s ease,opacity .18s ease}
+#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue>.queue-item:hover>.queue-row-inspect,#queuePanel #queue>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1}
+#queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
+#queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}
+#queuePanel .queue-facts dt{color:var(--muted);font-size:.75rem;font-weight:600}
+#queuePanel .queue-facts dd{margin:0;font-size:.88rem;font-weight:650;font-variant-numeric:tabular-nums}
+#queuePanel #queue>.queue-item.pinned progress{height:6px;margin:0}
+#queuePanel #queue>.queue-item:focus-visible{outline:2px solid var(--focus)}
+#queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
+#queuePanel .queue-contribution .queue-add-links a{min-width:0;overflow-wrap:anywhere}
+#queuePanel #linkJobs>li:is([data-link-job-stage="pending"],[data-link-job-stage="resolving"],[data-link-job-stage="downloading"],[data-link-job-stage="verifying"],[data-link-job-stage="queueing"]){display:none}
+@media(max-width:560px){#queuePanel .queue-facts{grid-template-columns:repeat(2,minmax(0,1fr))}#queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){#queuePanel #queue>.queue-item>.queue-row-inspect{transition:none}}
+"""
