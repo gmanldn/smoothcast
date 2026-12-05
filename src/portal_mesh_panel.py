@@ -98,6 +98,7 @@ _PANEL = r"""
   }
   const $=id=>document.getElementById(id);
   const dash=document.getElementById("dashboard");
+  let meshRandom=()=>Math.random();
   let nodes=new Map(),local="",primary="",es=null,backoff=3000,retry=null,lastSay=0,prev=null,started=false,hiddenTimer=null;
   let beatTimer=null,beatRequest=null,meshSession=null;
   let bootRequest=null,bootEpoch=0;
@@ -358,7 +359,7 @@ _PANEL = r"""
   }
   function close(){if(es){const source=es;es=null;source.close()}}
   function cancelMeshRetry(){if(retry!==null){clearTimeout(retry);retry=null}}
-  function schedule(){cancelMeshRetry();if(document.hidden)return;retry=setTimeout(()=>{retry=null;boot()},backoff);backoff=Math.min(30000,backoff*2)}
+  function schedule(){cancelMeshRetry();if(document.hidden)return;const jitter=Math.min(1,Math.max(0,Number(meshRandom())||0));retry=setTimeout(()=>{retry=null;boot()},Math.round(backoff*(1+0.4*jitter)));backoff=Math.min(30000,backoff*2)}
   function cancelMeshBoot(){
     bootEpoch++;
     if(bootRequest){bootRequest.abort();bootRequest=null}
