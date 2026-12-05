@@ -50,7 +50,7 @@ def default_scan_source() -> ScanSource:
 
     def source():
         return device_discovery_core.scan_receivers(
-            lambda: castctl._passive_cast_scan(5.0), dlna.discover, task_runtime.shared())
+            lambda: castctl.scan(5.0), dlna.discover, task_runtime.shared())
     return source
 
 
@@ -130,7 +130,7 @@ class ReceiverDirectory:
         self._cast_seen_at: float | None = None
         self._dlna_seen_at: float | None = None
         self._periodic_scope = None
-        # State contract of device_discovery_core.ScanScheduler.
+        # Catalogue scan state is exclusively reserved under the directory lock.
         self.scan_busy = False
         self._scan_again = False
         self._closing = False
@@ -191,13 +191,16 @@ class ReceiverDirectory:
             else:
                 self._restore()
             self._changed()
+        except Exception:  # noqa: BLE001 - publication failure must not strand scan reservations
+            error_log.log("Receiver catalogue publication failed", code="discovery.failed")
         finally:
             if again:
                 with self._lock:
-                    if self._closing:
+                    launch_next = not self._closing
+                    if not launch_next:
                         self.scan_busy = False
-                        return
-                self._launch_scan()
+                if launch_next:
+                    self._launch_scan()
 
     def _scan_done(self, devices) -> None:
         self._finish_scan(devices)
