@@ -484,9 +484,14 @@ def test_room_settings_and_local_live_are_persistent(rig):
     status, body, _ = rig.request("GET", "/")
     assert status == 200
     page = body.decode()
-    nav = page.split('<nav aria-label="Jump to room section">', 1)[1].split("</nav>", 1)[0]
+    from test_portal_pane_contract import room_nav_links
+
     assert 'href="#localLivePanel"' in page
-    assert '<a href="#advancedPanel">Settings</a>' in nav
+    settings = [(attrs, label) for attrs, label, _ in room_nav_links(page)
+                if attrs.get("href") == "#advancedPanel"]
+    assert len(settings) == 1
+    assert settings[0][1] == "Settings"
+    assert "hidden" not in settings[0][0]
     assert '<section id="advancedPanel" aria-labelledby="roomSettingsHeading">' in page
     assert '<section id="localLivePanel" aria-labelledby="localLiveHeading">' in page
     for identity in ("nameForm", "lockControls", "musicAutogain", "activity",

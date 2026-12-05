@@ -662,7 +662,14 @@ def test_network_navigation_is_available_even_without_remote_mesh():
     page = room_html()
     assert "meshNavLink" in page.ids and "meshPanel" in page.ids
     assert "meshPanel" in page.anchors
-    assert '<a id="meshNavLink" href="#meshPanel">Mesh</a>' in portal._HTML
+    from test_portal_pane_contract import room_nav_links
+
+    mesh = [(attrs, label) for attrs, label, _ in room_nav_links(portal._HTML)
+            if attrs.get("href") == "#meshPanel"]
+    assert len(mesh) == 1
+    assert mesh[0][0].get("id") == "meshNavLink"
+    assert mesh[0][1] == "Mesh"
+    assert "hidden" not in mesh[0][0]
     panel = panel_html()
     assert 'panel.hidden=false;showNetworkNavigation(true)' in panel
     assert 'panel.hidden=true;showNetworkNavigation(false)' in panel
