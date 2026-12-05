@@ -757,4 +757,44 @@ CSS += r"""
   #dashboard[data-room-blade="queuePanel"]>#peoplePanel,#dashboard[data-room-blade="peoplePanel"]>#peoplePanel{grid-column:2;align-self:start}
 }
 @media(prefers-reduced-motion:reduce){.room-card{transition:none}}
+/* Compact media-list hierarchy: retain the complete queue, not a grid of cards. */
+#appBar .brand{flex:1 1 auto;gap:10px}
+#appBar .brand .site-mark{width:50px;height:50px;flex:none}
+#appBar .brand .site-mark svg{width:34px;height:34px}
+#appBar .brand h1{font-size:1.35rem}
+#appBar .brand .sc-version{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
+#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:0;max-width:12rem;min-height:44px;padding:4px 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
+#appBar #updateBtn[data-update-state="available"]:not(:disabled){border-color:var(--warn);color:var(--warn)}
+#appBar #updateBtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#appBar .home-btn{flex:none}
+@media(max-width:560px){
+  #appBar .brand{gap:6px;min-width:0}
+  #appBar .brand .site-mark{width:38px;height:38px}
+  #appBar .brand .site-mark svg{width:28px;height:28px}
+  #appBar .brand h1{font-size:1.12rem}
+  #appBar .brand .sc-version{font-size:.69rem;line-height:1.2}
+  #appBar #updateBtn{max-width:34%;padding-inline:7px;font-size:.72rem}
+  #appBar:has(#updateBtn:not([hidden])) .bar-now{display:none}
+}
+#queuePanel #queue{gap:0;border-block:var(--hair)}
+#queuePanel #queue>.queue-item{padding:8px 4px;gap:6px;border:0;border-bottom:var(--hair);border-radius:0;background:transparent}
+#queuePanel #queue>.queue-item:first-child{border-top:0}
+#queuePanel #queue>.queue-item:last-child{border-bottom:0}
+#queuePanel #queue>.queue-item.now,#queuePanel #queue>.queue-item[aria-current="true"]{border-left:3px solid var(--accent);padding-left:10px;background:color-mix(in srgb,var(--accent) 7%,transparent)}
+#queuePanel #queue>.queue-item.incoming{border-style:solid}
+#queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px minmax(0,1fr);align-items:center}
+#queuePanel [data-queue-id] .queue-select{grid-row:1/3}
+#queuePanel [data-queue-id] .muted{line-height:1.4}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0 0 0 44px;gap:3px}
+#queuePanel .queue-actions button{padding:4px 8px;font-size:.76rem}
+#queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:0}
+#queuePanel .queue-actions button[data-queue-action="play"]{background:transparent;color:var(--accent);border:1px solid var(--line)}
+#queuePanel .queue-toolbar{gap:4px}
+#queuePanel #queueSelectionCount{flex:0 1 auto}
+#queuePanel{container-type:inline-size;container-name:queue-pane}
+@container queue-pane (min-width:650px){
+  #queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto;align-items:center}
+  #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0;max-width:350px;justify-content:flex-end}
+}
+@media(max-width:480px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
 """

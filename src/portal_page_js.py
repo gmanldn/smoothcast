@@ -542,13 +542,14 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
-    set(li.children[0].children[1],"textContent","Position "+(index+1)+" of "+rows.length+" · "+(item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"No votes")
+    set(li.children[0].children[1],"textContent",(index+1)+(item.votes?" · ▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"")
       +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
       +(item.duration?" · "+clock(item.duration):"")
       +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
       +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
     const playing=index===playingIndex;
-    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"");
+    set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
     attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
     selector.dataset.queueSelect=id;
@@ -564,7 +565,7 @@ function renderQueue(items,revision=queueRevision){
       "Play "+itemTitle+" next",
       "Remove "+itemTitle+" from Up Next",
     ];
-    const captions=[item.voted?"Voted":"Vote","Play now","↑ Earlier","↓ Later","Play next","Remove"];
+    const captions=[item.voted?"Voted":"Vote","Play now","↑","↓","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
@@ -603,7 +604,8 @@ function renderQueue(items,revision=queueRevision){
     nodes.push(more);
   }
   // A vote or metadata change must not detach every queue row.
-  const structural=queue.children.length!==nodes.length||nodes.some((node,i)=>queue.children[i]!==node);
+  const existingQueueRows=Array.from(queue.children).filter(node=>!node.dataset?.incomingId);
+  const structural=existingQueueRows.length!==nodes.length||nodes.some((node,i)=>existingQueueRows[i]!==node);
   if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
   if(structural&&focusTarget){
@@ -978,7 +980,9 @@ function paintIncoming(){
   const byId=new Map(localUploads.filter(l=>l?.transferId).map(l=>[l.transferId,l]));
   const seen=new Set(serverTransfers.map(r=>r.id));
   const rows=[];
-  if(nowRow)rows.push(nowRow);
+  // A current queue entry already carries aria-current and its own playback label.
+  // Match the authoritative queue identity, never a filename/title (repeats are valid).
+  if(nowRow&&!q.querySelector(':scope > li[data-queue-id][aria-current="true"]'))rows.push(nowRow);
   for(const r of serverTransfers){
     const own=byId.get(r.id);
     const stage=own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
@@ -3556,6 +3560,7 @@ function syncMediaSession(s){
     // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
     const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
     btn.title=d.message||"";
+    btn.dataset.updateState=d.state||"";
     delete btn.dataset.updateAction;
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
     if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.textContent=h&&h.restarts?"Update and restart page":"Update"}

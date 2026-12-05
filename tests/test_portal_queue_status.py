@@ -39,7 +39,11 @@ class Element {
   insertBefore(node,current){if(node.parent)node.remove();const i=current?this.children.indexOf(current):-1;
     if(i<0)this.children.push(node);else this.children.splice(i,0,node);node.parent=this}
   querySelectorAll(selector){return selector===":scope > li.pinned"?this.children.filter(x=>x.tag==="li"&&x.className.split(" ").includes("pinned")):[]}
-  querySelector(selector){return selector===":scope > li.empty"?this.children.find(x=>x.tag==="li"&&x.className.split(" ").includes("empty"))||null:null}
+  querySelector(selector){
+    if(selector===':scope > li[data-queue-id][aria-current="true"]')
+      return this.children.find(x=>x.dataset.queueId&&x.attrs["aria-current"]==="true")||null;
+    return selector===":scope > li.empty"?this.children.find(x=>x.tag==="li"&&x.className.split(" ").includes("empty"))||null:null
+  }
   setAttribute(name,value){this.attrs[name]=value}
   remove(){if(this.parent){const i=this.parent.children.indexOf(this);if(i>=0)this.parent.children.splice(i,1);this.parent=null}}
   get firstChild(){return this.children[0]||null}
@@ -92,6 +96,14 @@ setLocalUploads([]);flush();
 renderRoomTransfers({room_transfers:[],active:true,title:"Film.mkv",state:"BUFFERING",receiver:"TV"});flush();
 assert.equal(queue.children[0].dataset.incomingId,"now");
 assert.equal(queue.children[0].children[1].firstChild.textContent,"Buffering");
+const current=new Element("li");current.dataset.queueId="current";current.setAttribute("aria-current","true");
+const repeat=new Element("li");repeat.dataset.queueId="repeat";repeat.setAttribute("aria-current","false");
+queue.append(current,repeat);paintIncoming();
+assert.equal(queue.children.filter(row=>row.dataset.incomingId==="now").length,0,"identified current queue row replaces the pinned copy");
+assert.ok(queue.children.includes(current)&&queue.children.includes(repeat),"intentional repeat remains");
+current.remove();paintIncoming();
+assert.equal(queue.children.filter(row=>row.dataset.incomingId==="now").length,1,"external or not-yet-visible playback retains its pinned row");
+repeat.remove();
 renderRoomTransfers({room_transfers:[]});flush();
 assert.equal(queue.children.length,1);assert.equal(queue.children[0],empty);
 assert.equal(empty.hidden,false);
