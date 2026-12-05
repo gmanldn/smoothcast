@@ -1,8 +1,8 @@
 """Canonical native PyInstaller onedir build; invoked by scripts/build_release.py.
 
-Do not use --onefile: GTK resources, local media helpers and startup latency
-make an explicit folder (or macOS .app bundle) the safer release format.
-Build separately on each OS using the OS-native GTK/PyGObject interpreter.
+Do not use --onefile: local media helpers and startup latency make an explicit
+folder (or macOS .app bundle) the safer release format.
+Build separately on each OS with a supported native CPython interpreter.
 """
 import sys
 from pathlib import Path
@@ -36,28 +36,14 @@ a = Analysis(
         *collect_submodules("pychromecast"),
         # MPRIS uses lazy D-Bus imports and is supported on Linux only.
         *(collect_submodules("dbus_fast") if sys.platform == "linux" else []),
-        "gi.repository.Gtk",
-        "gi.repository.Adw",
-        "gi.repository.Gdk",
-        "gi.repository.Gio",
-        "gi.repository.GLib",
-        "gi.repository.Gst",
         "portal",
-        "cast_portal",
         # The install-state store uses stdlib sqlite3. Keep its native module
         # in every frozen OS payload instead of relying on host Python.
         "sqlite3",
         "_sqlite3",
     ],
     hookspath=[],
-    hooksconfig={
-        "gi": {
-            "icons": ["Adwaita"],
-            "themes": ["Adwaita"],
-            "languages": ["en_GB"],
-            "module-versions": {"Gtk": "4.0", "Adw": "1"},
-        },
-    },
+    excludes=["gi", "gi_lazy"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
