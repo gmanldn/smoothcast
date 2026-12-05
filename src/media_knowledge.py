@@ -156,6 +156,87 @@ class MediaKnowledge:
             self._counts["receiver_hits"] += 1
         return durations.pop()
 
+    @staticmethod
+    def _programme_key(query):
+        if (isinstance(query, tuple) and len(query) == 4 and query[0] == "programme"
+                and isinstance(query[1], str) and 1 <= len(query[1]) <= 200
+                and all(ch.isprintable() and ch not in "/\\:@" for ch in query[1])
+                and query[2:] == (0, 0)):
+            return json.dumps(("programme", " ".join(query[1].casefold().split()), 0, 0),
+                              ensure_ascii=True)
+        return None
+
+    def put_title(self, query, seconds):
+        """Provider-validated bare titles are estimates, not byte identities."""
+        self.put(identity_key(query=query) or self._programme_key(query), seconds)
+
+    def title_duration(self, query):
+        """Find previously harvested title evidence, without contacting a provider.
+
+        Exact qualified titles are preferred. Bare names may match a single
+        cached film release, but never guess an episode or select a remake.
+        Existing databases need no backfill: JSON identity prefixes are indexed.
+        """
+        exact = identity_key(query=query)
+        bare = self._programme_key(query)
+        if exact is None and bare is None:
+            return None
+        if exact is not None:
+            seconds = self.get(exact)
+            if valid(seconds):
+                return seconds
+        if not self.path.is_file():
+            return None
+        now = self.clock()
+        try:
+            with closing(self._connect()) as db:
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                candidates = set()
+                releases = set()
+                if bare:
+                    name = json.loads(bare)[1]
+                    prefix = json.dumps(("film", name), ensure_ascii=True)[:-1] + ", "
+                    # Prefix interval over the existing identity primary keys.
+                    low, high = prefix, prefix[:-1] + "!"
+                    where = "(identity=? OR (identity>=? AND identity<?))"
+                    args = (bare, low, high)
+                else:
+                    where, args = "identity=?", (exact,)
+                estimates = db.execute(
+                    "SELECT identity, seconds FROM estimates_v1 WHERE " + where
+                    + " AND schema=? AND provenance='provider' AND observed_at>? AND observed_at<=? LIMIT 65",
+                    (*args, SCHEMA, now - TTL, now)).fetchall()
+                if len(estimates) > 64:
+                    return None
+                for key, seconds in estimates:
+                    if valid(seconds):
+                        candidates.add(float(seconds))
+                        if bare and key != bare:
+                            releases.add(key)
+                if "receiver_facts_v1" in tables:
+                    rows = db.execute(
+                        "SELECT identity, facts FROM receiver_facts_v1 WHERE " + where
+                        + " AND observed_at>? AND observed_at<=? LIMIT 65",
+                        (*args, now - TTL, now)).fetchall()
+                    if len(rows) > 64:
+                        return None
+                    for key, raw in rows:
+                        facts = json.loads(raw)
+                        if not isinstance(facts, dict):
+                            continue
+                        seconds = facts.get("duration")
+                        if facts.get("stream_type") == "LIVE" or not valid(seconds):
+                            continue
+                        candidates.add(float(seconds))
+                        if bare and key != bare:
+                            releases.add(key)
+                if len(releases) > 1 or len(candidates) != 1:
+                    return None
+                return candidates.pop()
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            return None
+
     def record_observation(self, identity, payload):
         """Keep distinct receiver-reported variants; never populate estimate authority."""
         if not isinstance(identity, str) or len(identity) > 2048 or not isinstance(payload, str) or len(payload) > 4096:
