@@ -74,14 +74,6 @@ class HistoricalFeatureTests(unittest.TestCase):
         self.assertEqual(fake.enqueued, [["/b.mp4", "/c.mp4"]])
         self.assertEqual(fake.presented, 1)
 
-    @requires_gui_modules("cast_queue.py")
-    def test_queue_search_filters_without_reordering(self):
-        search = main_window_methods()["_on_queue_search"]
-        self.assertIn("queue_search", search)
-        self.assertNotIn("self.queue.sort", search)
-        self.assertNotIn("self.queue =", search)
-        self.assertNotIn("self.queue.remove", search)
-
     def test_theatre_mode_toggles_maximise(self):
         theatre = main_window_methods()["_toggle_theater"]
         self.assertIn("is_maximized()", theatre)

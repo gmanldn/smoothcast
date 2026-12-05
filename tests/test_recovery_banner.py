@@ -64,14 +64,6 @@ def test_native_banner_follows_watchdog_without_redundant_redraws():
     assert not w.recovery_banner.visible
 
 
-def test_native_window_builds_the_banner():
-    tree = ast.parse((SRC / "cast_ui.py").read_text(encoding="utf-8"))
-    built = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
-             and dotted(n.value.func) == "Gtk.Label"
-             and any(dotted(t) == "self.recovery_banner" for t in n.targets)]
-    assert built, "native window no longer builds self.recovery_banner"
-
-
 def test_defaults_detect_stalls_fast_and_allow_two_restarts():
     w = StreamWatchdog()
     assert (w.encoder_timeout, w.receiver_timeout, w.max_restarts) == (12.0, 20.0, 2)

@@ -58,19 +58,6 @@ def test_available_update_exposes_exact_target_version(tmp_path):
     assert snapshot["target_version"] == f"v3.4.5+g{revision[:12]}"
 
 
-def test_front_page_update_button_is_in_the_global_header():
-    from pathlib import Path
-
-    src = Path(__file__).resolve().parents[1] / "src"
-    panel = (src / "panel_ui.py").read_text(encoding="utf-8")
-    room = (src / "cast_ui.py").read_text(encoding="utf-8")
-    mesh = (src / "mesh_ui.py").read_text(encoding="utf-8")
-    assert "self._update_button = update_button.UpdateButton(self)" in panel
-    assert "header.pack_end(self._update_button.button)" in panel
-    assert "mesh_ui.build_button(self)" in room
-    assert "update_button.UpdateButton" not in mesh
-
-
 def test_up_to_date_and_dirty_checkout_never_offer_update(tmp_path):
     assert not ua.UpdateRunner(tmp_path, git=git_table(behind="0")).check()["can_update"]
     r = ua.UpdateRunner(tmp_path, git=git_table(dirty=" M x"))

@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT / "src"))
 import castctl
 import config_control
 import streamer
-from test_discovery_identity import device, window
 
 
 def test_default_device_is_empty_and_survives_config_loading():
@@ -55,40 +54,50 @@ def test_streamer_rejects_a_blank_device_before_any_process(starter):
     popen.assert_not_called()
 
 
-def names_in(dropdown):
-    model = dropdown.model
-    return [model.get_string(i) for i in range(model.get_n_items())]
+def _directory(devices=()):
+    """A windowless receiver directory over an injected scan: no LAN, nothing saved yet."""
+    import cast_contract
+    import headless_discovery
+    import headless_owner
+
+    cfg = {"device": "", "device_uuid": ""}
+    saved, ports = [], []
+
+    class Port:
+        def __init__(self, address):
+            self.name = address
+            ports.append(self)
+
+        def close(self):
+            pass
+
+    owner = headless_owner.HeadlessOwner()
+    directory = headless_discovery.ReceiverDirectory(
+        owner, cfg, lambda current: saved.append(dict(current)),
+        scan_source=lambda: (list(devices), []), port_factory=Port,
+        run=lambda work, done, failed, domain="": done(work()))
+    return directory, owner, cfg, saved, ports, cast_contract
 
 
-def test_first_run_scan_shows_a_placeholder_and_saves_nothing_until_the_user_picks():
-    import cast_targets
-    w, saves = window(name="", uuid="")
-    w._scan_done([device("Kitchen", "uuid-a")])
-    assert w.cfg["device"] == ""
-    # GTK's DropDown cannot show "nothing selected" over a non-empty list, so the
-    # placeholder row is what is selected (verified with real widgets by scripts/gui_checks.py).
-    assert names_in(w.device_dropdown) == [cast_targets.CHOOSE_RECEIVER, "Kitchen"]
-    assert w.device_dropdown.selected == 0
-    assert w.badges[-1] == "NOT FOUND"  # existing "choose another receiver" prompt
-    assert saves == []
+def test_first_run_scan_lists_receivers_but_selects_and_saves_nothing_until_the_user_picks():
+    import cast_contract
+    kitchen = cast_contract.Device("Kitchen", "192.168.1.20", 8009, "Chromecast", "Google", "uuid-a")
+    directory, owner, cfg, saved, ports, _ = _directory([kitchen])
+    directory.refresh()
+    assert cfg["device"] == "" and saved == [] and ports == []
+    assert owner.snapshot()["receiver"] in ("", None)  # nothing is commanded
+    assert [(row["name"], row["selected"]) for row in directory.rows()] == [("Kitchen", False)]
+    directory.select(directory.rows()[0]["id"])  # the user picks Kitchen
+    assert cfg["device"] == "Kitchen" and saved[-1]["device"] == "Kitchen"
+    assert [port.name for port in ports] == ["192.168.1.20:8009"]
 
 
-def test_selecting_the_placeholder_never_becomes_a_receiver_but_a_real_pick_is_saved():
-    w, saves = window(name="", uuid="")
-    w._scan_done([device("Kitchen", "uuid-a")])
-    w._on_device_selected(w.device_dropdown, None)             # the placeholder row
-    assert w.cfg["device"] == "" and saves == [] and w.polls == 0
-    w.device_dropdown.selected = 1                              # the user picks Kitchen
-    w._on_device_selected(w.device_dropdown, None)
-    assert w.cfg["device"] == "Kitchen"
-
-
-def test_first_run_with_no_receivers_reports_not_found():
-    import cast_targets
-    w, _ = window(name="", uuid="")
-    w._scan_done([])
-    assert w.badges[-1] == "NOT FOUND"
-    assert names_in(w.device_dropdown) == [cast_targets.CHOOSE_RECEIVER]
+def test_first_run_with_no_receivers_reports_none_and_commands_nothing():
+    directory, owner, cfg, saved, ports, _ = _directory([])
+    directory.refresh()
+    assert directory.rows() == [] and directory.view()["receivers"] == []
+    assert cfg["device"] == "" and saved == [] and ports == []
+    assert owner.snapshot()["receiver"] in ("", None)
 
 
 def test_select_index_adds_saved_device_and_uses_a_placeholder_when_unset():

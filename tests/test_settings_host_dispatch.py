@@ -1,4 +1,4 @@
-"""Host-only appearance setting dispatch stays narrow and runs on GTK owner."""
+"""Host-only setting dispatch stays narrow and runs on the owner (#2007: windowless host)."""
 from __future__ import annotations
 
 import ast
@@ -6,10 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import cast_portal
-import cast_portal_host
+import headless_owner
+import headless_portal
 import portal_host_core
-import cast_widgets
+import portal_host_ops
+import config_defaults
 import portal
 import preference_choices
 import settings_catalog
@@ -27,57 +28,56 @@ class _HostServer:
         return self.is_host
 
 
-class _Window:
-    """Bare window double; the portal controller is bound onto it."""
+class _RecordingEffects:
+    """Host-settings effects port: records what the view layer is told to apply."""
+
+    def __init__(self):
+        self.events = []
+
+    def color_scheme(self, value):
+        self.events.append(("color_scheme", value))
+
+    def auto_theme(self):
+        self.events.append(("auto_theme", None))
+
+    def accent(self, value):
+        self.events.append(("accent", value))
+
+    def density(self, value):
+        self.events.append(("density", value))
+
+    def widget(self, key, value):
+        self.events.append(("widget", key, value))
+
+    def saved(self):
+        self.events.append(("saved", None))
 
 
 def _window(is_host=True):
-    window = _Window()
-    window._portal_handle = cast_portal.PortalController(window)._portal_handle
-    window._closing = False
-    window._syncing = False
-    window._sync_host_setting_widgets = cast_portal_host.PortalHostController(
-        window)._sync_host_setting_widgets
-    window._portal = SimpleNamespace(server=_HostServer(is_host))
-    window.cfg = {
+    """The production windowless portal host, serving a fake room server."""
+    saved = []
+    cfg = {
         "color_scheme": "prefer-dark", "auto_theme": True,
         "accent": "default", "density": "comfortable",
         "autonext": False, "loop": False, "loop_all": False,
     }
-    window.app = SimpleNamespace(
-        scheme_action=SimpleNamespace(state=None, set_state=lambda value: setattr(
-            window.app.scheme_action, "state", value)),
-        apply_accent=lambda value: setattr(window.app, "accent", value),
-        apply_density=lambda value: setattr(window.app, "density", value),
-    )
-    window._apply_color_scheme = lambda: setattr(window, "scheme_applied", True)
-    window._refresh_responsive_layout = lambda: setattr(window, "density_applied", True)
-    window.autonext_switch = SimpleNamespace(
-        active=False, set_active=lambda value: setattr(window.autonext_switch, "active", value))
-    for name in ("quality_dropdown", "audio_dropdown", "loudness_dropdown", "rotation_dropdown"):
-        setattr(window, name, SimpleNamespace(selected=None, set_selected=lambda value, n=name: setattr(
-            getattr(window, n), "selected", value)))
-    for name in ("direct_switch", "keep_switch", "burn_switch", "music_autogain_switch"):
-        setattr(window, name, SimpleNamespace(active=None, set_active=lambda value, n=name: setattr(
-            getattr(window, n), "active", value)))
-    window.gain_spin = SimpleNamespace(value=None, set_value=lambda value: setattr(
-        window.gain_spin, "value", value))
-    window._preferences_window = SimpleNamespace(sync_from_owner=lambda: setattr(
-        window, "preferences_synced", True))
+    window = headless_portal.HeadlessPortalHost(
+        headless_owner.HeadlessOwner(), cfg=cfg, save=lambda current: saved.append(dict(current)))
+    window.saved = saved
+    window._portal = SimpleNamespace(server=_HostServer(is_host))
     return window
 
 
-def test_host_settings_owner_dispatch_applies_and_persists_allowlisted_values(monkeypatch):
+def test_host_settings_owner_dispatch_applies_and_persists_allowlisted_values():
     window = _window()
-    saved = []
-    monkeypatch.setattr(cast_portal, "save_config", lambda cfg: saved.append(dict(cfg)))
+    saved = window.saved
     key = "a" * 64
 
     values = window._portal_handle("settings_update", {
         "_portal_auth_key": key, "key": "color_scheme", "value": "force-light",
     })
     assert values["color_scheme"] == "force-light" and values["auto_theme"] is False
-    assert window.scheme_applied and window.preferences_synced and saved[-1]["auto_theme"] is False
+    assert saved[-1]["auto_theme"] is False
 
     window._portal_handle("settings_update", {
         "_portal_auth_key": key, "key": "accent", "value": "teal",
@@ -89,10 +89,33 @@ def test_host_settings_owner_dispatch_applies_and_persists_allowlisted_values(mo
         window._portal_handle("settings_update", {
             "_portal_auth_key": key, "key": setting, "value": True,
         })
-    assert window.app.accent == "teal" and window.app.density == "compact"
-    assert window.density_applied and window.autonext_switch.active
+    assert window.cfg["accent"] == "teal" and window.cfg["density"] == "compact"
     assert all(window.cfg[key] is True for key in ("autonext", "loop", "loop_all"))
     assert len(saved) == 6
+
+
+def test_host_settings_tell_the_view_layer_what_changed_then_persist():
+    effects, saved = _RecordingEffects(), []
+    cfg = {"color_scheme": "prefer-dark", "auto_theme": True, "accent": "default",
+           "density": "comfortable", "autonext": False}
+
+    def update(key, value):
+        return portal_host_ops.settings_update(
+            cfg, {"key": key, "value": value}, save=lambda c: saved.append(dict(c)),
+            effects=effects)
+
+    update("color_scheme", "force-light")
+    assert effects.events == [("color_scheme", "force-light"),
+                              ("widget", "color_scheme", "force-light"), ("saved", None)]
+    assert saved[-1]["auto_theme"] is False  # a fixed scheme ends time-of-day switching
+    effects.events.clear()
+    update("accent", "teal")
+    update("density", "compact")
+    update("autonext", True)
+    assert [event[0] for event in effects.events] == [
+        "accent", "widget", "saved", "density", "widget", "saved", "widget", "saved"]
+    assert ("widget", "autonext", True) in effects.events and cfg["autonext"] is True
+    assert len(saved) == 4
 
 
 def test_host_settings_owner_dispatch_rejects_guest_and_unknown_key_without_mutation():
@@ -113,24 +136,14 @@ def test_host_settings_owner_dispatch_rejects_guest_and_unknown_key_without_muta
     assert invalid.value.status == 400 and window.cfg == before
 
 
-def test_host_control_choices_and_defaults_match_desktop_preferences():
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    gtk_paths = (list((root / "src").glob("*preferences*ui.py"))
-                 + [root / "src/cast_settings.py", root / "src/join_slate_ui.py"])
-    gtk_preferences = "\n".join(
-        node.value
-        for path in gtk_paths
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    )
+def test_host_control_choices_and_defaults_match_the_catalogue():
+    # The native Preferences pages this compared titles against were deleted with the GTK
+    # window (#2007 cutover); the catalogue is now the only description of each control.
     html = settings_catalog.host_controls_html()
     for key, descriptor in settings_catalog.HOST_CONTROLS.items():
         if not descriptor.get("web_only"):
-            assert cast_widgets.DEFAULTS[key] == descriptor["default"]
-            assert descriptor["title"] in gtk_preferences
-            assert descriptor["description"] in gtk_preferences
+            assert config_defaults.DEFAULTS[key] == descriptor["default"]
+            assert descriptor["title"] and descriptor["description"]
         assert descriptor["group"] in {group for page, groups in settings_catalog.PREFERENCES
                                         for group, _summary in groups}
         assert descriptor["apply_timing"]
@@ -174,18 +187,20 @@ def _desktop_preference_keys() -> set[str]:
                     root / "src/library_folders_ui.py"])
     literals: set[str] = set()
     indirect_modules: set[str] = set()
-    for path in gtk_paths:
+    # The native pages were deleted at the GTK cutover (#2007); parity ratchets never fail on
+    # deletion, so only pages that still exist are scanned.
+    for path in (path for path in gtk_paths if path.is_file()):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 literals.add(node.value)
             elif (isinstance(node, ast.Attribute) and node.attr == "CONFIG_KEY"
                   and isinstance(node.value, ast.Name)):
                 indirect_modules.add(node.value.id)
-    keys = literals & set(cast_widgets.DEFAULTS)
+    keys = literals & set(config_defaults.DEFAULTS)
     keys -= set(STORAGE_ONLY)
     for name in sorted(indirect_modules):
         # A ``CONFIG_KEY`` is a config key by construction, whether or not it has a
-        # ``cast_widgets.DEFAULTS`` entry (upload storage does not).
+        # ``config_defaults.DEFAULTS`` entry (upload storage does not).
         key = getattr(importlib.import_module(name), "CONFIG_KEY", None)
         if isinstance(key, str) and key not in STORAGE_ONLY:
             keys.add(key)
@@ -205,8 +220,19 @@ def test_every_desktop_preference_is_covered_by_the_web_catalogue():
     # default, or a key a dedicated module owns (upload storage is not a default).
     import storage_folder
 
-    declared = set(cast_widgets.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    declared = set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
     assert set(settings_catalog.HOST_LOCAL_ONLY) <= declared
+
+
+def test_every_host_local_exemption_names_a_real_config_key():
+    # The desktop-Preferences parity scan (#635) read the native pages, which went with the GTK
+    # window (#2007); the exemptions must still name real keys, never an invention: a declared
+    # default, or a key a dedicated module owns (upload storage is not a default).
+    import storage_folder
+
+    declared = set(config_defaults.DEFAULTS) | {storage_folder.CONFIG_KEY}
+    assert set(settings_catalog.HOST_LOCAL_ONLY) <= declared
+    assert not set(settings_catalog.HOST_LOCAL_ONLY) & set(settings_catalog.HOST_CONTROLS)
 
 
 def test_computer_only_settings_are_listed_read_only_for_the_browser():
@@ -240,11 +266,9 @@ def test_host_controls_follow_the_desktop_page_and_group_order():
         assert f'aria-describedby="hostSetting-{key}-help"' in html
 
 
-def test_host_playback_and_caption_preferences_sync_with_desktop_controls(monkeypatch):
-    window = _window()
-    saved = []
-    monkeypatch.setattr(cast_portal, "save_config", lambda cfg: saved.append(dict(cfg)))
-    key = "a" * 64
+def test_host_playback_and_caption_preferences_persist_and_reach_the_view_layer():
+    effects, saved = _RecordingEffects(), []
+    cfg = dict(config_defaults.DEFAULTS)
     changes = {
         "quality": "high", "rotation": 180, "aspect_override": "fit",
         "direct": False, "keep_streaming": False, "auto_crop": True,
@@ -253,21 +277,14 @@ def test_host_playback_and_caption_preferences_sync_with_desktop_controls(monkey
         "burn_subs": True, "subtitle_style": "large",
     }
     for name, value in changes.items():
-        window._portal_handle("settings_update", {
-            "_portal_auth_key": key, "key": name, "value": value,
-        })
-    assert {name: window.cfg[name] for name in changes} == changes
-    assert window.cfg["quality_auto"] is False
-    assert window.quality_dropdown.selected == 0
-    assert window.rotation_dropdown.selected == 2
-    assert window.audio_dropdown.selected == 2
-    assert window.loudness_dropdown.selected == 1
-    assert window.gain_spin.value == 12.0
-    assert window.direct_switch.active is False
-    assert window.keep_switch.active is False
-    assert window.burn_switch.active is True
-    assert window.music_autogain_switch.active is True
+        portal_host_ops.settings_update(
+            cfg, {"key": name, "value": value}, save=lambda c: saved.append(dict(c)),
+            effects=effects)
+    assert {name: cfg[name] for name in changes} == changes
+    assert cfg["quality_auto"] is False
+    assert [event[1:] for event in effects.events if event[0] == "widget"] == list(changes.items())
     assert len(saved) == len(changes)
+    assert [event for event in effects.events if event[0] == "saved"] == [("saved", None)] * len(changes)
 
 
 @pytest.mark.parametrize("value", [-1, 25, "nan", True, None])
@@ -281,6 +298,12 @@ def test_web_rotation_select_preserves_integer_preference_type():
     with pytest.raises(settings_catalog.HostSettingError, match="listed options"):
         settings_catalog.validate_host_setting("rotation", "91")
 
+
+
+def _update_host():
+    """The slice of a host the updater attachment reads: config, session and the room server."""
+    return SimpleNamespace(cfg={}, session=None, stream=None,
+                           _portal=SimpleNamespace(server=SimpleNamespace(update_runner=None)))
 
 
 @pytest.mark.parametrize("failure", [ImportError, OSError, SyntaxError])
@@ -298,9 +321,8 @@ def test_installed_updater_bootstrap_failure_never_falls_back_to_checkout(tmp_pa
 
     monkeypatch.setattr(update_managed, "_load_setup_module", fail)
     monkeypatch.setattr(update_action, "UpdateRunner", forbidden)
-    window = _window()
-    controller = cast_portal_host.PortalHostController(window)
-    controller._attach_update_runner()
+    window = _update_host()
+    portal_host_core.attach_update_runner(window, quit_app=lambda: None)
     runner = window.update_runner
     assert runner is window._portal.server.update_runner
     assert runner.check()["state"] == "blocked"
@@ -327,8 +349,8 @@ def test_checkout_still_selects_checkout_updater(tmp_path, monkeypatch):
         return object()
 
     monkeypatch.setattr(update_action, "UpdateRunner", checkout)
-    window = _window()
-    cast_portal_host.PortalHostController(window)._attach_update_runner()
+    window = _update_host()
+    portal_host_core.attach_update_runner(window, quit_app=lambda: None)
     assert selected == [tmp_path]
     assert window.update_runner is window._portal.server.update_runner
 

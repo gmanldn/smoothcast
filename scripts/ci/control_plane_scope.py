@@ -16,7 +16,7 @@ INPUTS = (
     "tests/test_integration_queue_json.py", "tests/test_batch_certify.py",
     "tests/test_control_plane_scope.py", "tests/conftest.py",
     "conftest.py", "pytest.ini", "setup.cfg", "setup.py", "pyproject.toml",
-    "src/cast_app_lifecycle.py", "src/cli.py", "src/commit_identity.py",
+    "src/runtime_staleness.py", "src/cli.py", "src/commit_identity.py",
     ".github/workflows/agent-control-plane.yml",
 )
 PATCH = re.compile(r"^(PATCH[ \t]*=[ \t]*)([0-9]+)([ \t]*)$", re.M)

@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
-from types import SimpleNamespace
 
 import pytest
 
 import error_banner
-import error_banner_ui
 import errors
 import failure_boundary
 
@@ -64,38 +61,11 @@ def test_recent_history_is_bounded_to_the_last_few_codes():
     assert text.count("- media.unavailable") == 3
 
 
-def test_ui_details_dialog_never_exposes_tracebacks_or_exception_arguments(monkeypatch):
-    presented = []
-
-    class Dialog:
-        @classmethod
-        def new(cls, title, body):
-            return cls(title, body)
-
-        def __init__(self, title, body):
-            self.title, self.body = title, body
-
-        def add_response(self, *_args):
-            pass
-
-        def set_default_response(self, *_args):
-            pass
-
-        def connect(self, *_args):
-            pass
-
-        def present(self, _window):
-            presented.append((self.title, self.body))
-
-    adw = SimpleNamespace(AlertDialog=Dialog,
-                          ResponseAppearance=SimpleNamespace(SUGGESTED="suggested"))
-    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace(repository=SimpleNamespace(Adw=adw)))
-    monkeypatch.setitem(sys.modules, "gi.repository", SimpleNamespace(Adw=adw))
+def test_details_text_never_exposes_tracebacks_or_exception_arguments():
     canary = "Traceback /home/sam/private-film.mkv token=secret-value"
-    error_banner_ui.show_details(SimpleNamespace(), _failure("media.unavailable", canary))
-
-    assert len(presented) == 1
-    title, body = presented[0]
+    banner = error_banner.build(_failure("media.unavailable", canary))
+    body = error_banner.details_text(banner)
+    title = banner.message
     assert title and "How to fix it:" in body and "Code: media.unavailable" in body
     assert all(value not in title + body for value in (
         "Traceback", "/home/sam", "private-film.mkv", "secret-value"))
@@ -114,26 +84,6 @@ def test_unknown_diagnostic_code_uses_catalogue_fallback():
     text = error_banner.diagnostics_text(failure, recent=[])
     assert f"Code: {errors.FALLBACK.code}" in text
     assert "private.unknown" not in text
-
-
-def test_desktop_store_notice_toast_for_future_and_corrupt(monkeypatch):
-    """Native-window glue for the set-aside notice, moved out of store_notice; goes with GTK (#3384)."""
-    import store
-    shown = []
-    monkeypatch.setattr(error_banner_ui, "present", lambda w, f: shown.append(f.code))
-    toasts = []
-    window = SimpleNamespace(toast=lambda t, error=False: toasts.append(t))
-    monkeypatch.setattr(store, "QUARANTINED", ["bad.json"])
-    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
-    error_banner_ui.announce_store_notice(window)
-    assert shown == ["app.store_corrupt_set_aside"] and not toasts
-    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", ["new.json"])
-    error_banner_ui.announce_store_notice(window)
-    assert shown[-1] == "app.store_future_schema" and not toasts
-    monkeypatch.setattr(store, "QUARANTINED", [])
-    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
-    error_banner_ui.announce_store_notice(window)
-    assert len(shown) == 2
 
 
 def test_store_notice_no_longer_imports_the_gtk_glue():

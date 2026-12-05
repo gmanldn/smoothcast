@@ -59,9 +59,19 @@ def test_the_matrix_covers_every_area_and_state():
 
 
 def test_desktop_markers_still_exist():
+    """A row's desktop source must still hold its marker, unless that native module was retired.
+
+    The GTK window and its modules were deleted at the cutover (#2007); such rows keep their
+    desktop cell as history (the browser column is what the ratchet below enforces), while a
+    desktop cell naming a surviving module is still checked in full.
+    """
+    import gui_source
+    retired = gui_source.absent_modules()
     for area, desktop, _browser, _state in _rows():
         path, _, marker = desktop.partition("::")
         marker = marker.strip("`")
+        if Path(path.strip("`")).name in retired:
+            continue
         source = ROOT / path.strip("`")
         assert source.is_file(), (area, path)
         if marker:

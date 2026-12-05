@@ -137,48 +137,6 @@ def test_authenticated_room_people_attach_to_local_diagram_only():
     assert "Sam &amp; Jo" in svg and "Away" not in svg
 
 
-def test_gtk_profiles_render_only_visible_changed_snapshots():
-    # Exercise the actual methods without importing GTK or constructing a window.
-    import ast
-    from pathlib import Path
-    from types import SimpleNamespace
-
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "src/mesh_ui.py").read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NetworkPopover")
-    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef)
-               and n.name in {"show_profiles", "_render_profiles"}]
-    ns = {}
-    exec(compile(ast.Module(body=methods, type_ignores=[]), "<mesh profiles>", "exec"), ns)
-    visibility = {"mapped": False, "expanded": False}
-    calls = []
-    owner = SimpleNamespace(
-        _pending_profiles=(), _rendered_profiles=None,
-        _profile_expander=SimpleNamespace(
-            get_mapped=lambda: visibility["mapped"],
-            get_expanded=lambda: visibility["expanded"]),
-        _paint_profiles=calls.append,
-    )
-    owner._render_profiles = lambda *args: ns["_render_profiles"](owner, *args)
-    def show(profiles):
-        ns["show_profiles"](owner, profiles)
-    show(["old"])
-    show(["latest"])
-    assert calls == []
-    visibility["mapped"] = True
-    show(["latest"])
-    assert calls == []
-    visibility["expanded"] = True
-    owner._render_profiles()
-    show(["latest"])
-    assert calls == [("latest",)]
-    visibility["mapped"] = False
-    show(["new"])
-    assert len(calls) == 1
-    visibility["mapped"] = True
-    owner._render_profiles()
-    assert calls == [("latest",), ("new",)]
-
-
 def test_uptime_text_is_plain_and_never_wrong():
     t = node_profile.uptime_text
     assert t(1000, 1000 + 30) == "under a minute"
@@ -204,19 +162,11 @@ def test_profile_shows_uptime_only_when_the_clock_is_given():
     assert node_profile.as_dict(p)["uptime"] == "2 h 0 min"
 
 
-def test_profile_exposes_reported_platform_and_gtk_description():
+def test_profile_exposes_reported_platform():
     r = rec(platform="Linux")
     p = node_profile.profile(r)
     assert p.platform == "Linux"
     assert node_profile.as_dict(p)["platform"] == "Linux"
-    import ast
-    from pathlib import Path
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "src/mesh_ui.py").read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NetworkPopover")
-    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "describe")
-    ns = {"node_profile": node_profile}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), "<mesh describe>", "exec"), ns)
-    assert "Platform: Linux" in ns["describe"](p)
 
 
 def test_long_legend_line_is_clipped_but_full_text_kept_in_title():

@@ -15,8 +15,8 @@ LOG = """import time: self [us] | cumulative | imported package
 import time:       100 |        100 |       json
 import time:      9000 |      45000 |       zeroconf
 import time:       500 |      46000 |     peer_discovery
-import time:       300 |      50000 |   cast_portal
-import time:       200 |      52000 | cast_control
+import time:       300 |      50000 |   headless_portal
+import time:       200 |      52000 | sc_core_daemon
 """
 
 
@@ -26,7 +26,7 @@ def rows():
 
 def test_parse_reads_depth_and_cumulative_time():
     parsed = rows()
-    assert parsed[-1] == (200, 52000, 0, "cast_control")
+    assert parsed[-1] == (200, 52000, 0, "sc_core_daemon")
     assert [r[2] for r in parsed] == [3, 3, 2, 1, 0]
 
 
@@ -34,7 +34,7 @@ def test_a_denylisted_import_is_reported_with_who_imported_it():
     report = ib.evaluate(rows())
     assert report["import_ms"] == 52.0 and report["modules"] == 5
     (problem,) = report["problems"]
-    assert "zeroconf is imported at startup (zeroconf <- peer_discovery <- cast_portal <- cast_control)" \
+    assert "zeroconf is imported at startup (zeroconf <- peer_discovery <- headless_portal <- sc_core_daemon)" \
         in problem
 
 
@@ -60,7 +60,7 @@ def test_deferred_modules_are_lazy_in_source():
     forbidden = {
         "peer_discovery.py": "from zeroconf import",
         "lan_interfaces.py": "\nimport psutil\n",
-        "cast_portal_host.py": "\nimport mesh_library\n",
+        "portal_host_core.py": "\nimport mesh_library\n",
         "library_replication.py": "\nimport library_index_v2\n",
     }
     for name, needle in forbidden.items():
@@ -92,12 +92,11 @@ def test_peer_discovery_still_works_with_lazy_zeroconf(monkeypatch):
     assert calls == ["zc", "reg", "browse"]
 
 
-def test_real_gui_entry_import_meets_the_budget():
-    pytest.importorskip("gi")
+def test_daemon_entry_import_meets_the_budget():
     try:
         report = ib.evaluate(ib.parse(ib.measure()), slack=3.0)   # generous: this is a unit-test box
     except (RuntimeError, subprocess.SubprocessError) as exc:
-        pytest.skip(f"GUI entry module cannot be imported here: {exc}")
+        pytest.skip(f"daemon entry module cannot be imported here: {exc}")
     assert report["problems"] == [], report
 
 
@@ -148,17 +147,3 @@ def test_diagnostics_report_the_startup_timeline_without_private_data():
     assert payload["startup"]["budget_ms"] == 800.0 and "interactive" in payload["startup"]["marks_ms"]
     assert all(isinstance(v, float) for v in payload["startup"]["marks_ms"].values())
     st.reset()
-
-
-def test_gui_entry_records_the_timeline_marks_on_activation():
-    text = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
-    assert text.index("import startup_timeline") < text.index("import gi")        # its clock starts first
-    for needle in ('mark("activate")', 'mark("window_built")', 'mark("presented")',
-                   'clock.connect("after-paint", self._after_first_paint, window)',
-                   'mark("first_frame")',
-                   # Idle callbacks run inside the failure boundary (#512).
-                   "GLib.idle_add(self._guard_glib(self._after_paint_idle), window)",
-                   "startup_timeline.mark_idle()",
-                   "GLib.idle_add(self._guard_glib(self._start_optional_services), window,",
-                   "priority=GLib.PRIORITY_LOW)"):
-        assert needle in text

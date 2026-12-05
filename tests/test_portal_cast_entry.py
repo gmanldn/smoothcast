@@ -83,7 +83,7 @@ def test_existing_upload_and_cast_flow_untouched():
     ("192.168.1.4", "IDLE", True, {"player_state": "IDLE"}, True),
 ])
 def test_web_cast_confirmation_needs_a_valid_route(host, state, manual, info, allowed):
-    from cast_portal_room import PortalRoomController
+    import portal_room_core
 
     receiver = host if manual else "Living Room TV"
     window = SimpleNamespace(
@@ -91,12 +91,11 @@ def test_web_cast_confirmation_needs_a_valid_route(host, state, manual, info, al
         device_state=state, cfg={"cast_targets": [host] if manual else []},
         session=None, external=False, busy=False,
     )
-    controller = PortalRoomController(window, glib=SimpleNamespace(), save=lambda _cfg: None)
     if allowed:
-        result = controller._portal_upload_target()
+        result = portal_room_core.upload_target(window)
         assert result["receiver"] == receiver
         assert len(result["target_id"]) == 64
         assert result["active"] is False
     else:
         with pytest.raises(portal.PortalRequestError, match="No reachable room receiver"):
-            controller._portal_upload_target()
+            portal_room_core.upload_target(window)

@@ -233,7 +233,10 @@ _QUEUE_METHODS = ("_submit_queue", "_pin_upload_paths", "_release_upload_pins", 
 _SELECTION_METHODS = ("set_selection", "_retire_unqueued_preview")
 _LIFECYCLE_METHODS = ("_cast_preflight_failed", "_stop_sc_core", "_frame_step",
                       "_finish_delayed_close", "_toggle_loop_all", "_shuffle_queue")
-_AV_METHODS = ("_resolve_subs", "_active_subs", "_cached_subs")
+_AV_METHODS = ("_resolve_subs", "_active_subs", "_cached_subs", "_subs_status_text",
+               "_apply_audio_track_choice", "_apply_subtitle_track_choice", "_apply_picture_choice",
+               "_apply_volume_icon", "_commit_volume", "_reject_volume", "_nudge_volume",
+               "_on_mute")
 
 
 class HeadlessHost(SessionMixin):
@@ -485,6 +488,11 @@ class HeadlessHost(SessionMixin):
 
     def _dlna_renderer(self, device: str | None = None):
         return self._dlna_by_key.get(device or self._device())
+
+    def _volume_control_available(self) -> bool:
+        """Cast always has volume; a DLNA renderer only with RenderingControl."""
+        return not self._device().startswith("DLNA · ") or getattr(
+            self._dlna_renderer(), "supports_rendering_control", False)
 
     def _device_host(self, device: str) -> str | None:
         renderer = self._dlna_renderer(device)

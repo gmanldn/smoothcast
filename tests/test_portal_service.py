@@ -72,7 +72,7 @@ def test_unhealthy_portal_is_stopped_and_restart_is_backed_off():
     window = SimpleNamespace(
         _closing=False, _portal_ip="192.168.1.2", _portal=object(),
         _portal_service=service, _portal_restart_backoff=policy,
-        session=object(), portal_status_label=Mock(),
+        session=object(),
     )
     session = window.session
     window._stop_portal = Mock(side_effect=lambda: setattr(window, "_portal_service", None))
@@ -81,7 +81,4 @@ def test_unhealthy_portal_is_stopped_and_restart_is_backed_off():
     window._stop_portal.assert_called_once_with()
     assert window._portal_service is None
     assert window.session is session
-    window.portal_status_label.set_text.assert_called_once_with(
-        "The web room is recovering; an active cast is left running."
-    )
     assert not policy.ready()

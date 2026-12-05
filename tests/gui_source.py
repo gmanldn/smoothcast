@@ -92,6 +92,10 @@ NATIVE_MODULES = frozenset(GUI_MODULES) | OTHER_NATIVE_MODULES
 # Simulate the deletion without touching a file: ``SMOOTHCAST_GUI_ABSENT=doomed`` hides every
 # DOOMED_GUI_MODULES entry, a comma list hides just those names.  Real missing files count too.
 ABSENT_ENV = "SMOOTHCAST_GUI_ABSENT"
+# Still on disk under a native name but no longer the native module: since the cutover
+# (#2007) src/cast_control.py is a GTK-free bridge for pre-cutover launchers and updaters,
+# so its native window source is gone and readers of it must skip like any deleted module.
+BRIDGES = frozenset({"cast_control.py"})
 # requires_gui_modules(ANY_DOOMED): the assertions scan combined source text; skip if any doomed module is gone.
 ANY_DOOMED = "doomed"
 
@@ -104,7 +108,7 @@ def absent_modules() -> frozenset[str]:
     unknown = simulated - NATIVE_MODULES
     if unknown:
         raise ValueError(f"{ABSENT_ENV} names modules outside the native set: {sorted(unknown)}")
-    return simulated | {name for name in NATIVE_MODULES if not (ROOT / "src" / name).exists()}
+    return simulated | BRIDGES | {name for name in NATIVE_MODULES if not (ROOT / "src" / name).exists()}
 
 
 def requires_gui_modules(*names: str):

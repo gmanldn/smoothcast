@@ -29,12 +29,7 @@ VERDICTS = {"DELETE", "MOVE-FIRST", "KEEP-EDIT"}
 
 # Shrink-only: (importer, doomed module with verdict DELETE). Each pair is a blocker that
 # the move-first PRs (manifest section E, PR 2) remove; nothing new may join.
-ALLOWED_OUTSIDE_IMPORTERS = frozenset({
-    ("scripts/gui_checks_child.py", "cast_control"),
-    ("scripts/gui_checks_child.py", "mesh_ui"),
-    ("scripts/gui_checks_child.py", "panel_ui"),
-    ("scripts/gui_checks_child.py", "text_fit"),
-})
+ALLOWED_OUTSIDE_IMPORTERS: frozenset[tuple[str, str]] = frozenset()
 
 _ROOT_FILES = {"sc.py", "AGENTS.md", "CLAUDE.md", "README.md", "pyproject.toml", "setup.py"}
 _PREFIXES = ("src/", "tests/", "scripts/", "setup/", "packaging/", ".github/", "docs/")

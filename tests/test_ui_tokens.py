@@ -65,23 +65,15 @@ def test_snap_space():
         b".a { padding: 4px 12px; margin-top: 2px; }"
 
 
-def test_room_sections_exist_on_both_surfaces_or_state_the_gap():
+def test_room_sections_exist_on_the_web_surface():
+    # The GTK panel (panel_ui.PANEL_TABS) was deleted at the cutover (#2007); the web
+    # room is the only surface, so every web section must be served and modelled.
     import re
-    import panel_ui
-    tabs = {key for key, _label, _icon in panel_ui.PANEL_TABS}
     blades = set(re.findall(r'data-room-blade="(\w+)"', portal._HTML))
     for item in ui_tokens.ROOM_SECTIONS:
-        if item["web"] is None or item["gtk"] is None:
-            assert item.get("gap"), f"{item['key']} is on one surface only with no stated gap"
         if item["web"]:
             assert item["web"] in portal._HTML, item  # some panels are built client-side
-        if item["gtk"]:
-            assert item["gtk"] in tabs, item
-    assert tabs <= {i["gtk"] for i in ui_tokens.ROOM_SECTIONS}, "GTK tab missing from the model"
     assert blades <= {i["web"] for i in ui_tokens.ROOM_SECTIONS}, "web panel missing from the model"
-    assert set(panel_ui.PANEL_TABS) == set(ui_tokens.gtk_panel_tabs())
-    assert all((item["gtk"] is None or item["web"] is None) == bool(item.get("gap"))
-               for item in ui_tokens.ROOM_SECTIONS)
 
 
 def test_web_nav_orders_find_third_mesh_fourth_with_settings_last():

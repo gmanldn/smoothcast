@@ -12,11 +12,13 @@ import daemon_default  # noqa: E402
 import launch  # noqa: E402
 
 
-def test_default_mode_is_still_gtk_until_cutover_flag_flips():
-    assert daemon_default.selected([], {}) is (daemon_default.DEFAULT_MODE == "daemon")
+def test_daemon_is_the_only_launch_after_the_cutover():
+    # #2007 owner ruling: no --gtk opt-in and no native fallback; legacy opt-outs are ignored.
+    assert daemon_default.DEFAULT_MODE == "daemon"
+    assert daemon_default.selected([], {}) is True
     assert daemon_default.selected([], {"SMOOTHCAST_LAUNCH": "daemon"}) is True
     assert daemon_default.selected(["--web-daemon"], {}) is True
-    assert daemon_default.selected([], {"SMOOTHCAST_LAUNCH": "native"}) is False
+    assert daemon_default.selected([], {"SMOOTHCAST_LAUNCH": "native"}) is True
 
 
 def test_run_starts_supervised_daemon_and_announces(tmp_path):
@@ -107,7 +109,7 @@ def test_modules_never_import_gi():
     (["--portable", "--boot"], "native"),
     (["--portable", "--boot", "--foreground"], "native"),
 ])
-def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch, args, mode):
+def test_every_sc_route_starts_the_daemon_without_gtk(monkeypatch, args, mode):
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
@@ -119,29 +121,18 @@ def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch
     monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
     monkeypatch.setattr(sc, "_target", lambda: "linux")
     monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
-    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: pytest.fail("GTK activation"))
-    monkeypatch.setattr(launch, "runtime_ready", lambda: pytest.fail("GTK dependency probe"))
-    monkeypatch.setattr(sc, "_bootstrap", lambda *a, **k: pytest.fail("GTK bootstrap"))
+    # The daemon owns its singleton: sc.py never probes for, or activates, a native window.
+    probed = []
+    monkeypatch.setattr(launch, "ensure_single_instance",
+                        lambda *a, **k: probed.append(a[0]) or None)
+    monkeypatch.setattr(launch, "runtime_ready", lambda: True)
+    monkeypatch.setattr(sc, "_bootstrap", lambda *a, **k: pytest.fail("bootstrap must not run when ready"))
     seen = []
     monkeypatch.setattr(launch, "main", lambda args, **kw: seen.append((args, kw)) or 7)
     assert sc.main(args) == 7
+    assert probed == []
     expected = args[1:] or ["--web-daemon"]
     assert seen == [(expected, {"prechecked": True})]
-
-
-def test_canonical_sc_native_route_retains_single_instance_guard(monkeypatch):
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("sc_entrypoint", ROOT / "sc.py")
-    sc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sc)
-    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
-    monkeypatch.setenv("SMOOTHCAST_LAUNCH", "native")
-    monkeypatch.setattr(sc, "_target", lambda: "linux")
-    monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
-    monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: 17)
-    monkeypatch.setattr(launch, "main", lambda *a, **k: pytest.fail("native guard was bypassed"))
-    assert sc.main(["--portable"]) == 17
 
 
 @pytest.mark.parametrize("already_running", [False, True])

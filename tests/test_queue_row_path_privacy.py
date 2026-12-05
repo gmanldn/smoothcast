@@ -28,25 +28,3 @@ def private_path_reads(method: ast.FunctionDef) -> list[ast.Call]:
             and item.args[1].value == "path"]
 
 
-def test_tooltip_uses_display_title_never_absolute_source_path():
-    row = method_in("queue_row_ui.py", "_queue_item_bind")
-    # The drag handle has its own static usage hint; inspect only the row title.
-    tooltip = [call for call in calls_to(row, "set_tooltip_text")
-               if isinstance(call.func.value, ast.Name) and call.func.value.id == "row"]
-    assert len(tooltip) == 1
-    assert isinstance(tooltip[0].args[0], ast.Name)
-    assert tooltip[0].args[0].id == "title"
-    assert "item.path" in ast.unparse(row)
-
-
-def test_filtered_selection_activation_still_use_stable_private_file_identity():
-    for module, name in (("cast_queue.py", "_on_queue_selected"),
-                         ("cast_queue.py", "_on_queue_activated")):
-        method = method_in(module, name)
-        assert "path" in ast.unparse(method), f"{name} must keep stable source identity"
-        assert not calls_to(method, "get_tooltip_text"), (
-            f"{name} must not recover an internal path from visible UI copy"
-        )
-        assert not calls_to(method, "get_index"), (
-            f"{name} must not confuse filtered row index with source identity"
-        )

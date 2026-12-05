@@ -141,7 +141,6 @@ class StreamSelectionTests(unittest.TestCase):
         body = inspect.getsource(dlna.prepare_mp4)
         self.assertIn('f"0:{media.video_stream_index}"', body)
         methods = main_window_methods()
-        self.assertIn("video_stream_index=video_index", methods["_start_preview"])
         self.assertIn("video_stream_index=video_index", methods["_screenshot"])
 
 

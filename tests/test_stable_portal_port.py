@@ -52,22 +52,21 @@ def test_taken_port_falls_back_to_new_port_without_stealing_listener():
         occupied.close()
 
 
-def test_port_config_is_bounded_and_desktop_persists_selected_port():
+def test_port_config_is_bounded_and_the_daemon_persists_the_selected_port():
+    import settings_catalog
     defaults = {"portal_port": 0, "hls_port": 8767}
     for value in (0, 49152, 65535):
         assert config_control.sanitise_config({"portal_port": value}, defaults)["portal_port"] == value
     for value in (-1, 1, 49151, 65536, True, "49152"):
         assert config_control.sanitise_config({"portal_port": value}, defaults)["portal_port"] == 0
     root = Path(__file__).resolve().parents[1]
-    host = (root / "src" / "cast_portal.py").read_text()
-    pref = ((root / "src" / "preferences_ui.py").read_text()
-            + (root / "src" / "preferences_tracks_ui.py").read_text()
-            + (root / "src" / "preferences_room_ui.py").read_text())
-    assert "preferred_port=settings.PortalSettings.from_config(w.cfg).port" in host
-    assert 'w.cfg["portal_port"] = w._portal.port' in host
-    assert 'w._portal.port_fallback' in host
-    assert '"Room remote port"' in pref
-    assert 'self.owner.cfg["portal_port"] = value' in pref
+    host = (root / "src" / "headless_portal.py").read_text()
+    assert "self.host.cfg[\"portal_port\"] = self.port" in host   # the bound port is remembered
+    assert "self.port_fallback = portal.bind_room_server(" in host.replace("self.server, self.port_fallback", "self.port_fallback")
+    assert "persist_port()" in (root / "src" / "sc_core_daemon.py").read_text()
+    # The native Preferences pages were deleted at the cutover (#2007); the web settings
+    # page offers the same control.
+    assert settings_catalog.HOST_CONTROLS["portal_port"]["title"] == "Room remote port"
 
 
 def test_windows_access_denied_on_a_busy_port_falls_back_like_address_in_use(monkeypatch):
