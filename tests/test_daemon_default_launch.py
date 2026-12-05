@@ -116,6 +116,7 @@ def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     monkeypatch.delenv("SMOOTHCAST_UPDATE_APPLIED", raising=False)
     monkeypatch.setenv("SMOOTHCAST_LAUNCH", mode)
+    monkeypatch.setenv("SMOOTHCAST_PORTABLE_LATEST", "0")
     monkeypatch.setattr(sc, "_target", lambda: "linux")
     monkeypatch.setattr(sc, "_wait_install_idle", lambda *a, **k: None)
     monkeypatch.setattr(launch, "ensure_single_instance", lambda *a, **k: pytest.fail("GTK activation"))
@@ -124,7 +125,8 @@ def test_canonical_sc_daemon_route_skips_native_activation_and_probe(monkeypatch
     seen = []
     monkeypatch.setattr(launch, "main", lambda args, **kw: seen.append((args, kw)) or 7)
     assert sc.main(args) == 7
-    assert seen == [(args[1:], {"prechecked": True})]
+    expected = args[1:] or ["--web-daemon"]
+    assert seen == [(expected, {"prechecked": True})]
 
 
 def test_canonical_sc_native_route_retains_single_instance_guard(monkeypatch):
