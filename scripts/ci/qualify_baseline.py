@@ -35,6 +35,7 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
 _SUITE = re.compile(r"Regression suite \((.+)\)\Z")
 # Verify's two full-suite lanes (verify.yml portable-tests) upload JUnit too.
+_FOCUSED = "Verify / Focused behavioural contracts"
 _PORTABLE = re.compile(r"Verify / Portable regressions \(Python (\d+\.\d+)\)\Z")
 _FAILED = "failure"
 _PASSING = ("success", "skipped")
@@ -58,6 +59,8 @@ class Verdict:
 
 def artifact_name(job: str, sha: str) -> Optional[str]:
     """Upload name of a job's JUnit (develop-regressions.yml, verify.yml), or None."""
+    if job == _FOCUSED:
+        return f"verify-{sha}-focused-contracts"
     portable = _PORTABLE.match(job)
     if portable:
         return f"verify-{sha}-py{portable.group(1)}"

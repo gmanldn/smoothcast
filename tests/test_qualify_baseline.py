@@ -135,8 +135,10 @@ def test_artifact_names_follow_the_regression_workflow_uploads():
     assert qb.artifact_name("Regressions / Regression suite (isolated GTK)", sha) == f"regressions-{sha}-isolated-gtk"
     assert qb.artifact_name("Verify / Lint", sha) is None
     assert qb.artifact_name("Verify / Portable regressions (Python 3.10)", sha) == f"verify-{sha}-py3.10"
+    assert qb.artifact_name("Verify / Focused behavioural contracts", sha) == f"verify-{sha}-focused-contracts"
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/verify.yml").read_text(encoding="utf-8")
     assert "name: verify-${{ github.sha }}-py${{ matrix.python-version }}" in workflow
+    assert "name: verify-${{ github.sha }}-focused-contracts" in workflow
 
 
 # ---- promote_test wiring: injected API and artefact directory, never real GitHub ----
