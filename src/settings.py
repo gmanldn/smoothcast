@@ -78,7 +78,7 @@ class UpdateSettings:
 
 @dataclass(frozen=True)
 class PortalSettings:
-    port: int = 0                  # 0 = choose and persist a random high port (#456)
+    port: int = 0                  # 0 = automatic node-port allocation starting at 666
     hls_port: int = 8767
     screens: bool = True
     link_youtube: bool = True

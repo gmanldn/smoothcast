@@ -194,7 +194,7 @@ def test_start_passes_the_profile_portal_bind_so_the_daemon_serves(endpoint, mon
                        running=lambda: False, start=start, attach=lambda **k: 99)
     env = seen["env"]
     assert env["A"] == "1"
-    assert headless_portal.bind_address(env) == ("192.168.1.20", 8080)
+    assert headless_portal.bind_address(env) == ("192.168.1.20", 666)
     assert env["SMOOTHCAST_PORTAL_PIN_REQUIRED"] == "0"
 
 
@@ -221,7 +221,7 @@ def test_automatic_port_migrates_legacy_value_and_respects_harness_override():
     for old in (0, 8009, 58959):
         cfg = {"portal_port": old}
         assert dl.portal_environment(cfg, {}, pick_ip=lambda: "192.168.0.200")[
-            "SMOOTHCAST_PORTAL_PORT"] == "8080"
+            "SMOOTHCAST_PORTAL_PORT"] == "666"
         assert dl.portal_environment(cfg, {"SMOOTHCAST_PORTAL_PORT": "0"},
                                      pick_ip=lambda: "192.168.0.200")[
             "SMOOTHCAST_PORTAL_PORT"] == "0"

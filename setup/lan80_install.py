@@ -14,8 +14,8 @@ import subprocess
 import sys
 import tempfile
 
-HELPER = Path("/usr/libexec/smoothcast/lan80-bind")
-CHOICE = ".smoothcast-lan80-declined"
+HELPER = Path("/usr/libexec/smoothcast/lan-bind-v2")
+CHOICE = ".smoothcast-lan-bind-v2-declined"
 TOOLS_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -132,11 +132,11 @@ def offer(root: Path, *, interactive=None, ask=None, retry_declined=False) -> No
             return
     ask = input if ask is None else ask
     print("SmoothCast: enable http://smoothcast.local/ without typing a port? "
-          "Linux requires administrator permission for a small fixed-function listener. "
+          "Linux requires administrator permission for a small fixed-function listener (TCP 80 and 666–675). "
           "The application stays unprivileged. Other users on this LAN can open the room.",
           file=sys.stderr, flush=True)
     try:
-        answer = ask("Install the restricted port-80 helper? [y/N] ").strip().lower()
+        answer = ask("Install the restricted LAN listener helper? [y/N] ").strip().lower()
     except EOFError:
         return
     if answer not in ("y", "yes"):
