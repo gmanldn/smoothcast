@@ -148,7 +148,13 @@ jobs:
         # false failures from uploads, and no skipped headless acceptance.
         run: python scripts/ci/ensure_ffmpeg.py
       - name: Run full portable regression suite
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml
+        shell: bash
+        run: |
+          rm -f regression-exit.txt regression-results.xml
+          code=0
+          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml || code=$?
+          printf '%s\n' "$code" > regression-exit.txt
+          exit "$code"
       - name: Summarise regression cost from existing JUnit
         if: always() && hashFiles('regression-results.xml') != ''
         shell: bash
@@ -160,7 +166,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: regressions-${{ github.sha }}-${{ matrix.os }}
-          path: regression-results.xml
+          path: |
+            regression-results.xml
+            regression-exit.txt
           if-no-files-found: error
           retention-days: 30
 
