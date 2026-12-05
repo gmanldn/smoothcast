@@ -520,10 +520,12 @@ class UploadManager:
             return None
 
     def transfers_active(self) -> bool:
-        """True while any browser upload is still receiving bytes (an update must wait)."""
+        """Fence activation during receive, dispatch or an uncommitted receipt."""
         with self._lock:
-            return any(not upload.cancelled and upload.complete_path is None
-                       for upload in self._uploads.values())
+            return any(not upload.cancelled and (
+                upload.complete_path is None or upload.dispatch_pending
+                or (upload.cast_submitted and not upload.receipt_saved))
+                for upload in self._uploads.values())
 
     def pin_queue_paths(self, paths: list[str]) -> bool:
         """Pin existing upload files before queue publication; reject vanished files."""
@@ -849,6 +851,12 @@ class UploadManager:
                     # dead records consume one of the three active slots.
                     self._uploads.pop(upload_id, None)
                     continue
+                if upload.receipt_saved and upload.last_at <= cutoff:
+                    # Expire historical acknowledgement access, not media.
+                    # Never unregister a live progressive reader here.
+                    self._remove_metadata(upload_id)
+                    self._uploads.pop(upload_id, None)
+                    continue
                 # A pending/active progressive cast still owns this path.
                 # Reclaim it only after the receiver outcome is reconciled.
                 if (upload.complete_path is None and upload.last_at <= cutoff
@@ -982,7 +990,9 @@ class UploadManager:
         if upload is None:
             raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
         with upload.lock:
-            if upload.cancelled or not hmac.compare_digest(upload.owner, owner_key):
+            if (upload.cancelled or not hmac.compare_digest(upload.owner, owner_key)
+                    or (upload.receipt_saved
+                        and self._clock() - upload.last_at >= PARTIAL_TTL_SECONDS)):
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
         return upload
 
@@ -1125,12 +1135,15 @@ class UploadManager:
         rows = []
         with self._lock:
             for upload in reversed(self._uploads.values()):
-                if upload.cancelled or (upload.cast_submitted and upload.directory_synced):
+                if upload.cancelled or (upload.cast_submitted and upload.receipt_saved):
                     continue
-                if now - upload.last_at > PARTIAL_TTL_SECONDS:
+                receipt_pending = upload.cast_submitted and not upload.receipt_saved
+                if now - upload.last_at > PARTIAL_TTL_SECONDS and not receipt_pending and not upload.dispatch_pending:
                     continue
                 received = upload.received
-                if upload.dispatch_pending:
+                if receipt_pending:
+                    stage = "receipt_pending"
+                elif upload.dispatch_pending:
                     stage = "submitting"
                 elif upload.early_cast in {"requested", "active"} and received < upload.size:
                     stage = "buffering"
@@ -1602,8 +1615,8 @@ class UploadManager:
                     targets.append(upload)
                     self._uploads.pop(upload_id, None)
         for upload in targets:
-            if upload.cast_submitted:
-                # Invalidate the historical receipt without deleting the media.
+            if upload.cast_submitted or upload.media_catalogued:
+                # Revoke the delivery handle, not already published media.
                 # A concurrent receipt writer also checks cancellation after save.
                 self._remove_metadata(upload.upload_id)
                 continue
