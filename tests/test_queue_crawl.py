@@ -69,7 +69,7 @@ def test_queued_item_has_duration_and_stills_before_it_is_current(tmp_path):
         assert env.crawler.summary(path).end == 60.5
         for position in (0, 7.3, 59.9):
             when, jpeg = env.crawler.still_near(path, position)
-            assert abs(when - position) <= 5.0 and jpeg == JPEG
+            assert abs(when - position) <= still_index.plan(60.0)[0] and jpeg == JPEG
     assert [p for p, _ in env.decodes][0] == "/m/b.mkv"      # next item first, playing last
 
 
@@ -196,3 +196,31 @@ def test_host_syncs_only_when_queue_or_playing_changes():
     host._queue_crawler = SimpleNamespace(sync=lambda *a: 1 / 0)
     host.queue = ["/z"]
     sync(host)                                         # a crawl failure never breaks status publishing
+
+
+def test_status_fields_and_change_notifications(tmp_path):
+    env = Env(tmp_path)
+    changes = []
+    env.crawler._on_change = lambda: changes.append(1)
+    env.crawler.sync(["/m/a.mkv"])
+    assert changes                                         # observers hear about progress
+    assert env.crawler.known_key("/m/a.mkv") == "k_a" and env.crawler.known_key("/x") is None
+    status = env.crawler.status("/m/a.mkv")
+    assert set(status) == {"state", "duration", "start", "end", "stills"}
+    assert "k_a" not in str(status) and "/m/" not in str(status)    # no key or path leaves the module
+    env.crawler._on_change = lambda: 1 / 0
+    env.crawler.sync(["/m/a.mkv", "/m/b.mkv"])                     # a failing observer is harmless
+    assert env.crawler.status("/m/b.mkv")["state"] == "ready"
+
+
+def test_preview_bridge_uses_crawl_index_and_ui_shows_state(tmp_path):
+    from web_scrub_preview import Source
+    import portal_preview
+
+    store = still_index.StillStore(tmp_path)
+    store.put("k", 10, JPEG, step=10.0, duration=100)
+    bridge = portal_preview.PreviewBridge(lambda work: None, still_lookup=store.lookup)
+    token = bridge.publish(Source("sid", Path("/m.mkv"), 100.0, 0, key="k"), allow_decode=True)
+    assert bridge.request(token, 12.0).position == 10.0
+    js = (Path(__file__).resolve().parents[1] / "src" / "portal_page_js.py").read_text("utf-8")
+    assert 'item.crawl.state==="ready"?" · ready"' in js and '" · indexing"' in js

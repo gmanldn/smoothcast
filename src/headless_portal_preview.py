@@ -8,6 +8,7 @@ import math
 import os
 
 import config_defaults
+import error_log
 import headless_discovery
 import portal_cover
 import task_runtime
@@ -48,7 +49,9 @@ class HeadlessPreviewMixin:
             if (info.has_video and type(duration) in (int, float) and math.isfinite(duration)
                     and duration > 0 and type(info.video_stream_index) is int
                     and info.video_stream_index >= 0):
-                source = Source(generation, info.path, duration, info.video_stream_index)
+                crawler = self._queue_crawler
+                source = Source(generation, info.path, duration, info.video_stream_index,
+                                key=crawler.known_key(str(info.path)) if crawler else None)
         external = doc.get("external")
         provider = getattr(server, "link_readiness_provider", None)
         if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
@@ -102,7 +105,8 @@ class HeadlessPreviewMixin:
         import queue_crawl
         self._queue_crawler = crawler or queue_crawl.QueueCrawler(
             queue_crawl.thread_submit,
-            busy=lambda: self._closing or bool(self.owner.loading()))
+            busy=lambda: self._closing or bool(self.owner.loading()),
+            on_change=self._publish_portal_status)
         self._crawl_last = None
         self._crawl_sync()
 
@@ -111,6 +115,11 @@ class HeadlessPreviewMixin:
         flag = os.environ.get("SMOOTHCAST_QUEUE_CRAWL")
         if flag == "1" or (flag != "0" and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1"):
             self.enable_queue_crawl()
+
+    def _still_lookup(self, key: str, position: float):
+        """Scrub still from the crawl index, or None (used by the preview bridge)."""
+        crawler = self._queue_crawler
+        return crawler.stills.lookup(key, position) if crawler is not None else None
 
     def close_queue_crawl(self) -> None:
         if self._queue_crawler is not None:
@@ -127,4 +136,5 @@ class HeadlessPreviewMixin:
                 self._crawl_last = seen
                 crawler.sync(*seen)
         except Exception:  # noqa: BLE001 - a crawl problem must never break status publishing
-            pass
+            error_log.log_throttled("queue-crawl-sync", "Up Next crawl sync failed",
+                                    code="runtime.background_job_failed")
