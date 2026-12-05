@@ -1100,28 +1100,41 @@ def prepare_service_candidate(installed: Path, stage_root: Path, tip: str, *, lo
     Returns True only when a receipt binding this tip to the running baseline
     was written; False means "do not bounce for this candidate".
     """
+    import update_admission
+    refuse = update_admission.prepare_refusal  # stable reason, throttled log, kept for status (#4081)
     try:
         import managed_activation
         from cache_privacy import write_private_json_atomic
 
-        if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
-                or _stage_state(stage_root).get("commit") != tip):
-            return False
+        if not _SHA.fullmatch(tip or ""):
+            return refuse("bad_candidate")
+        if not setting_enabled(installed):
+            return refuse("disabled")
+        if _stage_state(stage_root).get("commit") != tip:
+            return refuse("stage_mismatch")
         previous = selected_revision(installed)
-        if (not previous or previous == tip or automatic_retry_blocked(installed, tip)
-                or managed_activation.pending_transaction(installed) is not None):
-            return False
+        if not previous:
+            return refuse("no_baseline")
+        if previous == tip:
+            return refuse("already_installed")
+        if automatic_retry_blocked(installed, tip):
+            return refuse("retry_blocked")
+        if managed_activation.pending_transaction(installed) is not None:
+            return refuse("pending_transaction")
         stage = Path(stage_root) / tip[:12]
-        if not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed):
-            return False
+        if not validate_staged(stage, tip, previous):
+            return refuse("stage_invalid")
+        if not health_probe(stage, installed=installed):
+            return refuse("health_probe")
         if not prepare_generation(installed, stage, tip, log=log):
-            return False
+            return refuse("generation_failed")
         managed_activation.verify_release(installed, tip)
         write_private_json_atomic(Path(stage_root) / PREPARED_RECEIPT,
                                   {"commit": tip, "from": previous, "at": int(time.time())})
+        refuse.reason = None
         return True
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
-        return False
+        return refuse("prepare_error")
 
 
 def _prepared_for_window(installed: Path, stage_root: Path, tip: str, previous: str) -> bool:

@@ -71,8 +71,8 @@ class RefusalLog:
 
     INTERVAL_S = 60.0
 
-    def __init__(self, clock=time.monotonic):
-        self.reason, self._clock, self._logged = None, clock, {}
+    def __init__(self, clock=time.monotonic, label="bounce"):
+        self.reason, self._clock, self._logged, self._label = None, clock, {}, label
 
     def __call__(self, reason: str) -> bool:
         self.reason = reason
@@ -81,10 +81,23 @@ class RefusalLog:
             self._logged[reason] = now
             import error_log
             try:
-                error_log.log(f"Update bounce deferred: reason={reason}")
+                error_log.log(f"Update {self._label} deferred: reason={reason}")
             except OSError:
                 pass  # the log file is unavailable; the decision and status are unaffected
         return False
+
+
+prepare_refusal = RefusalLog(label="prepare")  # last pre-bounce preparation refusal (#4081)
+
+
+def prepared_key(tip, baseline):
+    """Identity of finished preparation: the candidate and the baseline it was prepared against.
+
+    A baseline that moved after preparation makes the old receipt stale, so the latch must not hold."""
+    try:
+        return tip, (baseline() if baseline else None)
+    except Exception:  # noqa: BLE001 - an unreadable baseline never equals an earlier key, so it forces a fresh attempt
+        return tip, object()
 
 
 def log_failure(key: str, exc: BaseException) -> None:
