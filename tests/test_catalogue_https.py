@@ -104,3 +104,35 @@ def test_native_title_lookup_without_launcher_preserves_guest_gates(monkeypatch)
     monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "/explicit/policy")
     assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) is None
     assert len(calls) == 1
+
+
+def test_connect_pins_checked_ip_and_original_tls_hostname(monkeypatch):
+    calls = []
+    class Sock:
+        def settimeout(self, seconds):
+            assert 0 < seconds <= 3
+        def connect(self, addr):
+            calls.append(("connect", addr))
+        def close(self):
+            calls.append("close")
+    monkeypatch.setattr(transport, "resolve_public",
+                        lambda host, port: [(socket.AF_INET, "8.8.8.8")])
+    sock = Sock()
+    connection = transport._PinnedHTTPS("itunes.apple.com", time.monotonic() + 10, lambda: False)
+    class Context:
+        def wrap_socket(self, raw, *, server_hostname):
+            assert raw is sock
+            calls.append(("tls", server_hostname))
+            return raw
+    connection._context = Context()
+    monkeypatch.setattr(transport.socket, "socket", lambda family, kind: sock)
+    connection.connect()
+    assert calls == [("connect", ("8.8.8.8", 443)), ("tls", "itunes.apple.com")]
+    connection.close()
+
+
+def test_cancelled_request_never_resolves_dns(monkeypatch):
+    monkeypatch.setattr(transport, "resolve_public",
+                        lambda *a: pytest.fail("cancelled request performed DNS"))
+    with pytest.raises(TimeoutError):
+        transport.fetch_json(APPLE, lambda: True, time.monotonic() + 10)
