@@ -1,6 +1,7 @@
 """Cover lookup for the web live pane (#3254): parsing, local-only lookup, the bridge and /api/cover."""
 from __future__ import annotations
 
+import json
 import pathlib
 
 import pytest
@@ -79,7 +80,6 @@ def test_route_status_codes():
         jobs.pop()()
         status, body, _ = post({"cover_id": token})
         assert status == 404
-        import json
         assert json.loads(body) == {"ok": False, "error": "No cover art"}
         assert post({"cover_id": "f" * 32})[0] == 409
         assert post({"cover_id": "short"})[0] == 400
