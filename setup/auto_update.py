@@ -192,7 +192,9 @@ def _running_tree(installed: Path) -> tuple[Path | None, str | None]:
     except Exception:  # noqa: BLE001 - unreadable managed state is not a baseline
         active = {}
     commit = active.get("current") if isinstance(active, dict) else None
-    if isinstance(commit, str) and _SHA.fullmatch(commit):
+    # A newer manual install shadows the generation: the launcher runs the flat tree (#3106).
+    if (isinstance(commit, str) and _SHA.fullmatch(commit)
+            and not managed_activation.generation_shadowed(installed)):
         release = installed / "releases" / commit
         if release.is_dir() and not release.is_symlink():
             return release, commit
@@ -1388,8 +1390,8 @@ def managed_running_commit(installed: Path) -> str | None:
         import managed_startup
         import managed_probe
         installed = Path(installed)
-        if not managed_startup.activated(installed):
-            return None
+        if not managed_startup.activated(installed) or managed_activation.generation_shadowed(installed):
+            return None  # a newer manual install runs instead of the generation (#3106)
         active = managed_activation.read_active(installed)
         runtime = active["runtime"]
         for commit in (active["current"], active["previous"]):
