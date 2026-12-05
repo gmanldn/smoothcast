@@ -917,7 +917,8 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 uploads.sweep_stale()
             except Exception:  # noqa: BLE001 - retention never blocks a request
-                pass
+                error_log.log_throttled("Portal upload retention sweep failed", "Portal upload retention sweep failed",
+                                        code="upload.retention_sweep_failed")
         self._req_t0 = None
         self._is_stream = False
         try:
