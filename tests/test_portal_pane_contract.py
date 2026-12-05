@@ -6,7 +6,6 @@ rendered stacked, with Live very long. These checks need no browser.
 """
 from __future__ import annotations
 
-import re
 from html.parser import HTMLParser
 
 import portal
