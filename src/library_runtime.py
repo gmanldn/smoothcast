@@ -19,6 +19,9 @@ def library_duration_from_rows(query: tuple, rows: list) -> float | None:
         return None
     kind, name, a, b = query
     found: set[float] = set()
+    years: set[int] = set()
+    if kind == "programme" and (not _norm(name) or len(rows) >= 200):
+        return None
     for row in rows[:200]:
         if not isinstance(row, dict) or row.get("kind") != "video":
             continue
@@ -27,12 +30,22 @@ def library_duration_from_rows(query: tuple, rows: list) -> float | None:
                   and row.get("episode") == b)
         elif kind == "film":
             ok = _norm(row.get("title")) == _norm(name) and row.get("year") == a
+        elif kind == "programme":
+            ok = (_norm(row.get("title")) == _norm(name) and not row.get("show")
+                  and row.get("season") is None and row.get("episode") is None)
+            if ok:
+                year = row.get("year")
+                if type(year) is not int or not 1920 <= year <= 2049:
+                    return None  # an unidentified edition cannot disambiguate a bare title
+                years.add(year)
         else:
-            continue  # programme-only identity needs independent catalogue evidence
+            continue
         value = row.get("duration")
-        if (ok and type(value) in (int, float) and math.isfinite(value)
-                and 0 < value <= 24 * 3600):
+        if (ok and type(value) in (int, float) and 0 < value <= 24 * 3600
+                and math.isfinite(value)):
             found.add(float(value))
+    if kind == "programme" and len(years) != 1:
+        return None
     return found.pop() if len(found) == 1 else None
 
 
@@ -62,4 +75,6 @@ class LibraryDurationProvider:
             rows = search(query[1], 50)
         except Exception:  # noqa: BLE001 - a closing/corrupt index must not break playback UI
             return None
-        return None if cancelled() else library_duration_from_rows(query, rows)
+        if cancelled() or (query[0] == "programme" and isinstance(rows, list) and len(rows) >= 50):
+            return None  # a truncated search may conceal a second release
+        return library_duration_from_rows(query, rows)
