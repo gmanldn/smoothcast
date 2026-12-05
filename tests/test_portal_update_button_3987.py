@@ -252,8 +252,8 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.deepEqual(events,[]);
   // The persistent runner schedules itself; showing this state never writes or hides Live.
   await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
-  assert.equal(btn.textContent,"Update queued");
-  assert.equal(btn.hidden,true);
+  assert.equal(btn.textContent,"Update after playback");
+  assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
   assert.equal(line.hidden,true);
   await btn.click();
@@ -271,7 +271,9 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Update queued");
+  assert.equal(btn.textContent,"Update after playback");
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,true);
   assert.ok(attrs["aria-label"].includes("Applies automatically"));
   assert.equal(line.hidden,true);
   // An explicitly requested non-supervisor restart still saves drafts.
