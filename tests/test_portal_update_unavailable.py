@@ -47,14 +47,14 @@ def test_post_without_an_updater_still_refuses(rig):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
-def test_header_shows_neutral_line_and_no_button_but_failures_stay_amber(rig):
+def test_header_shows_disabled_neutral_button_and_failures_stay_amber(rig):
     _status, payload, _cookie = _get(rig)
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
     block = js[start:js.index("\n})();", start) + len("\n})();")]
     harness = """
 const assert=require("node:assert/strict");
-const btn={hidden:false,disabled:false,dataset:{},addEventListener(){}};
+const btn={hidden:false,disabled:false,dataset:{},addEventListener(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
 const line={hidden:true,dataset:{}};
 const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
 const window={addEventListener(){}},clientHeaders={};
@@ -68,13 +68,20 @@ let now=100000;Date.now=()=>now;
 BLOCK
 (async()=>{
   window.updateTick();await new Promise(setImmediate);
-  assert.equal(btn.hidden,true);
-  assert.equal(line.hidden,false);
-  assert.equal(line.textContent,"Updating from this page isn't available yet in this version.");
-  assert.notEqual(line.dataset.tone,"warn");
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,true);
+  assert.equal(line.hidden,true);
+  assert.equal(btn.textContent,"Updates unavailable");
+  assert.match(btn.title,/Updating from this page isn.t available yet/);
+  assert.notEqual(btn.dataset.statusTone,"warn");
+  assert.notEqual(btn.dataset.statusTone,"ok");
+  assert.equal(btn.dataset.updateAction,undefined);
   ok=false;now+=60001;window.updateTick();await new Promise(setImmediate);
-  assert.equal(line.dataset.tone,"warn");  // a real failure keeps the amber warning
-  assert.match(line.textContent,/Update status unavailable/);
+  assert.equal(btn.dataset.statusTone,"warn");  // a real failure keeps the amber warning
+  assert.equal(btn.dataset.statusDetail,"Reconnecting");
+  assert.match(btn.title,/Update status unavailable/);
+  assert.equal(btn.disabled,true);
+  assert.equal(line.hidden,true);
 })().catch(e=>{console.error(e);process.exit(1)});
 """.replace("PAYLOAD", json.dumps(payload)).replace("BLOCK", block)
     subprocess.run(["node", "-"], input=harness, text=True, check=True, timeout=30)

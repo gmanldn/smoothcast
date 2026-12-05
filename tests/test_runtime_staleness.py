@@ -79,18 +79,19 @@ def test_update_route_publishes_runtime_status(monkeypatch):
      "Old code loaded. — Quit and reopen."),
     ({"stale": False}, "Up to date"),
 ])
-def test_header_shows_runtime_notice_above_install_status(runtime, expect):
+@pytest.mark.parametrize("can_start", [True, False])
+def test_header_shows_runtime_notice_above_install_status(runtime, expect, can_start):
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
     block = js[start:js.index("\n})();", start) + len("\n})();")]
-    payload = {"ok": True, "state": "current", "can_start": True,
+    payload = {"ok": True, "state": "current", "can_start": can_start,
                "home": {"state": "current", "headline": "Up to date", "tone": "ok"},
                "install": {"available": True, "restart_needed": True, "tone": "info",
                            "headline": "Staged update ready"} if runtime["stale"] else None,
                "runtime": runtime}
     harness = """
 const assert=require("node:assert/strict");
-const btn={hidden:true,disabled:false,dataset:{},addEventListener(){}};
+const btn={hidden:true,disabled:false,dataset:{},addEventListener(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}};
 const line={hidden:true,dataset:{}};
 const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
 const window={addEventListener(){}},clientHeaders={};
@@ -101,9 +102,19 @@ const setInterval=()=>1,clearInterval=()=>{};
 BLOCK
 (async()=>{
   window.updateTick(); await new Promise(setImmediate);
-  assert.equal(line.hidden,false);
-  assert.equal(line.textContent,EXPECT);
-  if(PAYLOAD.runtime.stale)assert.equal(line.dataset.tone,"warn");
+  assert.equal(line.hidden,true);
+  assert.equal(btn.hidden,false);
+  assert.ok(btn.title.includes(EXPECT));
+  assert.ok(btn["aria-label"].includes(EXPECT));
+  if(PAYLOAD.runtime.stale){
+    assert.equal(btn.dataset.statusTone,"warn");
+    assert.equal(btn.dataset.statusDetail,"Restart needed");
+    assert.ok(!btn.title.includes("Staged update ready"));
+    if(!PAYLOAD.can_start)assert.equal(btn.textContent,"Restart needed");
+  }else{
+    assert.equal(btn.dataset.statusTone,"ok");
+    assert.equal(btn.dataset.statusDetail,"Up to date");
+  }
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("PAYLOAD", json.dumps(payload)).replace("EXPECT", json.dumps(expect)).replace("BLOCK", block)
     result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
