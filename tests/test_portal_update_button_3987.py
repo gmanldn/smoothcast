@@ -345,7 +345,7 @@ def test_preparation_runs_during_the_minimum_uptime_wait_but_the_bounce_waits(ga
     assert calls == ["prepare", "bounce", "quit"]
 
 
-def test_settle_failure_is_recorded_and_advance_continues(gate, monkeypatch):
+def test_settle_failure_is_recorded_and_restart_is_refused(gate, monkeypatch):
     import error_log
     logged, calls = [], []
     monkeypatch.setattr(error_log, "log_throttled",
@@ -358,4 +358,164 @@ def test_settle_failure_is_recorded_and_advance_continues(gate, monkeypatch):
     runner._settle = settle
     assert runner._advance() is False
     assert logged == [("update_settle", "app.update_prepare_failed")]
-    assert calls == [runner.runner.tip, "quit"]  # the gated bounce still ran
+    assert calls == []  # an unavailable proof cannot authorise a bounce
+
+
+@pytest.mark.parametrize("proof", [False, None, 1, "core"])
+def test_unproven_restart_never_falls_through_even_when_idle(gate, proof):
+    calls = []
+    runner = _runner(lambda: False, calls)
+    runner._settle = lambda _: False
+    runner._restart_required = lambda _: proof
+    runner._prepare = lambda _: calls.append("prepare") or True
+    assert runner.check()["state"] == "deferred"
+    assert runner.apply()["restarted"] is False
+    assert calls == []
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_failed_equivalent_settlement_does_not_bounce_when_idle(gate):
+    calls = []
+    runner = _runner(lambda: False, calls, scope="none")
+    runner._settle = lambda _: False
+    assert runner.check()["state"] == "deferred"
+    assert runner.apply()["restarted"] is False
+    assert calls == []
+
+
+def test_positive_restart_proof_allows_automatic_idle_bounce(gate):
+    calls = []
+    runner = _runner(lambda: False, calls)
+    runner._settle = lambda _: False
+    runner._restart_required = lambda tip: tip == "c" * 40
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["c" * 40, "quit"]
+
+
+@pytest.mark.parametrize("during", ["settle", "classify", "prepare", "admission"])
+def test_superseded_candidate_cannot_reuse_preparation(gate, during):
+    calls = []
+    old, new = "c" * 40, "d" * 40
+    runner = _runner(lambda: False, calls)
+
+    def supersede():
+        runner.runner.tip = new
+        return True
+
+    def step(name, result):
+        def run(tip):
+            assert tip == old
+            if name == during:
+                supersede()
+            return result
+        return run
+
+    runner._settle = step("settle", False)
+    runner._restart_required = step("classify", True)
+    runner._prepare = step("prepare", True)
+    if during == "admission":
+        def busy():
+            if runner._prepared == (old, None):
+                supersede()
+            return False
+        runner._busy = busy
+    assert runner.check()["state"] == "deferred"
+    assert runner.runner.tip == new and not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_check_and_apply_share_the_same_nonblocking_activation_fence(gate):
+    import threading
+
+    calls, failures = [], []
+    entered, release = threading.Event(), threading.Event()
+    runner = _runner(lambda: False, calls)
+
+    def settle(tip):
+        entered.set()
+        assert release.wait(5)
+        return False
+
+    def discover():
+        calls.append("check")
+
+    runner._settle = settle
+    runner.runner.check = discover
+
+    def cycle():
+        try:
+            runner.check()
+        except BaseException as exc:
+            failures.append(exc)
+
+    worker = threading.Thread(target=cycle)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        assert runner.check()["state"] == "deferred"
+        assert runner.apply()["restarted"] is False
+        assert calls == ["check"]
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive() and not failures
+    assert calls == ["check", "c" * 40, "quit"]
+
+
+@pytest.mark.parametrize("busy_value", [None, 0, "", [], {}])
+def test_unknown_activity_never_grants_idle_admission(gate, busy_value):
+    calls = []
+    runner = _runner(lambda: busy_value, calls)
+    assert runner.check()["casting"] is True
+    assert not calls
+
+
+def test_failed_proof_exception_never_bounces_idle_daemon(gate):
+    calls = []
+    runner = _runner(lambda: False, calls)
+
+    def failed(_):
+        raise OSError("proof unavailable")
+
+    runner._settle = failed
+    assert runner.check()["state"] == "deferred"
+    assert not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_baseline_changes_during_preparation_require_new_receipt(gate):
+    baseline, calls = ["a" * 40], []
+    runner = _runner(lambda: False, calls)
+    runner._baseline = lambda: baseline[0]
+
+    def prepare(tip):
+        calls.append("prepare")
+        baseline[0] = "b" * 40
+        return True
+
+    runner._prepare = prepare
+    assert runner.check()["state"] == "deferred"
+    assert calls == ["prepare"]
+    runner._prepare = lambda tip: calls.append("prepare") or True
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["prepare", "prepare", "c" * 40, "quit"]
+
+
+def test_baseline_changes_during_scope_proof_cannot_authorise_bounce(gate):
+    baseline, calls = ["a" * 40], []
+    runner = _runner(lambda: False, calls)
+    runner._baseline = lambda: baseline[0]
+
+    def prove(tip):
+        baseline[0] = "b" * 40
+        return True
+
+    runner._restart_required = prove
+    runner._prepare = lambda tip: calls.append("prepare") or True
+    assert runner.check()["state"] == "deferred"
+    assert not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
