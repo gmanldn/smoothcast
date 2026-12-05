@@ -2340,8 +2340,7 @@ __SC_ROOM_NAV__
 <section id="playback" aria-labelledby="playbackHeading">
 <div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
-</div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
-<div class="np-overview"><div class="np-description"><p id="title" class="big">Nothing playing</p><p id="nowApp" class="np-app" hidden></p><p id="receiver">Playing on: —</p><p id="nowDetails" class="muted" hidden></p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p>
+<div class="np-overview"><div class="np-description"><p id="title" class="big">Nothing playing</p><p id="nowApp" class="np-app" hidden></p><p id="receiver">Playing on: —</p><p id="nowDetails" class="muted" hidden></p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
 <div class="np-timeline">
 <div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
@@ -2484,7 +2483,7 @@ __SC_PEOPLE_ACCESS__
 <div id="roomSurvey" class="room-survey" data-owner="site-survey"></div>
 <details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name. Addresses, PINs and file locations are never shown here.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><div class="advanced-grid">
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><div id="settingsYou" class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
 <label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>

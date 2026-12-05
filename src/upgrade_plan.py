@@ -14,15 +14,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+import math
 from typing import Literal
 
 Code = Literal[
     "allowed", "unknown_node", "node_unhealthy", "sha_not_verified",
     "quorum_at_risk", "active_receiver_owned", "sole_source",
     "writer_needs_transfer", "schema_regression", "invalid_mesh_view", "drain_in_progress",
+    "service_unchanged", "service_not_isolated", "service_incompatible",
+    "casting_not_idle", "continuity_unproven", "buffer_unproven", "invalid_service_view",
 ]
 _MESSAGES = {
     "allowed": "The node may be drained and activated.",
+    "service_unchanged": "This service does not need restarting.",
+    "service_not_isolated": "The service has no proven independent restart boundary.",
+    "service_incompatible": "Mixed-generation compatibility has not been verified.",
+    "casting_not_idle": "Casting is active, loading or not positively idle; keep its process running.",
+    "continuity_unproven": "Playback, browser, room authority or transfer continuity is not proven.",
+    "buffer_unproven": "Fresh contiguous playable buffer does not cover the handoff budget.",
+    "invalid_service_view": "Service upgrade evidence is missing or malformed.",
     "invalid_mesh_view": "The mesh membership view is invalid; refresh before updating.",
     "unknown_node": "That node is not part of this mesh view.",
     "drain_in_progress": "Wait for the current node to rejoin before updating another.",
@@ -174,3 +184,75 @@ def verify_staged(build: StagedBuild | None, *, expected_sha: str,
     if build.schema < committed_schema:
         return _result("schema_regression")
     return _result("allowed", allowed=True)
+
+
+# A service restart is distinct from the node drain above. Never call admit_step
+# with a fictional idle node to authorise a partial service replacement.
+@dataclass(frozen=True)
+class ServiceStep:
+    """Evidence for one affected service, supplied by the verified orchestrator.
+
+    All booleans are positive proofs, not configuration wishes. casting_idle
+    requires fenced absence of an active, loading, paused or buffering cast.
+    continuity means media process/session, browser session, committed room
+    authority and active transfers survive this exact replacement.
+    Buffer seconds are contiguous playable *wall-clock* seconds, not encoder
+    progress or disk bytes. A handoff budget includes recovery and margin.
+    """
+    candidate_sha: str
+    role: Literal["casting", "control", "background"]
+    changed: bool
+    isolated: bool
+    compatible: bool
+    casting_idle: bool | None
+    continuity: bool
+    requires_buffer: bool
+    buffered_s: float | None = None
+    buffer_age_s: float | None = None
+    handoff_budget_s: float | None = None
+
+
+def _finite_seconds(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def admit_service_step(step: ServiceStep, *, expected_sha: str) -> Admission:
+    """Pure admission only; reserve, revalidate and acknowledge in the owner.
+
+    A casting process NEVER bounces during playback, even with ample buffer.
+    Independent compatible services can roll without waiting for casting idle.
+    Unverified boundaries cannot authorise a service or whole-node restart.
+    """
+    if (not isinstance(step, ServiceStep)
+            or not isinstance(step.role, str)
+            or step.role not in ("casting", "control", "background")
+            or any(type(flag) is not bool for flag in (
+                step.changed, step.isolated, step.compatible, step.continuity,
+                step.requires_buffer))
+            or (step.casting_idle is not None and type(step.casting_idle) is not bool)):
+        return _result("invalid_service_view")
+    if not _valid_sha(expected_sha) or step.candidate_sha != expected_sha:
+        return _result("sha_not_verified")
+    if not step.changed:
+        return _result("service_unchanged")
+    if step.role == "casting" and step.casting_idle is not True:
+        return _result("casting_not_idle")
+    if not step.isolated:
+        return _result("service_not_isolated")
+    if not step.compatible:
+        return _result("service_incompatible")
+    if not step.continuity:
+        return _result("continuity_unproven")
+    if step.requires_buffer:
+        values = (step.buffered_s, step.buffer_age_s, step.handoff_budget_s)
+        if (not all(_finite_seconds(value) for value in values)
+                or step.buffer_age_s > 2.0
+                or step.handoff_budget_s <= 0
+                or step.buffered_s - step.buffer_age_s <= step.handoff_budget_s):
+            return _result("buffer_unproven")
+    return Admission(True, "allowed", "The affected service may be replaced independently.")

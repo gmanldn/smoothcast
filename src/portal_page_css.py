@@ -268,8 +268,8 @@ main{padding-top:6px}
 #dashboard[data-room-blade="meshPanel"]>:not(nav):not(#errorDash):not(#meshPanel),
 #dashboard[data-room-blade="findPanel"]>:not(nav):not(#errorDash):not(#findPanel),
 #dashboard[data-room-blade="mediaPanel"]>:not(nav):not(#errorDash):not(#mediaPanel),
-#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none}
-#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none}
+#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none!important}
+#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}
 #dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
@@ -689,6 +689,15 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel #hostStorageReadout p{margin:0;font-size:.86rem;overflow-wrap:anywhere}
 /* All control kinds reserve the same column width. */
 @media(max-width:480px){#hostSettingsControls .host-setting{grid-template-columns:minmax(0,1fr) minmax(0,140px)}}
+#advancedPanel .settings-jump{display:grid;grid-template-columns:auto minmax(0,260px);gap:var(--sc-space-xs) var(--sc-space-md);align-items:center;padding:var(--sc-space-sm) 0}
+#advancedPanel .settings-jump label{font-size:.72rem;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#advancedPanel .settings-jump input{min-height:36px;margin:0}
+#advancedPanel .settings-jump-links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs) var(--sc-space-sm)}
+#advancedPanel .settings-jump-links a{padding:var(--sc-space-xs) var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);font-size:.82rem;text-decoration:none;color:var(--text);background:var(--input)}
+#advancedPanel .settings-jump-links a:hover,#advancedPanel .settings-jump-links a:focus-visible{border-color:var(--accent)}
+#advancedPanel .settings-jump-links a[hidden],#advancedPanel .sc-filtered{display:none!important}
+#advancedPanel #settingsJump #settingsFilterStatus{grid-column:1/-1;margin:0;min-height:0}
+#advancedPanel [id^="settings-"],#advancedPanel #hostFolders,#advancedPanel #hostMaintenance,#advancedPanel #hostTransfer,#advancedPanel #hostLocalSettings,#advancedPanel #roomAccessPanel,#advancedPanel #hostReceiversPanel,#advancedPanel #magnetSettingsPanel,#advancedPanel #settingsYou{scroll-margin-top:72px}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
 /* Inline first paint and readiness fade; no external asset or forced minimum. */
 #scBoot[hidden]{display:none}
@@ -751,13 +760,7 @@ CSS += r"""
 #roomRecentBox>a{display:inline-flex;align-items:center;min-height:44px}
 .room-survey:empty{display:none}
 .room-survey{margin-top:var(--sc-space-lg)}
-@media(min-width:820px){
-  /* Up Next and Room side by side; the repeated #dashboard lifts these over the one-blade-at-a-time hide rules. */
-  #dashboard#dashboard#dashboard[data-room-blade="queuePanel"]>#peoplePanel,
-  #dashboard#dashboard#dashboard[data-room-blade="peoplePanel"]>#queuePanel{display:block}
-  #dashboard[data-room-blade="queuePanel"]>#queuePanel,#dashboard[data-room-blade="peoplePanel"]>#queuePanel{grid-column:1;align-self:start}
-  #dashboard[data-room-blade="queuePanel"]>#peoplePanel,#dashboard[data-room-blade="peoplePanel"]>#peoplePanel{grid-column:2;align-self:start}
-}
+/* #3999: Queue and Room remain separate at all widths. */
 @media(prefers-reduced-motion:reduce){.room-card{transition:none}}
 /* Compact media-list hierarchy: retain the complete queue, not a grid of cards. */
 #appBar .brand{flex:1 1 auto;gap:10px}
@@ -839,6 +842,9 @@ CSS += r"""
 #homePanel #getStarted{margin:0;padding:10px 14px}
 #homePanel .get-started-steps{margin:4px 0;gap:8px}
 @media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
+/* Live is the home screen: bounded preview height, and one column while there is no artwork (#3983). */
+#playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{max-height:150px;object-fit:contain}
 """
 
 CSS += r"""
@@ -849,4 +855,8 @@ CSS += r"""
 body:has(#dashboard[hidden]) #barTransfers{display:none}
 @media(max-width:560px){#barTransfers{gap:4px;padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:360px){#barTransferProgress{display:none}}
+"""
+
+CSS += r"""
+#dashboard>section{grid-column:1/-1;min-width:0}
 """

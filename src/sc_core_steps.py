@@ -112,6 +112,7 @@ class ProfileCheckpoint:
             self.inner.save()
 
     def bind_portal(self, portal_host) -> None:
+        portal_host.queue_delivery_authorised = self.owned
         if self.owned:
             self.inner.bind_portal(portal_host)
 

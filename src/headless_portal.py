@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING
 import error_log
 import guest_messages
 import headless_portal_room
-import media_names
 import portal
 import portal_cast_upload
 import portal_commands
@@ -34,7 +33,7 @@ import lan_sweep
 import portal_host_receivers
 import portal_status
 import portal_uploads
-from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id
+from cast_portal_queue import PortalQueueController, PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
 import paths
@@ -81,7 +80,9 @@ class HeadlessPortalHost(PortalQueueMixin):
         self._portal: object | None = None
         self._preview_scope = None
         self.queue_durations: dict = {}
-        self.on_queue_change: Callable[[], None] = lambda: None  # the daemon saves its checkpoint
+        self.on_queue_change: Callable[[], object] = lambda: None  # the daemon saves its checkpoint
+        self.on_queue_delivery: Callable[[str], bool] | None = None
+        self.queue_delivery_authorised = True  # production profile binding may deny ownership
         self._portal_status = portal_status.PublishedStatus()
         self.fence = portal_commands.CommandFence(generation=lambda: (self.now_playing,))
         self._lock = threading.RLock()
@@ -201,22 +202,31 @@ class HeadlessPortalHost(PortalQueueMixin):
         active = room["owner"] == "core" and room["status"] != "idle"
         duration = self.owner.playback_duration(room["item"]) if active else 0.0
         queue = self._portal_queue_status()
+        item = room["item"]
+        name = getattr(self, "_portal_queue_display_names", {}).get(item)
+        loaded = self.owner.preview_media(item) if active else None
+        title = up_next_title(item, loaded[1] if loaded else None, name) if item else ""
+        display = self.owner.playback_display(item) if active else None
+        position, rate, observed = display if display is not None else (room["position"], 1.0, None)
         session_id, revision, _owner = self.fence.snapshot()
         receiver = self.owner.snapshot()["receiver"] or ""
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
+        playing_state = "BUFFERING" if starting else room["status"].upper()
+        if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
+            playing_state = observed
         doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
-                "title": media_names.clean_title(os.path.basename(room["item"] or "")),
-                "state": "BUFFERING" if starting else room["status"].upper(),
+                "title": title,
+                "state": playing_state,
                 "state_label": (f"Starting on {receiver}…" if receiver else "Starting…")
-                if starting else room["status"].title(), "active": active,
+                if starting else playing_state.title(), "active": active,
                 "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
-                "position": room["position"], "duration": duration, "can_seek": duration > 0,
+                "position": position, "rate": rate, "duration": duration, "can_seek": duration > 0,
                 "can_play_pause": active, "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
@@ -257,7 +267,8 @@ class HeadlessPortalHost(PortalQueueMixin):
         if published is not None:
             generation, info = published
             from video_settings import VideoSettings
-            title, year = portal_cover.parse_title(info.path.name)
+            name = getattr(self, "_portal_queue_display_names", {}).get(item)
+            title, year = portal_cover.parse_title(name or info.path.name)
             cover = portal_cover.Cover(info.path, title, year, info.is_audio_only,
                                       VideoSettings.from_config(self.cfg).show_cover_art)
             duration = doc["duration"]
@@ -413,7 +424,15 @@ class HeadlessPortalHost(PortalQueueMixin):
             if refused:
                 raise PortalRequestError(409, refused)
             return "Recovery started; the dashboard will refresh with receiver state."
+        # A standalone test/embedding host may have no checkpoint. Production
+        # installs bind the profile's durable writer before serving delivery.
+        if operation == "queue_add" and not self.queue_delivery_authorised:
+            raise PortalRequestError(503, "This node does not own the durable room queue.")
         handled = self._portal_queue_action(operation, payload)
+        if operation == "queue_add" and self.on_queue_delivery is not None:
+            path = str(self._portal_upload_path(payload))
+            if not self.on_queue_delivery(path):
+                raise PortalRequestError(503, "Media received; queue recovery is not saved yet. Retry shortly.")
         if handled is None:
             raise PortalRequestError(400, "Unsupported action")
         return handled

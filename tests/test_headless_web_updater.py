@@ -250,3 +250,30 @@ def test_persistent_update_bounces_at_most_once_per_two_minutes_of_uptime(monkey
     now[0] += 1.0
     assert runner.check()["state"] == "restarting"
     assert calls == ["b" * 40, "quit"]
+
+
+def test_external_cast_blocks_automatic_webui_bounce(monkeypatch, tmp_path):
+    import pytest
+    monkeypatch.setattr(sys, "platform", "linux")
+    owner = headless_owner.HeadlessOwner()
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
+    stop = threading.Event()
+    args = {}
+
+    def build(cfg, **kw):
+        args.update(kw)
+        return SimpleNamespace(snapshot=lambda: {"state": "available"})
+
+    portal_update_runner.attach_daemon(hosted, owner, stop, {}, root=tmp_path, build=build)
+    assert not args["busy"]()
+    owner.external.observe("TV", {"player_state": "PLAYING", "current_time": 12,
+                                   "duration": 90}, ours=False)
+    assert args["busy"]()
+    with pytest.raises(RuntimeError, match="Playback started"):
+        args["quit_app"]()
+    assert not stop.is_set()
+    assert not owner.update_busy()  # no owned session, no spurious shutdown reservation
+    owner.external.clear()
+    assert not args["busy"]()
+    args["quit_app"]()
+    assert stop.is_set()

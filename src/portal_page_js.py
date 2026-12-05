@@ -1496,6 +1496,36 @@ async function saveHostSetting(key,input){
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }
+// Settings jump links and filter (#3148): only Settings selectors; hidden sections drop their link.
+(()=>{
+  const nav=$("settingsJump"),box=$("settingsFilter"),status=$("settingsFilterStatus"),panel=$("advancedPanel");
+  if(!nav||!box||!panel)return;
+  const visible=el=>!!el&&!el.hidden&&!el.closest("[hidden]");
+  function syncLinks(){
+    for(const link of nav.querySelectorAll("a[data-settings-jump]")){
+      const target=link.dataset.settingsJump.split(" ").map(id=>$(id)).find(visible);
+      link.hidden=!target;
+      if(target)link.setAttribute("href","#"+target.id);
+    }
+  }
+  function applyFilter(){
+    const needle=box.value.trim().toLowerCase(),rows=panel.querySelectorAll(".host-setting");
+    let shown=0;
+    for(const row of rows){
+      const match=!needle||row.textContent.toLowerCase().includes(needle);
+      row.classList.toggle("sc-filtered",!match);
+      if(match&&visible(row))shown++;
+    }
+    for(const group of panel.querySelectorAll("#hostSettingsControls section,#hostMaintenance,#hostTransfer")){
+      const own=group.querySelectorAll(".host-setting");
+      group.classList.toggle("sc-filtered",!!needle&&own.length>0&&![...own].some(r=>!r.classList.contains("sc-filtered")));
+    }
+    status.textContent=needle?(shown?shown+(shown===1?" setting matches.":" settings match."):"No settings match."):"";
+  }
+  box.addEventListener("input",applyFilter);
+  if(typeof MutationObserver==="function")new MutationObserver(syncLinks).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
+  syncLinks();
+})();
 function renderRoomIdentity(room){
   const canRename=room?.can_rename===true;
   const hostControls=$("hostSettingsControls");
@@ -2628,6 +2658,18 @@ async function restoreUpload(){
           showError("uploadStatus","Saved upload progress is invalid. Reload to check it again.");
           return;
         }
+        if(state.complete===true&&state.receipt_saved===true&&state.dispatch_state==="accepted"){
+          monitorText("transferFileName",record.name);
+          monitorText("transferDelivery",state.queue_only?"Queue addition previously accepted":"Playback request previously accepted");
+          transferView("deliver",record.size,record.size,"Recovered saved delivery receipt",state.queue_only);
+          monitorText("transferOperation","Verified media saved");
+          $("transferEta").textContent="Receipt recovered";
+          showError("uploadStatus",state.queue_only?"Upload safely saved; queue addition previously accepted.":"Upload safely saved; playback request previously accepted. Check Now Playing.");
+          transferEvent("Recovered saved delivery receipt after reconnect");
+          await uploadStorage("readwrite",store=>store.delete(record.id));
+          void refresh();
+          continue;
+        }
         const serverLimit=validUploadChunkSize(state.chunk_size)?state.chunk_size:MAX_UPLOAD_CHUNK_BYTES;
         pendingUpload={...record,chunkSize:initialUploadChunkSize(serverLimit,record.chunkSize),
           received:state.received,queueOnly:state.queue_only??record.queueOnly,roomTransferId:state.room_transfer_id};
@@ -3589,20 +3631,27 @@ function syncMediaSession(s){
   const home=$("homeButton"),top=$("roomTop"),pill=$("barNow"),pillTitle=$("barNowTitle");
   const title=$("title"),state=$("state"),dash=$("dashboard");
   if(!home||!top||!pill||!pillTitle||!title||!state||!dash||!home.addEventListener)return;
-  const still=()=>typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let lastNavigatedHash=null;
   function syncRoomBlade(navigate=false){
     const target=$(location.hash.slice(1));
-    const blade=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const owner=target&&dash.contains(target)&&target.closest("#homePanel,#queuePanel,#findPanel,#mediaPanel,#peoplePanel,#screensPanel,#meshPanel,#advancedPanel");
+    const blade=owner&&owner.parentElement===dash?owner:null;
     const selected=blade?blade.id:"";
     const previous=dash.getAttribute("data-room-blade")||"";
-    if(selected)dash.setAttribute("data-room-blade",selected);
-    else dash.removeAttribute("data-room-blade");
-    for(const link of dash.querySelectorAll("nav a")){
+    if(selected!==previous){
+      if(selected)dash.setAttribute("data-room-blade",selected);
+      else dash.removeAttribute("data-room-blade");
+    }
+    for(const link of dash.querySelectorAll(":scope > nav a")){
       if(link.getAttribute("href")==="#"+(selected||"homePanel"))link.setAttribute("aria-current","page");
       else link.removeAttribute("aria-current");
     }
-    if(navigate&&!dash.hidden&&target&&dash.contains(target)&&(selected||previous)){
-      target.scrollIntoView({block:"start",behavior:"auto"});
+    if(navigate&&!dash.hidden&&lastNavigatedHash!==location.hash){
+      lastNavigatedHash=location.hash;
+      if(!blade||target===blade)window.scrollTo({top:0,behavior:"instant"});
+      else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"instant"});
+    }
+    if(navigate&&!dash.hidden&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback"].includes(target.id))&&!target.contains(document.activeElement)){
         const heading=$(target.id==="queuePanel"?"queueHeading":target.id==="uploadCard"?"uploadHeading":target.id==="playback"?"playbackHeading":selected==="homePanel"?"homeHeading":selected==="findPanel"?"findHeading":selected==="peoplePanel"?"peopleHeading":selected==="screensPanel"?"screensPanelHeading":selected==="meshPanel"?"meshTitle":selected==="advancedPanel"?"roomSettingsHeading":"localLiveHeading");
         if(heading&&heading.focus)heading.focus({preventScroll:true});
@@ -3619,7 +3668,8 @@ function syncMediaSession(s){
     event.preventDefault();
     if(location.hash)history.replaceState(null,"",location.pathname+location.search);
     syncRoomBlade();
-    window.scrollTo({top:0,behavior:still()?"auto":"smooth"});
+    lastNavigatedHash=location.hash;
+    window.scrollTo({top:0,behavior:"instant"});
     top.focus({preventScroll:true});
   };
   home.addEventListener("click",goHome);
@@ -3640,7 +3690,10 @@ function syncMediaSession(s){
   const watch=new MutationObserver(syncPill);
   for(const node of [title,state])watch.observe(node,{childList:true,characterData:true,subtree:true});
   watch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
-  const routeWatch=new MutationObserver(()=>{if(!dash.hidden&&location.hash)syncRoomBlade(!(window.scBootPending&&window.scBootPending()))});
+  const routeWatch=new MutationObserver(()=>{
+    if(dash.hidden){lastNavigatedHash=null;return}
+    syncRoomBlade(!(window.scBootPending&&window.scBootPending()));
+  });
   routeWatch.observe(dash,{attributes:true,attributeFilter:["hidden"]});
   syncPill();
 })();

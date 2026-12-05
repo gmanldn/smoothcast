@@ -338,6 +338,7 @@ class ExternalWatch:
     def tick(self) -> bool:
         """One observation; returns whether it published."""
         port = self._port()
+        ours = False
         if port is not None:
             self._close_observers()  # the bound receiver is observed through its own port
             ours = self._ours()
@@ -348,7 +349,7 @@ class ExternalWatch:
             changed = self.model.observe(str(getattr(port, "name", "") or ""), info, ours=ours)
         else:
             changed = self._observe_discovered()
-        if changed or self.model.playing():
+        if changed or ours or self.model.playing():
             self._publish()
             return True
         return False
@@ -427,7 +428,7 @@ class ExternalWatch:
                 except Exception:  # noqa: BLE001 - observation must never end the daemon
                     error_log.log_throttled("external-watch", "External playback observation failed",
                                             code="runtime.background_job_failed")
-                interval = ACTIVE_INTERVAL if self.model.active() else IDLE_INTERVAL
+                interval = ACTIVE_INTERVAL if self.model.active() or self._ours() else IDLE_INTERVAL
                 if self._wake.wait(interval):
                     self._wake.clear()
                     if active_scope.wait(0.4):  # let the receiver apply the command first
