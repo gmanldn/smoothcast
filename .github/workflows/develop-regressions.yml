@@ -164,69 +164,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Optional extra native coverage on a dedicated isolated public-CI worker.
-  # Never register a private development runner or reuse its service account,
-  # credentials, home or caches here. Event filters are not an isolation boundary.
-  # This is the only regression-suite lane that provisions native GTK.
-  # GTK LANE (#961): optional (verdict accepts skipped); DELETE with the verdict wiring at
-  # cutover (docs/GTK_DELETION_MANIFEST.md C2, step 8).
-  selfhosted:
-    name: Regression suite (isolated GTK)
-    needs: classify
-    if: >-
-      inputs.full == true && needs.classify.outputs.class == 'minor_major' &&
-      vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
-      github.ref == 'refs/heads/develop' &&
-      github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
-    runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - name: Prove this lane really has GTK (its whole reason to exist)
-        run: |
-          python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
-      - name: Sanity-check exact checkout and complete running identity
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; from datetime import datetime,timezone; stamp=int(subprocess.check_output(["git","show","-s","--format=%ct",sha],text=True).strip()); date=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%d %H%M%S"); assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.release_codename(version.label(),sha)}"; assert commit_identity.release_codename(version.label(),sha)'
-          echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check every version transition in the shipment
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
-        run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          python3 scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
-      - name: Create an isolated interpreter that still sees the system GTK
-        # Ubuntu's python3-gi is built for the system Python, so a venv with system
-        # packages keeps the real Gtk/Adw typelibs without touching system site-packages.
-        run: |
-          python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk"
-          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet --upgrade pip
-          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
-          echo "$RUNNER_TEMP/gtk/bin" >> "$GITHUB_PATH"
-      - name: Compile application and launchers
-        run: |
-          python -m compileall -q src scripts setup tests
-          python -m py_compile sc.py smoothcast
-      - name: Run the complete regression suite on real GTK
-        run: nice -n 15 python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n 2 --junitxml=regression-results.xml
-      - name: Preserve runner test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: regressions-${{ github.sha }}-isolated-gtk
-          path: regression-results.xml
-          if-no-files-found: error
-          retention-days: 30
-
   windows-artifact:
     name: Windows artifact qualification (native and Wine)
     needs: classify
@@ -242,7 +179,7 @@ jobs:
       ${{ needs.classify.result == 'success' && needs.classify.outputs.class == 'patch'
       && inputs.full != true && 'PATCH: not qualified (no suites run)'
       || 'Exact-SHA regression verdict' }}
-    needs: [classify, portable, selfhosted, windows-artifact]
+    needs: [classify, portable, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -253,7 +190,6 @@ jobs:
           CLASS: ${{ needs.classify.outputs.class }}
           FORCE_FULL: ${{ inputs.full }}
           PORTABLE: ${{ needs.portable.result }}
-          SELFHOSTED: ${{ needs.selfhosted.result }}
           WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -274,12 +210,6 @@ jobs:
             exit 1
           fi
           echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
-          echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
           echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
           test "$WINDOWS_ARTIFACT" = success
-          case "$SELFHOSTED" in
-            success) ;;
-            skipped) echo "GTK lane skipped: optional isolated public-CI worker not enabled." >> "$GITHUB_STEP_SUMMARY" ;;
-            *) exit 1 ;;
-          esac

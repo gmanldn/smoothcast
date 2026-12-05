@@ -147,3 +147,51 @@ def test_skipped_journeys_fail_even_when_pytest_exits_zero(monkeypatch, tmp_path
 def test_unknown_sha_cannot_sign_off():
     assert smoke.unqualified_reasons("unknown", [], False) == ["source SHA unknown"]
     assert smoke.unqualified_reasons("abc", [], False) == []
+
+
+def test_external_live_suite_is_in_the_gate():
+    assert "tests/test_portal_live_external.py" in smoke.gate_files()
+
+
+@pytest.mark.parametrize("report", [
+    '<testsuites/>',
+    '<not-junit><testsuite tests="1" failures="0" errors="0" skipped="0"/></not-junit>',
+    '<testsuite tests="1" failures="-1" errors="0" skipped="0"/>',
+    '<testsuite tests="1" failures="1" errors="1" skipped="0"/>',
+    '<testsuite tests="1" failures="0" errors="0"/>',
+    '<testsuite tests="one" failures="0" errors="0" skipped="0"/>',
+    '<testsuite',
+])
+def test_bad_report_cannot_sign_off(monkeypatch, tmp_path, capsys, report):
+    class BadReport(_Run):
+        def __call__(self, command, **kwargs):
+            result = super().__call__(command, **kwargs)
+            if command[0] != "git":
+                (tmp_path / "r.xml").write_text(report, encoding="utf-8")
+            return result
+
+    assert _main(monkeypatch, tmp_path, BadReport()) == 1
+    out = capsys.readouterr()
+    assert "FAIL" in out.err and "malformed JUnit" in out.err
+    assert " PASS " not in out.out
+
+
+def test_stale_report_is_removed_before_pytest(monkeypatch, tmp_path, capsys):
+    old = tmp_path / "r.xml"
+    old.write_text('<testsuite tests="5" failures="0" errors="0" skipped="0"/>',
+                   encoding="utf-8")
+
+    class NoReport(_Run):
+        def __call__(self, command, **kwargs):
+            if command[0] == "git":
+                return super().__call__(command, **kwargs)
+            assert not old.exists()
+            return type("Done", (), {"returncode": 0})()
+
+    assert _main(monkeypatch, tmp_path, NoReport()) == 1
+    assert "no JUnit report" in capsys.readouterr().out
+
+
+def test_invalid_counters_fail_even_without_xml():
+    assert not smoke.verdict(0, smoke.Counts(1, -1, 0, 0))[0]
+    assert not smoke.verdict(0, smoke.Counts(1, 0, 2, 0))[0]

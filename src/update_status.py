@@ -208,14 +208,13 @@ def describe(f: UpdateFacts) -> UpdateStatus:
                 "The new build is downloaded; its exact-build checks have not finished. "
                 "SmoothCast keeps the current version until they do."
             )
-            return make("waiting_checks", "Update staged, waiting for its safety check",
+            return make("waiting_checks", "Verifying update",
                         detail, "check_now")
         if f.playing:
-            return make("awaiting_idle", "Update staged, waiting for playback to end",
-                        "It is downloaded and verified but not running. SmoothCast will not restart during "
-                        "playback.", "restart_when_idle")
-        return make("ready", "Update staged, not yet running",
-                    "Restart SmoothCast when you are ready. Nothing changes until you do.", "restart_now",
+            return make("awaiting_idle", "Update ready · after playback",
+                        "Verified and ready. Playback stays uninterrupted.", "restart_when_idle")
+        return make("ready", "Update ready",
+                    "Restart to activate the new version.", "restart_now",
                     "restart_when_idle")
     if f.phase == "downloaded":
         return make("downloaded", "Update downloaded, not yet verified",

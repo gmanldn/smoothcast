@@ -29,8 +29,10 @@ import threading
 import time
 from collections.abc import Callable
 
+import cast_first_paint
 import castctl
 import external_duration_observation as observation
+import media_knowledge
 import playback_state
 from config_defaults import DEFAULTS
 
@@ -120,6 +122,8 @@ class ExternalPlayback:
         self.on_change = on_change
         self._clock = clock
         self._lock = threading.RLock()
+        self.duration_cache: media_knowledge.MediaKnowledge | None = None
+        self._harvester = None
         self._observer: observation.Observation | None = None
         self._wrapper = None
         self._own_content: str | None = None
@@ -201,11 +205,21 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            if self.duration_cache is not None:
+                from external_media_harvest import ExternalHarvester
+                if self._harvester is None or self._harvester.store is not self.duration_cache:
+                    self._harvester = ExternalHarvester(self.duration_cache, self._submit)
+                self._harvester.observe(info)
             metadata, generation = self._lookup(info, receiver)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
-            key = (receiver, state, info.get("current_time"), info.get("media_session_id"),
-                   content, info.get("duration"), info.get("playback_rate"))
+            # Duration is metadata, not a new position sample. In particular a
+            # late receiver length must not rewind an already advancing clock.
+            identity = (info.get("app_id"), info.get("media_session_id"), content)
+            if not any(identity[1:]):
+                identity += (playback_state.external_title_identity(info),)
+            key = (receiver, state, info.get("current_time"), identity,
+                   info.get("playback_rate"))
             fresh = key != self._sample_key or self._tracker is None
             self._info, self._receiver, self._state = dict(info), receiver, state
             self._receiver_label = label or receiver
@@ -223,9 +237,15 @@ class ExternalPlayback:
                     info, state, metadata, generation=generation)
             else:
                 self._tracker.duration = self._total
-            self._label = observation.label(info, self._total, self._provenance)
+            self._label = observation.label(
+                info, self._total, self._provenance,
+                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
             after = self.snapshot()
-        return _stable(before) != _stable(after)
+        # A paused/buffering receiver can seek from another controller. Unlike
+        # playing, paused observations are not periodically pushed to the portal.
+        stationary_seek = (state != "PLAYING" and before is not None
+                           and after is not None and before["position"] != after["position"])
+        return _stable(before) != _stable(after) or stationary_seek
 
     def _lookup(self, info: dict, receiver: str):
         """The desktop's ``observe_window`` without a window: never blocks on a provider."""
@@ -236,17 +256,19 @@ class ExternalPlayback:
         base = self.provider()
         local = callable(getattr(self.indexer(), "search_rows", None))
         if not ((enabled and callable(getattr(base, "youtube_duration", None)))
-                or (title_enabled and callable(getattr(base, "title_duration", None))) or local):
+                or (title_enabled and callable(getattr(base, "title_duration", None))) or local
+                or self.duration_cache is not None):
             if self._observer is not None:
                 self._observer.reset()
             return None, None
         if self._wrapper is None or self._wrapper.base is not base:
             from library_runtime import LibraryDurationProvider
             self._wrapper = LibraryDurationProvider(base, self.indexer)
-        if self._observer is None or self._observer.provider is not self._wrapper:
+        if (self._observer is None or self._observer.provider is not self._wrapper
+                or self._observer.knowledge is not self.duration_cache):
             def start(work):
                 return self._submit(work, done=self._refresh)
-            self._observer = observation.Observation(self._wrapper, start)
+            self._observer = observation.Observation(self._wrapper, start, knowledge=self.duration_cache)
         return self._observer.observe(info, receiver, enabled=enabled, title_enabled=title_enabled)
 
     def _refresh(self) -> None:
@@ -267,11 +289,14 @@ class ExternalPlayback:
             position = tracker.value()
             if provenance in {"provider", "estimate"} and position is not None and position > total:
                 return  # a stale provider length cannot move the playhead backwards
-            if (total, provenance) == (self._total, self._provenance):
+            label = observation.label(
+                info, total, provenance,
+                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
+            if (total, provenance, label) == (self._total, self._provenance, self._label):
                 return
             tracker.duration = total
             self._total, self._provenance = total, provenance
-            self._label = observation.label(info, total, provenance)
+            self._label = label
         if self.on_change is not None:
             self.on_change()
 
@@ -283,15 +308,22 @@ class ExternalPlayback:
             info = self._info
             if info is None:
                 return None
-            title, _size = playback_state.external_media_labels(info)
-            reported = playback_state._external_title(info)
             app = info.get("display_name")
+            # #4000 ruling 4: the receiver's title wins for external casts, but a
+            # generic receiver or app name ("Default Media Receiver") is no title.
+            title = cast_first_paint.choose_title(
+                None, playback_state._external_title(info), own=False,
+                names=(app, self._receiver_label))
+            if playback_state.external_is_mirroring(info) and playback_state.external_title_query(info):
+                meta = info.get("media_metadata") or {}
+                title = cast_first_paint.choose_title(None, meta.get("title"), own=False,
+                                                      names=(app, self._receiver_label)) or title
             can_pause, can_seek = capabilities(info, self._provenance)
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
             return {
-                "title": title if reported else None,
+                "title": title or None,
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),

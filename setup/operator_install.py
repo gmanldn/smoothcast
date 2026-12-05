@@ -156,6 +156,8 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
                                 cwd=root, env=env, timeout=240, check=False)
         if result.returncode:
             raise RuntimeError("Application installed, but the WebUI did not start successfully.")
+        for old in explicit_launch.prune_runtime_backups(root):
+            print(f"SmoothCast: removed retired runtime backup {old.name}", flush=True)
         import install_summary
         print("\n=== SmoothCast startup report ===", flush=True)
         print(f"  Previous revision : {previous[:12] if previous else 'not verified'}")

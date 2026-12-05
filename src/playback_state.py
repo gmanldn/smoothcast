@@ -246,6 +246,62 @@ def _display_seconds(value: object) -> float | None:
     return seconds if math.isfinite(seconds) and 0 <= seconds <= MAX_EXTERNAL_RUNTIME else None
 
 
+def _episode_name(value):
+    """Preserve an explicit series premiere year as part of the episode identity."""
+    if (not isinstance(value, str) or not 1 <= len(value.strip()) <= 160
+            or any(not c.isprintable() or c in "/\\:@" for c in value)):
+        return None
+    name = " ".join(re.sub(r"[._]+", " ", value).strip(" -").casefold().split())
+    year = re.fullmatch(r"(.+?)\s+\(?((?:19[2-9]|20[0-4])\d)\)?", name)
+    return f"{year[1].strip()} ({year[2]})" if year else name or None
+
+
+def _episode_number(value, low, high):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+        value = int(value)
+    return value if type(value) is int and low <= value <= high else None
+
+
+def _structured_episode(meta):
+    series = _episode_name(meta.get("seriesTitle") or meta.get("series_title"))
+    season = _episode_number(meta.get("season", meta.get("seasonNumber")), 0, 99)
+    number = _episode_number(meta.get("episode", meta.get("episodeNumber")), 1, 999)
+    return ("episode", series, season, number) if series and season is not None and number else None
+
+
+_EPISODE_MARKER = re.compile(
+    r"(?i)(?<![a-z0-9])(?:S(\d{1,2})[ ._-]*E(\d{1,3})|"
+    r"(\d{1,2})x(\d{1,3})|Season[ ._-]+(\d{1,2})[ ._-]+Episode[ ._-]+(\d{1,3}))(?!\d)")
+
+
+def external_is_mirroring(info: dict | None) -> bool:
+    return isinstance(info, dict) and str(info.get("display_name") or "").strip().casefold() == "chrome mirroring"
+
+
+_GENERIC_EXTERNAL_TITLES = frozenset({
+    "default media receiver", "styled media receiver", "media receiver", "smoothcast",
+    "chrome", "chrome mirroring", "chrome tab casting", "tab casting",
+    "casting tab", "casting desktop", "screen mirroring",
+})
+
+
+def _generic_external_title(value, info):
+    if not isinstance(value, str) or not value.strip():
+        return True
+    name = value.strip().casefold()
+    app = info.get("display_name")
+    return name in _GENERIC_EXTERNAL_TITLES or (
+        isinstance(app, str) and name == app.strip().casefold())
+
+
+# Only explicit technical release markers, not words such as "web" or "proper"
+# which may be part of a real title. No source URLs or paths are parsed.
+_RELEASE_NOISE = re.compile(
+    r"(?i)[ ._-]+(?:480p|576p|720p|1080p|2160p|4320p|"
+    r"web[- ._]?dl|web[- ._]?rip|blu[- ._]?ray|brrip|bdrip|"
+    r"hdtv|dvdrip|remux|x26[45]|h[. ]?26[45]|hevc)(?![a-z0-9]).*$")
+
+
 def external_title_query(info: dict | None) -> tuple | None:
     """Recognise an episode, year-qualified film, or candidate programme title.
 
@@ -256,43 +312,66 @@ def external_title_query(info: dict | None) -> tuple | None:
         return None
     meta = info.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    title = info.get("title") or meta.get("title")
+    structured = _structured_episode(meta)
+    if external_is_mirroring(info):
+        # The generic receiver title is not the mirrored tab's content.
+        # Only explicit media metadata can identify a catalogue candidate.
+        title = meta.get("title")
+        if _generic_external_title(title, info):
+            title = None
+        if external_video_identity(info):
+            return None  # inconsistent app/media status: do not borrow a previous video ID
+    else:
+        title = next((v for v in (info.get("title"), meta.get("title"))
+                      if not _generic_external_title(v, info)), None)
+    if not title:
+        return structured
     if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
             or any(c in title for c in "/\\:@")
             or any(not c.isprintable() for c in title)):
-        return None
-    if str(info.get("display_name") or "").casefold() == "chrome mirroring":
         return None
     title = re.sub(r"\.(?:mkv|mp4|avi|webm|mov|m4v)$", "", title.strip(), flags=re.I)
     # Multiple episodes and special/extended cuts need a different identity.
     if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered)\b", title, re.I):
         return None
-    episode = re.search(r"(?i)\bS(\d{1,2})[ ._-]*E(\d{1,3})\b|\b(\d{1,2})x(\d{2,3})\b", title)
+    episode = _EPISODE_MARKER.search(title)
     if episode:
         suffix = title[episode.end():]
-        if re.match(r"(?i)^[ ._-]*(?:E\d+|S\d+E\d+|\d{1,3}\b)", suffix):
+        if (_EPISODE_MARKER.search(suffix)
+                or re.match(r"(?i)^[ ._&+-]*(?:E\d+|S\d+E\d+|\d{1,3}\b)", suffix)):
             return None
-        name = " ".join(re.sub(r"[._]+", " ", title[:episode.start()]).strip(" -").split())
-        season, number = episode.group(1, 2) if episode.group(1) else episode.group(3, 4)
-        if name and int(number) > 0:
-            return "episode", name.casefold(), int(season), int(number)
-    series = meta.get("seriesTitle") or meta.get("series_title")
-    season, number = meta.get("season"), meta.get("episode")
-    if (isinstance(series, str) and 1 <= len(series.strip()) <= 160
-            and all(c.isprintable() and c not in "/\\:@" for c in series)
-            and type(season) is int and 0 <= season <= 99
-            and type(number) is int and 1 <= number <= 999):
-        return "episode", " ".join(series.casefold().split()), season, number
-    year = re.search(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
-    if year:
+        name = _episode_name(title[:episode.start()])
+        season, number = (episode.group(1, 2) if episode.group(1) else
+                          episode.group(3, 4) if episode.group(3) else episode.group(5, 6))
+        if int(number) == 0:
+            return None
+        if structured:
+            # A conflicting season/episode must not silently select either runtime.
+            if structured[2:] != (int(season), int(number)):
+                return None
+            if name and name != structured[1]:
+                # A title may carry the premiere year while the receiver omits it.
+                bare = lambda value: re.sub(r" \(\d{4}\)$", "", value)  # noqa: E731
+                if bare(name) != bare(structured[1]) or (name != bare(name) and structured[1] != bare(structured[1])):
+                    return None
+                if name == bare(name):
+                    name = structured[1]
+            return "episode", name or structured[1], int(season), int(number)
+        return ("episode", name, int(season), int(number)) if name else None
+    if structured:
+        return structured
+    years = [m for m in re.finditer(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
+             if title[:m.start()].strip(" ._-([")]
+    for year in reversed(years):
         name = " ".join(re.sub(r"[._]+", " ", title[:year.start()]).strip(" -([").split())
         tail = title[year.end():]
         if name and (not tail.strip(" )]") or re.match(
                 r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
             return "film", name.casefold(), int(year.group()), 0
     # A bare programme is a search candidate, not an exact episode match.
+    title = _RELEASE_NOISE.sub("", title).strip(" ._-")
     if (re.search(r"(?i)\bS\d{1,2}E\d+|\b\d{1,2}x\d+|\b(?:live|news|stream|unknown)\b", title)
-            or year or len(title) < 3 or not any(ch.isalpha() for ch in title)):
+            or years or len(title) < 3 or not any(ch.isalpha() for ch in title)):
         return None
     name = " ".join(re.sub(r"[._]+", " ", title).casefold().split())
     return ("programme", name, 0, 0) if name else None
@@ -337,6 +416,10 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
     """
     if not isinstance(info, dict):
         return 0.0, "unknown"
+    if external_is_mirroring(info):
+        # A mirror transport is not the video's source clock. The separately
+        # resolved catalogue length may be shown, but must not cap this clock.
+        return 0.0, "mirroring"
     reported = _display_seconds(info.get("duration"))
     if reported:
         return reported, "receiver"
@@ -362,6 +445,15 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
             and not (external_video_identity(info) or external_title_identity(info))):
         return 0.0, "live"
     return 0.0, "unknown"
+
+
+def external_mirror_catalogue_duration(info, metadata, generation) -> float:
+    """A known mirrored title's catalogue length, never a source timeline."""
+    if (external_is_mirroring(info) and metadata is not None
+            and type(generation) is int and metadata.generation == generation
+            and metadata.video_id == external_title_identity(info)):
+        return _display_seconds(metadata.seconds) or 0.0
+    return 0.0
 
 
 def external_runtime(info: dict | None) -> tuple[float, float] | None:
@@ -424,11 +516,12 @@ def external_display_clock(info: dict | None, state: str,
 def _external_title(fields: dict) -> str:
     meta = fields.get("media_metadata")
     meta = meta if isinstance(meta, dict) else {}
-    for value in (fields.get("title"), meta.get("title"), meta.get("subtitle"),
-                  meta.get("artist")):
-        if isinstance(value, str) and value.strip():
+    values = (fields.get("title"), meta.get("title"), meta.get("subtitle"), meta.get("artist"))
+    for value in values:
+        if not _generic_external_title(value, fields):
             return value.strip()[:256]
-    return ""
+    # A generic label can describe mirroring, but must never mask a real title.
+    return next((v.strip()[:256] for v in values if isinstance(v, str) and v.strip()), "")
 
 
 _FORMAT_NAMES = {

@@ -314,9 +314,15 @@ function schedulePlayhead(){
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
 }
+// #4000 ruling 1: our own cast runs from 0:00 the moment it is accepted (starting_age_ms is
+// the host's time since then, so every starting frame agrees); the receiver confirms afterwards.
+function startingView(s){if(!s||s.starting!==true||s.external_view||!s.active)return s;
+  const age=Number(s.starting_age_ms),p=Number(s.position);
+  return {...s,state:"PLAYING",position:(Number.isFinite(p)&&p>0?p:0)+(Number.isFinite(age)&&age>0?age/1000:0)}}
 function trackPlayhead(s,local){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
   // must not continually postpone the next local projection tick.
+  if(!local)s=startingView(s);
   const now=performance.now(),age=Number(s.snapshot_age_ms)||0,prev=playhead,hold=playheadHold;
   const shown=prev?playheadPosition(now):null,next=projectPosition(s,age,0);
   if(!local&&hold){
@@ -578,7 +584,11 @@ function renderQueue(items,revision=queueRevision){
       select.className="queue-select";
       select.dataset.queueSelect=id;
       text.append(select);
+      const position=document.createElement("span");
+      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      text.append(position);
     }
+    set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -586,14 +596,12 @@ function renderQueue(items,revision=queueRevision){
     titleNode.dataset.queueDrag="1";
     titleNode.draggable=true;
     titleNode.title="Drag to reorder; or use the Earlier and Later buttons";
-    set(li.children[0].children[1],"textContent",(index+1)+(item.votes?" · ▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"")
-      +(mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):"")
-      +(item.duration?" · "+clock(item.duration):"")
-      +(item.crawl&&item.crawl.state==="ready"?" · ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?" · indexing":"")
-      +" · "+(item.contributor?"Added by "+item.contributor:"Contributor not recorded")
-      +({upload:" · File upload",library:" · Shared library",link:" · Link download",local:" · Local media"}[item.source_kind]||""));
+    set(li.children[0].children[1],"textContent",[item.votes?"▲ "+item.votes+" vote"+(item.votes===1?"":"s"):"",mediaKindLabel(item.media_kind),
+      item.duration?clock(item.duration):"",item.crawl&&item.crawl.state==="ready"?"Ready":item.crawl&&["indexing","waiting","queued"].includes(item.crawl.state)?"Indexing":"",
+      item.contributor?"Added by "+item.contributor:"",
+      {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"");
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
     attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
@@ -610,7 +618,7 @@ function renderQueue(items,revision=queueRevision){
       "Play "+itemTitle+" next",
       "Remove "+itemTitle+" from Up Next",
     ];
-    const captions=[item.voted?"Voted":"Vote","Play now","↑","↓","Play next","Remove"];
+    const captions=[item.voted?"Voted":"Vote","▶ Play","↑","↓","Play next","Remove"];
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
@@ -777,6 +785,20 @@ document.querySelectorAll("[data-home-link]").forEach(link=>link.addEventListene
   if(input)setTimeout(()=>input.focus({preventScroll:true}),0);
 }));
 if(location.hash==="#linkAcquisition")openLinkAcquisition();
+(function(){
+  const toggle=$("homeAddToggle"),group=$("homeActions");
+  if(!toggle||!group)return;
+  function setOpen(open,focus){
+    group.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+    if(open&&focus){const first=group.querySelector(".home-action");if(first)first.focus({preventScroll:true})}
+    if(!open&&focus)toggle.focus({preventScroll:true});
+  }
+  toggle.addEventListener("click",()=>setOpen(group.hidden,group.hidden));
+  group.addEventListener("click",event=>{if(event.target.closest(".home-action"))setOpen(false,false)});
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&!group.hidden){event.preventDefault();setOpen(false,true)}
+  });
+})();
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition")openLinkAcquisition()});
 function updateLinkControls(){
   function linkWorkerExplanation(kind){
@@ -1050,13 +1072,14 @@ function paintIncoming(){
     const received=allKnown?transfers.reduce((sum,row)=>sum+row.received,0):0;
     const pct=total>0&&Number.isSafeInteger(total)?Math.floor(received*100/total):null;
     const progress=attention?"Paused / retry":pct===100?"Checking":pct===null?"Active":pct+"%";
-    badge.hidden=transfers.length===0;
+    const hideBadge=transfers.length===0;
+    if(badge.hidden!==hideBadge)badge.hidden=hideBadge;
     if(transfers.length){
       monitorText("barTransferCount",transfers.length+" ↑");
       monitorText("barTransferProgress",progress);
       const label=transfers.length+" file transfer"+(transfers.length===1?"":"s")+" · "+progress+" · Open Queue";
       if(badge.getAttribute("aria-label")!==label)badge.setAttribute("aria-label",label);
-      badge.title=label;
+      if(badge.title!==label)badge.title=label;
     }
   }
   const summary=typeof $==="function"?$("queueTransferSummary"):null;
@@ -1307,11 +1330,11 @@ function applyStatus(d){
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
-    if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",live:"Live stream"}[s.external_provenance]||"";if(durationText.title!==why)durationText.title=why}
+    {const why={receiver:"Duration reported by the receiver",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -2656,6 +2679,28 @@ function scQuickKey(file,{onProgress,timeoutMs=20000}={}){
     }catch(_){worker=null;inline()}
   });
 }
+// #4000 ruling 3: read the length from the file's media header, locally, as a provisional
+// length for Now Playing; the host's ffprobe confirms and wins. Resolves once, to seconds or
+// null (unreadable, endless, error or timeout), and always revokes the object URL.
+function probeMediaDuration(file,timeoutMs=4000){
+  return new Promise(resolve=>{
+    let url="",el=null,timer=0,done=false;
+    const finish=value=>{if(done)return;done=true;clearTimeout(timer);
+      if(el){el.onloadedmetadata=el.onerror=null;try{el.removeAttribute("src");el.load()}catch(_){}}
+      if(url)try{URL.revokeObjectURL(url)}catch(_){}
+      resolve(typeof value==="number"&&Number.isFinite(value)&&value>0?value:null)};
+    try{
+      const type=String(file&&file.type||""),audio=type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(String(file&&file.name||""));
+      el=document.createElement(audio?"audio":"video");el.preload="metadata";el.muted=true;
+      el.onloadedmetadata=()=>finish(el.duration);el.onerror=()=>finish(null);
+      timer=setTimeout(()=>finish(null),timeoutMs);
+      url=URL.createObjectURL(file);el.src=url;
+    }catch(_){finish(null)}
+  });
+}
+// One probe per picked file, started at pick time (first few files) and reused by the upload.
+const mediaLengths=new WeakMap();
+function lengthFor(file){let probe=mediaLengths.get(file);if(!probe){probe=probeMediaDuration(file);mediaLengths.set(file,probe)}return probe}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
@@ -3090,9 +3135,11 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
+        const lengthProbe=lengthFor(file);  // usually already read at pick time; bounded by its timeout
         const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        const duration=await lengthProbe;
         if(cancelUpload){await discardUpload();break}
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.
           queueOnly=state.queue_only===true;
@@ -3338,6 +3385,8 @@ window.addEventListener("drop",event=>{
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
   const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
+  // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
+  for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
   if(quick&&file){
     if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
       $("uploadQueue").checked=true;updateUploadControls();

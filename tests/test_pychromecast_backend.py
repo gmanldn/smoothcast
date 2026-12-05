@@ -1217,3 +1217,10 @@ def test_retired_connection_callbacks_cannot_overwrite_replacement():
         assert backend.info("Living Room")["player_state"] == "PAUSED"
     finally:
         backend.close()
+
+
+def test_mirror_title_only_metadata_is_retained():
+    media = SimpleNamespace(player_state="PLAYING", media_metadata={"title": "Deadpool (2016)"})
+    cast = SimpleNamespace(display_name="Chrome Mirroring")
+    status = PyChromecastBackend._status_dict(None, media, cast)
+    assert status["media_metadata"] == {"title": "Deadpool (2016)"}

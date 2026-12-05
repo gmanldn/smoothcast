@@ -83,7 +83,7 @@ def test_playhead_jump_is_a_seek_not_ordinary_playback():
 class _Stream:
     """A logged-in reader of /api/events on a real loopback room server."""
 
-    def __init__(self, *, wake: bool = True) -> None:
+    def __init__(self, *, wake: bool = True, first_seek: float | None = None) -> None:
         self.snapshot = portal_status.PublishedStatus()
         self.snapshot.publish(dict(FILM))
         self.server = portal._PortalHTTPServer(("127.0.0.1", 0), PIN, lambda *_a: {},
@@ -103,6 +103,14 @@ class _Stream:
         response.read()
         cookie = response.getheader("Set-Cookie").split(";", 1)[0]
         conn.close()
+        if first_seek is not None:
+            def first_snapshot():
+                old = self.snapshot.read()
+                self.server.status_snapshot = self.snapshot.read
+                # Publication between snapshot capture and first SSE frame.
+                self.snapshot.publish({**FILM, "position": first_seek})
+                return old
+            self.server.status_snapshot = first_snapshot
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.sock.sendall(f"GET /api/events HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n\r\n".encode())
         self.frames: list[tuple[float, dict]] = []
@@ -168,17 +176,29 @@ def test_seek_and_external_pause_are_pushed_at_once_not_on_the_resend_tick(strea
 
 def test_bursts_coalesce_to_at_most_ten_frames_a_second_and_end_on_the_latest(stream):
     since = len(stream.frames)
-    started = time.monotonic()
-    for index in range(60):  # a seek storm: 60 jumps in about a second
+    for index in range(59):  # a seek storm; CI scheduling can stretch the burst
         stream.snapshot.publish({**FILM, "position": 100.0 + index * 5})
         time.sleep(0.015)
-    assert stream.wait_for(lambda s: s.get("position") == 395.0, since, timeout=3.0) is not None
+    published = time.monotonic()
+    stream.snapshot.publish({**FILM, "position": 395.0})
+    at = stream.wait_for(lambda s: s.get("position") == 395.0, since, timeout=3.0)
+    assert at is not None and at - published < 3.0
     frames = [at for at, _state in stream.frames[since:]]
     assert 1 <= len(frames)
     window = frames[-1] - frames[0]
     # At most one frame per 100 ms (plus the first), whatever the host load.
     assert len(frames) <= int(window / portal.EVENT_MIN_FRAME_SECONDS) + 2, (len(frames), window)
-    assert time.monotonic() - started < 5.0
+
+
+
+def test_seek_during_initial_snapshot_is_pushed_without_waiting_for_resend():
+    value = _Stream(first_seek=300.0)
+    try:
+        assert value.frames[0][1]["position"] == FILM["position"]
+        at = value.wait_for(lambda s: s.get("position") == 300.0, since=1, timeout=3.0)
+        assert at is not None and at - value.frames[0][0] < 3.0
+    finally:
+        value.close()
 
 
 def test_ordinary_playback_publishes_do_not_push_frames(stream):

@@ -1,0 +1,89 @@
+"""Live front page stylesheet (#3983, #3985, #709): appended last to ``portal_page_css.CSS``.
+
+Split out of portal_page_css.py (#4123) to keep that module within its complexity budget.
+"""
+from __future__ import annotations
+
+# Compact Live layout: playback is the primary action, not a giant title or onboarding.
+LIVE_CSS = r"""
+#dashboard>#homePanel{gap:var(--sc-space-sm)}
+#homePanel>.room-heading{margin:2px 0 0;gap:6px}
+#dashboard #homePanel #homeHeading{font-size:clamp(1.15rem,2.4vw,1.55rem);line-height:1.2}
+#dashboard #homePanel #glance .glance-tile{padding:7px var(--sc-space-md)}
+#dashboard #homePanel #playback{padding:14px;min-width:0}
+#playback .room-heading{margin-bottom:var(--sc-space-sm)}
+#playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
+#playback .np-description{min-width:0}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
+#playback .np-timeline{margin:9px 0 var(--sc-space-sm)}
+#dashboard #homePanel #playback .np-transport button{min-height:44px}
+#playback .np-audio{margin-top:var(--sc-space-sm);padding-top:var(--sc-space-sm)}
+#homePanel #getStarted{margin:0;padding:10px 14px}
+#homePanel .get-started-steps{margin:var(--sc-space-xs) 0;gap:var(--sc-space-sm)}
+@media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
+/* Live is the home screen: bounded preview height, and one column while there is no artwork (issue 3983). */
+#playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
+#playback .np-overview #livePoster,#playback .np-overview #nowArt{max-height:150px;object-fit:contain}
+"""
+
+LIVE_CSS += r"""
+/* Global transfer badge: existing status feed; no extra polling or extra row. */
+#barTransfers{order:2;display:inline-flex;align-items:center;gap:6px;flex:none;min-height:44px;padding:0 9px;border:var(--hair);border-radius:var(--sc-radius-pill);font-size:.78rem;font-weight:700;color:var(--text);background:var(--card);text-decoration:none;font-variant-numeric:tabular-nums}
+#barTransfers:hover{border-color:var(--accent)}
+#barTransferCount{color:var(--accent)}
+body:has(#dashboard[hidden]) #barTransfers{display:none}
+@media(max-width:560px){#barTransfers{gap:var(--sc-space-xs);padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:360px){#barTransferProgress{display:none}}
+"""
+
+LIVE_CSS += r"""
+#dashboard>section{grid-column:1/-1;min-width:0}
+"""
+
+LIVE_CSS += r"""
+/* Live front page: the existing room colours carry through the player, timeline and cast rail. */
+#dashboard>#homePanel{gap:clamp(var(--sc-space-sm),1vw,14px)}
+#homePanel .home-player-column{gap:clamp(var(--sc-space-sm),1vw,14px)}
+#dashboard #homePanel #playback{
+  padding:clamp(var(--sc-space-md),1.5vw,20px);
+  background:radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 65%),var(--card);
+  border-color:color-mix(in srgb,var(--accent) 30%,var(--line));
+  box-shadow:0 16px 38px color-mix(in srgb,var(--media-surface) 22%,transparent);
+}
+#playback .np-overview{gap:clamp(10px,2vw,20px);align-items:center}
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.35rem,2.75vw,2.05rem);line-height:1.12;letter-spacing:-.026em}
+#playback .np-timeline{margin:10px 0 var(--sc-space-sm);padding:var(--sc-space-sm) 10px;border:var(--hair);border-radius:var(--r-md);background:color-mix(in srgb,var(--media-surface) 16%,transparent)}
+#playback .np-time-labels{font-size:.9rem;color:var(--text)}
+#playback #progress{margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
+#playback .np-fine{margin-top:10px;border:var(--hair);border-radius:var(--r-md);padding:0 10px;background:var(--tint)}
+#playback .np-fine>summary{min-height:44px;align-content:center;color:var(--text)}
+#playback .np-fine .help-body{padding-bottom:var(--sc-space-sm)}
+#dashboard #homePanel #quickCastCard{
+  padding:clamp(var(--sc-space-md),1.3vw,18px);
+  background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 10%,var(--card)),var(--card) 72%);
+  border-color:color-mix(in srgb,var(--accent) 23%,var(--line));
+}
+#dashboard #homePanel #quickCastCard .primary-action{box-shadow:0 6px 15px color-mix(in srgb,var(--accent) 23%,transparent)}
+#appBar #updateBtn[data-update-ready="queued"]:disabled{opacity:1;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 52%,var(--line))}
+#playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
+  grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,24%,184px));
+  gap:clamp(var(--sc-space-sm),1.2vw,var(--sc-space-lg));
+}
+#playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
+  max-width:184px;border-radius:var(--sc-radius-sm);
+}
+#playback #livePoster[data-external="true"][data-kind="placeholder"]{
+  border:var(--hair);box-shadow:none;
+}
+#dashboard #homePanel .home-actions .home-action{min-height:44px;padding-block:6px}
+#dashboard #homePanel #quickCastCard .primary-action{min-height:46px}
+@media(max-width:480px){
+  #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
+    grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px));
+  }
+  #playback #livePoster[data-external="true"] .lp-card{padding:var(--sc-space-xs)}
+  #playback .np-timeline{padding:var(--sc-space-sm)}
+  #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:var(--sc-space-xs)}
+}
+"""

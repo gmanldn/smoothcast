@@ -441,6 +441,7 @@ def test_room_dialogs_take_focus_meet_contrast_and_return_focus_on_escape(scheme
             _lib(page)
             problems: list[str] = []
             used: set[str] = set()
+            page.locator("#npFine > summary").click()
             openers = {"subtitlesOpen": "subtitlesDialog", "pictureOpen": "pictureDialog"}
             for opener, dialog in openers.items():
                 button = page.locator(f"#{opener}")

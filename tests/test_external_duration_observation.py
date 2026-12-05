@@ -42,7 +42,8 @@ def test_switch_or_revocation_drops_queued_lookup():
     observation = Observation(provider, jobs.append)
     observation.observe(INFO, "TV", enabled=True)
     observation.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
-    jobs.pop()()
+    assert len(jobs) == 2  # a superseded request must not block the new stream
+    jobs.pop(0)()
     assert not provider.calls
     observation.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
     assert len(jobs) == 1
@@ -117,7 +118,7 @@ def test_youtube_precedes_title_and_local_hints():
     metadata, generation = observation.observe(info, "TV", enabled=True, title_enabled=True)
     assert external_display_duration(info, metadata, generation=generation) == (120.0, "provider")
     assert external_display_duration(info) == (800.0, "estimate")
-    assert external_display_duration({**info, "display_name": "Chrome Mirroring"}) == (0.0, "unknown")
+    assert external_display_duration({**info, "display_name": "Chrome Mirroring"}) == (0.0, "mirroring")
     assert external_title_query({"title": "/private/Film.2020.mkv"}) is None
     assert external_title_query({"title": "Film.2020.1080p.mkv"}) == ("film", "film", 2020, 0)
     assert external_title_query({"title": "Show.S01E01E02.mkv"}) is None
@@ -341,3 +342,148 @@ def test_bare_film_duration_survives_unavailable_tv_catalogue():
         calls.clear()
         assert _title_duration_result(bare, fetch, lambda: bool(calls)) is None
         assert len(calls) == 1
+
+
+def test_deadpool_duration_retries_when_provider_qualification_arrives_late():
+    # Deliberately fake catalogue response, not a claimed real movie runtime.
+    info = {"title": "Deadpool (2016)", "current_time": 20, "media_session_id": 1,
+            "stream_type": "LIVE", "player_state": "PLAYING"}
+    now, jobs, calls = [100.0], [], []
+    class Catalogue:
+        ready = False
+        def title_duration(self, query, cancelled):
+            assert query == ("film", "deadpool", 2016, 0) and not cancelled()
+            calls.append(query)
+            return 6480.0 if self.ready else None
+    provider = Catalogue()
+    obs = Observation(provider, jobs.append, clock=lambda: now[0])
+    obs.observe(info, "TV", enabled=True, title_enabled=True)
+    jobs.pop()()
+    provider.ready = True
+    now[0] += 1.9
+    assert obs.observe(info, "TV", enabled=True, title_enabled=True)[0] is None
+    assert not jobs
+    now[0] += 0.2
+    obs.observe(info, "TV", enabled=True, title_enabled=True)
+    assert len(jobs) == 1
+    jobs.pop()()
+    result, generation = obs.observe(info, "TV", enabled=True, title_enabled=True)
+    assert external_display_duration(info, result, generation=generation) == (6480.0, "provider")
+    assert external_display_duration({**info, "duration": 6500}, result, generation=generation) == (6500.0, "receiver")
+    assert len(calls) == 2 and not jobs
+
+
+def test_new_stream_resolves_before_old_provider_returns():
+    jobs = []
+    class SwitchingProvider:
+        def youtube_duration(self, identity, cancelled):
+            if identity == VIDEO:
+                assert not cancelled()
+                assert obs.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)[0] is None
+                assert cancelled()
+                assert len(jobs) == 1
+                jobs.pop()()  # complete the new stream while old I/O is still running
+                result, generation = obs.observe(
+                    {**INFO, "content_id": OTHER}, "TV", enabled=True)
+                assert result == ExternalDuration(OTHER, generation, 240.0)
+                return 120.0
+            assert identity == OTHER and not cancelled()
+            return 240.0
+
+    obs = Observation(SwitchingProvider(), jobs.append)
+    obs.observe(INFO, "TV", enabled=True)
+    jobs.pop()()
+    result, generation = obs.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
+    assert result == ExternalDuration(OTHER, generation, 240.0)
+    assert not jobs
+
+
+def test_rapid_stream_switches_remain_bounded_and_retry_latest():
+    provider, jobs = Provider(), []
+    obs = Observation(provider, jobs.append)
+    last = {**INFO, "content_id": "bbbbbbbbbbb"}
+    obs.observe(INFO, "TV", enabled=True)
+    obs.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
+    obs.observe(last, "TV", enabled=True)
+    assert len(jobs) == 2
+    jobs.pop(0)()
+    assert not provider.calls
+    obs.observe(last, "TV", enabled=True)
+    assert len(jobs) == 2
+    jobs.pop(0)()
+    jobs.pop()()
+    result, generation = obs.observe(last, "TV", enabled=True)
+    assert result == ExternalDuration("bbbbbbbbbbb", generation, 120.0)
+    assert provider.calls == ["bbbbbbbbbbb"] and not jobs
+
+
+def test_tv_episode_identity_handles_receiver_metadata_and_release_formats():
+    from playback_state import external_title_query
+    from media_knowledge import identity_key
+
+    query = ("episode", "example show", 2, 3)
+    for title in ("Example.Show.S02E03.1080p.mkv", "Example_Show_S02E03_WEB.mkv",
+                  "Example Show 2x3", "Example Show Season 2 Episode 3"):
+        assert external_title_query({"title": title}) == query
+    meta = {"seriesTitle": "Example Show", "seasonNumber": "02", "episodeNumber": "03"}
+    assert external_title_query({"media_metadata": meta}) == query
+    assert external_title_query({"title": "An Episode Title", "media_metadata": meta}) == query
+    qualified = ("episode", "example show (2021)", 2, 3)
+    assert external_title_query({"title": "Example.Show.2021.S02E03.mkv",
+                                 "media_metadata": meta}) == qualified
+    assert identity_key(query=qualified) != identity_key(query=query)
+    assert external_title_query({"title": "Example Show S02E04", "media_metadata": meta}) is None
+    for title in ("Example Show S02E03E04", "Example Show S02E03-E04",
+                  "Example Show 2x3-2x4", "Example Show Season 2 Episode 3 & 4"):
+        assert external_title_query({"title": title, "media_metadata": meta}) is None
+    assert external_title_query({"media_metadata": {**meta, "seasonNumber": True}}) is None
+    assert external_title_query({"media_metadata": {**meta, "seriesTitle": "/private/show"}}) is None
+
+
+def test_tv_runtime_selects_exact_remake_and_episode_not_series_average():
+    from link_acquisition import _title_duration_result
+
+    rows = [{"show": {"id": 1, "name": "Example Show", "premiered": "2001-01-01", "runtime": 22}},
+            {"show": {"id": 2, "name": "Example Show", "premiered": "2021-01-01", "runtime": 45}}]
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if "/search/shows?" in url:
+            assert "q=example+show" in url
+            return rows
+        assert "/shows/2/episodebynumber?" in url
+        return {"season": 2, "number": 3, "runtime": 57}
+
+    query = ("episode", "example show (2021)", 2, 3)
+    assert _title_duration_result(query, fetch, lambda: False) == 3420
+    assert len(calls) == 2
+    calls.clear()
+    assert _title_duration_result(("episode", "example show", 2, 3), fetch, lambda: False) is None
+    assert len(calls) == 1
+    assert _title_duration_result(("episode", "example show (2020)", 2, 3), fetch, lambda: False) is None
+
+    def wrong_episode(url):
+        return rows if "/search/shows?" in url else {"season": 2, "number": 4, "runtime": 57}
+    assert _title_duration_result(query, wrong_episode, lambda: False) is None
+    def missing_runtime(url):
+        return rows if "/search/shows?" in url else {"season": 2, "number": 3, "runtime": None}
+    assert _title_duration_result(query, missing_runtime, lambda: False) is None
+
+
+def test_catalogue_identity_survives_generic_receiver_title_and_release_noise():
+    from playback_state import external_title_query
+    for title, expected in (
+        ("2001.A.Space.Odyssey.1968.1080p.mkv", ("film", "2001 a space odyssey", 1968, 0)),
+        ("2001 A Space Odyssey", ("programme", "2001 a space odyssey", 0, 0)),
+        ("The.Iron.Giant.1080p.WEB-DL.x264.mkv", ("programme", "the iron giant", 0, 0)),
+        ("Heat (1995)", ("film", "heat", 1995, 0)),
+    ):
+        assert external_title_query({"title": "Default Media Receiver",
+                                     "display_name": "Default Media Receiver",
+                                     "media_metadata": {"title": title}}) == expected
+    assert external_title_query({"title": "Netflix", "display_name": "Netflix"}) is None
+    assert external_title_query({"title": "Heat (1995)", "display_name": "Netflix",
+                                 "media_metadata": {"title": "Netflix"}}) == ("film", "heat", 1995, 0)
+    for title in ("/private/Film.2020.mkv", "https://example.com/film",
+                  "Film.2020.Extended.Cut.mkv", "Show.S01E01E02.mkv"):
+        assert external_title_query({"title": title}) is None

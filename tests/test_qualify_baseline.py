@@ -363,7 +363,7 @@ def test_live_promoter_and_explicit_advisories_do_not_block_baseline(monkeypatch
                          "Mark covered tickets tested": None,
                          "Browser journeys (advisory evidence)": "failure",
                          "Close verified tickets (advisory)": "cancelled",
-                         "Verify / Startup import budget (GTK, non-blocking)": "failure"})
+                         "Verify / Startup import budget (non-blocking)": "failure"})
     ids = {LINUX: frozenset({"a::1"}), MAC: frozenset(), WIN: frozenset()}
     _stub(monkeypatch, tip=baseline, snapshot=baseline, jobs=jobs, failing=ids)
     verdict = pt.judge(_args(), "snap", "tip", FAIL_LANES)

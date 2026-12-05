@@ -35,6 +35,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_guest_upload_smoke.py",
     "tests/test_portal_live_poster.py",
     "tests/test_live_pane_contract.py",
+    "tests/test_portal_live_external.py",
 )
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
@@ -56,10 +57,16 @@ def parse_junit(path: Path) -> Counts:
     """Sum every testsuite in a pytest JUnit report."""
     root = ET.parse(path).getroot()
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+    if not suites or root.tag not in ("testsuite", "testsuites"):
+        raise ValueError("invalid JUnit suite structure")
     total = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
     for suite in suites:
-        for key in total:
-            total[key] += int(suite.get(key, 0))
+        counts = {key: int(suite.attrib[key]) for key in total}
+        if (any(value < 0 for value in counts.values())
+                or counts["failures"] + counts["errors"] + counts["skipped"] > counts["tests"]):
+            raise ValueError("invalid JUnit counters")
+        for key, value in counts.items():
+            total[key] += value
     return Counts(**total)
 
 
@@ -67,6 +74,9 @@ def verdict(returncode: int, counts: Counts | None) -> tuple[bool, str]:
     """Pass only when journeys ran and every collected journey passed."""
     if counts is None:
         return False, f"no JUnit report (pytest exit {returncode})"
+    if (min(counts.tests, counts.failures, counts.errors, counts.skipped) < 0
+            or counts.passed < 0):
+        return False, "invalid JUnit counters"
     if counts.tests == 0:
         return False, "no journeys were collected"
     if counts.skipped:
@@ -96,7 +106,7 @@ def browser_ready() -> str | None:
 
 def gate_files() -> list[str]:
     """Journeys plus the existing browser suites, in a fixed order."""
-    journeys = sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(JOURNEYS))
+    journeys = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(JOURNEYS))
     return journeys + list(EXISTING_BROWSER_SUITES)
 
 
@@ -157,7 +167,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"major-browser-smoke: FAIL sha={sha} version={label}: {problem}")
         return 1
     junit = args.junit or Path(tempfile.mkdtemp(prefix="major-browser-")) / f"major-browser-{sha[:12]}.xml"
-    junit.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        junit.parent.mkdir(parents=True, exist_ok=True)
+        # A report from a previous invocation is never evidence for this one.
+        junit.unlink(missing_ok=True)
+    except OSError:
+        print("major-browser-smoke: FAIL: cannot initialise JUnit report", file=sys.stderr)
+        return 1
     targets = args.selectors or gate_files()
     env = {key: value for key, value in os.environ.items() if key not in DISPLAY_KEYS}
     env[OPT_IN_ENV] = "1"
@@ -168,7 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     command = [sys.executable, "-m", "pytest", "-rA",
                "-p", "no:cacheprovider", f"--junitxml={junit}", *targets]
     returncode = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
-    counts = parse_junit(junit) if junit.is_file() else None
+    try:
+        counts = parse_junit(junit) if junit.is_file() else None
+    except (OSError, ET.ParseError, ValueError, KeyError):
+        print("major-browser-smoke: FAIL: unreadable or malformed JUnit report", file=sys.stderr)
+        return 1
     ok, detail = verdict(returncode, counts)
     print(f"major-browser-smoke: JUnit {junit}")
     if not ok:

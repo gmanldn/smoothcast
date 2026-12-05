@@ -15,12 +15,10 @@ import re
 import secrets
 from threading import Lock
 import time
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    from portal_cover_external import ExternalCover
+from portal_cover_external import MAX_ART_BYTES as MAX_ART_BYTES, Art as Art, ExternalCover, _sniff
 
-MAX_ART_BYTES = 1_572_864
 _STEMS = ("poster", "folder", "cover", "front", "movie", "thumb")
 _EXTS = (".jpg", ".jpeg", ".png")
 _NOISE = re.compile(
@@ -28,11 +26,6 @@ _NOISE = re.compile(
     r"hevc|aac\d*|ac3|dts|remux|proper|repack|extended|unrated)\b.*$", re.I)
 _EPISODE = re.compile(r"\bS(\d{1,3})E(\d{1,3})\b.*$", re.I)
 _YEAR = re.compile(r"[\s.(\[_-]((?:19|20)\d\d)(?=[\s.)\]_-]|$)")
-
-
-class Art(NamedTuple):
-    data: bytes
-    mime: str
 
 
 class Cover(NamedTuple):
@@ -59,13 +52,6 @@ def parse_title(name: str) -> tuple[str, int | None]:
     text = re.sub(r"\s+", " ", text).strip(" -")
     return (text or str(name))[:120], year
 
-
-def _sniff(data: bytes) -> str | None:
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    return None
 
 
 def _read(path: Path) -> Art | None:

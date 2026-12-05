@@ -171,6 +171,53 @@ def test_content_less_sample_right_after_our_playback_is_ours_until_grace_ends()
     assert model.snapshot() is not None
 
 
+def test_late_receiver_duration_does_not_rewind_cached_position(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    sample = {k: v for k, v in YOUTUBE.items() if k != "duration"}
+    model.observe("tv", sample, ours=False)
+    now[0] += 4
+    assert model.snapshot()["position"] == pytest.approx(65.0)
+    assert model.observe("tv", {**sample, "duration": 600.0}, ours=False)
+    snap = model.snapshot()
+    assert snap["position"] == pytest.approx(65.0)
+    assert snap["duration"] == 600.0
+    assert snap["duration_provenance"] == "receiver"
+    now[0] += 1
+    assert model.snapshot()["position"] == pytest.approx(66.0)
+    model.observe("tv", {**sample, "duration": 600.0, "current_time": 0.0}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("state", ["PAUSED", "BUFFERING"])
+def test_external_stationary_seek_pushes_new_position(state):
+    model = he.ExternalPlayback(clock=Clock())
+    port = FakePort(info={**YOUTUBE, "player_state": state})
+    frames = []
+    watch = he.ExternalWatch(model, lambda: port, lambda: False,
+                             lambda: frames.append(model.snapshot()))
+    assert watch.tick()
+    port.info = {**port.info, "current_time": 0.0}
+    assert watch.tick()
+    assert frames[-1]["position"] == 0.0
+    if state == "PAUSED":
+        assert not watch.tick()
+
+
+def test_external_new_session_reanchors_even_with_same_position(monkeypatch):
+    import position_tracker
+    now = [1000.0]
+    monkeypatch.setattr(position_tracker.time, "monotonic", lambda: now[0])
+    model = he.ExternalPlayback(clock=Clock())
+    sample = {**YOUTUBE, "media_session_id": 1}
+    model.observe("tv", sample, ours=False)
+    now[0] += 4
+    model.observe("tv", {**sample, "media_session_id": 2}, ours=False)
+    assert model.snapshot()["position"] == pytest.approx(61.0)
+
+
 def test_a_playhead_tick_alone_is_not_a_contract_change():
     model = he.ExternalPlayback(clock=Clock())
     assert model.observe("tv", YOUTUBE, ours=False) is True
@@ -627,3 +674,88 @@ def test_late_short_runtime_cannot_rewind_repeated_cached_sample(monkeypatch):
     model.observe("tv", sample, ours=False)
     assert model.snapshot()["position"] == pytest.approx(261.0)
     assert model.snapshot()["duration"] is None
+
+
+def test_cached_bare_external_title_publishes_runtime_without_network():
+    """A known film must update Live without a provider or a new receiver sample."""
+    import tempfile
+    from pathlib import Path
+    from media_knowledge import MediaKnowledge, identity_key
+
+    with tempfile.TemporaryDirectory() as root:
+        cache = MediaKnowledge(Path(root) / "metadata.sqlite3")
+        cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+        pending, published = [], []
+        model = he.ExternalPlayback(
+            cfg=lambda: {"external_duration_lookup": False, "external_title_duration_lookup": False},
+            submit=lambda work, done: pending.append((work, done)) or True,
+            on_change=lambda: published.append(model.snapshot()))
+        model.duration_cache = MediaKnowledge(cache.path)
+        sample = {"player_state": "PLAYING", "title": "Deadpool",
+                  "stream_type": "LIVE", "current_time": 120.0}
+        model.observe("tv", sample, ours=False)
+        assert model.snapshot()["duration"] is None
+        while pending:
+            work, done = pending.pop(0)
+            work()
+            done()
+        snap = model.snapshot()
+        assert snap["duration"] == 6480
+        assert snap["duration_label"] == "1:48:00 (estimated)"
+        assert snap["position"] >= 120
+        assert not snap["can_seek"]
+        assert published[-1]["duration"] == 6480
+
+
+def test_mirroring_never_invents_a_source_timeline(tmp_path):
+    from media_knowledge import MediaKnowledge, identity_key
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+    pending, published = [], []
+    model = he.ExternalPlayback(
+        submit=lambda work, done: pending.append((work, done)) or True,
+        on_change=lambda: published.append(model.snapshot()))
+    model.duration_cache = cache
+    sample = {"player_state": "PLAYING", "title": "Chrome tab casting",
+              "display_name": "Chrome Mirroring", "stream_type": "LIVE",
+              "current_time": 50.0}
+    model.observe("tv", sample, ours=False)
+    snap = model.snapshot()
+    assert snap["duration"] is None and snap["duration_label"] == "Tab mirroring"
+    assert not pending and not snap["can_seek"]
+    model.observe("tv", {**sample, "media_metadata": {"title": "Deadpool (2016)"}}, ours=False)
+    while pending:
+        work, done = pending.pop(0)
+        work()
+        done()
+    snap = model.snapshot()
+    assert snap["title"] == "Deadpool (2016)"
+    assert snap["duration_label"] == "1:48:00 film runtime (estimated)"
+    assert snap["duration"] is None and not snap["can_seek"]
+    assert snap["position"] >= 50
+    assert published[-1]["duration_label"] == snap["duration_label"]
+    model.observe("tv", sample, ours=False)
+    assert model.snapshot()["duration_label"] == "Tab mirroring"
+
+
+def test_headless_nested_title_survives_generic_receiver_and_late_runtime():
+    provider = Provider()
+    model, pending, published = _lookup_model({}, provider)
+    sample = {"player_state": "PLAYING", "current_time": 10.0,
+              "title": "Default Media Receiver", "display_name": "Default Media Receiver",
+              "media_session_id": 1, "content_id": "opaque-external-content",
+              "media_metadata": {"title": "2001.A.Space.Odyssey.1968.1080p.mkv"}}
+    model.observe("tv", sample, ours=False)
+    assert "2001" in model.snapshot()["title"]
+    assert model.snapshot()["duration"] is None
+    work, done = pending.pop()
+    work()
+    done()
+    snap = model.snapshot()
+    assert provider.calls == [("title", ("film", "2001 a space odyssey", 1968, 0))]
+    assert snap["duration"] == 5400.0 and snap["duration_provenance"] == "provider"
+    assert snap["position"] >= 10.0 and not snap["can_seek"]
+    assert published == [1]
+    model.observe("tv", {**sample, "player_state": "IDLE"}, ours=False)
+    assert model.snapshot() is None

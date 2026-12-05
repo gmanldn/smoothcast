@@ -495,3 +495,62 @@ def test_failed_protocol_scans_are_not_evidence_for_or_against_a_receiver():
     now[0] += hd.STALE_AFTER
     d.refresh_if_stale()  # first real empty answer, long after the last sighting
     assert d.rows() == []
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_old_scan_callback_cannot_release_or_replace_new_reservation(late):
+    d, *_ = make()
+    jobs = []
+    d._run = lambda work, done, failed, domain: jobs.append((done, failed))
+    d.refresh()
+    d.refresh()
+    assert len(jobs) == 1
+    jobs[0][0](([TV], []))
+    assert len(jobs) == 2 and d.scan_busy
+    newer = cast_contract.Device("New TV", "192.168.1.21", 8009)
+    if late == "success":
+        jobs[0][0](([newer], []))
+    else:
+        jobs[0][1]("late failure")
+    assert d.scan_busy and len(jobs) == 2
+    assert d.rows()[0]["name"] == "Living Room"
+    jobs[1][0](([newer], []))
+    jobs[0][0](([TV], []))
+    assert not d.scan_busy and d.rows()[0]["name"] == "New TV"
+
+
+def test_dispatch_exception_after_callback_cannot_complete_next_scan():
+    d, *_ = make()
+    jobs = []
+
+    def dispatch(work, done, failed, domain):
+        jobs.append((done, failed))
+        if len(jobs) == 1:
+            d.refresh()
+            done(([TV], []))
+            raise RuntimeError("dispatch raised after delivery")
+
+    d._run = dispatch
+    d.refresh()
+    assert len(jobs) == 2 and d.scan_busy
+    jobs[1][0](([TV], []))
+    assert not d.scan_busy
+
+
+@pytest.mark.parametrize("late", ["success", "failure"])
+def test_close_invalidates_pending_discovery_and_queued_refresh(late):
+    d, *_ = make()
+    jobs = []
+    published = []
+    d._on_change = lambda: published.append(True)
+    d._run = lambda work, done, failed, domain: jobs.append((done, failed))
+    d.refresh()
+    d.refresh()
+    d.close()
+    assert not d.scan_busy
+    if late == "success":
+        jobs[0][0](([TV], []))
+    else:
+        jobs[0][1]("late failure")
+    d.refresh()
+    assert len(jobs) == 1 and d.rows() == [] and not published
