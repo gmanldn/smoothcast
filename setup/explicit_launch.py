@@ -137,3 +137,46 @@ def refresh(installed: Path, target: str, launcher_root: Path) -> int | None:
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         _say(f"explicit develop installation failed ({type(exc).__name__}: {exc})")
         return 1
+
+
+def repair_missing(installed: Path, target: str, launcher_root: Path) -> int:
+    """Recover an absent registered root, not a new portable installation.
+
+    The old daemon remains untouched until the official replacement is
+    verified and installed. A failed repair never authorises a portable launch.
+    """
+    import portable_cache
+
+    os.environ.pop("SMOOTHCAST_LATEST_DEVELOP_TIP", None)
+    try:
+        if not portable_cache.enabled():
+            raise RuntimeError("official develop cache disabled")
+        choice = portable_cache.resolve(portable_cache.default_cache_root(target), launcher_root)
+        if choice.source == "checkout" or not choice.sha:
+            raise RuntimeError("no verified official develop cache available")
+        stage, tip = choice.tree.resolve(), choice.sha
+        sys.path.insert(0, str(launcher_root / "src"))
+        import auto_update
+        import install_location
+        import managed_fetch
+
+        with install_location.update_lock(installed):
+            if installed.exists() or installed.is_symlink():
+                raise RuntimeError("registered directory changed; retry normal launch")
+            managed_fetch.verify_stage(stage, tip)
+            if not auto_update.update_eligible(installed, tip):
+                raise RuntimeError("candidate has not passed required release checks")
+            _say("registered installation missing; repairing from verified develop cache")
+            _install(installed, stage, target, tip)
+            if auto_update.selected_revision(installed) != tip:
+                raise RuntimeError("repaired installation selects a different build")
+            if not _stop(installed, stage):
+                raise RuntimeError("installation restored but old process could not be safely stopped")
+            if choice.source == "fresh":
+                os.environ["SMOOTHCAST_LATEST_DEVELOP_TIP"] = tip
+            _say(f"installation restored at {installed}; starting verified build {tip[:12]}")
+            return 0
+    except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
+        _say(f"registered installation repair failed ({type(exc).__name__}: {exc}); "
+             "not falling back to a portable runtime")
+        return 1
