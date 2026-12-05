@@ -575,6 +575,7 @@ py-modules = [
     "update_release_notes",
     "update_runner_wrappers",
     "update_status",
+    "upgrade_contract",
     "upgrade_plan",
     "upgrade_service_plan",
     "upload_probe",
