@@ -24,6 +24,7 @@ import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
 import mesh_acquisition_transfer as transfer
 import task_runtime
+import update_admission
 
 REPORT_INTERVAL = 1.0
 RESULT_TTL = 1800.0  # a verified copy nobody collected is dropped (ticket lasts 900 s)
