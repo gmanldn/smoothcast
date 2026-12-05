@@ -344,7 +344,8 @@ def _main(argv: list[str] | None = None) -> int:
         # reset. Verify official sources before stopping any live owner.
         if (fresh and target is not None and not portable and not _headless(args)
                 and not os.environ.get("SMOOTHCAST_HANDOFF")
-                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")
+                and _missing_registered_root(target) is None):
             import operator_install
             return operator_install.run(target, ROOT, clean=True, launch_args=args)
 
