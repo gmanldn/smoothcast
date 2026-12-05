@@ -146,7 +146,7 @@ jobs:
       - name: Verify code and issue-body budget contracts
         # One collection/session for the existing selectors; no repeated pip resolution.
         run: >-
-          python -m pytest -q --durations=10
+          python -m pytest -q --durations=10 --junitxml=verify-focused.xml
           tests/test_chrome_ingress_session.py
           tests/test_mesh_cast_planner.py
           tests/test_chrome_mesh_readiness.py
@@ -167,6 +167,15 @@ jobs:
           tests/test_managed_generations.py
           tests/test_managed_archive.py
           tests/test_managed_activation.py
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ github.sha }}-focused-contracts
+          path: verify-focused.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Verify colour-adjusted local previews are bounded and stale-safe
         run: python -m pytest -q tests/test_picture_adjustments_preview.py
       - name: Verify staged browser transfers and queue controls
