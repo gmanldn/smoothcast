@@ -2253,7 +2253,7 @@ def dispatch_managed_timer(installed: Path, *, execve=os.execve) -> None:
 
 
 def managed_updater_supports_local_policy(installed: Path) -> bool:
-    """Do not delegate a local no-CI cycle to a generation with older policy code."""
+    """Do not delegate develop updates to a generation with pre-#3829 policy."""
     commit = managed_running_commit(Path(installed))
     if not commit:
         return False
@@ -2372,7 +2372,6 @@ def main(argv: list[str] | None = None) -> int:
                                              ready=(signal_ready if args.ready_fd is not None else
                                                     signal_systemd_ready if args.ready_notify else None),
                                              primaries=lambda: launch.gui_instances(all_installations=True),
-                                             verdict_fn=qualified_regression,
                                              require_ci=require_ci,
                                              outcome=lambda phase: record_apply_outcome(args.apply, phase, pre_attempt),
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
@@ -2386,7 +2385,6 @@ def main(argv: list[str] | None = None) -> int:
                              tip_fn=tip_fn,
                              flip=lambda s, t: handoff_and_install(installed, s, t),
                              apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
-                             verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
                                  stage, tip, selected_revision(installed)),
