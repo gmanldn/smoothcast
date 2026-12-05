@@ -249,6 +249,41 @@ def boot_service_registered(destination: Path) -> bool:
     return marker.exists() or marker.is_symlink()
 
 
+def supervisor_holds_boot_locks(destination: Path, pid: int, *,
+                                proc_root: Path = Path("/proc")) -> bool:
+    """Linux: prove the named supervisor holds both installation lock inodes.
+
+    A registration marker or inherited environment alone is not authority.
+    /proc/locks reports flock owner PID and device/inode. Unknown is false.
+    """
+    if os.name != "posix" or type(pid) is not int or pid <= 1:
+        return False
+    try:
+        base = _lock_path(destination)
+        paths = (base, base.with_name(base.name + ".update"))
+        wanted = set()
+        for path in paths:
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.getuid()):
+                return False
+            wanted.add((os.major(info.st_dev), os.minor(info.st_dev), info.st_ino))
+        with (proc_root / "locks").open("r", encoding="ascii") as handle:
+            for line in handle:
+                parts = line.split()
+                if len(parts) < 8 or parts[1:4] != ["FLOCK", "ADVISORY", "WRITE"]:
+                    continue
+                if parts[4] != str(pid):
+                    continue
+                major, minor, inode = parts[5].split(":")
+                wanted.discard((int(major, 16), int(minor, 16), int(inode)))
+                if not wanted:
+                    return True
+    except (OSError, ValueError, AttributeError):
+        return False
+    return False
+
+
 def _refuse_service_maintenance(destination: Path) -> None:
     if boot_service_registered(destination):
         raise InstallBusy("SmoothCast boot service owns this installation; "
