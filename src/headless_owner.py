@@ -198,6 +198,10 @@ class HeadlessOwner(ReceiverStatusMixin):
         snap["last_error"] = self.last_error
         return snap
 
+    def loading(self) -> bool:
+        """True while a LOAD is still preparing (probe, encoder, receiver handshake)."""
+        return not self._load_idle.is_set()
+
     def playback_duration(self, media: str) -> float:
         """Read the current LOAD's duration without waiting on the receiver."""
         generation = self._load_generation

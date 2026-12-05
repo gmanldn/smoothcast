@@ -178,12 +178,17 @@ class HeadlessPortalHost(PortalQueueMixin):
         duration = self.owner.playback_duration(room["item"]) if active else 0.0
         queue = self._portal_queue_status()
         session_id, revision, _owner = self.fence.snapshot()
+        receiver = self.owner.snapshot()["receiver"] or ""
+        # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
+        # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
+        starting = active and room["status"] == "playing" and self.owner.loading()
         return {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": media_names.clean_title(os.path.basename(room["item"] or "")),
-                "state": room["status"].upper(),
-                "state_label": room["status"].title(), "active": active,
-                "receiver": self.owner.snapshot()["receiver"] or "",
+                "state": "BUFFERING" if starting else room["status"].upper(),
+                "state_label": (f"Starting on {receiver}…" if receiver else "Starting…")
+                if starting else room["status"].title(), "active": active,
+                "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),

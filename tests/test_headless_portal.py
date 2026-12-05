@@ -257,3 +257,21 @@ def test_status_read_right_after_an_accepted_command_carries_the_new_fence():
             assert (data["state"]["session_id"], data["state"]["revision"]) == (reply["session_id"], reply["revision"])
     finally:
         served.close()
+
+
+def test_status_says_starting_until_the_receiver_load_settles():
+    """An accepted play must not read 'Playing' while the TV has nothing yet (never fake readiness)."""
+    from test_headless_owner import FakeReceiver
+
+    work = []
+    owner = headless_owner.HeadlessOwner(port=FakeReceiver(), spawn=work.append)
+    h = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    h._enqueue(["/m/a.wav"])
+    h._portal_queue_action("queue_play", {"id": h._portal_queue_status()[0]["id"]})
+    starting = h.status()
+    assert work, "the LOAD is queued on a worker"
+    assert starting["active"] is True and starting["state"] == "BUFFERING"
+    assert starting["state_label"] == "Starting on fake-tv…"
+    work.pop()()  # the receiver accepted the LOAD
+    settled = h.status()
+    assert settled["state"] == "PLAYING" and settled["state_label"] == "Playing"
