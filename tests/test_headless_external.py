@@ -909,3 +909,37 @@ def test_external_acquisition_identity_only_exposes_qualified_public_id_or_title
                                     "title": "Chrome tab casting",
                                     "content_id": "http://private.local/token"}) == {
         "youtube_id": None, "query": None}
+
+
+def test_measured_external_length_survives_sparse_session_status_without_lookup():
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    first = {"player_state": "PLAYING", "current_time": 20.0, "duration": 5400,
+             "title": "Example Film (2020)", "stream_type": "BUFFERED",
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque"}
+    model.observe("tv", first, ours=False)
+    sparse = {**first, "current_time": 25.0, "duration": None}
+    model.observe("tv", sparse, ours=False)
+    snap = model.snapshot()
+    assert snap["duration"] == 5400 and snap["duration_provenance"] == "receiver"
+    assert snap["position"] >= 25
+    model.observe("tv", {**sparse, "current_time": 30.0}, ours=False)
+    assert model.snapshot()["duration"] == 5400
+    model.observe("tv", {**sparse, "duration": 5401}, ours=False)
+    assert model.snapshot()["duration"] == 5401
+
+
+@pytest.mark.parametrize("changes", [
+    {"duration": 0}, {"duration": -1}, {"stream_type": "LIVE"},
+    {"media_session_id": 2}, {"app_id": "other"}, {"content_id": "new"},
+    {"title": "Different Film (2021)"}, {"current_time": 5500},
+])
+def test_sparse_runtime_never_crosses_media_or_explicit_receiver_evidence(changes):
+    model = he.ExternalPlayback(cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": False})
+    first = {"player_state": "PLAYING", "current_time": 20.0, "duration": 5400,
+             "title": "Example Film (2020)", "stream_type": "BUFFERED",
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque"}
+    model.observe("tv", first, ours=False)
+    model.observe("tv", {**first, "duration": None, **changes}, ours=False)
+    assert model.snapshot()["duration"] is None
