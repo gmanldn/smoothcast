@@ -487,3 +487,22 @@ def test_catalogue_identity_survives_generic_receiver_title_and_release_noise():
     for title in ("/private/Film.2020.mkv", "https://example.com/film",
                   "Film.2020.Extended.Cut.mkv", "Show.S01E01E02.mkv"):
         assert external_title_query({"title": title}) is None
+
+
+def test_sender_status_titles_and_runtime_identity():
+    from playback_state import external_title_query, _external_title
+
+    for app in ("Chrome Mirroring", "Default Media Receiver"):
+        for prefix in ("Casting:", "Casting tab:", "Now playing:"):
+            info = {"display_name": app, "title": app,
+                    "status_text": prefix + " Example: The Film (2020)"}
+            assert _external_title(info) == "Example: The Film (2020)"
+            assert external_title_query(info) == ("film", "example the film", 2020, 0)
+            assert external_title_query({**info, "media_metadata": {"title": "Other (2021)"}}) == (
+                "film", "other", 2021, 0)
+        for status in ("Casting tab", "Casting: Chrome tab casting", "Now playing: https://private.example",
+                       "Casting: file:secret", "Casting: data:secret"):
+            info = {"display_name": app, "title": app, "status_text": status}
+            assert external_title_query(info) is None
+    assert external_title_query({"title": "Show: Discovery S02E03"}) == (
+        "episode", "show discovery", 2, 3)
