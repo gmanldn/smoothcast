@@ -19,7 +19,9 @@ PATHS = {"/api/update"}
 def _is_host(handler) -> bool:
     if getattr(handler.server, "update_allow_remote", False):
         return True
-    return handler.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+    import portal_host_session
+    return (portal_host_session.is_host(handler)
+            or handler.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1"))
 
 
 def _config(handler) -> dict:
