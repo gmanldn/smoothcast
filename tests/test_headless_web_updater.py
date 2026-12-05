@@ -121,7 +121,7 @@ def test_portable_cache_cannot_be_an_installed_update_target(monkeypatch, tmp_pa
 def test_persistent_runner_checks_only_with_consent_and_never_restarts():
     calls = []
     enabled = [False]
-    runner = SimpleNamespace(snapshot=lambda: {"state": "available", "target_version": "v2.6.310",
+    runner = SimpleNamespace(tip="e" * 40, snapshot=lambda: {"state": "available", "target_version": "v2.6.310",
                                                "can_update": True},
                              check=lambda: calls.append("check"),
                              apply=lambda **kw: calls.append("apply"))
@@ -279,3 +279,78 @@ def test_external_cast_blocks_automatic_webui_bounce(monkeypatch, tmp_path):
     assert not args["busy"]()
     args["quit_app"]()
     assert stop.is_set()
+
+
+def _wired_persistent_runner(monkeypatch, tmp_path, *, server=None, prepare=None, min_uptime=0):
+    """The real daemon wiring (owner, external observer, transfers) around a real PersistentStageRunner."""
+    import update_admission
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    owner = headless_owner.HeadlessOwner()
+    hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=server or SimpleNamespace())
+    stop = threading.Event()
+    bounced = []
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+
+    def build(cfg, **kw):
+        return portal_update_runner.PersistentStageRunner(
+            inner, lambda: True, busy=kw["busy"], quit_app=kw["quit_app"], prepare=prepare,
+            bounce=lambda tip: bounced.append(tip) or True, min_uptime=min_uptime)
+
+    portal_update_runner.attach_daemon(hosted, owner, stop, {}, root=tmp_path, build=build)
+    return owner, stop, bounced, hosted.server.update_runner.runner
+
+
+def test_active_cast_is_never_bounced_by_the_update_path(monkeypatch, tmp_path):
+    """Every busy source blocks the bounce; the daemon is never told to exit and keeps accepting commands."""
+    transfers = [False]
+    server = SimpleNamespace(uploads=SimpleNamespace(transfers_active=lambda: transfers[0]))
+    owner, stop, bounced, runner = _wired_persistent_runner(monkeypatch, tmp_path, server=server)
+    sources = {
+        "owned load or playback": (lambda: owner._load_idle.clear(), lambda: owner._load_idle.set()),
+        "external cast": (lambda: owner.external.observe(
+            "TV", {"player_state": "PLAYING", "current_time": 12, "duration": 90}, ours=False),
+            lambda: owner.external.clear()),
+        "room transfer": (lambda: transfers.__setitem__(0, True), lambda: transfers.__setitem__(0, False)),
+    }
+    for name, (begin, end) in sources.items():
+        begin()
+        for _ in range(3):  # repeated checks and a user click all stay deferred
+            assert runner.check()["state"] == "deferred", name
+            assert runner.apply(confirmed=True)["restarted"] is False, name
+        assert not bounced and not stop.is_set(), name
+        assert not owner._closing, name  # new commands are still admitted
+        end()
+    assert runner.check()["state"] == "restarting"  # only once idle
+    assert bounced == ["c" * 40] and stop.is_set()
+
+
+def test_unreadable_busy_probe_counts_as_casting(monkeypatch):
+    import update_admission
+
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    calls = []
+
+    def broken():
+        raise OSError("probe unavailable")
+
+    inner = SimpleNamespace(tip="d" * 40, check=lambda: None, snapshot=lambda: {"state": "available"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=broken, bounce=lambda tip: calls.append(tip) or True,
+        quit_app=lambda: calls.append("quit"), min_uptime=0)
+    snap = runner.check()
+    assert snap["state"] == "deferred" and snap["casting"] is True
+    assert not calls
+
+
+def test_update_preparation_never_runs_while_casting(monkeypatch, tmp_path):
+    prepared = []
+    owner, stop, bounced, runner = _wired_persistent_runner(
+        monkeypatch, tmp_path, prepare=lambda tip: prepared.append(tip) or True)
+    owner._load_idle.clear()
+    runner.check()
+    assert not prepared and not bounced and not stop.is_set()
+    owner._load_idle.set()
+    runner.check()
+    assert prepared == ["c" * 40] and bounced == ["c" * 40]
