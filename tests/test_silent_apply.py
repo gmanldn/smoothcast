@@ -52,3 +52,32 @@ def test_invalid_applied_revision_is_rejected(tmp_path, proc):
     cache = tmp_path / "c"
     cache.mkdir(mode=0o700)
     assert not ai.record(cache, root=tmp_path, applied="nope", proc=proc)
+
+
+@pytest.mark.parametrize("state, target, expected", [
+    ("settled", NEW, True), ("acked", NEW, False),
+    ("rolled_back", NEW, False), ("settled", OLD, False),
+    ("rolled_back", "c" * 40, True), ("aborted", "c" * 40, True),
+    ("probed", "c" * 40, True),
+])
+def test_confirmed_identity_requires_exact_settled_journal_and_actual_semver(
+        tmp_path, proc, monkeypatch, state, target, expected):
+    import update_managed
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    install, cache = tmp_path / "install", tmp_path / "cache"
+    app = install / "releases" / OLD
+    candidate = install / "releases" / NEW
+    (candidate / "src").mkdir(parents=True)
+    app.mkdir()
+    cache.mkdir(mode=0o700)
+    (candidate / "src" / ".smoothcast-build").write_text(NEW + "\n2026-12-05 0415\n")
+    (candidate / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 999\n")
+    monkeypatch.setattr(update_managed, "managed_snapshot", lambda _: (NEW, OLD, state, target))
+    assert ai.record(cache, root=install, applied=NEW, proc=proc)
+    identity = ai.confirmed_identity(app, cache=cache, proc=proc)
+    if expected:
+        assert identity["revision"] == NEW and identity["version"] == "2.6.999"
+        assert identity["label"].startswith("v2.6.999 - 2026-12-05 0415")
+        assert version.RUNNING_REVISION == OLD
+    else:
+        assert identity is None

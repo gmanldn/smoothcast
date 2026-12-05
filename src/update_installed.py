@@ -231,7 +231,7 @@ class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
                  qualified=lambda _sha: True, preflight=lambda _sha: True, transaction=nullcontext,
-                 outcome_path=None, activation=acknowledged_activation) -> None:
+                 outcome_path=None, activation=acknowledged_activation, applied_revision=lambda: None) -> None:
         self.root, self.stage_root, self.channel = Path(root), Path(stage_root), channel
         self._rev, self._latest, self._stage = installed_rev, latest, stage
         self._spawn, self._busy, self._preserve = spawn_apply, busy, preserve
@@ -245,8 +245,28 @@ class InstalledRunner:
         self._outcome_path = Path(outcome_path) if outcome_path is not None else None
         self._last_attempt: str | None = None
         self._activation = activation
+        self._applied_revision = applied_revision
+
+    def _reconcile_applied(self) -> bool:
+        # Do not hold the state lock during receipt reads; a concurrent
+        # check/apply may have changed the candidate in the meantime.
+        with self._lock:
+            if self.state not in ("available", "waiting") or self.tip is None:
+                return False
+            tip = self.tip
+        try:
+            applied = self._applied_revision()
+        except Exception:  # noqa: BLE001 - no proof, keep the existing state
+            return False
+        with self._lock:
+            if applied != tip or self.tip != tip or self.state not in ("available", "waiting"):
+                return False
+            self.state, self.message, self.behind, self.tip = "current", "Update applied without restarting.", 0, None
+            self.target_version = self.candidate_label = self._last_attempt = None
+            return True
 
     def snapshot(self) -> dict:
+        self._reconcile_applied()
         with self._lock:
             return self._snap()
 
@@ -363,6 +383,8 @@ class InstalledRunner:
             return None
 
     def apply(self, *, confirmed: bool = False) -> dict:
+        if self._reconcile_applied():
+            return {"ok": True, "restarted": False, "message": "Update already applied without restarting."}
         with self._lock:
             if self.channel != "develop":
                 return {"ok": False, "message": "This channel updates through its release installer."}

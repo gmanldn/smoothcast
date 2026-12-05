@@ -404,3 +404,23 @@ def test_preferences_preserve_exact_failed_target_from_journal(tmp_path, monkeyp
     facts = uf.facts_for_preferences({}, root=tmp_path, stage_root=stage)
     assert facts.journal_target == B
     assert us.describe(facts).state == "rolled_back"
+
+
+def test_silent_settlement_never_requests_restart_or_claims_loaded_code_changed():
+    settled = dict(active_commit=B, previous_commit=A, journal_state="settled",
+                   journal_target=B, applied_commit=B, applied_version="2.6.999")
+    result = d(**settled)
+    assert result.state == "current" and result.running_new_version
+    assert "restart_now" not in result.actions
+    assert A in result.running_line and "2.6.999" in result.running_line
+    assert d(**{**settled, "applied_commit": None}).state == "unconfirmed"
+    assert d(**settled, candidate=C, staged_commit=C, phase="staged",
+             pinned=True, qualified=True).state == "ready"
+
+
+def test_failed_later_candidate_preserves_confirmed_applied_identity():
+    result = d(active_commit=B, previous_commit=A, journal_state="rolled_back",
+               journal_target=C, applied_commit=B, applied_version="2.6.999")
+    assert result.state == "rolled_back"
+    assert "remains selected" in result.detail
+    assert A in result.running_line and B[:7] in result.running_line

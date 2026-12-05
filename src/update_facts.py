@@ -87,6 +87,8 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
     app = Path(root)
     active, previous, journal_state, journal_target = managed_snapshot(app)
     running = version.RUNNING_REVISION
+    import applied_identity
+    applied = applied_identity.confirmed_identity(app) if journal_state is not None else None
     installed = not (app / ".git").exists()
     scheduled = installed and prefs.channel == "develop" and cfg.get("auto_update_installed") is True
     staged = qualified = None
@@ -96,7 +98,7 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
             import paths
             stage_root = Path(paths.cache_dir()) / "staged-develop"
         staged, qualified, restart_scope, candidate_label = _staged_candidate(stage_root)
-        if staged == running:
+        if staged == running or (applied is not None and staged == applied["revision"]):
             staged = qualified = restart_scope = candidate_label = None  # a completed stage must not hide activation/rollback status
     return UpdateFacts(
         running_version=version.__version__,
@@ -108,7 +110,8 @@ def facts_for_preferences(cfg: dict, *, root, playing: bool = False,
         candidate=staged, staged_commit=staged, pinned=staged is not None, qualified=qualified,
         restart_scope=restart_scope, candidate_label=candidate_label,
         phase="staged" if staged else "idle",
-        playing=bool(playing))
+        playing=bool(playing), applied_commit=applied["revision"] if applied else None,
+        applied_version=applied["version"] if applied else None)
 
 
 NOT_FOUND = ("No newer release was found on this channel, or this install cannot be "

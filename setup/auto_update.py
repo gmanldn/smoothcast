@@ -1233,7 +1233,8 @@ def _silent_applied_commit(installed: Path, pid: int) -> str | None:
     try:
         active = managed_activation.read_active(installed)["current"]
         state, target = managed_activation.activation_outcome(installed)
-        if state != "settled" or not active or target != active:
+        if not active or not ((state == "settled" and target == active)
+                              or (state in ("aborted", "rolled_back") and target != active)):
             return None
         receipt = applied_identity._read(paths.cache_dir() / applied_identity.RECEIPT,
                                          pid, installed, Path("/proc"))
@@ -1272,7 +1273,10 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
             # For successive silent switches prove the original loaded release,
             # not just the last selected release. Do not trust a display receipt.
             state, target = ma.activation_outcome(installed)
-            if state != "settled" or target != baseline or not ma._equivalent_release(installed, loaded, baseline):
+            confirmed = state == "settled" and target == baseline
+            if not confirmed and _silent_applied_commit(installed, pid) != baseline:
+                return False
+            if not ma._equivalent_release(installed, loaded, baseline):
                 return False
         if tip == baseline:
             if baseline == loaded or _silent_primary(installed) != identity:

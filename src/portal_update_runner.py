@@ -76,10 +76,19 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                                                        "to enable service-owned update checks.")
             from contextlib import nullcontext
             stage_root = auto_update.service_stage_root() if persistent else paths.cache_dir() / "staged-develop"
+            import applied_identity
+
+            def applied_revision():
+                identity = applied_identity.confirmed_identity(root, cache=paths.cache_dir())
+                return identity["revision"] if identity else None
+
+            def effective_revision():
+                return applied_revision() or version.RUNNING_REVISION
+
             runner = update_installed.InstalledRunner(
                 install_root, stage_root=stage_root,
                 channel=channel,
-                installed_rev=lambda _root: version.RUNNING_REVISION,
+                installed_rev=lambda _root: effective_revision(), applied_revision=applied_revision,
                 latest=lambda: auto_update.update_tip(install_root, stage_root, version.RUNNING_REVISION),
                 stage=auto_update.stage_installed, busy=busy, intent=intent, quit_app=quit_app,
                 transaction=nullcontext if persistent else lambda: install_location.update_lock(install_root),
@@ -87,7 +96,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 preserve=(lambda: False) if idle_only else lambda: auto_update.qualified_handoff(install_root),
                 qualified=lambda tip: auto_update.update_eligible(install_root, tip),
                 preflight=lambda tip: (
-                    auto_update.validate_staged(stage_root / tip[:12], tip, version.RUNNING_REVISION)
+                    auto_update.validate_staged(stage_root / tip[:12], tip, effective_revision())
                     and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))

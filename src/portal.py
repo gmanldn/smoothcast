@@ -198,6 +198,11 @@ def page_build() -> str:
     ).hexdigest()[:12]
 
 
+def _display_version() -> str:
+    import applied_identity
+    return applied_identity.public_identity()["label"]
+
+
 def _page(*, room_name: object = None, pin_required: bool | None = None,
           host_client: bool = False) -> bytes:
     # Keep optional panels inside #dashboard: their grid placement and login
@@ -209,7 +214,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + portal_pool_panel.panel_html() + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
-            .replace("__SC_VERSION__", version.identity_label())
+            .replace("__SC_VERSION__", _display_version())
             .replace("<!--SC_DEMO-->", _demo_badge())
             .replace("__SC_SCHEMA__", str(CLIENT_SCHEMA))
             .replace("__SC_SHORTCUTS__", shortcut_map.browser_json())
@@ -1007,7 +1012,7 @@ class _Handler(BaseHTTPRequestHandler):
         mine = html.escape(self.server.hostname_label or "This computer")
         body = (_NODES_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                 .replace("__MINE__", mine).replace("__ROWS__", rows)
-                .replace("__SC_VERSION__", version.identity_label())
+                .replace("__SC_VERSION__", _display_version())
                 .replace("<!--SC_DEMO-->", _demo_badge()))
         return self._send(200, body.encode("utf-8"), content_type="text/html; charset=utf-8")
 

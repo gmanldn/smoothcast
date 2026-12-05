@@ -70,6 +70,7 @@ def route(handler, method: str, path: str) -> bool:
         import portal_update_install
         import portal_update_status
         import runtime_staleness
+        import applied_identity
         snapshot = runner.snapshot()
         portal_update_status.start_first_check(runner, snapshot)
         install = portal_update_install.install_status(
@@ -81,6 +82,7 @@ def route(handler, method: str, path: str) -> bool:
                             "home": portal_update_status.home_status(snapshot, can_start=host),
                             "install": install,
                             "runtime": runtime_staleness.status(),
+                            "display_identity": applied_identity.public_identity(),
                             **snapshot})
         return True
     body = handler._body_cache
