@@ -53,11 +53,11 @@ vX.Y.Z - YYYY-MM-DD HHMMSS - Codename
 
 ## What installed copies consume
 
-Installed SmoothCast copies pull the newest regression-qualified `develop` commit
+Installed SmoothCast copies select the latest official `develop` commit
 from GitHub over HTTPS; they never read the local checkout or its `develop`
-folder (#1695, [details](UPDATE_ARCHITECTURE.md)). The `test` branch below is
-CI-owned and is not the installed-update source today (UNVERIFIED as a target:
-no code reads `test` for updates). `main` stays owner-only.
+folder (#1695, #3829). Test promotion and hosted regression evidence are not
+installed-update prerequisites. See [details](UPDATE_ARCHITECTURE.md).
+`test` is CI-owned release-candidate staging; `main` stays owner-only.
 
 ## Regression evidence and rolling deployment (P0)
 
@@ -78,7 +78,7 @@ transition in the push and sanity-checks running identity against Git's committe
 date. The three JUnit artefacts and `Exact-SHA regression verdict` belong only to
 the tested head.
 Pending, failed, cancelled, missing or stale results never qualify another SHA.
-Intermediate commits require their own run before becoming deployment candidates.
+Intermediate commits require their own run before becoming release candidates.
 
 ## The `test` branch: newest fully tested develop (#2123)
 
