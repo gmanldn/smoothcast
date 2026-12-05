@@ -229,9 +229,12 @@ def test_preview_bridge_uses_crawl_index_and_ui_shows_state(tmp_path):
 
 def test_platform_without_getloadavg_can_import_and_check_memory(monkeypatch):
     import os
+    import runpy
+
     monkeypatch.delattr(os, "getloadavg", raising=False)
-    assert queue_crawl.host_load_ok(meminfo=lambda: "MemAvailable:  2097152 kB\n")
-    assert not queue_crawl.host_load_ok(meminfo=lambda: "MemAvailable:  300000 kB\n")
+    check = runpy.run_path(queue_crawl.__file__)["host_load_ok"]
+    assert check(meminfo=lambda: "MemAvailable:  2097152 kB\n")
+    assert not check(meminfo=lambda: "MemAvailable:  300000 kB\n")
 
 
 def test_explicit_worker_refusal_releases_slot_and_retries(tmp_path):
