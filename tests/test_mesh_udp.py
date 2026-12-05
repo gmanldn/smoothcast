@@ -599,3 +599,39 @@ def test_reserved_completion_lane_survives_full_timers_and_yields(monkeypatch):
     finally:
         loop.stop()
     assert not loop.call_soon_completion(lambda: pytest.fail("closed loop ran"))
+
+
+def test_routine_timer_wakes_only_for_earlier_deadlines(monkeypatch):
+    from types import SimpleNamespace
+
+    loop = mesh_udp.MeshLoop("smoothcast-mesh-wake-budget")
+    wakes = []
+    try:
+        monkeypatch.setattr(mesh_udp, "time", SimpleNamespace(monotonic=lambda: 100.0))
+        monkeypatch.setattr(loop, "_wake", lambda: wakes.append(1))
+        loop.call_later(10, lambda: None)
+        loop.call_later(20, lambda: None)
+        loop.call_later(10, lambda: None)
+        loop.call_later(1, lambda: None)
+        assert len(wakes) == 2
+        # Urgent/completion admission remains independently wakeable.
+        assert loop.call_soon_urgent(lambda: None)
+        assert loop.call_soon_completion(lambda: None)
+        assert len(wakes) == 4
+    finally:
+        loop.stop()
+
+
+def test_timer_scheduled_by_running_loop_needs_no_socket_wake(loop, monkeypatch):
+    done = threading.Event()
+    wakes = []
+    original = loop._wake
+
+    def wake():
+        wakes.append(threading.current_thread())
+        original()
+
+    monkeypatch.setattr(loop, "_wake", wake)
+    assert loop.call_soon_urgent(lambda: loop.call_later(0, done.set))
+    assert done.wait(2)
+    assert wakes and all(thread is not loop._thread for thread in wakes)
