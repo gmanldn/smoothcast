@@ -763,7 +763,8 @@ def test_join_qr_is_public_png_for_bound_ip_and_never_contains_pin(rig, monkeypa
     assert rig.request("GET", "/join-qr.png", host="evil.example")[0] == 400
 
 
-def test_join_qr_prefers_the_stable_server_join_url_while_slate_stays_numeric(rig, monkeypatch):
+@pytest.mark.parametrize("stable", ["http://smoothcast.local/", "http://smoothcast.local:8080/"])
+def test_join_qr_prefers_the_stable_server_join_url_while_slate_stays_numeric(rig, monkeypatch, stable):
     seen_qr, seen_slate = [], []
     actual_qr, actual_slate = portal_join.qr_png, portal_join.render_join_slate
 
@@ -777,7 +778,6 @@ def test_join_qr_prefers_the_stable_server_join_url_while_slate_stays_numeric(ri
 
     monkeypatch.setattr(portal_join, "qr_png", capture_qr)
     monkeypatch.setattr(portal_join, "render_join_slate", capture_slate)
-    stable = "http://smoothcast.local:8080/"
     rig.server.join_url = lambda: stable
     assert rig.request("GET", "/join-qr.png")[0] == 200
     assert rig.request("GET", "/join-slate.png")[0] == 200
