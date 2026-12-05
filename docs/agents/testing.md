@@ -107,25 +107,15 @@ muted media in `Gtk.Video` (play, seek, pause/resume, EOS, replay). They need
 Xvfb/xauth and private XDG state. Never run inside pytest or on the active
 desktop. Audible output and receiver handoff need device testing.
 
-**MAJOR-release browser gate (#2354, #2423):** a MAJOR version enters `main`
-only after `python3 scripts/ci/major_browser_smoke.py` prints PASS from a clean
-checkout of the exact SHA. It runs every existing real-browser suite
-(`SMOOTHCAST_BROWSER_SMOKE` opt-in: queue, refresh, screens, guest upload, live
-poster) plus `tests/test_major_browser_journeys*.py`, whose room builds on
-`PortalRig` (`tests/browser_journeys.py`). Missing Playwright/Chromium, zero
-tests or any skip is FAIL; a dirty tree or narrowed run is UNQUALIFIED (exit 3).
-Record the PASS line as `browser-journeys` evidence in
-[release qualification](../RELEASE_QUALIFICATION.md); it is mandatory only when
-MAJOR rises above `main`. Needs `python3 -m playwright install chromium`.
-
-**2.7 release qualification (owner decision, 5 Dec 2026, #4377):** the browser
-runner above is also mandatory for the 2.7 release series. Strict exact-SHA
-Linux/macOS/Windows regression, fake receiver reliability and browser journey
-evidence are required together; no baseline-relative red or applicable skip
-counts as acceptance. Platform-inapplicable and separately exercised tests
-are not passes: record why they are inapplicable or link their required lane.
-A physical receiver is not required for 2.7; keep that evidence separate in
-#208 and never call a simulation a physical-device result.
+**Release browser gate (#2354, #2423, #4377):** MAJOR and 2.7 releases need
+a clean exact-SHA PASS from `python3 scripts/ci/major_browser_smoke.py`.
+It runs all opt-in browser suites and journeys on loopback Chromium.
+Missing dependencies, zero cases or skips fail; dirty/narrowed runs are
+UNQUALIFIED. Install Chromium with `python3 -m playwright install chromium`.
+For 2.7 require strict Linux/macOS/Windows regressions, browser and simulated
+receiver evidence; no baseline-red or applicable skip qualifies. Record
+inapplicable or separately exercised tests with their reason/evidence.
+See [release flow](../RELEASE_FLOW.md). Physical hardware is separate (#208).
 
 **Real-device tests:** need an intentionally available receiver and clear scope.
 Never report Chromecast/DLNA, macOS or Windows native playback as verified from

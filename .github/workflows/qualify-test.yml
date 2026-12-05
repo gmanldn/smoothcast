@@ -318,7 +318,8 @@ jobs:
                [ "$BROWSER" != success ] || [ "$REGRESSIONS" != success ] || [ "$VERIFY" != success ]; }; then
             python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
             printf 'promoted=false\nknown_red=0\n' >> "$GITHUB_OUTPUT"
-            exit 0
+            # A strict refusal is not a successful promotion receipt.
+            exit 1
           fi
           # The shrunken baseline rides develop-ward as a PR; test itself is never written to.
           status=0

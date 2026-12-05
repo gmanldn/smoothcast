@@ -2192,19 +2192,34 @@ def test_optional_skipped_gtk_and_advisory_sweep_do_not_hide_portable_green(monk
     assert agent.qualification_run(sha) is None
 
 
-def test_advisory_browser_journeys_job_never_disqualifies_the_run(monkeypatch):
-    """#3595: the browser-journeys evidence lane is advisory; its red cannot hide portable green."""
+@pytest.mark.parametrize("browser_job", ["Browser journeys (advisory evidence)",
+                                        "Browser journeys (release evidence)"])
+def test_browser_journey_red_does_not_hide_portable_ticket_evidence(monkeypatch, browser_job):
+    """Ordinary staging may promote with browser red; strict staging may not."""
     sha = "a" * 40
-    jobs = dict(GREEN_QUALIFY_JOBS, **{agent.closure_evidence.BROWSER_JOB: "failure"})
-    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+    jobs = dict(GREEN_QUALIFY_JOBS, **{browser_job: "failure",
+                                      "Strict release qualification verdict": "failure"})
+    run = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "schedule",
+           "status": "completed", "conclusion": "failure"}
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=run))
     assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    jobs[agent.QUALIFY_PROMOTE_JOB] = "failure"
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=run))
+    assert agent.qualification_run(sha) is None
+
+
+def test_browser_release_job_exposes_actual_result_and_strict_promotion_requires_it():
     workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
     job = workflow.split("  browser-journeys:\n", 1)[1].split("\n\n", 1)[0]
     assert f"name: {agent.closure_evidence.BROWSER_JOB}" in job
-    assert "continue-on-error: true" in job and "needs: plan\n" in job
+    assert "continue-on-error" not in job and "needs: plan\n" in job
     assert "scripts/ci/major_browser_smoke.py --junit" in job
     assert "name: browser-journeys-${{ github.sha }}" in job and "if: always()" in job
-    assert "browser-journeys" not in workflow.split("  promote:\n", 1)[1].split("\n    steps:", 1)[0]
+    promote = workflow.split("  promote:\n", 1)[1].split("\n  mark:", 1)[0]
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
+    assert 'if [ "$STRICT" = "--strict" ]' in promote
+    blocked = promote.split('printf \'promoted=false\\nknown_red=0\\n\'', 1)[1]
+    assert "exit 1" in blocked.split("fi", 1)[0]
 
 
 def test_automatic_closure_prefers_full_test_tip_over_identity_only_head(monkeypatch):
