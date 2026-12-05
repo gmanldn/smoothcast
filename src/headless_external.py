@@ -444,4 +444,6 @@ def _release(port) -> None:
     try:
         close()
     except Exception:  # noqa: BLE001 - cleanup of an observer is best effort
-        pass
+        import error_log
+        error_log.log("External playback observer did not close cleanly", exc_info=True,
+                      code="cast.backend_failure")

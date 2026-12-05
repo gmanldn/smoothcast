@@ -88,7 +88,8 @@ class CastReceiverPort:
                 try:
                     backend.close()
                 except Exception:  # noqa: BLE001 - cleanup must not mask the failure
-                    pass
+                    error_log.log("Failed receiver attach could not close its backend",
+                                  exc_info=True, code="cast.backend_failure")
                 raise
             self._cast, self._backend, self._device = cast, backend, found[0].name
             self._passive = True
