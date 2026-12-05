@@ -277,7 +277,7 @@ function paintMagnetTrackers(){
     const actions=document.createElement("div");actions.className="tracker-row-actions";
     for(const [label,verb,disabled] of [["↑","Move up",i===0],["↓","Move down",i===entries.length-1],["Remove","Remove",false]]){
       const button=document.createElement("button");button.type="button";button.className="tiny secondary";button.textContent=label;
-      button.setAttribute("aria-label",verb+" "+url);button.disabled=disabled||!magnetSettingsLoaded&&$("magnetSettingsSave").disabled;
+      button.setAttribute("aria-label",verb+" "+url);button.disabled=disabled||$("magnetSettingsSave").disabled;
       button.addEventListener("click",()=>{const next=trackerDraft();if(next[i]!==url)return;
         if(verb==="Remove")next.splice(i,1);else{const j=i+(verb==="Move up"?-1:1);if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]]}
         setTrackerDraft(next);$("magnetTrackerFeedback").textContent="Unsaved changes.";});
@@ -368,7 +368,7 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
   if(save.disabled)return;
   const merged=mergeTrackerDraft([],trackerDraft(),magnetTrackerLimit);
   if(merged.error){status.textContent=merged.error;return}
-  save.disabled=true;status.textContent="Saving magnet settings…";
+  magnetSettingsUsable(false);status.textContent="Saving magnet settings…";
   const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
     dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
     trackers:merged.entries,
@@ -377,6 +377,6 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);$("magnetTrackerFeedback").textContent="";status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
   }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
-  finally{save.disabled=false}
+  finally{if(session===csrf&&lastRoom?.can_rename===true)magnetSettingsUsable(true)}
 });
 """
