@@ -357,6 +357,13 @@ def _cycle(tmp_path, *, tip=TIP, facts=None, stage_error=False, enabled=True, ve
     return action, events, log
 
 
+def test_cycle_names_the_blocking_pid_and_profile_when_deferring(tmp_path):
+    blocker = {"blocker_pid": 4242, "blocker_profile": "default"}
+    action, _, log = _cycle(tmp_path, facts=dict(primaries=2, blocker=blocker))
+    assert action == "wait"
+    assert any("more than one SmoothCast is running (pid 4242, profile default)" in m for m in log)
+
+
 def test_cycle_installs_when_nothing_runs_and_stages_first(tmp_path):
     action, events, _ = _cycle(tmp_path)
     assert action == "start" and [e[0] for e in events] == ["stage", "apply"]

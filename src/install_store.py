@@ -41,6 +41,9 @@ ACTIVITY_DETAIL_KEYS = frozenset({
     "app_version", "build_commit", "channel",       # install identity
     "reason", "result", "protocol",                 # controlled outcome vocabulary
     "duration_ms",                                   # optional measurement
+    # Service-runner boot telemetry (#3765): timings, counts and fixed labels only.
+    "ready_ms", "portal_ms", "receiver_ms", "receiver", "restarts", "exit_class",
+    "shutdown_ms", "daemons", "windows", "blocker_pid", "blocker_profile",
 })
 # The value redactor strips media paths and tokens but not network identifiers,
 # so the boundary also rejects a URL scheme or an IPv4 literal in a value.

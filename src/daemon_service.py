@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
+import boot_telemetry
 import daemon_launch
 import store
 
@@ -109,7 +110,8 @@ def _install_stop_handlers(callback: Callable[[], None]) -> Callable[[], None]:
 def supervise(process: subprocess.Popen, requested: threading.Event, *, grace: float = STOP_GRACE_S,
               clock: Callable[[], float] = time.monotonic,
               stop: Callable[[subprocess.Popen], None] = stop_process,
-              err: TextIO | None = None) -> int:
+              err: TextIO | None = None,
+              note_exit: Callable[..., bool] = boot_telemetry.note_exit) -> int:
     """Stay attached to *process* until it exits; map its exit to a service status.
 
     A requested stop is forwarded once, then a hard kill after *grace*. A child that
@@ -135,6 +137,9 @@ def supervise(process: subprocess.Popen, requested: threading.Event, *, grace: f
             print("SmoothCast: daemon did not stop in time; killing it.", file=stream, flush=True)
             process.kill()
             killed = True
+    # Telemetry (#3765): the class of the child's exit and how long the ordered stop took.
+    note_exit(code, requested=requested.is_set(),
+              shutdown_ms=None if sent_at is None else int((clock() - sent_at) * 1000))
     if killed:
         return 1
     if requested.is_set():
