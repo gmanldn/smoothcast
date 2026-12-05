@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build native SmoothCast release artefacts with the checked-in PyInstaller spec.
 
-Builds are deliberately opt-in and never launch GTK, a media player or a TV.
-Run using a Python that can import the native GI bindings for this platform.
+Builds are deliberately opt-in and never launch a browser, media player or TV.
+Use a supported native CPython interpreter with the packaging dependencies.
 """
 from __future__ import annotations
 
@@ -34,13 +34,6 @@ def check_environment() -> None:
             raise BuildError("PyInstaller 6.21+ is required")
     except importlib.metadata.PackageNotFoundError as exc:
         raise BuildError("Install the packaging extra: python -m pip install -e '.[packaging]'") from exc
-    try:
-        import gi
-        gi.require_version("Gtk", "4.0")
-        gi.require_version("Adw", "1")
-        from gi.repository import Gtk, Adw  # noqa: F401
-    except (ImportError, ValueError) as exc:
-        raise BuildError("Native GTK4/libadwaita/PyGObject unavailable to this Python; use the platform native Python") from exc
     try:
         import catt.cli  # noqa: F401
     except ImportError as exc:
@@ -79,14 +72,6 @@ def build() -> None:
         "--distpath", str(ROOT / "dist"), str(SPEC),
     ]
     subprocess.run(command, cwd=ROOT, check=True)
-    if sys.platform == "darwin":
-        prefix = subprocess.run(
-            ["brew", "--prefix", "harfbuzz"], cwd=ROOT, check=True,
-            capture_output=True, text=True, timeout=30,
-        ).stdout.strip()
-        from ci.fix_macos_pillow_harfbuzz import replace_pillow_harfbuzz
-        replaced = replace_pillow_harfbuzz(ROOT / "dist", Path(prefix))
-        print(f"Replaced {replaced} Pillow HarfBuzz bundle(s) with GTK-compatible Homebrew build.")
     from ci.verify_frozen_artifact import verify
 
     verify(ROOT / "dist")
