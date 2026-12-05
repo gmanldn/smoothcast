@@ -868,15 +868,15 @@ function renderLinkJobs(state){
     const received=Number.isSafeInteger(job.received)&&job.received>=0?job.received:null;
     const total=Number.isSafeInteger(job.total)&&job.total>0?job.total:null;
     const progressing=job.stage==="downloading"||job.stage==="resolving";
-    meter.hidden=stats.hidden=!progressing;
+    meter.hidden=!progressing;stats.hidden=!active(job.stage);
     if(progressing){
       if(received!==null&&total!==null&&received<=total){
         if(meter.max!==total)meter.max=total;
         if(!meter.hasAttribute("value")||meter.value!==received)meter.value=received;
       }else if(meter.hasAttribute("value"))meter.removeAttribute("value");
-      const rate=Number.isFinite(job.rate)&&job.rate>0?job.rate:null;
-      setText(stats,(received===null?"Waiting for progress":fileUnits(received)+(total===null?" reported":(" / "+fileUnits(total))))+(rate===null?"":" · "+fileUnits(rate)+"/s")+(rate!==null&&received!==null&&total!==null&&total>=received?" · approx. "+clock((total-received)/rate)+" remaining":""));
     }
+    if(active(job.stage))setText(stats,progressing?transferLine(received,total,job.rate,job.elapsed)
+      :Number.isFinite(job.elapsed)?clock(job.elapsed)+" elapsed":"");
     error.hidden=!job.error;setText(error,job.error||"");
     for(const [button,allowed,verb] of [[cancel,job.can_cancel,"Cancel"],[retry,job.can_retry,"Retry"]]){
       button.hidden=!allowed;
@@ -1021,7 +1021,12 @@ function paintIncoming(){
     const byteProgress=upload&&["receiving","buffering","paused","retry","downloading"].includes(row.stage);
     const label=upload?(INCOMING_CHIPS[row.stage]||"Waiting")+(byteProgress&&row.size>0?" "+pct+"%":""):(NOW_CHIPS[row.stage]||"Playing");
     if(text.children[0].textContent!==row.title)text.children[0].textContent=row.title;
-    const detail=[row.note,byteProgress&&row.size>0?fileUnits(row.received)+" / "+fileUnits(row.size):""].filter(Boolean).join(" · ");
+    let live="";
+    if(byteProgress&&row.size>0){
+      if(row.stage==="receiving"){const m=meterTransfer(row.id,row.received,performance.now());live=transferLine(row.received,row.size,m.rate,m.elapsed)}
+      else live=fileUnits(row.received)+" / "+fileUnits(row.size);
+    }
+    const detail=[row.note,live].filter(Boolean).join(" · ");
     if(text.children[1].textContent!==detail)text.children[1].textContent=detail;
     if(chip.textContent!==label)chip.textContent=label;
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
@@ -1043,6 +1048,7 @@ function paintIncoming(){
     if(current!==li)q.insertBefore(li,current);
   });
   for(const li of old.values())li.remove();
+  for(const id of Array.from(transferMeters.keys()))if(!rows.some(r=>r.id===id))transferMeters.delete(id);
 }
 function playbackFeedback(state){
   const feedback=state.cast_feedback;
@@ -2245,6 +2251,25 @@ async function matchesPendingFile(file,upload){
 const TRANSFER_STAGES=["choose","prepare","transfer","verify","deliver"];
 let pauseRequested=false;
 let transferSample=null;
+// Live transfer line (#570): elapsed, smoothed MB/s, bytes, ETA only when the rate and total are known.
+// Unknown stays "—" (never 0 MB/s) and an unknown total is said so rather than faked.
+function transferLine(received,total,rate,elapsed){
+  const known=Number.isFinite(received)&&received>=0,sized=Number.isFinite(total)&&total>0&&known&&received<=total;
+  const rated=Number.isFinite(rate)&&rate>0;
+  const parts=[Number.isFinite(elapsed)&&elapsed>=0?clock(elapsed)+" elapsed":"",
+    (rated?(rate/1048576).toFixed(1):"—")+" MB/s",
+    !known?"Waiting for progress":sized?fileUnits(received)+" / "+fileUnits(total):fileUnits(received)+" so far (total unknown)"];
+  if(rated&&sized&&received<total)parts.push("about "+clock((total-received)/rate)+" left");
+  return parts.filter(Boolean).join(" · ");
+}
+// Client-side meter for rows the host does not time: a 1 s window, smoothed, reset if bytes go backwards.
+const transferMeters=new Map();
+function meterTransfer(id,received,now){
+  let m=transferMeters.get(id);
+  if(!m||received<m.base){m={first:now,at:now,base:received,rate:null};transferMeters.set(id,m)}
+  else if(now-m.at>=1000){const inst=(received-m.base)*1000/(now-m.at);m.rate=m.rate===null?inst:0.5*inst+0.5*m.rate;m.at=now;m.base=received}
+  return{rate:m.rate,elapsed:(now-m.first)/1000};
+}
 function fileUnits(bytes){
   if(!Number.isFinite(bytes)||bytes<0)return "—";
   if(bytes<1024)return Math.floor(bytes)+" B";
