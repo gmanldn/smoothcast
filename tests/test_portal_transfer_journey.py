@@ -427,6 +427,7 @@ async function uploadRequest(method,path){calls.push([method,path]);return resul
 (async()=>{
   assert.equal(await recoverFullQueueUpload(record,state,"session"),result);
   assert.equal(calls.length,2); assert.equal(calls[0][2],true);
+  assert(savedUploadMatchesStatus({...record,name:"  cafe\u0301.mkv "},{...state,name:"café.mkv"}));
   for(const invalid of [{received:99},{size:101},{id:"B".repeat(32)},
       {name:"other.mkv"},{queue_only:false},{ready_to_cast:true},{receipt_saved:undefined}]){
     calls=[];

@@ -2686,7 +2686,8 @@ async function clearPendingUpload(){
   if(id)await uploadStorage("readwrite",store=>store.delete(id));
 }
 function savedUploadMatchesStatus(record,state){
-  return !!state&&state.id===record.id&&state.name===record.name&&state.size===record.size
+  const name=record.name.trim().normalize("NFC").replace(/\\/g,"/").split("/").pop();
+  return !!state&&state.id===record.id&&state.name===name&&state.size===record.size
     &&validUploadProgress(state.received,record.size);
 }
 function savedUploadReceipt(record,state){
