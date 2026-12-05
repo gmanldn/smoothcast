@@ -15,10 +15,7 @@ from test_core_purity import SRC
 HELPERS = frozenset({"gi_lazy"})
 
 # module -> UI modules it imports although it is itself not UI (today's debt).
-KNOWN: dict[str, set[str]] = {
-    "cast_portal_host": {"mesh_ui"},
-    "frozen_entry": {"cli"},
-}
+KNOWN: dict[str, set[str]] = {}
 
 
 def _imports(path) -> set[str]:

@@ -11,7 +11,6 @@ sys.path.insert(0, str(ROOT / "setup"))
 import auto_update as A  # noqa: E402
 import update_facts as uf  # noqa: E402
 import update_status as us  # noqa: E402
-import update_button as ub  # noqa: E402
 
 SHA = "a" * 40
 OTHER = "b" * 40
@@ -125,56 +124,8 @@ def test_hostile_identity_is_dropped_on_the_read_side(tmp_path):
         assert composed is None or composed.startswith("v2.4.41 - ")
 
 
-# --- header badge ------------------------------------------------------------
-
-def test_next_badge_shows_and_hides_and_never_relabels_the_running_build():
-    badge = FakeBadge()
-    assert ub.next_badge_text(None) is None
-    assert ub.next_badge_text("v2.4.41 - 2026-12-01 1234 - swift-axe") == \
-        "Next: v2.4.41 - 2026-12-01 1234 - swift-axe"
-    previous = ub.update_next_badge(badge, None, "v2.4.41")  # type: ignore[arg-type]
-    assert previous == "Next: v2.4.41"
-    assert badge.calls == [("label", "Next: v2.4.41"), ("visible", True)]
-    # Same text: no further widget calls.
-    assert ub.update_next_badge(badge, previous, "v2.4.41") == previous
-    assert badge.calls == [("label", "Next: v2.4.41"), ("visible", True)]
-    # Absent label hides it without touching any running-build widget.
-    assert ub.update_next_badge(badge, previous, None) is None
-    assert badge.calls[-1] == ("visible", False)
-
-
-def test_next_badge_handles_a_missing_widget():
-    assert ub.update_next_badge(None, None, "v2.4.41") == "Next: v2.4.41"  # type: ignore[arg-type]
-
-
-def test_refresh_reads_the_label_from_the_snapshot_without_new_widget_io(tmp_path):
-    class Runner:
-        def __init__(self, label):
-            self.label = label
-            self.calls = 0
-
-        def snapshot(self):
-            self.calls += 1
-            return {"state": "available", "message": "ready", "behind": 1, "channel": "develop",
-                    "can_update": True, "target_version": "v2.4.41+g" + SHA[:12],
-                    "candidate_label": self.label}
-
-    class Window:
-        def __init__(self):
-            self._next_badge = FakeBadge()
-            self.update_runner = Runner("v2.4.41 - 2026-12-01 1234 - swift-axe")
-
-    button = object.__new__(ub.UpdateButton)
-    button._window = Window()
-    button._pending = False
-    button._last = float("inf")   # do not start a check this refresh
-    button._next_text = None
-    button.button = FakeBadge()
-    button.refresh()
-    assert button._next_text == "Next: v2.4.41 - 2026-12-01 1234 - swift-axe"
-    assert button._window._next_badge.visible is True
-    assert button._window._next_badge.calls == [("label", button._next_text), ("visible", True)]
-
+# The GTK header badge (update_button) was deleted with the window (#2007); the web
+# update card reads the same candidate label from the update snapshot below.
 
 def test_update_installed_snapshot_carries_the_label_off_thread():
     from update_installed import InstalledRunner

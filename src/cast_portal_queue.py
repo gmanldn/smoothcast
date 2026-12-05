@@ -520,10 +520,10 @@ class PortalQueueController:
             if callable(retire):
                 retire()
         w._rebuild_queue()
-        if operation == "queue_remove":
-            prewarm = getattr(w, "_prewarm_queue_media", None)
-            if callable(prewarm):
-                prewarm()
+        # A removal or a reorder can change which item plays next: re-warm the real successor.
+        prewarm = getattr(w, "_prewarm_queue_media", None)
+        if callable(prewarm):
+            prewarm()
         w._portal_observe_queue()
         return ("Removed selected items from Up Next." if operation == "queue_remove"
                 else "Selected items moved together.")

@@ -122,15 +122,6 @@ def test_every_discovery_entry_point_consults_demo_mode(module):
     assert "demo_mode" in names, f"{module} discovery is not demo-gated"
 
 
-def test_desktop_header_shows_demo_badge_only_under_the_demo_gate():
-    source = (ROOT / "src" / "panel_ui.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    gated = [n for n in ast.walk(tree) if isinstance(n, ast.If)
-             and "demo_mode.active()" in ast.get_source_segment(source, n.test)
-             and '"DEMO"' in ast.get_source_segment(source, n)]
-    assert gated, "the DEMO badge must sit behind demo_mode.active()"
-
-
 def test_demo_media_host_is_loopback_even_without_a_device(monkeypatch):
     """A device-less prewarm must advertise loopback, never this host's LAN IP (#1987)."""
     import streamer

@@ -250,22 +250,8 @@ def test_read_only_store_fails_without_replacing_it(tmp_path):
         os.chmod(target, 0o600)
     assert target.read_bytes() == original
 
-def _immediate_runtime(monkeypatch):
-    import task_runtime
-
-    class Immediate:
-        def scope(self, deadline=None):
-            return object()
-
-        def submit(self, _work_class, scope, fn, *_args, **_kwargs):
-            fn(scope)
-            return object()
-
-    monkeypatch.setattr(task_runtime, "shared", lambda: Immediate())
-
-
 def test_confirmed_switch_is_recorded_from_the_activation_ready_path(tmp_path, monkeypatch):
-    import cast_app_lifecycle
+    import daemon_launch
     import version
 
     target = tmp_path / "install.sqlite3"
@@ -273,11 +259,9 @@ def test_confirmed_switch_is_recorded_from_the_activation_ready_path(tmp_path, m
     commit = "c" * 40
     monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
     monkeypatch.setattr(version, "RUNNING_REVISION", commit)
-    monkeypatch.setenv("SMOOTHCAST_ACTIVATION_READY", str(ready))
-    _immediate_runtime(monkeypatch)
+    monkeypatch.setattr(version, "publish_live_revision", lambda *_a, **_k: True)
 
-    host = type("Host", (cast_app_lifecycle.AppLifecycleMixin,), {})()
-    host._publish_activation_ready()
+    daemon_launch.publish_build_identity({"SMOOTHCAST_ACTIVATION_READY": str(ready)})
 
     assert ready.read_text(encoding="ascii") == commit
     assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
@@ -311,19 +295,19 @@ def test_record_start_false_still_creates_and_migrates_the_store(tmp_path):
 
 def test_activation_in_a_launched_process_keeps_one_start_per_stop(tmp_path, monkeypatch):
     """Launch, confirm two activations, stop: one start and one stop (#2351)."""
-    import cast_app_lifecycle
+    import daemon_launch
     import version
 
     target = tmp_path / "install.sqlite3"
     monkeypatch.setattr(install_store, "database_path", lambda *_a, **_k: target)
     monkeypatch.setattr(install_store, "start_activity_recorder", lambda **_k: None)
-    monkeypatch.setattr(version, "RUNNING_REVISION", "e" * 40)
-    _immediate_runtime(monkeypatch)
+    monkeypatch.setattr(version, "publish_live_revision", lambda *_a, **_k: True)
 
     install_store.initialize()                        # process launch
-    host = type("Host", (cast_app_lifecycle.AppLifecycleMixin,), {})()
-    host._record_activation_success("e" * 40)
-    host._record_activation_success("f" * 40)
+    for commit in ("e" * 40, "f" * 40):
+        monkeypatch.setattr(version, "RUNNING_REVISION", commit)
+        daemon_launch.publish_build_identity(
+            {"SMOOTHCAST_ACTIVATION_READY": str(tmp_path / "ready")})
     install_store.note_shutdown()
 
     by_type = install_store.activity_summary(path=target)["by_type"]
@@ -333,18 +317,16 @@ def test_activation_in_a_launched_process_keeps_one_start_per_stop(tmp_path, mon
 
 
 def test_activation_record_failure_never_blocks_publication(tmp_path, monkeypatch):
-    import cast_app_lifecycle
+    import daemon_launch
     import version
 
     ready = tmp_path / "ready"
     monkeypatch.setattr(version, "RUNNING_REVISION", "d" * 40)
-    monkeypatch.setenv("SMOOTHCAST_ACTIVATION_READY", str(ready))
+    monkeypatch.setattr(version, "publish_live_revision", lambda *_a, **_k: True)
     monkeypatch.setattr(install_store, "initialize",
                         lambda *_a, **_k: (_ for _ in ()).throw(OSError("store down")))
-    _immediate_runtime(monkeypatch)
 
-    host = type("Host", (cast_app_lifecycle.AppLifecycleMixin,), {})()
-    host._publish_activation_ready()
+    daemon_launch.publish_build_identity({"SMOOTHCAST_ACTIVATION_READY": str(ready)})
 
     assert ready.read_text(encoding="ascii") == "d" * 40
 

@@ -776,52 +776,20 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     if args[:1] == ["--core"]:
         # Windowless GTK-free sc-core daemon (#1232): no display, no second receiver owner.
         return subprocess.call([sys.executable, str(ROOT / "src" / "sc_core_daemon.py"), *args[1:]])
-    if daemon_default.selected(args) and "--self-test" not in args \
-            and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
-        # Supervised GTK-free daemon, web UI in the browser (#2007 slice 9).
-        args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
-        try:
-            return launch_daemon(args)
-        except (OSError, RuntimeError) as exc:
-            print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
-            return 1
-    # Native desktop shortcuts and direct launcher calls are not GUI test
-    # harnesses. Refuse before starting another GTK process.
+    # Never start the service (a LAN-facing portal on the real profile) from a test run.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        print("Refusing GUI startup during testing; use "
-              "python3 scripts/test_gui_isolated.py for opt-in Xvfb smoke.",
-              file=sys.stderr)
+        print("Refusing to start the SmoothCast service during testing.", file=sys.stderr)
         return 2
-    # An activated generation (managed install) runs instead of the flat tree.
-    target = managed_target()
-    app = target[1] if target is not None else ROOT / "src" / "cast_control.py"
-    # Always activate/diagnose the existing primary BEFORE checking the venv.
-    # Its environment may have been moved during an update, while it remains
-    # healthy and able to forward the caller's request.
-    if not prechecked:
-        guarded = ensure_single_instance(args, app)
-        if guarded is not None:
-            return guarded
+    # The only launch since the GTK cutover (#2007): the supervised GTK-free daemon with the
+    # web UI in the browser. No native window, no --gtk, no fallback.
+    args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
+    # The service's cwd is ROOT: resolve the caller's relative media paths first.
+    args = media_arguments_from_caller(args, Path.cwd())
     try:
-        installed = target[0] if target is not None else python_path()
-    except FileNotFoundError as exc:
-        print(f"SmoothCast: {exc}", file=sys.stderr, flush=True)
-        return _desktop_exit(1)
-    # GTK's process cwd is intentionally ROOT; preserve the caller's media
-    # paths before os.chdir/Windows subprocess cwd changes that reference.
-    media_args = media_arguments_from_caller(args, Path.cwd())
-    command = desktop_command([str(installed), str(app), *media_args])
-    try:
-        env = runtime_environment()
-        if target is not None:
-            # Keep the launcher resident to acknowledge the new primary.
-            return _desktop_exit(run_managed(ROOT, command, env))
-        # Supervise the desktop instead of replacing the launcher: even an
-        # import error or native crash must leave a browser recovery path.
-        return _desktop_exit(subprocess.call(command, cwd=ROOT, env=env))
+        return launch_daemon(args)
     except (OSError, RuntimeError) as exc:
         print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
-        return _desktop_exit(1)
+        return 1
 
 
 if __name__ == "__main__":

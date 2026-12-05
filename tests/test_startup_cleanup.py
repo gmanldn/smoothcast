@@ -312,32 +312,6 @@ class StartupCleanupTests(unittest.TestCase):
             self.assertFalse(fresh.exists())
             self.assertTrue(unrelated.exists())
 
-    def test_startup_cleanup_runs_off_thread_after_the_window_is_presented(self):
-        source = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text()
-        startup = source.split("    def do_startup(self)", 1)[1].split(
-            "    def _register_actions(self)", 1
-        )[0]
-        self.assertIn("if not self.selftest and not demo_mode.active():", startup)
-        self.assertNotIn("startup_cleanup.cleanup_before_window(", startup)
-        activation = source.split("    def do_activate(self)", 1)[1].split(
-            "    def _watch_first_paint", 1
-        )[0]
-        # Presentation now follows the launch intent (#2100) but still precedes cleanup.
-        self.assertLess(activation.index("self._show_launch_window(window)"),
-                        activation.index("self._start_startup_cleanup(window)"))
-        lifecycle = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text()
-        self.assertIn('window.present(minimised=(mode == "minimise"))',
-                      lifecycle.split("    def _show_launch_window", 1)[1])
-        worker = source.split("    def _start_startup_cleanup", 1)[1].split(
-            "    def _report_startup_cleanup", 1
-        )[0]
-        self.assertIn("runtime.spawn_daemon(\"startup-recovery\", runtime.scope(), recover", worker)
-        self.assertIn("startup_cleanup.cleanup_before_window(", worker)
-        self.assertIn("keep_streaming=keep_streaming", worker)
-        self.assertIn("GLib.idle_add(self._report_startup_cleanup, window)", worker)
-        self.assertIn("self._startup_cleanup_started", source)
-        self.assertIn("self._startup_reported = True", source)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Startup import gate for the GUI entry module (issue #463).
+"""Startup import gate for the daemon entry module (issue #463).
 
-Runs ``python -X importtime -c "import cast_control"`` in a scrubbed
+Runs ``python -X importtime -c "import sc_core_daemon"`` in a scrubbed
 environment (no display, no window is ever created) and fails when
 
 * a denylisted heavy module is imported at startup (they must load on first
@@ -26,7 +26,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-ENTRY = "cast_control"
+ENTRY = "sc_core_daemon"
 MAX_MODULES = 540            # measured 394 on 24 Nov 2026, 475 on 2 Dec 2026, 514 on 4 Dec 2026 after the GTK-free splits (#2007)
 MAX_MS = 3000.0              # measured 700-1300 ms depending on load; only catches disasters
 # Loaded on first use, not at startup. Third-party first, then our own heavy stacks.

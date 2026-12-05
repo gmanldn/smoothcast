@@ -19,8 +19,7 @@ KEY = re.compile(r"""\bcfg\.get\(\s*["']([A-Za-z0-9_]+)["']""")
 UNDECLARED = {"verify_updates"}
 
 BASELINE = {
-    "src/bookmark_ui.py": 0,
-    "src/cast_av.py": 4,
+    "src/cast_av.py": 2,
     "src/cast_control.py": 0,
     "src/cast_discovery.py": 0,
     "src/cast_lifecycle.py": 0,
@@ -31,7 +30,6 @@ BASELINE = {
     "src/cast_retry_ui.py": 4,
     "src/cast_session.py": 2,
     "src/cast_session_controls.py": 0,
-    "src/cast_settings.py": 2,
     "src/cast_subtitle_files.py": 4,
     "src/cast_ui_timers.py": 0,
     "src/idle_slate.py": 0,
@@ -39,12 +37,7 @@ BASELINE = {
     "src/library_folders.py": 1,
     "src/link_diagnostics.py": 1,
     "src/mesh_acquisition_app.py": 1,
-    "src/panel_ui.py": 1,
-    "src/preferences_tracks_ui.py": 3,
-    "src/preferences_ui.py": 4,
-    "src/preferences_update_ui.py": 3,
     "src/queue_prewarm_ui.py": 3,
-    "src/queue_selection.py": 0,  # moved from cast_queue.py (#1992)
     "src/streamer.py": 0,
     "src/update_facts.py": 1,
     "src/video_settings.py": 1,
@@ -78,9 +71,9 @@ def _code_literal_keys(path: Path) -> list[str]:
 
 def _defaults() -> set[str]:
     sys.path.insert(0, str(SRC))
-    import cast_widgets
+    import config_defaults
 
-    return set(cast_widgets.DEFAULTS)
+    return set(config_defaults.DEFAULTS)
 
 
 def _counts() -> dict[str, int]:
@@ -122,7 +115,7 @@ def test_every_config_read_has_a_declared_schema_key():
             found.update(_code_literal_keys(path))
     unknown = sorted(found - declared)
     assert set(unknown) <= UNDECLARED, (
-        "add these keys to cast_widgets.DEFAULTS or read them through a settings "
+        "add these keys to config_defaults.DEFAULTS or read them through a settings "
         f"group: {sorted(set(unknown) - UNDECLARED)}")
 
 def test_target_settings_device_uuid_and_cast_targets_are_validated():

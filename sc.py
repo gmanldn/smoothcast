@@ -2,10 +2,11 @@
 """Canonical SmoothCast launcher for Linux, macOS and Windows.
 
 The same Python entry point prepares the project runtime, registers the Linux
-desktop entry and starts the GTK application. `setup/launch.py` is the internal
-GTK startup helper, not a second user-facing launcher. `--clean` (alias
-`--fresh`) stops this user's stale windows and helpers, clears stale stream
-state, then starts clean.
+desktop entry, starts (or attaches to) the windowless SmoothCast service and opens
+the web UI in the browser. There is no native window and no fallback to one (#2007).
+`setup/launch.py` is the internal startup helper, not a second user-facing launcher.
+`--clean` (alias `--fresh`) stops this user's stale service and helpers, clears stale
+stream state, then starts clean.
 """
 from __future__ import annotations
 

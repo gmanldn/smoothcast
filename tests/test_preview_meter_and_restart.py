@@ -10,7 +10,7 @@ from pathlib import Path
 import textwrap
 import unittest
 
-from gui_source import legacy_self, main_window_methods, requires_gui_modules
+from gui_source import main_window_methods, requires_gui_modules
 import settings
 import streamer
 
@@ -49,77 +49,10 @@ class LocalPreviewMeterTests(unittest.TestCase):
         self.assertNotIn('cr.show_text("PUMP")', meter)
         self.assertIn("_LABEL_W = 88.0", meter)
 
-    @requires_gui_modules("cast_av.py")
-    def test_meter_follows_the_local_preview_position(self):
-        methods = extracted("_meter_position")
 
-        class Stream:
-            def __init__(self, playing, timestamp):
-                self.playing = playing
-                self.timestamp = timestamp
 
-            def get_playing(self):
-                return self.playing
 
-            def get_timestamp(self):
-                return self.timestamp
 
-        class Window(methods):
-            _local_video_path = "/films/a.mkv"
-
-            def __init__(self, stream):
-                self.stream = stream
-                self.tracker = type("Tracker", (), {"value": lambda _self: 12.5})()
-
-            def _local_stream(self):
-                return self.stream
-
-        playing = Window(Stream(True, 42_000_000))
-        self.assertEqual(playing._meter_position(), 42.0)
-        paused = Window(Stream(False, 42_000_000))
-        self.assertIsNone(paused._meter_position())
-        casting = Window(None)
-        casting._local_video_path = None
-        self.assertEqual(casting._meter_position(), 12.5)
-
-    @requires_gui_modules("cast_av.py")
-    def test_preview_chain_matches_the_configured_audio_profile(self):
-        methods = extracted("_preview_monitor_chain")
-        window = methods()
-        window.cfg = {"audio": "dialogue", "audio_gain": 3.0}
-        chain, hint = window._preview_monitor_chain()
-        self.assertEqual(chain, streamer.audio_filters("dialogue", 3.0))
-        self.assertTrue(chain)
-        self.assertIn("Local preview", hint)
-        self.assertIn("+3 dB", hint)
-
-    @requires_gui_modules("cast_av.py")
-    def test_preview_without_gain_keeps_the_plain_hint(self):
-        methods = extracted("_preview_monitor_chain")
-        window = methods()
-        window.cfg = {"audio": "original", "audio_gain": 0}
-        chain, hint = window._preview_monitor_chain()
-        self.assertEqual(chain, streamer.audio_filters("original", 0.0))
-        self.assertIn("Local preview", hint)
-        self.assertNotIn("dB", hint)
-
-    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
-    def test_preview_playback_starts_and_stops_the_meter(self):
-        source = legacy_self(CAST_AV.read_text(encoding="utf-8"))
-        toggle = method_source(source, "_toggle_local_preview")
-        self.assertIn("self._start_local_meter(", toggle)
-        self.assertIn("self._stop_local_meter()", toggle)
-        prepared = method_source(source, "_on_local_prepared")
-        self.assertIn("self._start_local_meter(start)", prepared)
-        unload = method_source(source, "_unload_local_video")
-        self.assertIn("self._stop_local_meter()", unload)
-        tick = method_source(source, "_meter_tick")
-        self.assertIn("self._meter_position()", tick)
-
-    @requires_gui_modules("cast_av.py", "cast_ui.py", "cast_widgets.py")
-    def test_local_meter_never_clears_a_cast_meter(self):
-        stop = method_source(legacy_self(CAST_AV.read_text(encoding="utf-8")), "_stop_local_meter")
-        self.assertIn("if self._local_video_path is None:", stop)
 
 
 class BackToStartTests(unittest.TestCase):

@@ -171,17 +171,16 @@ def test_bounce_pending_but_not_granted_does_not_stop_live_cast():
     assert host.session is session and host._shutdown_refused == "live_cast"
 
 
-def test_every_cast_lifecycle_action_has_a_headless_answer():
-    import inspect
+# The ``action_*`` entries of the retired window's LifecycleActionsController (#2007). The class
+# is gone, so its inventory is frozen here: each must keep a headless answer.
+RETIRED_DESKTOP_ACTIONS = {"action_open", "action_add_files", "action_stop", "action_shortcuts",
+                           "action_custom_speed", "action_about"}
 
-    import cast_lifecycle_actions  # GTK is lazy there: importing builds no dialog
+
+def test_every_cast_lifecycle_action_has_a_headless_answer():
     import local_api
     import portal
-    actions = {name for _, cls in inspect.getmembers(cast_lifecycle_actions, inspect.isclass)
-               if cls.__module__ == cast_lifecycle_actions.__name__
-               for name, member in vars(cls).items()
-               if name.startswith("action_") and callable(member)}
-    assert actions, "no lifecycle actions found: the module's actions moved"
+    actions = RETIRED_DESKTOP_ACTIONS
     assert actions <= set(core.HEADLESS_PROMPTS), actions - set(core.HEADLESS_PROMPTS)
     page = portal._page().decode("utf-8")  # the room page browsers are served
     for name, entry in core.HEADLESS_PROMPTS.items():

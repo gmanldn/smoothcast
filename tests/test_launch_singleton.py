@@ -19,10 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "setup"))
 
 import launch  # noqa: E402  (setup/launch.py is GTK-free by design)
-from gui_source import requires_gui_modules
 
 APP = str((ROOT / "src" / "cast_control.py").resolve())
-CONTROL = ROOT / "src" / "cast_control.py"
 
 
 def fake_proc(root: Path, pid: str, argv: tuple[str, ...]) -> None:
@@ -171,18 +169,21 @@ class MediaArgumentForwardingTests(unittest.TestCase):
 
 
 class EarlyActivationTests(unittest.TestCase):
-    @unittest.skipIf(os.name == "nt", "POSIX launcher activates through D-Bus")
-    def test_existing_primary_is_checked_before_missing_runtime(self):
-        # A moved/broken venv must not prevent a live primary being activated,
-        # and a failed activation must not create a second competing GUI.
+    def test_launcher_starts_the_daemon_without_gtk_activation_or_a_venv_probe(self):
+        # Since the cutover the daemon (daemon_launch) owns the singleton: launch.main
+        # never activates a GTK primary and never probes the flat venv for a window.
         for outcome in (0, 3):
             with self.subTest(outcome=outcome), \
                  mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": ""}), \
-                 mock.patch.object(launch, "ensure_single_instance", return_value=outcome), \
+                 mock.patch.object(launch, "ensure_single_instance",
+                                   side_effect=AssertionError("no GTK activation")), \
                  mock.patch.object(launch, "python_path",
-                                   side_effect=AssertionError("do not probe missing venv")):
+                                   side_effect=AssertionError("do not probe missing venv")), \
+                 mock.patch.object(launch.managed_startup, "activated", return_value=False), \
+                 mock.patch.object(launch, "runtime_environment", return_value={}), \
+                 mock.patch.object(launch.daemon_default, "run", return_value=outcome) as service:
                 self.assertEqual(launch.main([], prechecked=False), outcome)
-
+                service.assert_called_once()
 
     def test_canonical_launcher_checks_singleton_before_runtime_bootstrap(self):
         source = (ROOT / "sc.py").read_text(encoding="utf-8")
@@ -199,60 +200,17 @@ class EarlyActivationTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX exec launcher")
     def test_secondary_launcher_skips_recheck_when_prechecked(self):
-        with mock.patch.object(launch, "python_path", return_value=Path("/fake/python")), \
-             mock.patch.object(launch, "media_arguments_from_caller", return_value=[]), \
-             mock.patch.object(launch, "runtime_environment", return_value={}), \
+        with mock.patch.object(launch, "runtime_environment", return_value={}), \
              mock.patch.object(launch, "ensure_single_instance",
                                side_effect=AssertionError("guard must run once")), \
-             mock.patch.object(launch.subprocess, "call", side_effect=OSError("stubbed spawn")), \
-             mock.patch.object(launch, "_desktop_exit", return_value=130) as recovery:
+             mock.patch.object(launch, "managed_target", return_value=None), \
+             mock.patch.object(launch.managed_startup, "activated", return_value=False), \
+             mock.patch.object(launch.subprocess, "call") as spawn, \
+             mock.patch.object(launch.daemon_default, "run", return_value=1) as service:
             with mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": ""}):
-                self.assertEqual(launch.main([], prechecked=True), 130)
-            recovery.assert_called_once_with(1)
-
-
-class AppFailureTests(unittest.TestCase):
-    """The windowless-primary state must be impossible to reach."""
-
-    def methods(self, class_name: str) -> dict[str, str]:
-        source = CONTROL.read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef) and node.name == class_name:
-                return {member.name: ast.get_source_segment(source, member)
-                        for member in node.body
-                        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        raise AssertionError(f"{class_name} not found")
-
-    @requires_gui_modules("cast_control.py", "cast_app_lifecycle.py")
-    def test_activation_and_file_open_apply_the_launch_intent(self):
-        methods = self.methods("CastControlApp")
-        for handler in ("do_activate", "do_open"):
-            self.assertIn("self._show_launch_window(window)", methods[handler])
-        helper = (Path(__file__).resolve().parents[1] / "src" / "cast_app_lifecycle.py").read_text(encoding="utf-8")
-        self.assertIn("window.present(minimised=", helper)
-
-    @requires_gui_modules("cast_control.py", "cast_app_lifecycle.py")
-    def test_window_failure_is_fatal(self):
-        methods = self.methods("CastControlApp")
-        window = methods["_window"]
-        self.assertIn("self.fatal = True", window)
-        self.assertIn("GLib.idle_add(self._quit_fatal)", window)
-        self.assertIn("self.quit()", methods["_quit_fatal"])
-        main = ast.get_source_segment(
-            CONTROL.read_text(encoding="utf-8"),
-            next(node for node in ast.parse(CONTROL.read_text(encoding="utf-8")).body
-                 if isinstance(node, ast.FunctionDef) and node.name == "main"),
-        )
-        self.assertIn("if app.fatal:", main)
-        self.assertIn("return 1", main)
-
-    @requires_gui_modules("cast_ui.py")
-    def test_present_clears_minimised_window(self):
-        from gui_source import main_window_methods
-        present = main_window_methods()["present"]
-        self.assertIn("self.unminimize()", present)
-        self.assertIn("super().present()", present)
+                self.assertEqual(launch.main([], prechecked=True), 1)
+            service.assert_called_once()  # the daemon start failed and is reported as is
+            spawn.assert_not_called()  # no desktop child is spawned in its place
 
 
 if __name__ == "__main__":
@@ -297,12 +255,14 @@ def test_failed_secondary_never_starts_another_recovery_server():
         recovery.assert_not_called()
 
 
-def test_missing_interpreter_enters_recovery_without_spawning_desktop():
+def test_missing_flat_runtime_falls_back_to_the_running_interpreter_for_the_daemon():
     with mock.patch.object(launch, "managed_target", return_value=None), \
-         mock.patch.object(launch, "python_path", side_effect=FileNotFoundError("missing")), \
-         mock.patch.object(launch, "_desktop_exit", return_value=130) as recovery, \
+         mock.patch.object(launch, "runtime_python", return_value=None), \
+         mock.patch.object(launch, "runtime_environment", return_value={}), \
+         mock.patch.object(launch.managed_startup, "activated", return_value=False), \
+         mock.patch.object(launch.daemon_default, "run", return_value=0) as service, \
          mock.patch.object(launch.subprocess, "call") as spawn, \
          mock.patch.dict(os.environ, {"SMOOTHCAST_TEST_CONTEXT": "0"}):
-        assert launch.main([], prechecked=True) == 130
-        recovery.assert_called_once_with(1)
+        assert launch.main([], prechecked=True) == 0
+        assert service.call_args.kwargs["python"] == Path(sys.executable)
         spawn.assert_not_called()

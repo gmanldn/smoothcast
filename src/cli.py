@@ -28,7 +28,7 @@ def main() -> int:
 
 
 def _main() -> int:
-    # Before frozen helper dispatch or GTK imports: demo runs in a throwaway
+    # Before frozen helper dispatch: demo runs in a throwaway
     # loopback-only profile and never touches the user's SmoothCast (#523).
     if any(arg == "--demo" or arg.startswith("--demo=") for arg in sys.argv[1:]):
         import demo_launch
@@ -132,18 +132,13 @@ def _main() -> int:
         import update_installed
         return update_installed.main(sys.argv[2:])
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        print("Refusing to start GTK from pytest; only portable tests run there.", file=sys.stderr)
+        print("Refusing to start the SmoothCast service from pytest; only portable tests run there.",
+              file=sys.stderr)
         return 2
-    # Reject unsafe self-tests *before importing GTK* or connecting to a
-    # developer's running GApplication (which would steal desktop focus).
-    if "--self-test" in sys.argv[1:]:
-        from gui_test_safety import is_isolated_gui_test, refusal
-        if not is_isolated_gui_test():
-            print(refusal(), file=sys.stderr)
-            return 2
-    # Import native GUI dependencies only when actually starting the app.
-    from cast_control import main as gui_main
-    return gui_main()
+    # Default: start (or find) the windowless service and open the web UI (#2007).
+    import browser_open
+    import daemon_launch
+    return daemon_launch.main(sys.argv[1:], opener=browser_open.make_opener())
 
 
 if __name__ == "__main__":

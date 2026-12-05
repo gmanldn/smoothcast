@@ -363,6 +363,20 @@ class RoutingAndIsolationTests(unittest.TestCase):
             self.assertEqual(cli.main(), 2)              # still refuses to start GTK under pytest
         handler.assert_not_called()
 
+    def test_test_context_never_starts_or_attaches_to_the_service(self):
+        """INV-009: ordinary tests never start, find or open the user's real SmoothCast."""
+        import daemon_launch
+        err = io.StringIO()
+        with mock.patch.object(sys, "argv", ["smoothcast"]), \
+             mock.patch.object(daemon_launch, "main",
+                               side_effect=AssertionError("service launch under pytest")), \
+             mock.patch.object(daemon_launch, "core_running",
+                               side_effect=AssertionError("probed the user's service")), \
+             mock.patch.dict("os.environ", {"SMOOTHCAST_TEST_CONTEXT": "1"}), \
+             redirect_stderr(err):
+            self.assertEqual(cli.main(), 2)
+        self.assertIn("Refusing to start the SmoothCast service", err.getvalue())
+
     def test_command_paths_never_import_gtk(self):
         code = ("import sys; sys.path.insert(0, %r); import cli, cli_control; "
                 "assert 'gi' not in sys.modules, sorted(m for m in sys.modules if m.startswith('gi')); "

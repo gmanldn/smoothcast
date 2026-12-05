@@ -832,28 +832,6 @@ def test_activation_requires_exact_live_ack(monkeypatch, tmp_path):
     assert not A.await_live_build(tmp_path, TIP, timeout=0)
 
 
-def test_timer_preferences_detect_actual_install_target(monkeypatch, tmp_path):
-    # Execute just the pure static method without importing GTK.
-    import ast
-    source = ROOT / "src" / "preferences_update_ui.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
-    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
-                  and n.name == "_auto_stage_timer_installed")
-    method.decorator_list = []
-    ns = {"os": os, "sys": sys, "Path": Path}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"), ns)
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    unit = tmp_path / "systemd/user"
-    unit.mkdir(parents=True)
-    name = "smoothcast-update.timer"
-    (unit / name).write_text(A.unit_files(tmp_path, "python3")[name])
-    assert not ns["_auto_stage_timer_installed"]()
-    (unit / "timers.target.wants").mkdir()
-    (unit / "timers.target.wants" / name).write_text("enabled")
-    assert ns["_auto_stage_timer_installed"]()
-
-
 def test_stage_reuse_rejects_modified_checkout_without_deleting_it(tmp_path):
     stage = tmp_path / TIP[:12]
     stage.mkdir()
@@ -1489,8 +1467,8 @@ def test_idle_install_waits_for_a_primary_before_commit(tmp_path, monkeypatch):
     repo, tip = _candidate_repo(tmp_path)
     installed, _runtime = _managed_install(tmp_path)
     _green_probe(monkeypatch)
-    # No desktop session: the idle switch must wait for a primary, never spawn one (macOS hosts report a display).
-    monkeypatch.setattr(A, "has_display", lambda: False)
+    # The relaunch is the daemon's job (covered elsewhere); this test only pins the commit wait.
+    monkeypatch.setattr(A, "relaunch_after_update", lambda *a, **k: True)
     monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
     monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
     monkeypatch.setitem(sys.modules, "checkout_refresh",
@@ -1660,7 +1638,7 @@ def test_relaunch_drops_outgoing_generation_environment(tmp_path, monkeypatch):
                         lambda args, **kw: calls.append((args, kw)))
     A.relaunch(tmp_path)
     args, kw = calls[0]
-    assert args == [sys.executable, str(tmp_path / "sc.py"), "--minimised"]
+    assert args == [sys.executable, str(tmp_path / "sc.py"), "--web-daemon", "--minimised"]
     assert kw["cwd"] == str(tmp_path)
     assert kw["env"]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
     assert kw["env"]["DISPLAY"] == ":9"
@@ -1778,13 +1756,14 @@ def test_idle_update_relaunches_the_activated_app(tmp_path, monkeypatch):
     assert calls == [installed]
 
 
-def test_relaunch_is_skipped_when_no_desktop_session_is_visible(tmp_path, monkeypatch):
+def test_relaunch_does_not_need_a_desktop_session(tmp_path, monkeypatch):
     launched, reaped = [], []
-    monkeypatch.setattr(A, "has_display", lambda _env=None: False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr(A, "relaunch", lambda i: launched.append(i))
     monkeypatch.setattr(A, "reap_stale_launchers", lambda i, **kw: reaped.append(i) or [])
-    assert A.relaunch_after_update(tmp_path, log=lambda _m: None) is False
-    assert launched == [] and reaped == []
+    assert A.relaunch_after_update(tmp_path, log=lambda _m: None) is True
+    assert launched == [tmp_path] and reaped == [tmp_path]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
@@ -2020,7 +1999,6 @@ def test_pending_launch_checks_exact_generation_and_does_not_reap(tmp_path, monk
     import managed_activation
 
     calls = []
-    monkeypatch.setattr(A, "has_display", lambda: True)
     monkeypatch.setattr(launch, "gui_instances", lambda **kw: [])
     monkeypatch.setattr(managed_activation, "pending_transaction",
                         lambda root: {"state": "awaiting_launch", "to": TIP})
@@ -2093,7 +2071,7 @@ def test_relaunch_isolates_entire_successor_from_update_service(tmp_path, monkey
     A.relaunch(tmp_path)
     args, kw = calls[0]
     assert args == ["systemd-run", "--user", "--scope", "--quiet", "--",
-                    sys.executable, str(tmp_path / "sc.py"), "--minimised"]
+                    sys.executable, str(tmp_path / "sc.py"), "--web-daemon", "--minimised"]
     assert kw["env"]["DISPLAY"] == ":9"
     assert kw["env"]["SMOOTHCAST_UPDATE_APPLIED"] == "1"
     assert not any(k in kw["env"] for k in
@@ -2355,17 +2333,6 @@ def test_green_idle_batch_is_not_deployment_evidence():
         return _runs(conclusion="failure")
     assert not A.qualified_regression(TIP, fetch=fetch)
 
-
-
-def test_explicit_daemon_can_relaunch_without_display(tmp_path, monkeypatch):
-    monkeypatch.setenv("SMOOTHCAST_LAUNCH", "daemon")
-    monkeypatch.setenv("SMOOTHCAST_NO_BROWSER", "1")
-    monkeypatch.setattr(A, "has_display", lambda: False)
-    calls = []
-    monkeypatch.setattr(A, "reap_stale_launchers", lambda *a, **k: [])
-    monkeypatch.setattr(A, "relaunch", calls.append)
-    assert A.relaunch_after_update(tmp_path, log=lambda _: None)
-    assert calls == [tmp_path]
 
 
 def test_unattended_update_successor_remains_daemon_and_quiet(tmp_path, monkeypatch):
