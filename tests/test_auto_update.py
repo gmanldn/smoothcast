@@ -2511,3 +2511,42 @@ def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed):
         assert state["receipts"] == [TIP, next_tip]
         assert A.settle_generation(tmp_path, tmp_path, next_tip)  # receipt recovery only
         assert state["calls"] == [TIP, next_tip]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("equivalent", True), ("core", None), ("unknown", False),
+    ("wrong_sha", False), ("wrong_pid", False), ("lost_lock", False),
+    ("transfer", False), ("pending", False), ("unregistered", False),
+])
+def test_service_settlement_requires_supervisor_and_exact_scope(tmp_path, monkeypatch, case, expected):
+    import os
+    import types
+    import install_location
+    import managed_activation as ma
+    loaded = "b" * 40
+    monkeypatch.setenv("SMOOTHCAST_PNODE_STAGE_OWNER", "1")
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: case != "unregistered")
+    monkeypatch.setattr(install_location, "supervisor_holds_boot_locks", lambda *_: case != "lost_lock")
+    monkeypatch.setattr(A, "setting_enabled", lambda _: True)
+    monkeypatch.setattr(A, "_silent_primary", lambda _, **kw: (
+        os.getpid() + int(case == "wrong_pid"), "birth", loaded) if kw["include_callers"] else None)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: loaded if case == "wrong_sha" else TIP)
+    monkeypatch.setattr(ma, "pending_transaction", lambda _: {} if case == "pending" else None)
+    monkeypatch.setattr(ma, "read_active", lambda _: {"current": loaded})
+    monkeypatch.setattr(A, "scope_for_stage", lambda *_: {
+        "scope": "core" if case in {"core", "unknown"} else "none",
+        "reason": "loaded_path_changed" if case == "core" else "unreadable_running_tree",
+        "scope_for": TIP, "scope_against": loaded})
+    monkeypatch.setitem(sys.modules, "portal_uploads",
+                        types.SimpleNamespace(default_upload_root=lambda: tmp_path))
+    monkeypatch.setattr(A, "transfers_busy", lambda _: False)
+    calls = []
+    def settle(root, stage, tip, *, identity_fn, facts_fn, log):
+        assert identity_fn(root)[0] == os.getpid()
+        assert facts_fn(root)["transfers"] is False
+        calls.append(tip)
+        return True
+    monkeypatch.setattr(A, "settle_generation", settle)
+    assert A.settle_service_generation(tmp_path, tmp_path, TIP,
+                                       transfers_active=lambda: case == "transfer") is expected
+    assert calls == ([TIP] if expected is True else [])
