@@ -2178,6 +2178,7 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
                  "WATCHDOG_PID", "WATCHDOG_USEC", "INVOCATION_ID"):
         env.pop(name, None)
     env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
+    env["SMOOTHCAST_NO_BROWSER"] = "1"
     subprocess.Popen(command, cwd=str(installed),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      env=env, **detach)
