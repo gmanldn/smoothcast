@@ -165,7 +165,7 @@ def test_queue_refusal_does_not_permanently_suppress_check(monkeypatch):
     assert pus.schedule_check(runner, {"state": "idle"}, runtime=runtime)
 
 
-def test_current_build_rechecks_within_minute_but_ready_candidate_is_stable(monkeypatch):
+def test_current_build_rechecks_at_30_seconds_but_ready_candidate_is_stable(monkeypatch):
     from concurrent.futures import Future
     from types import SimpleNamespace
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
@@ -186,12 +186,12 @@ def test_current_build_rechecks_within_minute_but_ready_candidate_is_stable(monk
                                   runtime=runtime)
 
     assert check("current")
-    now[0] = 59
+    now[0] = 29
     assert not check("current")
-    now[0] = 60
+    now[0] = 30
     assert check("current")
-    now[0] = 120
+    now[0] = 329
     assert not check("available")
-    now[0] = 360
+    now[0] = 330
     assert check("available")
     assert len(calls) == 3
