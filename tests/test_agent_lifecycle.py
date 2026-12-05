@@ -1866,7 +1866,12 @@ def test_finish_retries_stale_pending_pr_without_releasing_on_conflict(monkeypat
 
 
 @pytest.mark.parametrize("stale", [False, True])
-def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path, stale):
+@pytest.mark.parametrize("legacy_env", [None, "0", "1"])
+def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path, stale, legacy_env):
+    if legacy_env is None:
+        monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
+    else:
+        monkeypatch.setenv("SC_INTEGRATION_QUEUE", legacy_env)
     remote, coordinator, worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
@@ -1913,7 +1918,7 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     monkeypatch.setattr(agent, "gh_cli", fake)
     monkeypatch.setattr(agent, "publish_ship_handover",
                         lambda *args: handovers.append(args) or len(handovers) > 1)
-    args = agent.build_parser().parse_args(["ship", "--queue", "--skip-checks"])
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
     assert agent.cmd_ship(args) == 7
     assert run(worker, "rev-parse", "HEAD") == source
     assert "PATCH = 51" in run(worker, "show", "HEAD:src/version.py")
@@ -2120,17 +2125,18 @@ def test_first_coordinator_observation_enrols_clone(monkeypatch):
     assert agent.coordinator_configured()
 
 
-def test_unenrolled_clone_preserves_classic_fallback(monkeypatch):
+def test_unenrolled_clone_uses_mandatory_queue(monkeypatch):
     monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
     monkeypatch.setattr(agent, "coordinator_lease", lambda: None)
     monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: False)
-    assert not agent.use_integration_queue()
+    assert agent.use_integration_queue()
 
 
 @pytest.mark.parametrize("policy,explicit,expected", [
-    ("0", False, False), ("1", False, True), ("0", True, True),
+    ("0", False, True), ("1", False, True), ("0", True, True),
+    ("unexpected", False, True),
 ])
-def test_queue_policy_explicit_override(monkeypatch, policy, explicit, expected):
+def test_queue_policy_cannot_restore_classic(monkeypatch, policy, explicit, expected):
     monkeypatch.setenv("SC_INTEGRATION_QUEUE", policy)
     monkeypatch.setattr(agent, "coordinator_configured", lambda: pytest.fail("unneeded discovery"))
     assert agent.use_integration_queue(explicit) is expected
@@ -2224,3 +2230,21 @@ def test_unrun_ship_pytest_files_are_deferred_and_still_reported_unverified(monk
     commit(worker, "more.txt", "now it ran and failed\n")
     assert agent.cmd_ship(args) == 1  # a file that ran and failed still blocks
     assert len(deferred) == 1
+
+
+@pytest.mark.parametrize("freshness", ["current", "stale", "unknown"])
+def test_legacy_pending_shipment_preserves_receipt_without_merge(monkeypatch, freshness):
+    task = {"issue": 584, "pending_pr": {"sha": "a" * 40}}
+    before = dict(task)
+    monkeypatch.setattr(agent, "pending_pr_freshness", lambda t: freshness)
+    monkeypatch.setattr(agent, "recover_pending_pr", lambda t: pytest.fail("legacy merge"))
+    monkeypatch.setattr(agent, "persist_private_task", lambda t: pytest.fail("receipt overwritten"))
+    assert agent.resume_pending_shipment(task) == 7
+    assert task == before
+
+
+def test_classic_merge_entry_point_is_permanently_refused(monkeypatch):
+    monkeypatch.setattr(agent, "gh_cli", lambda *args: pytest.fail("independent GitHub mutation"))
+    merged, message = agent.complete_ticket_pr({"issue": 584}, "a" * 40, "unverified")
+    assert not merged
+    assert "retired" in message
