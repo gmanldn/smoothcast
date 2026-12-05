@@ -799,4 +799,24 @@ CSS += r"""
   #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0;max-width:350px;justify-content:flex-end}
 }
 @media(max-width:480px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+/* #2076 Live is home: preview and transport lead the card; room glance, quick cast and
+   diagnostics follow, compact or collapsed. The preview keeps a fixed 16:9 box once shown. */
+#homePanel>.room-heading{margin:0 0 var(--sc-space-sm)}
+#dashboard #homePanel #glance{margin:var(--sc-space-sm) 0 0}
+#playback #livePoster,#playback .np-art{display:block;margin:0 auto var(--sc-space-md);width:100%;max-width:360px}
+#playback #livePoster[hidden],#playback .np-art[hidden],#playback .np-app[hidden]{display:none}
+#playback .np-art{aspect-ratio:16/9;height:auto;object-fit:contain;border-radius:var(--sc-radius-md);background:#0b111a}
+#playback #title.big{margin-top:0}
+#playback .np-app{margin:0 0 var(--sc-space-xs);font-size:.9rem;font-weight:650;color:var(--accent);overflow-wrap:anywhere}
+#playback .np-timeline{margin:var(--sc-space-md) 0}
+#playback .np-more>.help-body{display:grid;gap:var(--sc-space-xs)}
+#playback .np-more .np-diagnostics{margin-top:0}
+/* #3932: while the room is unreachable the splash covers it; this strip on the splash says
+   why (update restart or unreachable), for how long, and offers retry and the direct address. */
+.recovery-strip{width:min(90vw,30rem);margin:var(--sc-space-lg) auto 0;padding:var(--sc-space-xs) var(--sc-space-md);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--card);color:var(--text);text-align:left}
+.recovery-strip[hidden]{display:none}
+.recovery-strip .recovery-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);justify-content:space-between}
+.recovery-strip #recoveryLine{flex:1 1 12rem;margin:0;font-size:.88rem;font-weight:650}
+.recovery-strip button,.recovery-strip a{min-height:44px;display:inline-flex;align-items:center}
+.recovery-strip details{margin:0}
 """
