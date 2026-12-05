@@ -104,6 +104,7 @@ py-modules = [
     "cast_av",
     "cast_contract",
     "cast_failure_code",
+    "cast_first_paint",
     "cast_host",
     "cast_intent",
     "cast_lifecycle",

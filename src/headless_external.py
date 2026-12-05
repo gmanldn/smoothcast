@@ -29,6 +29,7 @@ import threading
 import time
 from collections.abc import Callable
 
+import cast_first_paint
 import castctl
 import external_duration_observation as observation
 import playback_state
@@ -283,15 +284,18 @@ class ExternalPlayback:
             info = self._info
             if info is None:
                 return None
-            title, _size = playback_state.external_media_labels(info)
-            reported = playback_state._external_title(info)
             app = info.get("display_name")
+            # #4000 ruling 4: the receiver's title wins for external casts, but a
+            # generic receiver or app name ("Default Media Receiver") is no title.
+            title = cast_first_paint.choose_title(
+                None, playback_state._external_title(info), own=False,
+                names=(app, self._receiver_label))
             can_pause, can_seek = capabilities(info, self._provenance)
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
             return {
-                "title": title if reported else None,
+                "title": title or None,
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),

@@ -428,6 +428,10 @@
       },
       "UploadStart": {
         "properties": {
+          "duration": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
           "fingerprint": {
             "pattern": "^[0-9a-f]{16}$",
             "type": "string"
