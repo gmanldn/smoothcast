@@ -1,6 +1,6 @@
 # What makes SmoothCast different
 
-**Media — Seamless & Beautiful Through Design** — the canonical SmoothCast product tagline.
+**Media Engineered Beautifully - Automatically** — the canonical SmoothCast product tagline.
 
 Use this exact spelling, capitalisation and punctuation across the splash screen, WebGUI, manual and product documentation.
 
