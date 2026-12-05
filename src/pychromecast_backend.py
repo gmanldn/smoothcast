@@ -676,6 +676,9 @@ class PyChromecastBackend:
             if hasattr(cast_status, "app_id"):
                 app_id = cast_status.app_id
                 status["app_id"] = app_id if isinstance(app_id, str) else ""
+            receiver_session = getattr(cast_status, "session_id", None)
+            if isinstance(receiver_session, str) and 0 < len(receiver_session) <= 128:
+                status["receiver_session_id"] = receiver_session
             display_name = getattr(cast_status, "display_name", None)
             if isinstance(display_name, str) and display_name.strip():
                 status["display_name"] = display_name.strip()[:80]
