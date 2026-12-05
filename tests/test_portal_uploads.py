@@ -1160,7 +1160,7 @@ def test_early_cast_stops_retrying_after_bounded_refusals(tmp_path):
 
 
 def test_concurrent_recovery_never_drops_a_sidecar_written_after_it_was_read(tmp_path):
-    """A recovering manager must not delete a newer sidecar from a live peer (#4112)."""
+    """A recovering manager must not delete a newer sidecar from a live peer (#4118)."""
     import json
     live = manager(tmp_path)
     created = live.create("session-one", "clip.mp4", 6)
