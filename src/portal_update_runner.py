@@ -265,8 +265,8 @@ class PersistentStageRunner:
             try:
                 if self._settle(tip) is True:
                     return True
-            except Exception:  # noqa: BLE001 - unavailable proof keeps the existing idle gate
-                pass
+            except Exception as exc:  # noqa: BLE001 - unavailable proof keeps the existing idle gate
+                update_admission.log_failure("update_settle", exc)
         self._try_bounce(tip)
         return False
 
