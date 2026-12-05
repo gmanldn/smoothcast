@@ -256,8 +256,10 @@ class PersistentStageRunner:
             if self._prepare(tip) is True:
                 self._prepared = tip
                 return True
-        except Exception:  # noqa: BLE001 - an unprepared candidate is simply not bounced
-            pass
+        except Exception as exc:  # noqa: BLE001 - an unprepared candidate is simply not bounced
+            import error_log
+            error_log.log_throttled("update_prepare", f"Update preparation failed ({type(exc).__name__})",
+                                    code="app.update_prepare_failed")
         return False
 
     def _try_bounce(self):
