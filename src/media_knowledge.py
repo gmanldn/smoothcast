@@ -6,6 +6,7 @@ Call only from a background metadata worker; SQLite failures are cache misses.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from contextlib import closing
 import json
 import math
@@ -14,12 +15,15 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+import threading
 
 import cache_privacy
 
 TTL = 30 * 86400
 LIMIT = 10_000
 SCHEMA = 1
+HOT_LIMIT = 256
+HOT_TTL = 300
 
 
 def identity_key(youtube_id=None, query=None):
@@ -47,6 +51,9 @@ class MediaKnowledge:
     def __init__(self, path: Path, *, clock=time.time):
         self.path = Path(path)
         self.clock = clock
+        self._lock = threading.Lock()
+        self._hot = OrderedDict()
+        self._counts = dict(ram_hits=0, disk_hits=0, misses=0, writes=0, receiver_hits=0)
 
     def _connect(self):
         cache_privacy.ensure_private_directory(self.path.parent)
@@ -64,43 +71,90 @@ class MediaKnowledge:
                 identity TEXT PRIMARY KEY, seconds REAL NOT NULL,
                 provenance TEXT NOT NULL, observed_at REAL NOT NULL,
                 schema INTEGER NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS estimates_age ON estimates_v1(observed_at, identity)")
         except BaseException:
             db.close()
             raise
         return db
 
+    def statistics(self):
+        """Local aggregate counters; no titles, IDs or playback history."""
+        with self._lock:
+            return {**self._counts, "hot_entries": len(self._hot)}
+
+    def _remember(self, key, seconds, observed_at, now):
+        self._hot[key] = (float(seconds), observed_at, now)
+        self._hot.move_to_end(key)
+        while len(self._hot) > HOT_LIMIT:
+            self._hot.popitem(last=False)
+
     def get(self, key):
-        if key is None or not self.path.is_file():
+        if not isinstance(key, str) or len(key) > 2048:
             return None
-        try:
-            with closing(self._connect()) as db:
-                row = db.execute(
-                    "SELECT seconds, observed_at FROM estimates_v1 "
-                    "WHERE identity=? AND schema=? AND provenance='provider'",
-                    (key, SCHEMA)).fetchone()
-            if row and valid(row[0]) and 0 <= self.clock() - row[1] < TTL:
-                return float(row[0])
-        except (sqlite3.Error, OSError, ValueError, TypeError):
-            pass
-        return None
+        with self._lock:
+            now = self.clock()
+            cached = self._hot.get(key)
+            if cached is not None:
+                seconds, observed, loaded = cached
+                if 0 <= now - observed < TTL and 0 <= now - loaded < HOT_TTL:
+                    self._hot.move_to_end(key)
+                    self._counts["ram_hits"] += 1
+                    return seconds
+                self._hot.pop(key, None)
+            try:
+                if self.path.is_file():
+                    with closing(self._connect()) as db:
+                        row = db.execute(
+                            "SELECT seconds, observed_at FROM estimates_v1 "
+                            "WHERE identity=? AND schema=? AND provenance='provider'",
+                            (key, SCHEMA)).fetchone()
+                    if row and valid(row[0]) and 0 <= now - row[1] < TTL:
+                        self._remember(key, row[0], row[1], now)
+                        self._counts["disk_hits"] += 1
+                        return float(row[0])
+            except (sqlite3.Error, OSError, ValueError, TypeError):
+                pass
+            self._counts["misses"] += 1
+            return None
 
     def put(self, key, seconds):
-        if key is None or not valid(seconds):
+        if not isinstance(key, str) or len(key) > 2048 or not valid(seconds):
             return
-        try:
-            now = self.clock()
-            with closing(self._connect()) as db, db:
-                db.execute("""INSERT INTO estimates_v1 VALUES (?, ?, 'provider', ?, ?)
-                    ON CONFLICT(identity) DO UPDATE SET seconds=excluded.seconds,
-                    provenance=excluded.provenance, observed_at=excluded.observed_at,
-                    schema=excluded.schema""", (key, float(seconds), now, SCHEMA))
-                db.execute("DELETE FROM estimates_v1 WHERE observed_at < ?", (now - TTL,))
-                db.execute("""DELETE FROM estimates_v1 WHERE identity IN (
-                    SELECT identity FROM estimates_v1 ORDER BY observed_at DESC, identity
-                    LIMIT -1 OFFSET ?)""", (LIMIT,))
-        except (sqlite3.Error, OSError, ValueError):
-            pass  # an unavailable knowledge store must never interrupt playback
+        with self._lock:
+            try:
+                now = self.clock()
+                with closing(self._connect()) as db, db:
+                    db.execute("""INSERT INTO estimates_v1 VALUES (?, ?, 'provider', ?, ?)
+                        ON CONFLICT(identity) DO UPDATE SET seconds=excluded.seconds,
+                        provenance=excluded.provenance, observed_at=excluded.observed_at,
+                        schema=excluded.schema""", (key, float(seconds), now, SCHEMA))
+                    db.execute("DELETE FROM estimates_v1 WHERE observed_at < ?", (now - TTL,))
+                    db.execute("""DELETE FROM estimates_v1 WHERE identity IN (
+                        SELECT identity FROM estimates_v1 ORDER BY observed_at DESC, identity DESC
+                        LIMIT -1 OFFSET ?)""", (LIMIT,))
+                self._remember(key, seconds, now, now)
+                self._counts["writes"] += 1
+            except (sqlite3.Error, OSError, ValueError):
+                pass  # unavailable knowledge must never interrupt playback
 
+    def remembered_video_duration(self, key):
+        """Use only unambiguous finite evidence for an exact public video ID.
+
+        Title/episode variants cannot establish the length of this particular
+        encoding. Live receiver samples never establish a finite runtime.
+        """
+        if not isinstance(key, str) or not re.fullmatch(r"youtube:[A-Za-z0-9_-]{11}", key):
+            return None
+        rows = self.observations(key)
+        if any(row.get("stream_type") == "LIVE" for row in rows if isinstance(row, dict)):
+            return None
+        durations = {float(row["duration"]) for row in rows if isinstance(row, dict)
+                     and row.get("stream_type") == "BUFFERED" and valid(row.get("duration"))}
+        if len(durations) != 1:
+            return None
+        with self._lock:
+            self._counts["receiver_hits"] += 1
+        return durations.pop()
 
     def record_observation(self, identity, payload):
         """Keep distinct receiver-reported variants; never populate estimate authority."""
