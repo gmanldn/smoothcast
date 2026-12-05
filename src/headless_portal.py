@@ -363,6 +363,13 @@ class HeadlessPortalHost(PortalQueueMixin):
     def _publish_portal_status(self) -> None:
         self._portal_status.publish(self.status())
 
+    def _after_portal_command(self) -> None:
+        """Publish at once, then follow the receiver closely while it applies the command
+        (#4000); with nothing playing, no extra receiver reads."""
+        self._publish_portal_status()
+        if self.owner.own_playback() or self.owner.external.active():
+            self.external_watch.poke()
+
     # -- portal operations ------------------------------------------------------
     def dispatch(self, scheduler) -> Callable[[str, dict], object]:
         def run(operation: str, payload: dict) -> object:
@@ -471,6 +478,7 @@ class HostedPortal:
             uploads=uploads, status_snapshot=host._portal_status.read, fence=host.fence,
             pin_required=pin_required, room_name=settings.RoomSettings.from_config(host.cfg).name)
         self.server.status_peek = host._portal_status.peek
+        self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
         self.sweeper = lan_sweep.Sweeper(
             network=lan_sweep.own_address_network(str(self.server.server_address[0])),
@@ -478,7 +486,7 @@ class HostedPortal:
             enabled=settings.PortalSettings.from_config(host.cfg).survey_scan)
         self.server.survey_sweeper = self.sweeper
         self.server.survey_prefs_save = self._save_survey_scan
-        self.server.after_command = host._publish_portal_status
+        self.server.after_command = host._after_portal_command
         # "Sign everyone out" issues a new PIN; keep ours (and the daemon's endpoint) in step.
         self.on_pin_rotated: Callable[[str], object] | None = None
         self.server.pin_rotated = self._pin_rotated

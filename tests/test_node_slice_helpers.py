@@ -169,6 +169,7 @@ KNOWN_GAPS = {
     "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::mediaKindLabel",
     "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::nowPlayingTitle",
     "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::paintPlayhead",
+    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::playheadPosition",
     "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::post",
     "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::projectPosition",
     "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::rejoinAfterRestart",

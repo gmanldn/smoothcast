@@ -291,27 +291,46 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
     can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
     volume:volume===null?null:Math.round(Math.min(100,volume))}}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
-let playhead=null,paintedAt=-1,playheadTimer=null;
-function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}}
+// #4000: playheadHold keeps an optimistic seek/pause/play painted until a pushed frame agrees
+// (or the hold expires, the media changes, or the command fails); playheadRaf is the frame-synced tick.
+let playhead=null,paintedAt=-1,playheadTimer=null,playheadRaf=0,playheadHold=null;
+function stopPlayhead(){if(playheadTimer!==null){clearTimeout(playheadTimer);playheadTimer=null}if(playheadRaf){if(typeof cancelAnimationFrame==="function")cancelAnimationFrame(playheadRaf);playheadRaf=0}}
 // #2076: the ~30fps timeline runs only while the Now Playing card is on screen;
 // another room blade keeps the slow elapsed tick, which re-arms the fast one on return.
 function playbackOnScreen(){const blade=$("dashboard")?.dataset?.roomBlade;return !blade||blade==="homePanel"}
 function schedulePlayhead(){
-  if(playheadTimer!==null||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
+  if(playheadTimer!==null||playheadRaf||!playhead||document.hidden||!csrf||stalePage||playhead.s.state!=="PLAYING")return;
   const duration=Number(playhead.s.duration)||0;
   if(duration>0&&paintedAt>=duration)return;
-  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},duration>0&&playbackOnScreen()?33:250);
+  const fast=duration>0&&playbackOnScreen();
+  // #4000: on screen, paint once per display frame; the chain ends when paused, hidden, ended or off screen.
+  if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
+  playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
 }
-function trackPlayhead(s){
+function trackPlayhead(s,local){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
   // must not continually postpone the next local projection tick.
-  playhead={s,age:Number(s.snapshot_age_ms)||0,at:performance.now()};
+  const now=performance.now(),age=Number(s.snapshot_age_ms)||0,prev=playhead,hold=playheadHold;
+  const shown=prev?playheadPosition(now):null,next=projectPosition(s,age,0);
+  if(!local&&hold){
+    // #4000: a frame from before the receiver applied our command (or still buffering it) must not
+    // jump back; one that agrees within 1.5 s confirms it; other media, expiry or disagreement after it wins.
+    const same=s.title===hold.title&&s.session_id===hold.session&&["PLAYING","PAUSED","BUFFERING"].includes(s.state);
+    const agrees=same&&s.state===hold.state&&shown!==null&&Math.abs(next-shown)<=1.5;
+    if(same&&!agrees&&now<hold.until){paintedAt=-1;paintPlayhead();schedulePlayhead();return}
+    playheadHold=null;
+  }
+  // Small corrections while playing glide over 600 ms instead of jumping (drift correction).
+  const off=!local&&prev&&shown!==null&&s.state==="PLAYING"&&prev.s.state==="PLAYING"&&s.title===prev.s.title&&Math.abs(shown-next)<=1.5?shown-next:0;
+  playhead={s,age,at:now,off};
   paintedAt=-1;paintPlayhead();
   const duration=Number(s.duration)||0;
   if(s.state!=="PLAYING"||document.hidden||!csrf||stalePage||(duration>0&&paintedAt>=duration))stopPlayhead();
   else schedulePlayhead();
 }
-function paintPlayhead(){if(!playhead)return;const pos=projectPosition(playhead.s,playhead.age,performance.now()-playhead.at);const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
+function paintPlayhead(){if(!playhead)return;const pos=playheadPosition(performance.now());const dur=Number(playhead.s.duration)||0;if(Math.abs(pos-paintedAt)<(dur>0?0.03:0.2)&&!(dur>0&&pos>=dur&&paintedAt<dur))return;paintedAt=pos;const value=Math.min(pos,dur||pos),pr=$("progress");if(dur>0||playhead.s.state!=="PLAYING"){if(pr.value!==value||pr.hasAttribute?.("value")===false)pr.value=value}if(!editingControls.has("seek")){const elapsed=$("elapsed"),seek=$("seek"),label=clock(pos);if(elapsed.textContent!==label)elapsed.textContent=label;if(Number(seek.value)!==value)$("seek").value=value}}
+// The projected source second plus any drift correction still gliding out (600 ms).
+function playheadPosition(now){const since=now-playhead.at,off=Number(playhead.off)||0,pos=projectPosition(playhead.s,playhead.age,since);return off&&since<600?Math.max(0,pos+off*(1-since/600)):pos}
 let queueRenderKey=null,queuePressed=false,deferredQueue=null,queueState=[],queueLimit=100,queueTotal=0;
 // #324: the Up Next row that is playing now, from status; kept here because Show more and deferred renders reuse queueState.
 let queuePlayingId=null;
@@ -1199,12 +1218,17 @@ function renderExternalCast(s){
   else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
 }
 // Transport feels instant: the clock and Play/Pause flip locally at once; the next snapshot confirms or corrects it.
-function optimisticTransport(action){
+function optimisticTransport(action,value){
+  if(action==="rejected"){playheadHold=null;return}  // the command failed: the next snapshot wins outright
   if(!playhead)return;const s=playhead.s;
+  const hold=state=>{playheadHold={state,title:s.title,session:s.session_id,until:performance.now()+4000}};
   if(action==="play_pause"&&(s.state==="PLAYING"||s.state==="PAUSED")){
-    const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:projectPosition(s,playhead.age,performance.now()-playhead.at),snapshot_age_ms:0};
-    trackPlayhead(next);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
-  }else if(action==="stop"&&(s.state==="PLAYING"||s.state==="PAUSED")){stopPlayhead();monitorText("state","Stopping…")}
+    const next={...s,state:s.state==="PLAYING"?"PAUSED":"PLAYING",position:playheadPosition(performance.now()),snapshot_age_ms:0};
+    hold(next.state);trackPlayhead(next,true);renderPlaybackToggle(next.state);monitorText("state",next.state==="PLAYING"?"Resuming…":"Pausing…");
+  }else if(action==="seek"&&(s.state==="PLAYING"||s.state==="PAUSED")&&Number.isFinite(value)&&value>=0){
+    // #4000: the playhead lands where the guest let go, at once, and keeps running from there.
+    const d=Number(s.duration)||0;hold(s.state);trackPlayhead({...s,position:d>0?Math.min(value,d):value,snapshot_age_ms:0},true);
+  }else if(action==="stop"&&(s.state==="PLAYING"||s.state==="PAUSED")){playheadHold=null;stopPlayhead();monitorText("state","Stopping…")}
 }
 function applyStatus(d){
   if(!matchingBuild(d))return false;
@@ -1907,6 +1931,7 @@ async function act(action,value,extra={}){
   }
   // Only a control that is really being sent flips the card early.
   if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);
+  if(!busy&&action==="seek")optimisticTransport(action,value);
   if(!queueEdit)busy=true;
   showError("errorDash",action==="stop"?"Requesting Stop…":action==="queue_play"?"Requesting playback…":"Sending command…");
   if(!queueEdit)statusRequest?.abort("superseded");
@@ -1929,6 +1954,7 @@ async function act(action,value,extra={}){
     }
   }catch(err){
     showError("errorDash",err.message);
+    if(!queueEdit)optimisticTransport("rejected");
     if(action.startsWith("queue_"))$("queueFeedback").textContent="Queue action was not applied: "+err.message;
     if(["queue_move","queue_next"].includes(action)&&pendingQueueAnnouncement&&
        pendingQueueAnnouncement.id===String(extra.id||""))pendingQueueAnnouncement=null;
