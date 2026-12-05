@@ -431,7 +431,8 @@ def _batch_qualified(sha: str, fetch) -> bool:
                 continue
             if not all(results.get(name) == "success" for name in BATCH_JOB_NAMES):
                 continue
-            advisory = {"Close verified tickets (advisory)", "Mark covered tickets tested"}
+            advisory = {"Close verified tickets (advisory)", "Mark covered tickets tested",
+                        "Browser journeys (advisory evidence)"}
             if any(result in ("failure", "cancelled", "timed_out", "action_required")
                    for name, result in results.items() if name not in advisory):
                 continue
@@ -454,8 +455,8 @@ def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
            f"?head_sha={sha}&per_page={MAX_VERDICT_RUNS}")
     try:
         payload = fetch(url)
-    except Exception:  # noqa: BLE001 - an unavailable verdict never qualifies
-        return False
+    except Exception:  # noqa: BLE001 - legacy evidence unavailable; check independent batch evidence
+        payload = None
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
     if isinstance(runs, list) and 0 < len(runs) <= MAX_VERDICT_RUNS:
         exact = [row for row in runs if isinstance(row, dict) and row.get("head_sha") == sha]
@@ -491,15 +492,18 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
     if verdict_fn(tip):
         return tip
     try:
-        url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
-               f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
-        payload = fetch(url)
-        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-        if not isinstance(runs, list) or len(runs) > MAX_RECENT_GREEN_RUNS:
-            return tip
-        green = {item["head_sha"] for item in runs if isinstance(item, dict)
-                 and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
-                 and item.get("status") == "completed" and item.get("conclusion") == "success"}
+        green = set()
+        try:
+            url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
+                   f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
+            payload = fetch(url)
+            runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+            if isinstance(runs, list) and len(runs) <= MAX_RECENT_GREEN_RUNS:
+                green.update(item["head_sha"] for item in runs if isinstance(item, dict)
+                             and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
+                             and item.get("status") == "completed" and item.get("conclusion") == "success")
+        except Exception:  # noqa: BLE001 - independently try batch discovery
+            pass
         # Batch runs are discovery hints only; every candidate still needs
         # its exact job-level verdict and forward develop lineage.
         try:

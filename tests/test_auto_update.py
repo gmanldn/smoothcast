@@ -2356,3 +2356,42 @@ def test_unattended_update_successor_remains_daemon_and_quiet(tmp_path, monkeypa
     assert args == [sys.executable, str(tmp_path / "sc.py"), "--web-daemon", "--minimised"]
     assert kw["env"]["SMOOTHCAST_LAUNCH"] == "daemon"
     assert kw["env"]["SMOOTHCAST_NO_BROWSER"] == "1"
+
+
+def test_batch_verdict_independent_of_legacy_api_and_advisory_job():
+    """Non-gating browser evidence must not veto a complete mandatory verdict."""
+    jobs = [{"name": name, "conclusion": "success"} for name in A.BATCH_JOB_NAMES]
+    jobs.append({"name": "Browser journeys (advisory evidence)", "conclusion": "failure"})
+
+    def fetch(url):
+        if "/jobs?" in url:
+            return {"jobs": jobs, "total_count": len(jobs)}
+        if A.BATCH_WORKFLOW in url:
+            return _runs(id=123, head_branch="develop", event="schedule")
+        raise OSError("legacy endpoint unavailable")
+
+    assert A.qualified_regression(TIP, fetch=fetch)
+    jobs[0]["conclusion"] = "failure"
+    assert not A.qualified_regression(TIP, fetch=fetch)
+    jobs[0]["conclusion"] = "skipped"
+    assert not A.qualified_regression(TIP, fetch=fetch)
+    jobs[0]["conclusion"] = "success"
+    jobs.append({"name": "Verify / Type check (mypy)", "conclusion": "failure"})
+    assert not A.qualified_regression(TIP, fetch=fetch)
+
+
+def test_batch_candidate_discovery_survives_legacy_endpoint_failure(tmp_path, monkeypatch):
+    installed, green, pending = "b" * 40, "c" * 40, "d" * 40
+    monkeypatch.setattr(A, "_sync_cache", lambda *args: tmp_path)
+    monkeypatch.setattr(A, "_first_parent_history", lambda *args: [pending, green, installed])
+    monkeypatch.setattr(A, "is_forward", lambda *args, **kwargs: args[1:] == (installed, green))
+
+    def fetch(url):
+        if A.BATCH_WORKFLOW in url:
+            return _runs(head_sha=green, id=123, head_branch="develop", event="schedule")
+        raise OSError("legacy endpoint unavailable")
+
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: pending,
+                                 verdict_fn=lambda sha: sha == green, fetch=fetch) == green
+    assert A.latest_qualified_tip(tmp_path, installed, tip_fn=lambda: pending,
+                                 verdict_fn=lambda _: False, fetch=fetch) == pending
