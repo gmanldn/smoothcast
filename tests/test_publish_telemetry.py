@@ -342,3 +342,18 @@ def test_long_running_control_counters_survive_export_and_ring(tmp_path):
     sample["histograms"]["normal_run"]["counts"][0] = 262145
     sample["pending"]["normal"] = 262145
     assert not telemetry.valid_snapshot(new)
+
+
+def test_retired_error_code_does_not_poison_historical_ring():
+    retired = "app.web_ui_unavailable"
+    legacy = dict(entry(1), errors={retired: 8})
+    fresh = entry(2)
+    assert telemetry.valid_snapshot(legacy, historical=True)
+    assert not telemetry.valid_snapshot(legacy)
+    assert telemetry.advance({"schema": 1, "snapshots": [legacy]}, fresh)["snapshots"] == [legacy, fresh]
+    for invalid in ({"unknown.private_value": 1}, {retired: True}, {retired: -1}):
+        bad = dict(legacy, errors=invalid)
+        with pytest.raises(ValueError):
+            telemetry.advance({"schema": 1, "snapshots": [bad]}, fresh)
+    with pytest.raises(ValueError):
+        telemetry.advance({"schema": 1, "snapshots": []}, legacy)
