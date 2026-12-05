@@ -459,6 +459,9 @@ def _main(argv: list[str] | None = None) -> int:
     if daemon_mode:
         if installed == ROOT.resolve() and not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args):
             import first_install
+            if target == "linux":
+                import lan80_install
+                lan80_install.offer(installed)
             first_install.offer(installed, target)
             if install_location.boot_service_registered(installed):
                 return first_install.attach_registered(installed, args)
