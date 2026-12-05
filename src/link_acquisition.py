@@ -63,6 +63,9 @@ _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
+# Title metadata must not queue behind slow exact-video subprocesses. Two
+# title slots let a new observation overtake one superseded request.
+_TITLE_DURATION_SLOT = threading.BoundedSemaphore(2)
 
 
 class LinkError(ValueError):
@@ -928,7 +931,7 @@ class CommandProvider:
         isolated = self._read_only_verified("curl", self.archive_curl)
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None  # respect an explicitly selected launcher policy
-        if not _DURATION_SLOT.acquire(blocking=False):
+        if not _TITLE_DURATION_SLOT.acquire(blocking=False):
             return None
         try:
             deadline = time.monotonic() + 12
@@ -938,20 +941,23 @@ class CommandProvider:
             def fetch(url):
                 if cancelled() or time.monotonic() >= deadline:
                     return None
+                # Reserve budget for independent fallback requests. One slow
+                # catalogue must not consume the full lookup deadline.
+                request_deadline = min(deadline, time.monotonic() + 4)
                 if not isolated:
                     from catalogue_https import fetch_json
-                    return fetch_json(url, cancelled, deadline)
+                    return fetch_json(url, cancelled, request_deadline)
                 options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
                            if url.startswith("https://www.wikidata.org/w/api.php?") else {})
                 raw = _archive_fetch(self.launcher, self.archive_curl, url,
-                                     SEARCH_OUTPUT_LIMIT, cancelled, deadline, **options)
+                                     SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
                 return json.loads(raw)
 
             return _title_duration_result(query, fetch, cancelled, film_fallback=film_duration)
         except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return None
         finally:
-            _DURATION_SLOT.release()
+            _TITLE_DURATION_SLOT.release()
 
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)

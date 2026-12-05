@@ -113,7 +113,9 @@ def film_duration(name, year, fetch, cancelled):
         years = {y for v in _values(claims, "P577") if (y := _year(v)) is not None}
         if not years:
             return None  # a same-title film with unknown year could be this film
-        if min(years) != year:
+        # Festival premieres, theatrical releases and territory dates can
+        # differ. Require an explicitly documented year on the same entity.
+        if year not in years:
             continue
         durations = {_runtime(v) for v in _values(claims, "P2047")}
         matches.append(next(iter(durations)) if len(durations) == 1 else None)

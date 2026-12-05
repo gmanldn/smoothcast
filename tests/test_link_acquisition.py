@@ -1429,10 +1429,21 @@ def test_live_film_lookup_is_independent_of_busy_guest_search(monkeypatch):
     try:
         assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) == 6480
         assert len(calls) == 1
+        # A busy video provider and one stale title lookup cannot starve a new film.
         assert acquisition._DURATION_SLOT.acquire(blocking=False)
         try:
-            assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) is None
-            assert len(calls) == 1
+            assert acquisition._TITLE_DURATION_SLOT.acquire(blocking=False)
+            try:
+                assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) == 6480
+                assert len(calls) == 2
+                assert acquisition._TITLE_DURATION_SLOT.acquire(blocking=False)
+                try:
+                    assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) is None
+                    assert len(calls) == 2
+                finally:
+                    acquisition._TITLE_DURATION_SLOT.release()
+            finally:
+                acquisition._TITLE_DURATION_SLOT.release()
         finally:
             acquisition._DURATION_SLOT.release()
     finally:
