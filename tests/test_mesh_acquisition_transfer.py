@@ -113,6 +113,41 @@ def test_oversized_stream_is_cut_off(server, tmp_path):
     assert not (tmp_path / "o.mp4").exists()
 
 
+def test_slow_sender_cannot_outlast_the_transfer_deadline(tmp_path):
+    """A worker that trickles bytes must hit the deadline, not wait for 1 MiB."""
+    import socket
+    import threading
+
+    release = threading.Event()
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def trickle():
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(DATA)
+                         + DATA[:10])
+            release.wait(30)  # hold the body open: never completes a chunk
+
+    thread = threading.Thread(target=trickle, daemon=True)
+    thread.start()
+    ticks = iter([0.0])
+    dest = tmp_path / "s.mp4"
+    try:
+        with pytest.raises(transfer.TransferError, match="size or time bound"):
+            transfer.fetch("127.0.0.1", listener.getsockname()[1], "job-00000001",
+                           "t" * 24, dest, expect_size=len(DATA), expect_sha=SHA,
+                           timeout=3.0, deadline=1.0, attempts=1,
+                           clock=lambda: next(ticks, 1e9))
+    finally:
+        release.set()
+        thread.join(5)
+        listener.close()
+    assert not dest.exists() and not dest.with_name("s.mp4.part").exists()
+
+
 def test_non_lan_endpoint_is_refused_before_any_connection(tmp_path):
     with pytest.raises(transfer.TransferError):
         transfer.fetch("8.8.8.8", 80, "job-00000001", "t" * 24, tmp_path / "o.mp4",
