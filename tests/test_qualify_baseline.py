@@ -446,3 +446,24 @@ def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusi
         (directory / "regression-exit.txt").write_bytes(receipt)
     result = pt.load_junit({WIN: conclusion}, sha, str(tmp_path))
     assert result[WIN] == (frozenset(ids) if accepted else None)
+
+
+def test_strict_release_verdict_requires_each_named_job():
+    green = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
+    assert set(qb.REQUIRED_JOBS) <= set(green)
+    assert "Browser journeys (release evidence)" in green
+    assert "Verify / Fake Cast reliability benchmark" in green
+    assert qb.strict_required_failures(green) == []
+    for job in green:
+        missing = dict(green)
+        missing.pop(job)
+        assert qb.strict_required_failures(missing) == [f"{job}: missing/unfinished"]
+        for outcome in ("failure", "skipped", "cancelled", "timed_out", None):
+            red = dict(green, **{job: outcome})
+            assert qb.strict_required_failures(red) == [f"{job}: {outcome or 'missing/unfinished'}"]
+
+
+def test_new_strict_jobs_do_not_change_pre_release_baseline_staging():
+    jobs = dict(GREEN, **{"Strict release qualification verdict": "failure",
+                         "Browser journeys (release evidence)": "failure"})
+    assert qb.gating_jobs(jobs) == GREEN
