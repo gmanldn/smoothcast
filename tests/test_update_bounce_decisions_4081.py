@@ -312,6 +312,73 @@ def test_ancestry_proof_failures_are_closed(official_history, monkeypatch, tmp_p
     assert not updater.official_ancestor(tmp_path, tmp_path / "s", chain[0], chain[5])
 
 
+def test_only_full_commit_ids_are_ancestry_candidates(official_history, tmp_path):
+    chain = official_history.chain
+    for notsha in (chain[0][:12], "develop~11", "refs/heads/develop~11", "side~1", "-h", chain[0] + "\n"):
+        assert not updater.official_ancestor(tmp_path, tmp_path / "s", notsha, chain[-1]), notsha
+        assert not updater.official_ancestor(tmp_path, tmp_path / "s", chain[0], notsha), notsha
+
+
+def test_equal_tip_needs_no_cache_or_network(monkeypatch, tmp_path):
+    def unreachable(*a, **kw):
+        raise AssertionError("an identical tip must not consult the cache or network")
+    monkeypatch.setattr(updater, "_sync_cache", unreachable)
+    monkeypatch.setattr("managed_fetch.is_forward", unreachable)
+    assert updater.official_ancestor(tmp_path, tmp_path / "s", TIP, TIP) is True
+
+
+@pytest.mark.parametrize("failure", [
+    updater.StageError("cache unavailable"), subprocess.TimeoutExpired("git", 15),
+    subprocess.CalledProcessError(128, "git"), OSError("offline"),
+])
+def test_cache_failure_never_falls_back_to_a_weaker_proof(failure, official_history, monkeypatch, tmp_path):
+    chain = official_history.chain
+    monkeypatch.setattr("managed_fetch.is_forward", lambda *a, **kw: True)   # a lenient fallback would say yes
+
+    def broken(*a, **kw):
+        raise failure
+    monkeypatch.setattr(updater, "_sync_cache", broken)
+    assert updater.official_ancestor(tmp_path, tmp_path / "s", chain[0], chain[5]) is False
+
+
+def test_without_git_the_remote_forward_walk_decides(official_history, monkeypatch, tmp_path):
+    chain, calls = official_history.chain, []
+
+    def no_git(*a, **kw):
+        raise FileNotFoundError("Git is unavailable")
+    monkeypatch.setattr(updater, "_sync_cache", no_git)
+    for answer in (False, True):
+        monkeypatch.setattr("managed_fetch.is_forward",
+                            lambda tip, current, answer=answer, **kw: calls.append((tip, current)) or answer)
+        assert updater.official_ancestor(tmp_path, tmp_path / "s", chain[0], chain[5]) is answer
+    assert calls == [(chain[0], chain[5])] * 2
+
+
+def test_archive_stage_is_decided_by_the_forward_walk_not_the_cache(official_history, monkeypatch, tmp_path):
+    import managed_fetch
+    chain, calls = official_history.chain, []
+    stage = tmp_path / "archive"
+    (stage / managed_fetch.MARKER).parent.mkdir(parents=True)
+    (stage / managed_fetch.MARKER).write_text("x")
+    monkeypatch.setattr(updater, "_sync_cache", lambda *a, **kw: calls.append("cache") or tmp_path)
+    for answer in (False, True):
+        monkeypatch.setattr("managed_fetch.is_forward", lambda tip, current, answer=answer, **kw: answer)
+        assert updater.official_ancestor(tmp_path, stage, chain[0], chain[5]) is answer
+    assert calls == []
+
+
+def test_unprovable_ancestry_refuses_activation_without_side_effects(stage_world, official_history, monkeypatch):
+    lines = []
+    stage_world.state["commit"], stage_world.state["latest"] = official_history.chain[0], official_history.chain[5]
+    for failure in (subprocess.TimeoutExpired("git", 15), OSError("offline"), updater.StageError("x")):
+        def broken(*a, failure=failure, **kw):
+            raise failure
+        monkeypatch.setattr(updater, "_sync_cache", broken)
+        monkeypatch.setattr("managed_fetch.is_forward", lambda *a, **kw: True)
+        assert updater.activate_service_stage(stage_world.root, log=lines.append) is False
+    assert _reasons(lines) == ["not_official_ancestor"] and stage_world.events == []
+
+
 def test_unavailable_log_never_changes_the_bounce_decision(gate, monkeypatch):
     import error_log
 
