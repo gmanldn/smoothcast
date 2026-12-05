@@ -176,7 +176,7 @@ def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
     import portal_update_install
     block = {"available": True, "settings": {"channel": "develop", "check_release_updates": True,
                                              "channels": ["develop", "main"]},
-             "state": "ready", "headline": "Update staged, not yet running",
+             "state": "ready", "headline": "Update ready",
              "detail": "Restart SmoothCast to use 3.0.1", "running_line": "", "channel_line": "",
              "tone": "info", "restart_needed": True}
     monkeypatch.setattr(portal_update_install, "install_status", lambda *a, **k: block)
@@ -185,7 +185,7 @@ def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
         line = g.page.locator("#updateStatus")
-        line.filter(has_text="not yet running").wait_for(state="visible", timeout=15000)
+        line.filter(has_text="Update ready").wait_for(state="visible", timeout=15000)
         _shot(g.page, "update-status")
         assert line.get_attribute("data-tone") == "info"
         assert "Restart SmoothCast" in line.inner_text()
