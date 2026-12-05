@@ -129,7 +129,7 @@ def test_rejected_transport_rolls_back_optimistic_ui_in_node():
 def test_snapshot_wiring_is_bounded_private_and_reconciles():
     enter = _function("enterRoom")
     # Painted only after /api/session admitted us, and only before the first status.
-    assert "if(!lastRoomStatusAt)" in enter and enter.index("paintLiveSnapshot") < enter.index("refresh();")
+    assert "if(!lastRoomStatusAt&&liveRoute)" in enter and enter.index("paintLiveSnapshot") < enter.index("refresh();")
     status = _function("applyStatus")
     assert status.index("if(busy)return true;") < status.index("clearLiveSnapshotMarker();") < status.index("renderPlaybackToggle(s.state)")
     assert "noteRecovery({live:[s,position]});" in status
