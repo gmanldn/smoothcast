@@ -601,7 +601,7 @@ function renderQueue(items,revision=queueRevision){
       item.contributor?"Added by "+item.contributor:"",
       {upload:"File upload",library:"Shared library",link:"Link download",local:"Local media"}[item.source_kind]||""].filter(Boolean).join(" · "));
     const playing=index===playingIndex;
-    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"");
+    set(li.children[0].children[2],"textContent",playing?"Playing now":index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",!playing&&index!==upNextIndex);
     attr(li,"aria-current",playing?"true":"false");
     const selector=li.children[0].children[3];
