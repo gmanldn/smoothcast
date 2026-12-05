@@ -36,6 +36,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_live_poster.py",
     "tests/test_live_pane_contract.py",
     "tests/test_portal_live_external.py",
+    "tests/test_portal_live_first_paint.py",
 )
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")

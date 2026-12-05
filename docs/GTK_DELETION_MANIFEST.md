@@ -216,7 +216,6 @@ verify by running each file after PR 1 of section E).
 | `tests/test_desktop_integration.py` | KEEP-EDIT | GTK dock/app-id integration: keep the desktop-entry/launcher checks, drop GApplication id coupling |
 | `tests/test_dlna_gui.py` | KEEP-EDIT | gui_source: DLNA vs Cast dispatch; result in B3 |
 | `tests/test_flatpak_manifest.py` | KEEP-EDIT | update to the new runtime/smoke command (step 7) |
-| `tests/test_gtk_ci_deps.py` | DELETE | mocked scripts/ci/install_gtk_import_deps.py; delete with the script (step 7); verify.yml:101 runs it |
 | `tests/test_headless_gi_static_ratchet.py` | KEEP-EDIT | keep as the reintroduction guard; ALLOWED_GI_REFERENCES stays empty |
 | `tests/test_headless_import_smoke.py` | KEEP-EDIT | 'imports or fails only for want of GTK' allowance goes; py-modules list shrinks with deletions |
 | `tests/test_isolated_smoke_cleanup.py` | DELETE | scripts/test_gui_isolated.py scratch-cleanup race (step 7) |
@@ -323,8 +322,6 @@ read the native source files directly (B2) and must be deleted in the cutover PR
 |---|---|---|
 | `scripts/test_gui_isolated.py` | DELETE | Xvfb/GTK harness (CI lane and hooks still name it, step 7). The other GUI harness scripts (gui_checks, gui_checks_child, gui_a11y_walk) were deleted at cutover with their tests |
 | `scripts/ci/audit_accessible.py` | DELETE | static GTK widget accessible-name inventory (line 65 looks for `from gi.repository`); pairs with `tests/test_a11y_inventory.py` |
-| `scripts/ci/install_gtk_import_deps.py` | DELETE | used by `verify.yml:321` and `develop-regressions.yml:123`; pairs with `tests/test_gtk_ci_deps.py` |
-| `scripts/ci/fix_macos_pillow_harfbuzz.py` | DELETE | exists only because GTK4 needs hb-glib; caller `scripts/build_release.py:89` |
 | `scripts/ci/ux_copy_lint.py` | KEEP-EDIT | drop the `GTK_LABELS` table (lines 17-22) and Gtk call patterns; portal/message lint (`ERROR_TYPES`, `BANNED`) stays; `verify.yml:115` |
 | `scripts/visual_gallery.py` | KEEP | GTK-free web-room gallery (docstring lines 4-6), contrary to the brief; `tests/test_visual_gallery.py`, `test_visual_diff.py` stay |
 | `scripts/build_release.py` | KEEP-EDIT | lines 4-5 and 38-43 require importable `gi`/Gtk/Adw before building; line 89 HarfBuzz replacement |
@@ -342,11 +339,10 @@ read the native source files directly (B2) and must be deleted in the cutover PR
 | Where | Exact change |
 |---|---|
 | `.github/workflows/develop-regressions.yml` | step "Provision real GTK bindings for the Linux regression interpreter" lines 115-127 (runs `install_gtk_import_deps.py`, makes a `--system-site-packages` venv, prepends `$RUNNER_TEMP/gtk-regressions/bin`); whole job `selfhosted` lines 161-220 (`vars.SELFHOSTED_GTK == '1'` at 170, artifact name `...-isolated-gtk` at 217); in `verdict` (line 230) remove `selfhosted` from `needs` (232), the `SELFHOSTED` env (242) and the summary lines 254-260. `scripts/ci/release_qualification.py` and `tests/test_owner_ci_policy.py` also name this lane |
-| `.github/workflows/verify.yml` | line 25 comment; 81 and 410 step names "Check Python syntax without GTK"; 101-102 `tests/test_gtk_ci_deps.py`; 110 comment about "headless GTK policy"; 320-321 "Install GTK bindings (system Python)"; 439-440 `SMOOTHCAST_GUI_TEST_ISOLATED` + test_gui_test_safety (deleted); 541 `tests/test_block_gui_launch.py`; 211 test_interaction_latency_benchmark (deleted) |
+| `.github/workflows/verify.yml` | line 25 comment; 81 and 410 step names "Check Python syntax without GTK"; 101-102 test_gtk_ci_deps.py (removed); 110 comment about "headless GTK policy"; 320-321 "Install GTK bindings (system Python)"; 439-440 `SMOOTHCAST_GUI_TEST_ISOLATED` + test_gui_test_safety (deleted); 541 `tests/test_block_gui_launch.py`; 211 test_interaction_latency_benchmark (deleted) |
 | `.github/workflows/portal-security.yml` | job `gtk-portal-smoke` lines 141-164 (apt GTK, `.portal-gtk-venv`, `scripts/test_gui_isolated.py`, gui_checks.py (deleted)); line 123 selects `tests/test_portal_activity.py::test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread`: keep that test id or update the selector in the same PR |
 | `.github/workflows/package.yml` | Linux apt line 56-59 (`python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 libgtk-4-media-gstreamer`); macOS line 82-84 (`brew install ... pygobject3 gtk4 libadwaita gstreamer`); Windows MSYS2 `install:` lines 117-123 (`python-gobject`, `gtk4`, `libadwaita`, `gstreamer`) |
 | `.github/workflows/qualify-test.yml:47`, `.github/workflows/flatpak.yml`, `.github/workflows/agent-control-plane.yml`, `.github/PULL_REQUEST_TEMPLATE.md:15` | comment "(real GTK on Linux)"; Flatpak smoke; module names in a scope list; "Isolated GTK (Xvfb)" checkbox |
-| `docs/CI_GTK_BOOTSTRAP.md` | DELETE; also `docs/TESTING.md` and `docs/agents/testing.md` paragraph "GTK runs where PyGObject loads ... `SELFHOSTED_GTK=1`" |
 
 ## D. Packaging and launch
 
@@ -385,7 +381,7 @@ tooling, CI and packaging PRs. Each core PR retargets the B tests listed for its
 | 5 | Gate: `tests/test_headless_e2e.py` has no `xfail` and passes on a runner without PyGObject | none | strict-xfail ratchet in that file |
 | 6 | CUTOVER AND DELETE (single PR): daemon default in `setup/launch.py`, `sc.py`, desktop entries, `setup/auto_update.py` restart and probe paths, `setup/managed_probe.py:17`, `src/cli.py` fall-through; delete every A1 DELETE row, A2 UI rows and B DELETE tests; move nothing; remove `--native-window`/`GIVE_UP_S` and `start_minimised`; edit B KEEP-EDIT tests; empty `GTK_DEPENDENT` and `GTK_RUNTIME`; shrink `pyproject.toml` py-modules, `gui_source` list, `docs/complexity-baseline.json` | steps 1-5 | `tests/test_gtk_retirement.py` lists (empty), `test_headless_import_smoke`, `test_installed_artifact_contract`, `test_complexity_budget` (baseline refresh), `test_web_desktop_parity`, the manifest test (rows removed), `test_agent_token_efficiency` budget rows, docs naming deleted modules |
 | 7 | Step 6 of GTK_RETIREMENT: delete `gi_lazy`, `GI_FREE_CONTROLLERS` and the lazy tests in `tests/test_gtk_retirement.py`; remove conftest GTK probe (lines 366-408) | 6 | `test_headless_gi_static_ratchet` (`ALLOWED_GI_REFERENCES` stays empty), `test_native_button_inventory` gone |
-| 8 | CI: remove the C2 items (preflight, `selfhosted` job and verdict wiring, `gtk-portal-smoke`, verify.yml steps), delete C1 scripts and `docs/CI_GTK_BOOTSTRAP.md`, update `docs/TESTING.md` | 7 | `test_owner_ci_policy`, `test_python_floor_ci`, `test_release_qualification`, `test_gtk_ci_deps` (deleted) |
+| 8 | CI: remove the C2 items (preflight, `selfhosted` job and verdict wiring, `gtk-portal-smoke`, verify.yml steps), delete C1 scripts and CI_GTK_BOOTSTRAP.md (removed), update `docs/TESTING.md` | 7 | `test_owner_ci_policy`, `test_python_floor_ci`, `test_release_qualification`, `test_gtk_ci_deps` (deleted) |
 | 9a | Packaging Linux: `setup/bootstrap.py` package lists, Flatpak runtime/smoke/lock | 8 | `test_setup_bootstrap`, `test_flatpak_manifest` |
 | 9b | Packaging macOS: `package.yml` brew line, `fix_macos_pillow_harfbuzz.py`, spec `hooksconfig` | 8 | needs a macOS build |
 | 9c | Packaging Windows: MSYS2 install list in `package.yml`, `scripts/build_windows_msi.py` prerequisites, `Product.wxs` comment, `windows_payload.py` markers, `setup/native_runtime.py` | 8 | needs a native Windows build and MSI smoke |
