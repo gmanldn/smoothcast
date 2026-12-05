@@ -50,3 +50,46 @@ def test_safe_identity_and_bounded_backlog(tmp_path):
     assert len(work) == 1 and len(harvester._pending) == MAX_PENDING
     work.pop()()
     assert len(harvester._recent) == MAX_PENDING
+
+
+def test_cast_adapter_retains_technical_facts_for_durable_episode_knowledge(tmp_path):
+    from types import SimpleNamespace
+    from pychromecast_backend import PyChromecastBackend
+
+    media = SimpleNamespace(
+        player_state="PLAYING", current_time=12, duration=None, stream_type="BUFFERED",
+        content_type="video/mp4", content_id="https://private.example/file?token=secret",
+        media_metadata={"title": "The Episode", "seriesTitle": "Example Show",
+                        "seasonNumber": 2, "episodeNumber": 3,
+                        "width": 1920, "height": 1080, "sizeBytes": 900000000,
+                        "bitrateBps": 4000000, "frameRate": 23.976,
+                        "audioChannels": 6, "sampleRateHz": 48000,
+                        "videoCodec": "h264", "audioCodec": "aac",
+                        "customData": {"secret": "private"}, "bitrate": 500})
+    status = PyChromecastBackend._status_dict(None, media, SimpleNamespace(display_name="Default Media Receiver"))
+    assert status["size_bytes"] == 900000000
+    assert status["bitrate_bps"] == 4000000
+    key, payload = evidence(status)
+    assert key == identity_key(query=("episode", "example show", 2, 3))
+    facts = json.loads(payload)
+    assert facts == {"stream_type": "BUFFERED", "content_type": "video/mp4",
+                     "width": 1920, "height": 1080, "size_bytes": 900000000,
+                     "bitrate_bps": 4000000, "frame_rate": 23.976,
+                     "audio_channels": 6, "sample_rate_hz": 48000,
+                     "video_codec": "h264", "audio_codec": "aac"}
+    assert "private" not in key + payload and "secret" not in payload
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    assert cache.record_observation(key, payload)
+    assert MediaKnowledge(cache.path).observations(key) == [facts]
+
+
+def test_nested_technical_evidence_rejects_ambiguous_and_unsafe_fields():
+    key, payload = evidence(sample(media_metadata={
+        "width": 1920, "height": 1080, "frame_rate": float("nan"),
+        "audio_channels": True, "sample_rate_hz": -1, "video_codec": "https://secret.example/",
+        "audio_codec": "aac", "bitrate": 42, "duration": 9999}))
+    facts = json.loads(payload)
+    assert facts["width"] == 1920 and facts["height"] == 1080
+    assert facts["duration"] == 600 and facts["audio_codec"] == "aac"
+    assert not ({"frame_rate", "audio_channels", "sample_rate_hz", "video_codec", "bitrate"} & facts.keys())
+    assert "secret" not in payload

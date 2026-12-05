@@ -7,6 +7,7 @@ remain GTK-free and marshal listener callbacks onto their own UI loop.
 from __future__ import annotations
 
 import inspect
+import re
 import mimetypes
 import threading
 import time
@@ -44,7 +45,16 @@ def _media_call(method: Callable[..., Any], *args: Any, timeout: float,
 
 
 _METADATA_TEXT = ("title", "subtitle", "artist", "seriesTitle", "albumName")
-_METADATA_INT = ("season", "episode", "width", "height")
+_METADATA_INT = ("season", "episode", "seasonNumber", "episodeNumber", "width", "height")
+# Explicit units only; generic "size", "bitrate" and customData are ambiguous.
+_METADATA_FACTS = {
+    "size_bytes": ("sizeBytes", 2**53 - 1),
+    "bitrate_bps": ("bitrateBps", 10**10),
+    "frame_rate": ("frameRate", 1000),
+    "sample_rate_hz": ("sampleRateHz", 10**6),
+    "audio_channels": ("audioChannels", 256),
+}
+_METADATA_CODECS = {"video_codec": "videoCodec", "audio_codec": "audioCodec"}
 
 
 def _metadata_summary(metadata: object) -> dict:
@@ -60,6 +70,14 @@ def _metadata_summary(metadata: object) -> dict:
     for key in _METADATA_INT:
         value = metadata.get(key)
         if type(value) is int and 0 <= value <= 100_000:
+            summary[key] = value
+    for key, (alias, maximum) in _METADATA_FACTS.items():
+        value = metadata.get(key, metadata.get(alias))
+        if type(value) in (int, float) and 0 < value <= maximum:
+            summary[key] = value
+    for key, alias in _METADATA_CODECS.items():
+        value = metadata.get(key, metadata.get(alias))
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", value):
             summary[key] = value
     images = metadata.get("images")
     for image in images if isinstance(images, list) else ():
@@ -602,6 +620,10 @@ class PyChromecastBackend:
             if type(commands) is int and commands >= 0:
                 status["supported_media_commands"] = commands
             described = _metadata_summary(metadata)
+            # Canonical source facts feed the runtime hint and passive harvester.
+            for key in ("width", "height", *_METADATA_FACTS, *_METADATA_CODECS):
+                if key in described:
+                    status[key] = described[key]
             if set(described) - {"title"} or (described and str(getattr(cast_status, "display_name", "")).strip().casefold() == "chrome mirroring"):
                 # Preserve explicitly reported media title separately from the mirror app label.
                 status["media_metadata"] = described
