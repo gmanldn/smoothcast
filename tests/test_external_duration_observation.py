@@ -42,7 +42,8 @@ def test_switch_or_revocation_drops_queued_lookup():
     observation = Observation(provider, jobs.append)
     observation.observe(INFO, "TV", enabled=True)
     observation.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
-    jobs.pop()()
+    assert len(jobs) == 2  # a superseded request must not block the new stream
+    jobs.pop(0)()
     assert not provider.calls
     observation.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
     assert len(jobs) == 1
@@ -370,3 +371,47 @@ def test_deadpool_duration_retries_when_provider_qualification_arrives_late():
     assert external_display_duration(info, result, generation=generation) == (6480.0, "provider")
     assert external_display_duration({**info, "duration": 6500}, result, generation=generation) == (6500.0, "receiver")
     assert len(calls) == 2 and not jobs
+
+
+def test_new_stream_resolves_before_old_provider_returns():
+    jobs = []
+    class SwitchingProvider:
+        def youtube_duration(self, identity, cancelled):
+            if identity == VIDEO:
+                assert not cancelled()
+                assert obs.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)[0] is None
+                assert cancelled()
+                assert len(jobs) == 1
+                jobs.pop()()  # complete the new stream while old I/O is still running
+                result, generation = obs.observe(
+                    {**INFO, "content_id": OTHER}, "TV", enabled=True)
+                assert result == ExternalDuration(OTHER, generation, 240.0)
+                return 120.0
+            assert identity == OTHER and not cancelled()
+            return 240.0
+
+    obs = Observation(SwitchingProvider(), jobs.append)
+    obs.observe(INFO, "TV", enabled=True)
+    jobs.pop()()
+    result, generation = obs.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
+    assert result == ExternalDuration(OTHER, generation, 240.0)
+    assert not jobs
+
+
+def test_rapid_stream_switches_remain_bounded_and_retry_latest():
+    provider, jobs = Provider(), []
+    obs = Observation(provider, jobs.append)
+    last = {**INFO, "content_id": "bbbbbbbbbbb"}
+    obs.observe(INFO, "TV", enabled=True)
+    obs.observe({**INFO, "content_id": OTHER}, "TV", enabled=True)
+    obs.observe(last, "TV", enabled=True)
+    assert len(jobs) == 2
+    jobs.pop(0)()
+    assert not provider.calls
+    obs.observe(last, "TV", enabled=True)
+    assert len(jobs) == 2
+    jobs.pop(0)()
+    jobs.pop()()
+    result, generation = obs.observe(last, "TV", enabled=True)
+    assert result == ExternalDuration("bbbbbbbbbbb", generation, 120.0)
+    assert provider.calls == ["bbbbbbbbbbb"] and not jobs
