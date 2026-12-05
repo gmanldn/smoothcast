@@ -74,6 +74,7 @@ def route(handler, method: str, path: str) -> bool:
         portal_update_status.start_first_check(runner, snapshot)
         install = portal_update_install.install_status(
             _config(handler), pathlib.Path(__file__).resolve().parent.parent)
+        install = portal_update_status.reconcile_install_status(install, snapshot)
         handler._send(200, {"ok": True, "can_start": host,
                             "notes": portal_host_maintenance.release_notes(),
                             "link_setup": portal_host_maintenance.link_setup_status(),

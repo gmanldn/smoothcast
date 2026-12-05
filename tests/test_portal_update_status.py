@@ -100,3 +100,16 @@ def test_install_status_never_raises_when_facts_fail(monkeypatch):
     monkeypatch.setattr(update_facts, "facts_for_preferences",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     assert pui.install_status({}, "/x")["available"] is False
+
+
+def test_live_blocker_overrides_offline_restart_recommendation():
+    staged = {"available": True, "state": "ready", "restart_needed": True,
+              "headline": "Restart now", "settings": {"channel": "develop"}}
+    for state in ("blocked", "failed", "unavailable"):
+        live = {"state": state, "message": "Repair the registered installation."}
+        result = pus.reconcile_install_status(staged, live)
+        assert result["state"] == "fault" and not result["restart_needed"]
+        assert result["detail"] == live["message"]
+        assert result["settings"] == staged["settings"]
+    assert pus.reconcile_install_status(staged, {"state": "available"}) == staged
+    assert staged["restart_needed"]
