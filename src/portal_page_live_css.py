@@ -6,21 +6,21 @@ from __future__ import annotations
 
 # Compact Live layout: playback is the primary action, not a giant title or onboarding.
 LIVE_CSS = r"""
-#dashboard>#homePanel{gap:8px}
+#dashboard>#homePanel{gap:var(--sc-space-sm)}
 #homePanel>.room-heading{margin:2px 0 0;gap:6px}
 #dashboard #homePanel #homeHeading{font-size:clamp(1.15rem,2.4vw,1.55rem);line-height:1.2}
-#dashboard #homePanel #glance .glance-tile{padding:7px 12px}
+#dashboard #homePanel #glance .glance-tile{padding:7px var(--sc-space-md)}
 #dashboard #homePanel #playback{padding:14px;min-width:0}
-#playback .room-heading{margin-bottom:8px}
+#playback .room-heading{margin-bottom:var(--sc-space-sm)}
 #playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
 #playback .np-description{min-width:0}
 #playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
 #dashboard #homePanel #playback #title.big{font-size:clamp(1.2rem,2.4vw,1.7rem);line-height:1.2;margin:0 0 6px}
-#playback .np-timeline{margin:9px 0 8px}
+#playback .np-timeline{margin:9px 0 var(--sc-space-sm)}
 #dashboard #homePanel #playback .np-transport button{min-height:44px}
-#playback .np-audio{margin-top:8px;padding-top:8px}
+#playback .np-audio{margin-top:var(--sc-space-sm);padding-top:var(--sc-space-sm)}
 #homePanel #getStarted{margin:0;padding:10px 14px}
-#homePanel .get-started-steps{margin:4px 0;gap:8px}
+#homePanel .get-started-steps{margin:var(--sc-space-xs) 0;gap:var(--sc-space-sm)}
 @media(max-width:480px){#playback .np-overview{grid-template-columns:minmax(0,1fr)}#playback .np-overview #livePoster,#playback .np-overview #nowArt{justify-self:start;max-width:240px}}
 /* Live is the home screen: bounded preview height, and one column while there is no artwork (issue 3983). */
 #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
@@ -33,7 +33,7 @@ LIVE_CSS += r"""
 #barTransfers:hover{border-color:var(--accent)}
 #barTransferCount{color:var(--accent)}
 body:has(#dashboard[hidden]) #barTransfers{display:none}
-@media(max-width:560px){#barTransfers{gap:4px;padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:560px){#barTransfers{gap:var(--sc-space-xs);padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:360px){#barTransferProgress{display:none}}
 """
 
@@ -43,24 +43,24 @@ LIVE_CSS += r"""
 
 LIVE_CSS += r"""
 /* Live front page: the existing room colours carry through the player, timeline and cast rail. */
-#dashboard>#homePanel{gap:clamp(8px,1vw,14px)}
-#homePanel .home-player-column{gap:clamp(8px,1vw,14px)}
+#dashboard>#homePanel{gap:clamp(var(--sc-space-sm),1vw,14px)}
+#homePanel .home-player-column{gap:clamp(var(--sc-space-sm),1vw,14px)}
 #dashboard #homePanel #playback{
-  padding:clamp(12px,1.5vw,20px);
+  padding:clamp(var(--sc-space-md),1.5vw,20px);
   background:radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 65%),var(--card);
   border-color:color-mix(in srgb,var(--accent) 30%,var(--line));
   box-shadow:0 16px 38px color-mix(in srgb,var(--media-surface) 22%,transparent);
 }
 #playback .np-overview{gap:clamp(10px,2vw,20px);align-items:center}
 #dashboard #homePanel #playback #title.big{font-size:clamp(1.35rem,2.75vw,2.05rem);line-height:1.12;letter-spacing:-.026em}
-#playback .np-timeline{margin:10px 0 8px;padding:8px 10px;border:var(--hair);border-radius:var(--r-md);background:color-mix(in srgb,var(--media-surface) 16%,transparent)}
-#playback .np-time-labels{font-size:.9rem}
-#playback #progress{margin:8px 0 4px}
+#playback .np-timeline{margin:10px 0 var(--sc-space-sm);padding:var(--sc-space-sm) 10px;border:var(--hair);border-radius:var(--r-md);background:color-mix(in srgb,var(--media-surface) 16%,transparent)}
+#playback .np-time-labels{font-size:.9rem;color:var(--text)}
+#playback #progress{margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
 #playback .np-fine{margin-top:10px;border:var(--hair);border-radius:var(--r-md);padding:0 10px;background:var(--tint)}
 #playback .np-fine>summary{min-height:44px;align-content:center;color:var(--text)}
-#playback .np-fine .help-body{padding-bottom:8px}
+#playback .np-fine .help-body{padding-bottom:var(--sc-space-sm)}
 #dashboard #homePanel #quickCastCard{
-  padding:clamp(12px,1.3vw,18px);
+  padding:clamp(var(--sc-space-md),1.3vw,18px);
   background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 10%,var(--card)),var(--card) 72%);
   border-color:color-mix(in srgb,var(--accent) 23%,var(--line));
 }
@@ -68,7 +68,7 @@ LIVE_CSS += r"""
 #appBar #updateBtn[data-update-ready="queued"]:disabled{opacity:1;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 52%,var(--line))}
 #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
   grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,24%,184px));
-  gap:clamp(8px,1.2vw,16px);
+  gap:clamp(var(--sc-space-sm),1.2vw,var(--sc-space-lg));
 }
 #playback .np-overview #livePoster[data-external="true"],#playback .np-overview #nowArt{
   max-width:184px;border-radius:var(--sc-radius-sm);
@@ -82,8 +82,8 @@ LIVE_CSS += r"""
   #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
     grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px));
   }
-  #playback #livePoster[data-external="true"] .lp-card{padding:4px}
-  #playback .np-timeline{padding:8px}
-  #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:4px}
+  #playback #livePoster[data-external="true"] .lp-card{padding:var(--sc-space-xs)}
+  #playback .np-timeline{padding:var(--sc-space-sm)}
+  #dashboard #homePanel #playback .np-transport button{padding-inline:6px;gap:var(--sc-space-xs)}
 }
 """
