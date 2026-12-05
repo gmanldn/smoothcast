@@ -314,10 +314,6 @@ class ExternalPlayback:
             title = cast_first_paint.choose_title(
                 None, playback_state._external_title(info), own=False,
                 names=(app, self._receiver_label))
-            if playback_state.external_is_mirroring(info) and playback_state.external_title_query(info):
-                meta = info.get("media_metadata") or {}
-                title = cast_first_paint.choose_title(None, meta.get("title"), own=False,
-                                                      names=(app, self._receiver_label)) or title
             can_pause, can_seek = capabilities(info, self._provenance)
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
