@@ -309,13 +309,24 @@ def _main(argv: list[str] | None = None) -> int:
     # the cache, installer and update handoffs, even into pre-cutover builds.
     # Retain the explicitly selected legacy route only during migration; do
     # not reinterpret media operands or diagnostic commands as empty launches.
-    if args in ([], ["--minimised"]) and os.environ.get("SMOOTHCAST_LAUNCH") != "native":
+    if args in ([], ["--minimised"]):
         args = ["--web-daemon", *args]
 
     target = _target()
     installed = None
     try:
         import install_location
+
+        # Persistent service owns the lifetime locks. A normal launch may only
+        # attach to its existing room, never refresh, stop or start another owner.
+        if target == "linux" and not portable and not _headless(args):
+            from first_install import attach_registered
+            registered = install_location.previous_directory(target) or install_location.default_directory(target)
+            if install_location.boot_service_registered(registered):
+                if fresh:
+                    print("SmoothCast: disable the persistent service before a clean restart.", file=sys.stderr)
+                    return 1
+                return attach_registered(registered, args)
 
         # The updater owns its transaction lock until the replacement GUI
         # acknowledges first paint. Its marked child must not wait for that
@@ -373,9 +384,23 @@ def _main(argv: list[str] | None = None) -> int:
         return launch.main(args)
 
     if target is not None and installed is None and not version_query:
-        code = _run_portable_cache(target, args)
-        if code is not None:
-            return code
+        if not portable and "--boot" not in args and "--minimised" not in args:
+            # A normal first run installs the explicitly invoked application;
+            # portable mode remains a deliberate separate choice. Subsequent
+            # installed launches use only the official remote for updates.
+            code = _bootstrap(target)
+            if code:
+                return code
+            installed = _installed_root(target)
+            if installed is None:
+                print("SmoothCast: setup did not register an installation.", file=sys.stderr)
+                return 1
+            if installed != ROOT.resolve():
+                return _launch_installed(installed, args)
+        else:
+            code = _run_portable_cache(target, args)
+            if code is not None:
+                return code
 
     if target is None:
         print("SmoothCast supports Linux, macOS and Windows 10/11 x64.", file=sys.stderr)
@@ -401,6 +426,11 @@ def _main(argv: list[str] | None = None) -> int:
         if checkout_refresh.installed_revision(ROOT) != before:
             return _launch_installed(ROOT, args, updated=True)
     if daemon_mode:
+        if installed == ROOT.resolve() and not portable and "--boot" not in args and "--minimised" not in args:
+            import first_install
+            first_install.offer(installed, target)
+            if install_location.boot_service_registered(installed):
+                return first_install.attach_registered(installed, args)
         # Freshness and installed-copy routing above still apply. The daemon
         # launcher selects its interpreter and owns service readiness; probing
         # GTK here would unnecessarily bootstrap a desktop runtime.
