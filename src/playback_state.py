@@ -383,6 +383,11 @@ def external_title_query(info: dict | None) -> tuple | None:
         return ("episode", name, int(season), int(number)) if name else None
     if structured:
         return structured
+    release = meta.get("releaseDate")
+    release_year = (int(release[:4]) if type(meta.get("metadataType")) is int
+                    and meta["metadataType"] == 1 and isinstance(release, str)
+                    and re.fullmatch(r"(?:19[2-9]|20[0-4])\d(?:-\d{2}-\d{2})?", release)
+                    else None)
     years = [m for m in re.finditer(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
              if title[:m.start()].strip(" ._-([")]
     for year in reversed(years):
@@ -390,6 +395,8 @@ def external_title_query(info: dict | None) -> tuple | None:
         tail = title[year.end():]
         if name and (not tail.strip(" )]") or re.match(
                 r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
+            if release_year is not None and release_year != int(year.group()):
+                return None
             return "film", name.casefold(), int(year.group()), 0
     # A bare programme is a search candidate, not an exact episode match.
     title = _RELEASE_NOISE.sub("", title).strip(" ._-")
@@ -397,6 +404,8 @@ def external_title_query(info: dict | None) -> tuple | None:
             or years or len(title) < 3 or not any(ch.isalpha() for ch in title)):
         return None
     name = " ".join(re.sub(r"[._]+", " ", title).casefold().split())
+    if name and release_year is not None:
+        return "film", name, release_year, 0
     return ("programme", name, 0, 0) if name else None
 
 

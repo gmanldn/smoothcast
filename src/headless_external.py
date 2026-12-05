@@ -130,7 +130,11 @@ def _continuous_metadata(previous, current):
     new_title = playback_state._sender_media_title(current)
     old_query = playback_state.external_title_query(previous)
     new_query = playback_state.external_title_query(current)
-    if (new_title and new_title != old_title) or (new_query and new_query != old_query):
+    # A bare title in a sparse sample may be missing the prior release date.
+    same_bare_film = bool(old_query and new_query and old_query[0] == "film"
+                          and new_query == ("programme", old_query[1], 0, 0)
+                          and old_title == new_title)
+    if (new_title and new_title != old_title) or (new_query and new_query != old_query and not same_bare_film):
         return current
     if not old_title and not old_query:
         return current
@@ -139,7 +143,8 @@ def _continuous_metadata(previous, current):
     next_meta = current.get("media_metadata")
     meta = dict(next_meta) if isinstance(next_meta, dict) else {}
     if isinstance(prior_meta, dict):
-        for key in ("seriesTitle", "season", "episode", "seasonNumber", "episodeNumber", "images"):
+        for key in ("seriesTitle", "season", "episode", "seasonNumber", "episodeNumber", "images",
+                    "metadataType", "releaseDate"):
             if key not in meta and key in prior_meta:
                 meta[key] = prior_meta[key]
     if not new_title and old_title:

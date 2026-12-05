@@ -79,6 +79,14 @@ def _metadata_summary(metadata: object) -> dict:
         value = metadata.get(key, metadata.get(alias))
         if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", value):
             summary[key] = value
+    # Cast MovieMediaMetadata explicitly identifies the film release date.
+    # Do not interpret an episode's originalAirdate as a movie release.
+    release = metadata.get("releaseDate")
+    if (type(metadata.get("metadataType")) is int and metadata["metadataType"] == 1
+            and isinstance(release, str)
+            and re.fullmatch(r"(?:19[2-9]|20[0-4])\d(?:-\d{2}-\d{2})?", release)):
+        summary["metadataType"] = 1
+        summary["releaseDate"] = release
     images = metadata.get("images")
     for image in images if isinstance(images, list) else ():
         url = image.get("url") if isinstance(image, dict) else None
