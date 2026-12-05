@@ -1262,13 +1262,14 @@ def gather_facts(installed: Path) -> dict:
     return out
 
 
-def _silent_primary(installed: Path) -> tuple[int, str, str] | None:
+def _silent_primary(installed: Path, *, include_self: bool = False) -> tuple[int, str, str] | None:
     """Identify exactly one live primary of an immutable managed generation."""
     import launch
     import paths
     import version
 
-    pids = launch.gui_instances(all_installations=True)
+    flags = {"include_self": True} if include_self else {}
+    pids = launch.gui_instances(all_installations=True, **flags)
     if len(pids) != 1:
         return None
     pid = pids[0]
@@ -1277,7 +1278,7 @@ def _silent_primary(installed: Path) -> tuple[int, str, str] | None:
     if not birth or not isinstance(loaded, str) or not _SHA.fullmatch(loaded):
         return None
     target = installed / "releases" / loaded / "src" / "cast_control.py"
-    if (launch.gui_instances(target=target) != [pid]
+    if (launch.gui_instances(target=target, **flags) != [pid]
             or version._linux_birth(pid, Path("/proc")) != birth
             or version.live_revision(paths.cache_dir(), pid, installed) != loaded):
         return None
@@ -1303,8 +1304,8 @@ def _silent_applied_commit(installed: Path, pid: int) -> str | None:
         return None
 
 
-def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
-    """Ordinary Linux timer only, under its install-wide update lock (#1976).
+def settle_generation(installed: Path, stage: Path, tip: str, *, service_owner=False, log=print) -> bool:
+    """Apply equivalent code under the timer or persistent supervisor lifetime locks.
 
     No process is killed, signalled, replaced or reloaded. The active managed
     pointer and displayed receipt may advance only after verified equivalence.
@@ -1317,8 +1318,17 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
     installed = Path(installed)
     if not _SHA.fullmatch(tip or "") or not setting_enabled(installed):
         return False
-    identity = _silent_primary(installed)
-    if identity is None:
+    if service_owner:
+        import install_location
+        if (os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") != "1"
+                or not install_location.boot_service_registered(installed)):
+            return False
+
+    def primary():
+        return _silent_primary(installed, include_self=True) if service_owner else _silent_primary(installed)
+
+    identity = primary()
+    if identity is None or (service_owner and identity[0] != os.getpid()):
         return False
     pid, _birth, loaded = identity
     try:
@@ -1339,7 +1349,7 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
             if not ma._equivalent_release(installed, loaded, baseline):
                 return False
         if tip == baseline:
-            if baseline == loaded or _silent_primary(installed) != identity:
+            if baseline == loaded or primary() != identity:
                 return False
             # Recover a receipt lost after the durable pointer switch.
             return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
@@ -1355,13 +1365,18 @@ def settle_generation(installed: Path, stage: Path, tip: str, *, log=print) -> b
                 return False
             if not ma._equivalent_release(installed, loaded, tip):
                 return False
+            if service_owner:
+                import portal_uploads
+                return (setting_enabled(installed)
+                        and transfers_busy([portal_uploads.default_upload_root()]) is False
+                        and primary() == identity)
             fresh = gather_facts(installed)
             return (setting_enabled(installed) and fresh.get("transfers") is False
                     and fresh.get("primaries") == 1 and fresh.get("running_commit") == loaded
                     and _silent_primary(installed) == identity)
 
         ma.activate(installed, tip, probe=probe, runtime=runtime, equivalent_to=baseline)
-        if ma.activation_outcome(installed) != ("settled", tip) or _silent_primary(installed) != identity:
+        if ma.activation_outcome(installed) != ("settled", tip) or primary() != identity:
             return False
         return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
     except (OSError, ValueError, RuntimeError) as exc:

@@ -3925,6 +3925,7 @@ function syncMediaSession(s){
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
     const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
+    if(line&&d.state==="current"&&d.display_identity?.applied===true)line.hidden=true;
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
     delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
@@ -3933,7 +3934,7 @@ function syncMediaSession(s){
     // The installed supervisor already retries at idle. A passive status
     // is sufficient when the runner can schedule the restart itself.
     else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
-      btn.hidden=false;btn.disabled=true;btn.dataset.updateReady="queued";
+      btn.hidden=d.casting===true;btn.disabled=true;btn.dataset.updateReady="queued";
       name("Update queued",d.casting===true?"Applies automatically after playback and transfers finish":"Applies automatically when the room is ready");
       if(line)line.hidden=true;
     }
