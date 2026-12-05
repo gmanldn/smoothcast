@@ -115,3 +115,16 @@ def test_brand_primary_and_selected_vote_contrast(scheme):
     for surface in ("bg", "card", "input"):
         assert dt.contrast_ratio(colours["accent"], colours[surface]) >= 4.5
     assert dt.contrast_ratio("#ffffff", colours["vote_on"]) >= 4.5
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_cinematic_text_and_controls_meet_contrast_contract(scheme):
+    colours = dt.SCHEMES[scheme]
+    for fg, bg in (
+        ("scene_text", "scene_bg"), ("scene_muted", "scene_card"),
+        ("scene_status", "scene_bg"), ("scene_hint", "scene_bg"),
+        ("scene_button_text", "scene_button"), ("scene_panel_text", "scene_panel"),
+        ("scene_link", "scene_panel"),
+    ):
+        assert dt.contrast_ratio(colours[fg], colours[bg]) >= 4.5, (fg, bg)
+    assert all(name in dt.FORCED for name in colours if name.startswith("scene_"))
