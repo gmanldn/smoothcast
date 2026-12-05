@@ -32,11 +32,12 @@ MAX_LOAD_PER_CPU = 1.5
 MIN_AVAILABLE_MB = 600
 
 
-def host_load_ok(*, loadavg=os.getloadavg, cpus: int | None = None,
+def host_load_ok(*, loadavg=None, cpus: int | None = None,
                  meminfo: Callable[[], str] | None = None) -> bool:
     """False when the 1-minute load per CPU or available RAM says the host is busy."""
     try:
-        if loadavg()[0] / max(1, cpus or os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
+        sample = loadavg if loadavg is not None else getattr(os, "getloadavg", None)
+        if sample is not None and sample()[0] / max(1, cpus or os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
             return False
     except (OSError, AttributeError):
         pass
@@ -50,10 +51,13 @@ def host_load_ok(*, loadavg=os.getloadavg, cpus: int | None = None,
     return True
 
 
-def thread_submit(work: Callable) -> None:
-    """Run one crawl job on its own daemon thread (never a shared task lane:
-    a job lasts minutes and must not starve cast-start work)."""
-    threading.Thread(target=work, name="queue-crawl", daemon=True).start()
+def thread_submit(work: Callable) -> bool:
+    """Tracked dedicated worker, never the cast-start or shared task lanes."""
+    import task_runtime
+
+    runtime = task_runtime.shared()
+    return runtime.spawn_daemon("queue-crawl", runtime.scope(), lambda _scope: work(),
+                                thread_name="queue-crawl", run_after_cancel=True) is not None
 
 
 @dataclass
@@ -93,6 +97,8 @@ class QueueCrawler:
         self._order: list[str] = []
         self._retry: object | None = None
         self._closed = False
+        # Removed jobs still occupy a slot until their worker actually exits.
+        self._running = 0
 
     @staticmethod
     def _timer(delay: float, fn: Callable):
@@ -141,22 +147,25 @@ class QueueCrawler:
             with self._lock:
                 if self._closed:
                     return
-                running = sum(1 for j in self._jobs.values() if j.running)
                 pending = [self._jobs[p] for p in self._order
                            if p in self._jobs and not self._jobs[p].running
                            and self._jobs[p].state in ("queued", "waiting")]
-                if running >= self._max or not pending:
+                if self._running >= self._max or not pending:
                     return
                 if not self._allowed():
                     self._schedule_retry()
                     return
                 job = pending[0]
                 job.running = True
+                self._running += 1
             try:
-                self._submit(lambda job=job: self._run(job))
+                if self._submit(lambda job=job: self._run(job)) is False:
+                    raise RuntimeError("crawl worker admission refused")
             except Exception:  # noqa: BLE001 - admission refused: try again later
                 with self._lock:
-                    job.running = False
+                    if job.running:
+                        job.running = False
+                        self._running -= 1
                     self._schedule_retry()
                 return
 
@@ -176,7 +185,9 @@ class QueueCrawler:
         except Exception:  # noqa: BLE001 - the crawl must never affect casting
             job.state = "failed"
         finally:
-            job.running = False
+            with self._lock:
+                job.running = False
+                self._running -= 1
             self._changed()
             self._pump()
 
