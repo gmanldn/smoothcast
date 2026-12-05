@@ -557,6 +557,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #dashboard #homePanel .home-actions .home-action{gap:10px;min-height:54px;padding:10px var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);background:var(--card)}
 #dashboard #homePanel .home-actions .home-action:hover{border-color:var(--accent);background:var(--card)}
 #homePanel .home-icon{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+#homePanel .home-actions[hidden]{display:none}
 #homePanel .home-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #homePanel .home-grid{margin:0}
 #dashboard #homePanel>details,#dashboard #homePanel .home-card{margin:0;padding:2px var(--sc-space-lg);border:var(--hair);border-radius:var(--r-md);background:var(--card)}
