@@ -618,6 +618,20 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                         assert all(row["count"] == 1 and row.get("owner") == row["expected"]
                                    for row in inventory), inventory
                         assert not any(row["visible"] and row["expected"] != blade for row in inventory)
+                    # Required controls that are not state/capability dependent
+                    # must actually be visible, not merely present in the DOM.
+                    essentials = {
+                        "homePanel": ("homeHeading", "playback", "title", "receiver"),
+                        "queuePanel": ("queueHeading", "queue", "clearQueue"),
+                        "findPanel": ("findHeading", "findInput", "findSubmit"),
+                        "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
+                        "meshPanel": ("meshTitle", "localLiveHeading"),
+                        "screensPanel": ("screensPanelHeading",),
+                        "peoplePanel": ("peopleHeading",),
+                        "advancedPanel": ("roomSettingsHeading", "displayName"),
+                    }
+                    for ident in essentials[blade]:
+                        assert page.locator(f"#{ident}").is_visible(), (blade, ident)
                     assert page.locator('nav a[aria-current="page"]').count() == 1
                     assert page.locator(f'nav a[href="#{blade}"]').get_attribute("aria-current") == "page"
                 page.go_back()
