@@ -59,7 +59,7 @@ if(brand)card.append(brand);
 card.append(cardTitle,cardNote);
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
 let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
-    frameFlight=null,retryTimer=null,settleTimer=null,front=0,coverTries=0;
+    frameFlight=null,coverRetry=null,frameRetry=null,settleTimer=null,front=0,coverTries=0;
 function lpMount(){
   const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
@@ -84,7 +84,7 @@ function lpPaint(bitmap,maxWidth){
   back.classList.add("on");layers[front].classList.remove("on");front=1-front;
 }
 function lpAbort(){
-  clearTimeout(retryTimer);clearTimeout(settleTimer);retryTimer=settleTimer=null;wanted=null;
+  clearTimeout(coverRetry);clearTimeout(frameRetry);clearTimeout(settleTimer);coverRetry=frameRetry=settleTimer=null;wanted=null;
   if(coverFlight)coverFlight.abort();if(frameFlight)frameFlight.abort();coverFlight=frameFlight=null;coverTries=0;
 }
 function lpPost(url,body,controller){
@@ -97,7 +97,7 @@ function lpMissingCover(){
   }
 }
 async function lpFetchCover(){
-  const tk=coverToken,session=csrf;if(!tk||!session||coverFlight)return;
+  const tk=coverToken,session=csrf;if(!tk||!session||coverFlight||coverRetry!==null||fig.dataset.kind==="frame")return;
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
   coverFlight=controller;
   const current=()=>tk===coverToken&&session===csrf&&!controller.signal.aborted;
@@ -119,11 +119,11 @@ async function lpFetchCover(){
   }catch(_){if(coverFlight===controller&&tk===coverToken&&session===csrf)lpMissingCover()}
   finally{
     clearTimeout(deadline);if(coverFlight===controller)coverFlight=null;
-    if(again&&current())retryTimer=setTimeout(()=>{retryTimer=null;void lpFetchCover()},RETRY*coverTries);
+    if(again&&current()&&fig.dataset.kind!=="frame")coverRetry=setTimeout(()=>{coverRetry=null;if(current())void lpFetchCover()},RETRY*coverTries);
   }
 }
 function lpPump(){
-  if(!wanted||frameFlight||retryTimer!==null)return;
+  if(!wanted||frameFlight||frameRetry!==null)return;
   void lpFetchFrame();
 }
 async function lpFetchFrame(){
@@ -146,6 +146,7 @@ async function lpFetchFrame(){
     try{
       if(!current()||!wanted)return;
       if(Math.abs(stamp-wanted.position)>6){if(wanted===want&&++want.tries>=MAX_TRIES)wanted=null;return}
+      clearTimeout(coverRetry);coverRetry=null;if(coverFlight)coverFlight.abort();
       lpPaint(bitmap,320);lpKind("frame",lpClock(stamp));
       if(Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
       if(wanted===want){if(Math.abs(stamp-want.position)<=0.05||!want.exact)wanted=null;else if(++want.tries>=MAX_TRIES)wanted=null}
@@ -153,7 +154,7 @@ async function lpFetchFrame(){
   }catch(_){if(current()&&wanted===want)wanted=null}
   finally{
     clearTimeout(deadline);if(frameFlight===controller)frameFlight=null;
-    if(wanted&&current()){retryTimer=setTimeout(()=>{retryTimer=null;lpPump()},wanted.tries?RETRY:0)}
+    if(wanted&&current()){frameRetry=setTimeout(()=>{frameRetry=null;if(current())lpPump()},wanted.tries?RETRY:0)}
   }
 }
 function lpReset(s){
@@ -166,14 +167,17 @@ function lpReset(s){
 window.scLivePoster={
   update(s,session,extraHeaders){
     if(!observed&&!lpMount())return;
-    csrf=session||null;headers=extraHeaders||{};
+    const nextSession=session||null,sessionChanged=csrf!==nextSession;
+    csrf=nextSession;headers=extraHeaders||{};
     const active=!!(s&&s.active);
     const nextCover=active&&typeof s.cover_id==="string"?s.cover_id:null;
     frameToken=active&&s.can_preview&&typeof s.preview_id==="string"?s.preview_id:null;
     const external=!!(s&&s.external&&s.title);
     const next=active?JSON.stringify([s.session_id||"",s.title||"",nextCover,frameToken]):
       external?"external:"+String(s.title):"idle";
-    if(next===key)return; // the same media: never repaint, whatever the status says
+    // A cached pre-auth paint or a renewed session must not strand a cover.
+    // Session changes also revoke all in-flight work from the previous session.
+    if(next===key&&!sessionChanged)return; // status-only changes never repaint
     key=next;coverToken=nextCover;fig.dataset.external=String(external);
     fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s);
     if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
@@ -188,10 +192,10 @@ window.scLivePoster={
   // The user moved the scrubber to `position`: show the still there (latest wins, exact one settles).
   scrub(position){
     if(!frameToken||!csrf||!Number.isFinite(position)||position<0)return;
-    wanted={position,exact:false,tries:0};clearTimeout(retryTimer);retryTimer=null;lpPump();
+    wanted={position,exact:false,tries:0};clearTimeout(frameRetry);frameRetry=null;lpPump();
     clearTimeout(settleTimer);
     settleTimer=setTimeout(()=>{settleTimer=null;if(frameToken){wanted={position,exact:true,tries:0};
-      clearTimeout(retryTimer);retryTimer=null;lpPump()}},SETTLE);
+      clearTimeout(frameRetry);frameRetry=null;lpPump()}},SETTLE);
   },
   _debug(){return {key,kind:fig.dataset.kind,frameToken,coverToken,frame:!!frameFlight,cover:!!coverFlight}}
 };
