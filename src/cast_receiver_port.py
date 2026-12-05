@@ -198,16 +198,25 @@ class CastReceiverPort:
         return bool(castctl.command(self._device, *args)[0])
 
     def pause(self) -> bool:
-        return self._command("pause")
+        ok = self._command("pause")
+        if ok:
+            self.clock.transport("PAUSED")
+        return ok
 
     def resume(self) -> bool:
-        return self._command("play")
+        ok = self._command("play")
+        if ok:
+            self.clock.transport("PLAYING")
+        return ok
 
     def seek(self, position: float) -> bool:
         """``position`` is source time; the stream's clock began at its offset. Before
         that offset the desktop restarts the transcode at the target, and so do we."""
         stream = self.clock.stream_time(position)
-        return stream is not None and self._command("seek", str(stream))
+        ok = stream is not None and self._command("seek", str(stream))
+        if ok:
+            self.clock.transport(self.clock.display()[2], position)
+        return ok
 
     def reload_at_seek(self, position: float) -> bool:
         """The current HLS stream cannot seek before its source offset."""
@@ -221,6 +230,15 @@ class CastReceiverPort:
     def position(self) -> float | None:
         """Last confirmed source second of the current stream, or None."""
         return self.clock.value()
+
+    def playback_display(self, media: str):
+        """Only expose the matching loaded generation's observational clock."""
+        with self._lock:
+            state = getattr(self._session, "state", None)
+            if (not self._loaded.is_set() or state is None
+                    or state.file != str(pathlib.Path(media))):
+                return None
+            return self.clock.display()
 
     def duration(self) -> float | None:
         """Source runtime of the current stream, or None."""

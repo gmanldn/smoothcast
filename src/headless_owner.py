@@ -220,6 +220,20 @@ class HeadlessOwner(ReceiverStatusMixin):
         duration = duration_for(media)
         return duration if generation == self._load_generation else 0.0
 
+    def playback_display(self, media: str):
+        """Read only the current LOAD's cached source clock, fenced against handoff."""
+        port, generation = self._port, self._load_generation
+        read = getattr(port, "playback_display", None)
+        if read is None or not self._load_idle.is_set():
+            return None
+        display = read(media)
+        if port is not self._port or generation != self._load_generation or not self._load_idle.is_set():
+            return None
+        state = self.room.snapshot()["playback"]
+        if state["owner"] != OWNER_ID or state["item"] != media or state["status"] == "idle":
+            return None
+        return display
+
     def preview_media(self, media: str):
         """Generation-fenced cached metadata; never probe or dial a receiver here."""
         port, generation = self._port, self._load_generation
