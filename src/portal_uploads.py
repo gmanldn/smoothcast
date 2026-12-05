@@ -85,6 +85,48 @@ _MP4_SCAN_LIMIT = 64 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})\Z")
 _UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{32}\Z")
 _SESSION_OWNER_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+# Browser v3 recognition sample (``firstChunkHash``): first, middle and last
+# 64 KiB blocks. Not a content digest; a reuse match is confirmed against the
+# stored file's verified full SHA-256 identity (#4014).
+FINGERPRINT_SAMPLE_BYTES = 64 * 1024
+_SAMPLE_FINGERPRINT = re.compile(r"[0-9a-f]{16}\Z")
+# At most this many stored files wait for a background SHA-256 re-check.
+MAX_PENDING_VERIFICATIONS = 16
+
+
+def sampled_fingerprint(path: Path, size: int) -> str:
+    """Python twin of the browser's v3 ``firstChunkHash``; reads at most 192 KiB."""
+    mask = 0xFFFFFFFF
+    width = min(size, FINGERPRINT_SAMPLE_BYTES)
+    offsets = list(dict.fromkeys((0, (size - width) // 2, size - width)))
+    a, b = 0x811C9DC5, 0x9E3779B9
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("fingerprint source must be a regular file")
+        for offset in offsets:
+            n = offset
+            while n > 0:
+                byte = n % 256
+                a = ((a ^ byte) * 0x01000193) & mask
+                b = ((b ^ byte) * 0x85EBCA6B) & mask
+                n //= 256
+            source.seek(offset)
+            block = source.read(width)
+            if len(block) != width:
+                raise ValueError("stored file is shorter than its recorded size")
+            for byte in block:
+                a = ((a ^ byte) * 0x01000193) & mask
+                b = ((b ^ byte) * 0x85EBCA6B) & mask
+    return f"{a:08x}{b:08x}"
+
+
+def _content_stat(path: Path) -> tuple[int, int, int]:
+    """Cheap identity of a stored regular file: size, mtime_ns and inode."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("stored media must be a regular file")
+    return (info.st_size, info.st_mtime_ns, info.st_ino)
 
 
 @dataclass
@@ -329,10 +371,28 @@ class _Upload:
     media_digest: str | None = None
     media_catalogued: bool = False
     recovered_final_digest: str | None = None
+    # Stat identity taken when ``media_digest`` (full SHA-256) was verified
+    # against these exact bytes; reuse requires the file still matches it.
+    verified_stat: tuple[int, int, int] | None = None
+    verify_failed: bool = False
+    sample_fingerprint: str | None = None
     # Last monotonic time a durable checkpoint was taken; bounds staleness.
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
     progress_changed: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+
+def _cached_content_stat(value: object, digest: str, path: Path) -> tuple[int, int, int] | None:
+    """Trust a persisted SHA-256 identity only while the file's stat still matches."""
+    if (not isinstance(value, dict) or value.get("sha256") != digest
+            or not isinstance(value.get("stat"), list) or len(value["stat"]) != 3
+            or any(type(part) is not int for part in value["stat"])):
+        return None
+    cached = tuple(value["stat"])
+    try:
+        return cached if _content_stat(path) == cached else None
+    except (OSError, ValueError):
+        return None
 
 
 def _cancel_progress(upload: _Upload) -> None:
@@ -378,6 +438,12 @@ class UploadManager:
         # has chosen but not yet reserved, so the whole batch is visible.
         self._announced: dict[str, tuple[float, list[dict]]] = {}
         self._lock = threading.RLock()
+        # One background worker re-hashes stored files whose SHA-256 identity
+        # was not verified by this process (recovered receipts) (#4014).
+        self._verify_lock = threading.Condition()
+        self._verify_pending: list[str] = []
+        self._verify_thread: threading.Thread | None = None
+        self._closed = False
         self._media_catalogue_lock = threading.Lock()
         self._media_catalogue_instance: media_catalogue.MediaCatalogue | None = None
         self._last_sweep = 0.0
@@ -639,6 +705,9 @@ class UploadManager:
         }
         if upload.cast_submitted and upload.media_catalogued:
             metadata["accepted_queue"] = upload.dispatch_queue_only
+        if upload.verified_stat is not None and upload.media_digest is not None:
+            metadata["content"] = {"sha256": upload.media_digest,
+                                   "stat": list(upload.verified_stat)}
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
         store.replace_bytes(self._metadata_path(upload.upload_id), raw)
         self._sync_directory()
@@ -713,7 +782,9 @@ class UploadManager:
                         audio_only=audio_only, recovered=True, complete_path=final,
                         directory_synced=True, media_validated=True, media_catalogued=True,
                         media_digest=record.digest, cast_submitted=True,
-                        dispatch_queue_only=accepted, receipt_saved=True)
+                        dispatch_queue_only=accepted, receipt_saved=True,
+                        verified_stat=_cached_content_stat(data.get("content"), record.digest,
+                                                           final))
                     with self._lock:
                         self._uploads[upload_id] = receipt
                     continue
@@ -781,6 +852,161 @@ class UploadManager:
                     meta_path.unlink(missing_ok=True)
                 except OSError:
                     pass
+
+    def _verify_worker(self) -> None:
+        while True:
+            with self._verify_lock:
+                while not self._verify_pending and not self._closed:
+                    self._verify_lock.wait()
+                if self._closed:
+                    self._verify_pending.clear()
+                    self._verify_thread = None
+                    self._verify_lock.notify_all()
+                    return
+                upload_id = self._verify_pending[0]
+            try:
+                self._verify_stored(upload_id)
+            finally:
+                with self._verify_lock:
+                    if self._verify_pending and self._verify_pending[0] == upload_id:
+                        self._verify_pending.pop(0)
+                    self._verify_lock.notify_all()
+
+    def _verify_stored(self, upload_id: str) -> None:
+        """Hash one stored file off the request thread; record its stat identity."""
+        with self._lock:
+            upload = self._uploads.get(upload_id)
+        if upload is None:
+            return
+        with upload.lock:
+            path, expected = upload.complete_path, upload.media_digest
+            if (upload.cancelled or path is None or expected is None
+                    or upload.verified_stat is not None or upload.verify_failed):
+                return
+        try:
+            before = _content_stat(path)
+            digest, length = media_catalogue.MediaCatalogue.digest_file(path)
+            after = _content_stat(path)
+        except (OSError, ValueError):
+            ok = False
+        else:
+            ok = before == after and (digest, length) == (expected, upload.size)
+        with upload.lock:
+            if upload.cancelled or upload.complete_path != path or upload.media_digest != expected:
+                return
+            if not ok:
+                upload.verify_failed = True
+                return
+            upload.verified_stat = after
+            if upload.receipt_saved:
+                try:
+                    self._write_metadata(upload)
+                except OSError:
+                    pass  # The in-memory identity stays valid; persistence retries later.
+
+    def _schedule_verify(self, upload_id: str) -> None:
+        with self._verify_lock:
+            if (self._closed or upload_id in self._verify_pending
+                    or len(self._verify_pending) >= MAX_PENDING_VERIFICATIONS):
+                return
+            self._verify_pending.append(upload_id)
+            if self._verify_thread is None:
+                self._verify_thread = threading.Thread(
+                    target=self._verify_worker, name="upload-verify", daemon=True)
+                self._verify_thread.start()
+            self._verify_lock.notify_all()
+
+    def wait_for_verification(self, timeout: float = 5.0) -> bool:
+        """Test/diagnostic hook: wait until queued SHA-256 checks finish."""
+        deadline = time.monotonic() + timeout
+        with self._verify_lock:
+            while self._verify_pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._verify_lock.wait(remaining)
+        return True
+
+    def find_existing(self, owner: str, name_value: object, size_value: object,
+                      fingerprint: object) -> dict | None:
+        """Return this owner's verified stored copy of a file, if it holds one.
+
+        Quick check: name, size and the browser's v3 sampled fingerprint.
+        The stored copy must still match the stat identity recorded when its
+        full SHA-256 was verified; otherwise it is queued for a background
+        re-check and this request uploads normally. Other owners' files are
+        never considered, so a foreign file is indistinguishable from none.
+        """
+        if (not isinstance(owner, str) or not owner or not isinstance(fingerprint, str)
+                or not _SAMPLE_FINGERPRINT.fullmatch(fingerprint)
+                or type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES):
+            return None
+        try:
+            name, _, _ = _safe_name(name_value)
+        except UploadError:
+            return None
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        with self._lock:
+            candidates = [row for row in self._uploads.values()
+                          if row.size == size_value and row.name == name]
+        for upload in candidates:
+            if not hmac.compare_digest(upload.owner, owner_key):
+                continue
+            with upload.lock:
+                if (upload.cancelled or upload.complete_path is None
+                        or not upload.directory_synced or not upload.media_catalogued
+                        or upload.media_digest is None or upload.recovered_final_digest is not None
+                        or not upload.cast_submitted or upload.dispatch_pending
+                        or upload.verify_failed):
+                    continue
+                path, verified = upload.complete_path, upload.verified_stat
+                sample = upload.sample_fingerprint
+            try:
+                current = _content_stat(path)
+            except (OSError, ValueError):
+                continue
+            if verified is None:
+                self._schedule_verify(upload.upload_id)
+                continue
+            if current != verified:
+                continue  # Modified since its SHA-256 was verified: never reuse.
+            if sample is None:
+                try:
+                    sample = sampled_fingerprint(path, size_value)
+                    if _content_stat(path) != verified:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                with upload.lock:
+                    upload.sample_fingerprint = sample
+            if not hmac.compare_digest(sample, fingerprint):
+                continue
+            with self._lock:
+                held = self._announced.get(owner_key)
+                if held:
+                    for index, row in enumerate(held[1]):
+                        if row["name"] == name and row["size"] == size_value:
+                            del held[1][index]
+                            break
+                    if not held[1]:
+                        self._announced.pop(owner_key, None)
+            return {"id": upload.upload_id, "name": upload.name, "path": path,
+                    "audio_only": upload.audio_only}
+        return None
+
+    def cast_lane_busy(self) -> bool:
+        """Whether another upload holds the exclusive Play now lane (as in ``create``)."""
+        with self._lock:
+            return bool(self._cast_reservations(self._clock()))
+
+    def _cast_reservations(self, now: float) -> list[_Upload]:
+        return [row for row in self._uploads.values() if (
+            not row.cancelled and not row.queue_only
+            and not (row.cast_submitted and row.directory_synced)
+            and (row.early_cast in {"requested", "active"}
+                 or row.dispatch_pending
+                 or now - row.last_at <= PARTIAL_TTL_SECONDS)
+        )]
 
     def _remove_stale_completed(self, pinned: frozenset[str] = frozenset()) -> None:
         cutoff = self._clock() - COMPLETED_TTL_SECONDS
@@ -883,13 +1109,7 @@ class UploadManager:
             # Keep the receiver lane exclusive. A newly confirmed request may
             # replace only an older, as-yet unsubmitted same-target reservation.
             now = self._clock()
-            reservations = [row for row in self._uploads.values() if (
-                not row.cancelled and not row.queue_only
-                and not (row.cast_submitted and row.directory_synced)
-                and (row.early_cast in {"requested", "active"}
-                     or row.dispatch_pending
-                     or now - row.last_at <= PARTIAL_TTL_SECONDS)
-            )]
+            reservations = self._cast_reservations(now)
             requested_queue = bool(queue_only or audio_only)
             queue_only = bool(requested_queue or reservations)
             pending = [upload for upload in self._uploads.values()
@@ -1414,6 +1634,10 @@ class UploadManager:
                     raise UploadError(409, "Recovered upload checksum does not match")
                 upload.media_digest = digest
                 upload.recovered_final_digest = None
+                try:
+                    upload.verified_stat = _content_stat(upload.complete_path)
+                except (OSError, ValueError):
+                    upload.verified_stat = None
             if upload.complete_path is None:
                 # Ensure all received bytes are durable before completion.
                 if upload.received > upload.committed:
@@ -1447,6 +1671,10 @@ class UploadManager:
                     if length != upload.size:
                         raise UploadError(409, "The completed upload size did not match")
                     upload.media_digest = digest
+                    try:
+                        upload.verified_stat = _content_stat(upload.partial_path)
+                    except (OSError, ValueError):
+                        upload.verified_stat = None
                 self._persist_media_record(upload, "verified")
                 if upload.keep_partial:
                     # A progressive cast may still be reading this exact path
@@ -1630,6 +1858,9 @@ class UploadManager:
         blocking fsync or rewrite a checkpoint during shutdown. Wake progressive
         readers, but never replay their receiver command on the next start.
         """
+        with self._verify_lock:
+            self._closed = True
+            self._verify_lock.notify_all()
         with self._lock:
             uploads = list(self._uploads.values())
             self._uploads.clear()
