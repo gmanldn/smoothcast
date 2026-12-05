@@ -86,6 +86,17 @@ portless URL, the room page and its build identity. A check from the installer
 host confirms its view of the LAN. Native qualification also opens the URL
 from a second device on the same network.
 
+### Port 80 on Linux
+
+A stock Linux user may not bind ports below 1024 (`net.ipv4.ip_unprivileged_port_start`
+is 1024), so without setup the bare URL is refused while
+`http://smoothcast.local:PORT/` works. SmoothCast never elevates itself. It tries
+an ordinary bind, then the narrow root-owned `lan80-bind` helper, and otherwise
+keeps the numeric URL. The reason is recorded in the error log (once per
+address and reason) as `entry.port80.needs_setup` (no permission and no helper
+installed), `entry.port80.helper_failed`, `entry.port80.in_use` (another program
+holds port 80; it is never replaced) or `entry.port80.bind_failed`.
+
 The portal prefers TCP 8080 on its selected private LAN interface, with a bounded
 fallback on a real collision. Explicit high-port choices are preserved. It does not check a port and bind later. It uses Python's
 standard-library `http.server` module; no web framework, portal package or
