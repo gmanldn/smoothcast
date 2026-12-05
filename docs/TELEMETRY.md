@@ -82,3 +82,14 @@ publication.** Older exporters omit the new field locally and refuse rings
 that already contain it. Use only one active publisher for the enrolled
 installation. The existing cache worker persists these aggregates; no extra
 disk or network operations occur on the control thread.
+
+
+## Daemon boot, exit and competing instances (#3765)
+
+The windowless daemon (service runner) records three bounded local activity events, numbers and fixed labels only (no PIN, media name, path or receiver address):
+
+- `daemon_boot`: `ready_ms`, `portal_ms`, `receiver_ms` (monotonic ms from process start), `receiver` (`attached`, `none_configured`, `not_owner`), `restarts` (earlier daemon starts since host boot, Linux), and `daemons`/`windows` counts of other SmoothCast processes seen (never signalled).
+- `daemon_exit` (written by the foreground supervisor): `exit_class` (`requested_stop`, `left_unasked` for 75 or an unasked 0, `other_owner` for 3, `failed`) and `shutdown_ms` after a stop request.
+- `update_deferred`: when the updater defers with "more than one SmoothCast is running" it names the lowest blocking pid and an opaque profile label (`default` or `p-` plus a short hash of its config home), in the log line and here.
+
+Read them offline with `python3 scripts/boot_report.py` (JSON, read-only, no network). These events are not yet in the `publish_telemetry.py` allowlist, so they stay local.

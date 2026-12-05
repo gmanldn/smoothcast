@@ -13,6 +13,7 @@ import sys
 import threading
 from pathlib import Path
 
+import boot_telemetry
 import daemon_launch
 import daemon_service
 import daemon_telemetry
@@ -34,8 +35,10 @@ make_ports = sc_core_steps.make_ports
 make_handler = sc_core_steps.make_handler
 
 
-def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
+def run(path: Path | None = None, stop: threading.Event | None = None,
+        timer: boot_telemetry.BootTimer | None = None) -> int:
     stop = stop or threading.Event()
+    timer = timer or boot_telemetry.BootTimer()  # ms since process start (#3765)
     receiver = os.environ.get("SMOOTHCAST_RECEIVER", "").strip()
     owner = sc_core_steps.make_owner()
     receiver_port = sc_core_steps.make_receiver(receiver)
@@ -50,6 +53,9 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
     if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
     owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
+    receiver_state = ("not_owner" if owner_fd is None else
+                      "attached" if receiver_port is not None else "none_configured")
+    timer.mark("receiver")
     # Only the claimed core classifies the previous exit and marks this run live: a crash
     # or SIGKILL leaves it 'running', so the next start counts it unclean (#465).
     shutdown_plan.begin_ledger()
@@ -65,12 +71,14 @@ def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
                 portal_host.persist_port()
                 headless_portal.start_mpris(portal_host)
                 portal_host.publish_endpoint()
+                timer.mark("portal")
                 portal_host.on_pin_rotated = lambda _pin: portal_host.publish_endpoint()
         except (OSError, ValueError, portal.PortalError) as exc:
             print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
             return 1
         core.start()
         daemon_launch.publish_build_identity()
+        boot_telemetry.note_boot(timer, receiver_state)
         while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
             if daemon_service.consume_stop_request():  # graceful stop where no signal can arrive
                 stop.set()
