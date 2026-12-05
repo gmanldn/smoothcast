@@ -44,7 +44,7 @@ def identity_key(youtube_id=None, query=None):
 
 
 def valid(seconds):
-    return type(seconds) in (float, int) and math.isfinite(seconds) and 0 < seconds <= 7 * 86400
+    return type(seconds) in (float, int) and 0 < seconds <= 7 * 86400 and math.isfinite(seconds)
 
 
 class MediaKnowledge:
