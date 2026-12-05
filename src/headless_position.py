@@ -47,6 +47,16 @@ class StreamClock:
             position = playback_state.absolute_encoded_position(
                 self._offset, float(current), self._duration or 0.0, speed=self._speed)
             if position is not None:
+                # Cast can report a transient zero while the existing HLS
+                # session re-buffers. Do not rewind recovery or the UI to its
+                # original offset on that placeholder. An acknowledged seek
+                # updates the display base, and a PLAYING sample is authoritative.
+                if (state == "BUFFERING" and current == 0
+                        and self._position > self._offset + 1
+                        and self._display_base is not None
+                        and self._display_base > self._offset + 1):
+                    self._set_display_state("BUFFERING")
+                    return
                 self._position = position
                 sample = (position, state)
                 if sample != self._sample:

@@ -170,7 +170,8 @@ class CastReceiverPort:
             cfg = self._cfg
             session.start_transcode(
                 info, start, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
-                subs_file=None, burn_subs=False, title=pathlib.Path(media).stem,
+                subs_file=None, burn_subs=False,
+                title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, **cancel_kw)
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")

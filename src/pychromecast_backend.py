@@ -7,6 +7,7 @@ remain GTK-free and marshal listener callbacks onto their own UI loop.
 from __future__ import annotations
 
 import inspect
+import re
 import mimetypes
 import threading
 import time
@@ -44,7 +45,16 @@ def _media_call(method: Callable[..., Any], *args: Any, timeout: float,
 
 
 _METADATA_TEXT = ("title", "subtitle", "artist", "seriesTitle", "albumName")
-_METADATA_INT = ("season", "episode", "width", "height")
+_METADATA_INT = ("season", "episode", "seasonNumber", "episodeNumber", "width", "height")
+# Explicit units only; generic "size", "bitrate" and customData are ambiguous.
+_METADATA_FACTS = {
+    "size_bytes": ("sizeBytes", 2**53 - 1),
+    "bitrate_bps": ("bitrateBps", 10**10),
+    "frame_rate": ("frameRate", 1000),
+    "sample_rate_hz": ("sampleRateHz", 10**6),
+    "audio_channels": ("audioChannels", 256),
+}
+_METADATA_CODECS = {"video_codec": "videoCodec", "audio_codec": "audioCodec"}
 
 
 def _metadata_summary(metadata: object) -> dict:
@@ -61,6 +71,22 @@ def _metadata_summary(metadata: object) -> dict:
         value = metadata.get(key)
         if type(value) is int and 0 <= value <= 100_000:
             summary[key] = value
+    for key, (alias, maximum) in _METADATA_FACTS.items():
+        value = metadata.get(key, metadata.get(alias))
+        if isinstance(value, (int, float)) and type(value) in (int, float) and 0 < value <= maximum:
+            summary[key] = value
+    for key, alias in _METADATA_CODECS.items():
+        value = metadata.get(key, metadata.get(alias))
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", value):
+            summary[key] = value
+    # Cast MovieMediaMetadata explicitly identifies the film release date.
+    # Do not interpret an episode's originalAirdate as a movie release.
+    release = metadata.get("releaseDate")
+    if (type(metadata.get("metadataType")) is int and metadata["metadataType"] == 1
+            and isinstance(release, str)
+            and re.fullmatch(r"(?:19[2-9]|20[0-4])\d(?:-\d{2}-\d{2})?", release)):
+        summary["metadataType"] = 1
+        summary["releaseDate"] = release
     images = metadata.get("images")
     for image in images if isinstance(images, list) else ():
         url = image.get("url") if isinstance(image, dict) else None
@@ -120,9 +146,14 @@ class _MediaStatusListener:
                     or self.backend._casts.get(self.identifier) is not self.cast
                     or self.backend._connection_state.get(self.identifier, "CONNECTED") != "CONNECTED"):
                 return
-            self.backend._awaiting_media_status.discard(self.identifier)
+            cast_status = getattr(self.cast, "status", None)
+            if (cast_status is not None and hasattr(cast_status, "app_id")
+                    and cast_status.app_id in (None, "")):
+                # A late media event cannot resurrect an exited app.
+                self.backend._awaiting_media_status.add(self.identifier)
+            else:
+                self.backend._awaiting_media_status.discard(self.identifier)
         # Keep the running app id on media-status publishes too (#420).
-        cast_status = getattr(self.cast, "status", None)
         self.backend._publish(self.identifier, self.backend._status_dict(status, cast_status),
                               connection=self.cast)
 
@@ -155,6 +186,8 @@ class _CastStatusListener:
             if (self.backend._closed
                     or self.backend._casts.get(self.identifier) is not self.cast):
                 return
+            if hasattr(status, "app_id") and status.app_id in (None, ""):
+                self.backend._awaiting_media_status.add(self.identifier)
             awaiting_media = self.identifier in self.backend._awaiting_media_status
         cast = self.cast
         assert cast is not None  # a listener only exists for an admitted connection
@@ -574,6 +607,11 @@ class PyChromecastBackend:
         if media_status is None and cast_status is None:
             return {"player_state": "UNKNOWN"}
         status: ReceiverInfo = {}
+        # Receiver-level evidence of no running app invalidates the media
+        # controller's previous session cache. It does not prove FINISHED.
+        if (cast_status is not None and hasattr(cast_status, "app_id")
+                and cast_status.app_id in (None, "")):
+            media_status = None
         if media_status is not None:
             for field in (
                 "player_state", "current_time", "duration", "content_id",
@@ -602,7 +640,27 @@ class PyChromecastBackend:
             if type(commands) is int and commands >= 0:
                 status["supported_media_commands"] = commands
             described = _metadata_summary(metadata)
-            if set(described) - {"title"}:  # a bare title is already ``title`` above
+            # Canonical source facts feed the runtime hint and passive harvester.
+            if "width" in described:
+                status["width"] = described["width"]
+            if "height" in described:
+                status["height"] = described["height"]
+            if "size_bytes" in described:
+                status["size_bytes"] = described["size_bytes"]
+            if "bitrate_bps" in described:
+                status["bitrate_bps"] = described["bitrate_bps"]
+            if "frame_rate" in described:
+                status["frame_rate"] = described["frame_rate"]
+            if "sample_rate_hz" in described:
+                status["sample_rate_hz"] = described["sample_rate_hz"]
+            if "audio_channels" in described:
+                status["audio_channels"] = described["audio_channels"]
+            if "video_codec" in described:
+                status["video_codec"] = described["video_codec"]
+            if "audio_codec" in described:
+                status["audio_codec"] = described["audio_codec"]
+            if set(described) - {"title"} or (described and str(getattr(cast_status, "display_name", "")).strip().casefold() == "chrome mirroring"):
+                # Preserve explicitly reported media title separately from the mirror app label.
                 status["media_metadata"] = described
         elif cast_status is not None:
             # Receiver app status alone cannot distinguish an idle receiver
@@ -638,9 +696,15 @@ class PyChromecastBackend:
             if hasattr(cast_status, "app_id"):
                 app_id = cast_status.app_id
                 status["app_id"] = app_id if isinstance(app_id, str) else ""
+            receiver_session = getattr(cast_status, "session_id", None)
+            if isinstance(receiver_session, str) and 0 < len(receiver_session) <= 128:
+                status["receiver_session_id"] = receiver_session
             display_name = getattr(cast_status, "display_name", None)
             if isinstance(display_name, str) and display_name.strip():
                 status["display_name"] = display_name.strip()[:80]
+            status_text = getattr(cast_status, "status_text", None)
+            if isinstance(status_text, str) and status_text.strip():
+                status["status_text"] = status_text.strip()[:256]
             # A TV in standby or on another input must not be woken or switched.
             stand_by = getattr(cast_status, "is_stand_by", None)
             if isinstance(stand_by, bool):

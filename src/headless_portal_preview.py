@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import os
 
+import cast_first_paint
 import config_defaults
 import error_log
 import headless_discovery
@@ -52,6 +53,8 @@ class HeadlessPreviewMixin:
                 crawler = self._queue_crawler
                 source = Source(generation, info.path, duration, info.video_stream_index,
                                 key=crawler.known_key(str(info.path)) if crawler else None)
+        if published is None and doc.get("starting") and not getattr(self, "_closing", False):
+            cover = self._starting_cover(item)
         external = doc.get("external")
         provider = getattr(server, "link_readiness_provider", None)
         if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
@@ -77,6 +80,26 @@ class HeadlessPreviewMixin:
                 doc["cover_id"] = art.publish(cover)
             doc["cover_title"] = cover.title if cover else None
             doc["cover_year"] = cover.year if cover else None
+
+    def _starting_cover(self, item: str | None):
+        """The artwork we already know while our LOAD prepares (#4000 ruling 1).
+
+        Built exactly as the loaded cover is, so the bridge keeps one lookup and one
+        token across the LOAD; a growing partial upload is never looked up.
+        """
+        path = cast_first_paint.starting_cover_path(item)
+        if path is None:
+            return None
+        from video_settings import VideoSettings
+        import portal_uploads
+        name = getattr(self, "_portal_queue_display_names", {}).get(item)
+        title, year = portal_cover.parse_title(name or path.name)
+        crawler = self._queue_crawler
+        summary = crawler.summary(str(path)) if crawler is not None else None
+        audio = (summary.video_stream is None if summary is not None
+                 else path.suffix.lower() in portal_uploads.AUDIO_SUFFIXES)
+        return portal_cover.Cover(path, title, year, audio,
+                                  VideoSettings.from_config(getattr(self, "cfg", {})).show_cover_art)
 
     def _external_status(self, active: bool) -> dict | None:
         """The bound receiver's external media, or with none bound, a discovered one's."""

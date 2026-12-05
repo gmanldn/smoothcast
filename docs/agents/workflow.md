@@ -33,17 +33,14 @@ push to `develop`.
    `<git dir>/sc-agent-logs/` and is never committed.
    **Never `git stash`**: worktrees share one `refs/stash`. Use a temporary
    commit or `git diff > file` (hook-enforced, #3562).
-3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
-   automatic merge into `develop`, fenced to the exact reviewed head SHA. It never pushes `develop`. GitHub merges the
-   PR when merge rules permit; otherwise the PR and worktree remain for recovery. A confirmed
-   stale `develop` tip is retried in the same shipment (up to five attempts):
-   reconcile the exact pending SHA first, recover only generated metadata,
-   rebase source and allocate the next PATCH. A current PR waiting for checks
-   retains its exact head. Genuine source conflicts or uncertain ancestry stop
-   with the worktree preserved; rerun `ship` after resolving the blocker.
+3. `ship` pushes only the issue branch, creates or reuses its source-only PR,
+   and labels it `sc-integration-ready`. Only the coordinator reconciles
+   develop, allocates the PATCH, and requests an exact-head merge. A stopped
+   coordinator leaves work queued; no classic fallback or independent merge.
+   Preserve genuine conflicts and uncertain receipts for explicit recovery.
 4. Resume a clean pending-delivery worktree before creating another. Recover
-   its exact receipt after winning the claim; `finish` retries stale PATCH via
-   `ship`. Never use `--fresh` to escape a conflict. Open same-repo
+   its exact receipt after winning the claim; `finish` reconciles queued receipts; legacy unmerged
+   receipts require explicit coordinator handoff. Never use `--fresh` to escape a conflict. Open same-repo
    `sc/issue-N-*` PRs to develop exclude automatic coding (even
    `--include-skipped`). Recover on the original host with `start N` or via
    serial integration. Recheck PR feed under the lease; ambiguous ownership
@@ -110,12 +107,11 @@ changelog in a ticket PR; generate the journal with
 
 ### Serial integration and required identity
 
-See [release flow](../RELEASE_FLOW.md) for serial integration and identity.
-Enrolled clones submit source-only PRs through outages; set
-`SC_INTEGRATION_QUEUE=1` on new clones. Preserve pending receipts; never redo
-source or allocate a competing PATCH. The coordinator alone reconciles develop
-and allocates PATCH. Source checks do not qualify the integrated tree. Classic
-allocations retain legacy recovery; emergency override is for new shipments only.
+See [release flow](../RELEASE_FLOW.md). Queue use is mandatory (#3910),
+including fresh clones and outages. The old queue flag is inert and the
+environment cannot select classic shipment. Source checks do not qualify
+the integrated tree. Preserve old unmerged allocated receipts for explicit
+coordinator handoff; never reallocate them independently.
 
 ## Main — manual owner action only
 

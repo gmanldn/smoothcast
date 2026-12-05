@@ -140,3 +140,45 @@ def test_background_refresh_uses_the_task_runtime_and_releases_its_guard(tmp_pat
     assert submitted == ["network", "refreshed"]
     assert tb._REFRESH_LOCK.acquire(blocking=False)  # the guard was released
     tb._REFRESH_LOCK.release()
+
+
+def test_fresh_book_has_release_trackers_before_network_refresh(tmp_path):
+    now = [tb.BOOTSTRAP_OBSERVED_AT + 60]
+    b = book(tmp_path, now)
+    owner = ["https://owner.example.org/announce"]
+    assert len(tb.BOOTSTRAP_TRACKERS) == len(set(tb.BOOTSTRAP_TRACKERS)) == 12
+    assert all(tb.canonical(url) == url for url in tb.BOOTSTRAP_TRACKERS)
+    ordered = b.ordered(owner)
+    assert ordered[0] == owner[0]
+    assert set(ordered[1:]) == set(tb.BOOTSTRAP_TRACKERS)
+    assert len(b.ordered(owner, limit=3)) == 3
+    assert all(url.startswith("https://") for url in b.ordered(schemes=("https",)))
+    assert b.due()
+    snap = b.snapshot()
+    assert snap["count"] == 12 and snap["last_refresh"] == 0
+    assert all(row["last_success"] == 0 and not row["sources"]
+               for row in b.store.read()["trackers"].values())
+    assert book(tmp_path, now).ordered(owner) == ordered
+
+
+def test_bootstrap_respects_owner_opt_out_and_existing_empty_book(tmp_path):
+    b = book(tmp_path, [tb.BOOTSTRAP_OBSERVED_AT + 60])
+    b.set_enabled(False)
+    assert b.ordered() == [] and b.snapshot()["count"] == 0
+    b.set_enabled(True)
+    b.store.update(lambda data: data.__setitem__("trackers", {}))
+    assert b.ordered() == [] and b.snapshot()["count"] == 0
+
+
+def test_bootstrap_survives_failed_refresh_and_yields_to_fresh_evidence(tmp_path):
+    now = [tb.BOOTSTRAP_OBSERVED_AT + 60]
+    b = book(tmp_path, now)
+    before = b.ordered()
+    assert tb.refresh(lambda *_: b"", b) == -1
+    assert b.ordered() == before
+    fresh = "https://fresh.example.org/announce"
+    b.ingest({"newtrackon-stable": [fresh]})
+    assert b.ordered()[0] == fresh
+    now[0] += tb.STALE_SECONDS + 1
+    b.ingest({"newtrackon-stable": [fresh]})
+    assert b.ordered() == [fresh]

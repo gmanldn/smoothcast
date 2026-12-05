@@ -94,7 +94,8 @@ def isolate(sandbox, *, mesh: bool = False) -> Path:
         data["mesh_enabled"] = False
         config.write_text(json.dumps(data), encoding="utf-8")
     log = sandbox.root / GUARD_LOG
-    (sandbox.block / "sitecustomize.py").write_text(_SITE.format(log=str(log)), encoding="utf-8")
+    (sandbox.block / "sitecustomize.py").write_text(
+        "from receiver_test_fence import install\ninstall()\n" + _SITE.format(log=str(log)), encoding="utf-8")
     return log
 
 

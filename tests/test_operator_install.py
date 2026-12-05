@@ -164,3 +164,37 @@ def test_optional_helper_failure_does_not_block_restore(world, monkeypatch):
         raise subprocess.TimeoutExpired("helper", 300)
     monkeypatch.setattr(operator_install.subprocess, "run", failed)
     assert operator_install._offer_lan_before_restore(world.root, yes=False)
+
+
+def test_prune_runtime_backups_removes_only_owned(tmp_path):
+    root = tmp_path / "install"
+    root.mkdir()
+    (root / ".venv").mkdir()
+    (root / ".venv" / "old").touch()
+    with explicit_launch._clean_runtime(root, True):
+        (root / ".venv").mkdir()
+    owned = list(tmp_path.glob(explicit_launch.BACKUP_PREFIX + "*"))
+    assert len(owned) == 1
+    other_root = tmp_path / "other"
+    other = tmp_path / (explicit_launch.BACKUP_PREFIX + "other")
+    other.mkdir()
+    (other / explicit_launch.BACKUP_OWNER).write_text(str(other_root), encoding="utf-8")
+    legacy = tmp_path / (explicit_launch.BACKUP_PREFIX + "legacy")
+    legacy.mkdir()
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").touch()
+    link = tmp_path / (explicit_launch.BACKUP_PREFIX + "link")
+    link.symlink_to(victim, target_is_directory=True)
+    assert explicit_launch.prune_runtime_backups(root) == owned
+    assert not owned[0].exists()
+    assert other.exists() and legacy.exists() and (victim / "keep").exists() and link.is_symlink()
+    assert (root / ".venv").is_dir()
+    assert explicit_launch.prune_runtime_backups(root) == []
+
+
+def test_launch_success_prunes_owned_backups(world, monkeypatch):
+    seen = []
+    monkeypatch.setattr(explicit_launch, "prune_runtime_backups", lambda r: seen.append(r) or [])
+    assert operator_install.run("linux", world.source, yes=True) == 0
+    assert seen == [world.root]

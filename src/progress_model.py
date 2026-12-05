@@ -33,11 +33,23 @@ class ReceiverInfo(TypedDict, total=False):
     is_active_input: bool
     app_id: str  # running Cast app; "" = none. Absent = backend cannot tell.
     # Another sender's media (#3920); each absent when the receiver did not report it.
+    receiver_session_id: str  # Cast app session, distinct from media session
     display_name: str  # the running Cast app's name
+    status_text: str  # bounded sender-provided app status
     stream_type: str
     content_type: str
     supported_media_commands: int
     media_metadata: dict
+    # Bounded, explicit-unit metadata facts, optional for every receiver.
+    width: int
+    height: int
+    size_bytes: int | float
+    bitrate_bps: int | float
+    frame_rate: int | float
+    sample_rate_hz: int | float
+    audio_channels: int | float
+    video_codec: str
+    audio_codec: str
 
 
 def _number(raw: object) -> float | None:

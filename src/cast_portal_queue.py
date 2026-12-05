@@ -7,6 +7,7 @@ methods run on the GTK main thread because ``PortalQueueMixin`` is part of
 from __future__ import annotations
 
 import cache_first
+import cast_first_paint
 import guest_messages
 import hashlib
 from functools import lru_cache
@@ -101,6 +102,7 @@ class PortalQueueController:
         active = getattr(w, "now_playing", None)
         # The active item keeps its display name until playback ends.
         QueueComponent.prune_records(getattr(w, "_portal_queue_display_names", {}), queued_paths, active)
+        QueueComponent.prune_records(getattr(w, "_portal_provisional_durations", {}), queued_paths, active)
         QueueComponent.prune_records(getattr(w, "_portal_queue_provenance", {}), queued_paths)
 
     def _portal_contributor(self, payload: dict) -> str | None:
@@ -195,7 +197,9 @@ class PortalQueueController:
                 "id": portal_queue_id(path),
                 "title": up_next_title(path, media, name),
                 "duration": (getattr(media, "duration", 0.0) or w.queue_durations.get(path, 0.0)
-                             or (crawl or {}).get("duration", 0.0)),
+                             or (crawl or {}).get("duration", 0.0)
+                             # #4000 ruling 3: the browser's provisional length, last.
+                             or getattr(w, "_portal_provisional_durations", {}).get(path, 0.0)),
                 "media_kind": kind,
                 # Up Next crawl (#423): state ready/indexing/waiting/failed plus
                 # duration/start/end and scrub-still progress; absent when idle.
@@ -375,6 +379,7 @@ class PortalQueueController:
             source = "link" if payload.get("_portal_source") == "link" else "upload"
             if str(path) not in w.queue:
                 w._portal_note_display_name(path, payload.get("name"))
+                cast_first_paint.note(w, path, payload.get("duration"))  # #4000 ruling 3
             w._portal_enqueue_contributed(str(path), w._portal_contributor(payload), source)
             if str(path) not in w.queue:
                 raise PortalRequestError(503, "The room could not accept this media. Retry shortly.")

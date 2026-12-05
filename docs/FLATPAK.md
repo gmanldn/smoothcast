@@ -7,12 +7,22 @@ remains PyInstaller (see [PACKAGING.md](PACKAGING.md)).
 
 ## Sandboxed behaviour
 
-- Runtime/SDK: GNOME 51 with GTK4, libadwaita and PyGObject.
+- Runtime/SDK: `org.freedesktop.Platform`/`Sdk` 26.08. There is no GTK, no
+  GObject and no native window: the app is the headless web daemon plus the WebUI.
+- Python: the `python3` module builds CPython 3.13 from the pinned python.org
+  tarball (sha256) into `/app`; `python3-deps.json` then installs hash-pinned wheels
+  (`dbus-fast` for MPRIS, plus catt/pychromecast/zeroconf/psutil/segno).
 - Network: enabled for LAN discovery, Cast/DLNA and the room web portal.
-- Display: Wayland or fallback X11, shared IPC; PulseAudio socket and DRI for
-  optional local preview/accelerated decoding.
-- Media: **read-only** access to home for file picking/preview. Application data
-  and temporary transcode output belong in sandbox-private writable paths.
+- No display, audio or home access: the browser is reached through the host's
+  OpenURI portal (`xdg-open`); if it is missing the launcher sets
+  `SMOOTHCAST_NO_BROWSER` and prints the URL. DRI stays for VAAPI encoding.
+- Media: **read-only** `xdg-music` and `xdg-videos`; everything else arrives through
+  WebUI uploads. Application data and transcode output are sandbox-private.
+- D-Bus: owns `org.mpris.MediaPlayer2.smoothcast` on the session bus only.
+- Ports: the room's preferred port 666 is privileged and cannot be bound inside the
+  sandbox (no finish-arg grants it); the daemon falls back to 8080/an ephemeral port
+  and publishes the actual URL. mDNS and the mesh UDP beacon use `--share=network`
+  sockets from Python (`zeroconf`), so Avahi is not required.
 - No host filesystem write, host command execution, system D-Bus access or
   unrestricted devices are granted. Do not use `flatpak-spawn --host` to
   bypass packaging missing dependencies.
@@ -21,36 +31,36 @@ remains PyInstaller (see [PACKAGING.md](PACKAGING.md)).
 
 - **Python dependencies:** `packaging/flatpak/python3-deps.json` lists every
   runtime wheel (plus the setuptools/wheel build backend) by URL and sha256 for
-  the SDK's CPython 3.14 on x86_64; `requirements.lock.txt` is the same set in
+  the manifest's CPython 3.13 on x86_64; `requirements.lock.txt` is the same set in
   readable form. Regenerate both with
   `python3 packaging/flatpak/lock_python_deps.py` after changing
   `[project].dependencies` (pip `--dry-run` resolution; nothing executes).
-- **FFmpeg:** GNOME's codec extensions ship libraries, not the `ffmpeg`,
-  `ffprobe` and `ffplay` executables SmoothCast runs, so the manifest builds
+- **FFmpeg:** the runtime ships libraries, not the `ffmpeg` and `ffprobe`
+  executables SmoothCast runs (`ffplay` is not built: no display), so the manifest builds
   x264 (pinned `stable` commit) and FFmpeg `n8.1.3` (pinned commit) with
   `--enable-gpl --enable-libx264 --enable-vaapi`: libx264 is the universal
   fallback encoder and VAAPI the primary Linux path. The result is GPL.
-- The app module fails the build if GTK/libadwaita/PyGObject or the Python
-  dependencies do not import, or if any FFmpeg tool or encoder is missing.
+- The app module fails the build if the Python dependencies or `sc_core_daemon`
+  do not import from `/app`, or if an FFmpeg tool or encoder is missing.
+- Launcher: `smoothcast-flatpak` execs `smoothcast`, which starts or attaches to the
+  daemon and opens the WebUI once (single-tab marker, `browser_single_open`).
 
 ## Building
 
 CI builds it: `.github/workflows/flatpak.yml` runs on every develop push that
 touches `packaging/flatpak/**` (marked experimental, so a red build does not
-fail the develop head). Locally, on a machine with `flatpak-builder`:
+fail the develop head). It downloads sources first, builds with `--disable-download`,
+caches `.flatpak-builder`, and uploads `SmoothCast.flatpak` on success and the logs always. Locally, on a machine with `flatpak-builder`:
 
 ```sh
-flatpak install --user flathub org.gnome.Platform//51 org.gnome.Sdk//51
+flatpak install --user flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
 flatpak-builder --user --install --force-clean build \
   packaging/flatpak/io.github.gmanldn.SmoothCast.json
 flatpak run --command=smoothcast io.github.gmanldn.SmoothCast --version
 ```
 
-The launcher and icon are exported as
-`io.github.gmanldn.SmoothCast.desktop` and
-`io.github.gmanldn.SmoothCast.png`; the desktop's
-`StartupWMClass=local.cast-control` matches SmoothCast's existing GTK window
-identity. Do not rename the running app's GApplication ID casually.
+The launcher entry and icon are exported as
+`io.github.gmanldn.SmoothCast.desktop` and `io.github.gmanldn.SmoothCast.png`.
 
 ## Qualification before closing #263
 

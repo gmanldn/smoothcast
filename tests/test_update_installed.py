@@ -915,3 +915,65 @@ def test_wrong_applied_receipt_does_not_clear_newer_candidate():
     runner._applied_revision = lambda: "c" * 40
     assert runner.snapshot()["state"] == "available"
     assert events == [("stage", TIP)]
+
+
+@pytest.mark.parametrize("verdict, expected", [
+    ({"scope": "none", "reason": "non_loaded_only"}, "none"),
+    ({"scope": "none", "reason": "identical"}, "none"),
+    ({"scope": "core", "reason": "loaded_path_changed"}, "core"),
+    ({"scope": "core", "reason": "unreadable_running_tree"}, None),
+    ({"scope": "none", "reason": "invalid_manifest"}, None),
+    ({"scope": "none", "reason": "identical", "scope_for": "c" * 40}, None),
+    ({"scope": "none", "reason": "identical", "scope_against": "d" * 40}, None),
+])
+def test_restart_scope_requires_exact_candidate_and_baseline(verdict, expected):
+    runner, _ = make()
+    runner._classify_scope = lambda tip: {
+        "scope_for": tip, "scope_against": "b" * 40, **verdict}
+    assert runner.check()["restart_scope"] == expected
+    runner._latest = lambda: None
+    assert runner.check()["restart_scope"] is None
+
+
+def test_scope_not_published_before_successful_preflight():
+    runner, _ = make()
+    runner._preflight = lambda _: False
+    runner._classify_scope = lambda _: pytest.fail("classification must follow preflight")
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["restart_scope"] is None
+
+
+def test_scope_cannot_survive_moving_baseline():
+    runner, _ = make()
+    baseline = ["b" * 40]
+    runner._rev = lambda _: baseline[0]
+
+    def classify(tip):
+        baseline[0] = "c" * 40
+        return {"scope": "none", "reason": "identical",
+                "scope_for": tip, "scope_against": "b" * 40}
+
+    runner._classify_scope = classify
+    assert runner.check()["restart_scope"] is None
+
+
+def test_equivalent_candidate_uses_settlement_even_during_playback():
+    from portal_update_runner import PersistentStageRunner
+    inner, _ = make(busy=True)
+    inner._classify_scope = lambda tip: {
+        "scope_for": tip, "scope_against": "b" * 40,
+        "scope": "none", "reason": "non_loaded_only"}
+    settled = []
+    wrapper = PersistentStageRunner(
+        inner, lambda: True, busy=lambda: True,
+        settle=lambda tip: settled.append(tip) or False,
+        restart_required=lambda _: pytest.fail("equivalent update must not request restart"),
+        bounce=lambda _: pytest.fail("must not bounce"),
+        quit_app=lambda: pytest.fail("must not quit"))
+    snap = wrapper.check()
+    assert settled == [TIP]
+    assert snap["state"] == "deferred" and snap["needs_restart"] is False
+    assert snap["bounce_blocked"] == "settlement_pending"
+    inner._applied_revision = lambda: TIP
+    assert wrapper.snapshot()["state"] == "current"
+    assert wrapper.snapshot()["restart_scope"] is None

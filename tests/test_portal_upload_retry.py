@@ -115,7 +115,7 @@ if(validSavedUpload({...base,id:"bad"})||validSavedUpload({...base,size:0}))
 
 
 def _complete_js() -> str:
-    start = "async function completeUpload(path,queueOnly,headers){"
+    start = "async function completeUpload(path,queueOnly,headers,session=csrf){"
     end = "// Keep only upload metadata."
     assert SOURCE.count(start) == 1
     return start + SOURCE.split(start, 1)[1].split(end, 1)[0]
@@ -248,3 +248,46 @@ if(!quickCastDestinationCopy("Living Room TV").includes("Living Room TV")||
     assert result.returncode == 0, result.stderr
     assert 'id="quickQueueUpload"' in SOURCE
     assert '$("quickQueueUpload").addEventListener("click",chooseQueueUpload)' in SOURCE
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_completion_fences_session_and_bounds_retry_without_losing_queue_intent():
+    js = """
+const assert=require("node:assert/strict");
+let cancelUpload=false,pauseRequested=false,csrf="session",events=[],display=[],delays=[],onWait=()=>{};
+let uploadRequest=async()=>{throw Error("not configured")};
+const transferEvent=m=>events.push(m),showError=(...a)=>display.push(a);
+const setTimeout=(fn,delay)=>{delays.push(delay);onWait();fn()};
+""" + _complete_js() + r"""
+(async()=>{
+  for(const mode of ["session","pause","cancel","exhaustion"]){
+    let calls=0;
+    csrf="session";cancelUpload=false;pauseRequested=false;delays=[];events=[];
+    onWait=()=>{
+      if(mode==="session")csrf="different";
+      if(mode==="pause")pauseRequested=true;
+      if(mode==="cancel")cancelUpload=true;
+    };
+    uploadRequest=async(method,path,body,headers)=>{
+      calls++;
+      assert.equal(method,"POST");
+      assert.equal(path,"/api/uploads/id/complete");
+      assert.deepEqual(JSON.parse(body),{queue:true});
+      assert.deepEqual(headers,{"Content-Type":"application/json"});
+      throw Object.assign(Error("busy"),{status:503});
+    };
+    await assert.rejects(completeUpload("/api/uploads/id",true,{"Content-Type":"application/json"},"session"),
+      error=>mode==="session"?error.status===401:mode==="pause"?error.message==="Transfer paused":
+        mode==="cancel"?error.message==="Upload cancelled":error.status===503);
+    assert.equal(calls,mode==="exhaustion"?5:1);
+    assert.deepEqual(delays,mode==="exhaustion"?[500,1000,2000,4000]:[500]);
+    assert.equal(events.length,delays.length);
+  }
+  csrf="new";cancelUpload=false;pauseRequested=false;
+  uploadRequest=()=>{throw Error("stale session reached network")};
+  await assert.rejects(completeUpload("/api/uploads/id",true,{},"old"),{status:401});
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", js], capture_output=True, text=True,
+                            timeout=12, check=False)
+    assert result.returncode == 0, result.stderr

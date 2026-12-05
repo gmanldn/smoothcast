@@ -38,7 +38,7 @@ nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);margin:var(--sc-space-md)
 
 /* Guest-first room layout: semantic tokens, progressive disclosure and touch-safe help. */
 [hidden]{display:none!important}
-main{max-width:1120px;padding:clamp(12px,3vw,28px)}
+main{max-width:1120px;padding:clamp(var(--sc-space-md),3vw,28px)}
 .site-mark{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:var(--sc-radius-md);background:var(--accent);color:var(--on-accent);font-size:1.6rem;font-weight:800}
 .eyebrow{font-size:.74rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 #login{max-width:660px;margin:24px auto}
@@ -87,7 +87,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #playback #volume{margin-top:5px}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
-#findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:clamp(12px,2.5vw,22px);margin:14px 0 18px;min-width:0}
+#findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:clamp(var(--sc-space-md),2.5vw,var(--sc-space-xl));margin:14px 0 18px;min-width:0}
 #findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--sc-space-sm);align-items:center}
 #findPanel #findInput{min-width:0;margin:0;font-size:1.05rem;min-height:48px;background:var(--card)}
 #findPanel #findClear,#findPanel #findSubmit{min-height:48px;padding-inline:var(--sc-space-md)}
@@ -372,6 +372,17 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .preference-map li span{color:var(--muted);font-size:.92em}
 .host-setting-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--sc-space-md)}
 .host-setting{display:grid;gap:6px;align-content:start}
+.tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
+.tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.tracker-manager textarea{box-sizing:border-box;width:100%;min-width:0;resize:vertical}
+.tracker-manager .tracker-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+.tracker-url{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;font-family:ui-monospace,monospace}
+.tracker-row-actions{display:flex;gap:4px;flex-wrap:wrap}
+.tracker-row-actions button{min-height:32px}
+.tracker-manager details{min-width:0}
+.tracker-manager details>summary{cursor:pointer;padding:6px 0}
+#magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
+#magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
@@ -503,7 +514,7 @@ body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;heigh
 @media(max-width:560px){#dashboard nav{margin-inline:0;border-radius:var(--sc-radius-lg)}#dashboard nav a{padding:0 13px}}
 @media(prefers-reduced-transparency:reduce){#dashboard nav,.bar-now{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}header.app-bar{background:var(--bg)}}
 /* Surfaces: a pane is a card; anything inside a pane is a flat inset. */
-#dashboard>section,#login,.invite{border:var(--hair);border-radius:var(--r-lg);background-color:var(--card);padding:clamp(16px,2.6vw,26px);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 5%,transparent) inset,0 18px 40px var(--shadow)}
+#dashboard>section,#login,.invite{border:var(--hair);border-radius:var(--r-lg);background-color:var(--card);padding:clamp(var(--sc-space-lg),2.6vw,26px);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 5%,transparent) inset,0 18px 40px var(--shadow)}
 #dashboard>#queuePanel{border-top:var(--hair)}
 #dashboard>#homePanel{display:grid;gap:14px;padding:0;border:0;background:transparent;box-shadow:none}
 #dashboard>section section,#dashboard>section section section,#queuePanel .contribute,#queuePanel #uploadCard,#queuePanel #linkAcquisition,#findPanel .find-source,#findPanel #findEmpty,.transfer-journey,.preference-map,#advancedPanel .settings-scope-list,#queuePanel .queue-transfer-summary{border:var(--hair);border-radius:var(--r-md);background:var(--input);box-shadow:none}
@@ -559,6 +570,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #dashboard #homePanel .home-actions .home-action{gap:10px;min-height:54px;padding:10px var(--sc-space-md);border:var(--hair);border-radius:var(--r-md);background:var(--card)}
 #dashboard #homePanel .home-actions .home-action:hover{border-color:var(--accent);background:var(--card)}
 #homePanel .home-icon{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+#homePanel .home-actions[hidden]{display:none}
 #homePanel .home-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #homePanel .home-grid{margin:0}
 #dashboard #homePanel>details,#dashboard #homePanel .home-card{margin:0;padding:2px var(--sc-space-lg);border:var(--hair);border-radius:var(--r-md);background:var(--card)}
@@ -723,3 +735,143 @@ html.sc-boot #scBoot{visibility:visible}
 """
 
 CSS += portal_page_responsive_css.CSS
+# Phone widths (#3442): every control in the room's main views is at least a
+# 44 px touch target. Links keep their look; only their hit area grows.
+CSS += r"""
+@media(max-width:480px){
+#roomRenameLink,.home-lead a,#glanceQueue,.get-started-links a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+#hostSettingsControls .host-setting>select,#hostSettingsControls .host-setting>input:not([type="checkbox"]),#hostMaintenance select,#hostTransfer select{min-height:44px}
+#queuePanel [data-queue-id] .queue-select{appearance:none;-webkit-appearance:none;position:relative;width:44px;height:44px;margin:0;border:0;background:none;cursor:pointer}
+#queuePanel [data-queue-id] .queue-select::before{content:"";position:absolute;inset:12px;box-sizing:border-box;border:2px solid var(--muted);border-radius:var(--r-sm);background:var(--input)}
+#queuePanel [data-queue-id] .queue-select:checked::before{border-color:var(--accent);background:var(--accent)}
+#queuePanel [data-queue-id] .queue-select:checked::after{content:"";position:absolute;left:18px;top:14px;width:6px;height:11px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#queuePanel [data-queue-id] .queue-select:focus-visible{outline:2px solid var(--accent);outline-offset:-8px}
+/* The Media type tabs wrap instead of hiding the last tab past a scrollbar-less edge. */
+#dashboard #mediaPanel .media-tabs{flex-wrap:wrap}
+}
+@media(max-width:480px) and (forced-colors:active){
+#queuePanel [data-queue-id] .queue-select{appearance:auto;-webkit-appearance:auto;width:24px;height:24px;margin:10px}
+#queuePanel [data-queue-id] .queue-select::before,#queuePanel [data-queue-id] .queue-select::after{content:none}
+}
+"""
+
+# Room panel (#708): card roster beside Up Next on wide screens, its own tab on
+# phones (no horizontal scroll, 44 px rows). #roomSurvey is lane T's empty slot.
+CSS += r"""
+.room-cards,.room-recent{list-style:none;margin:var(--sc-space-sm) 0 0;padding:0;display:grid;gap:var(--sc-space-sm)}
+.room-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:var(--sc-space-sm);min-height:44px;padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--border);border-radius:var(--sc-radius-md);background:var(--input);transition:opacity .2s}
+.room-card.offline{opacity:.6}
+.room-card .avatar{width:32px;height:32px;font-size:.8rem}
+.room-card-body{display:flex;flex-direction:column;min-width:0}
+.room-card-name{font-weight:650;overflow-wrap:anywhere}
+.room-card-hint{font-size:.78rem}
+.room-card-hint[hidden]{display:none}
+.room-role.chip{margin:0;font-size:.72rem}
+.presence{width:10px;height:10px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 2px var(--input)}
+.presence.online{background:var(--ok)}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.room-live{font-size:.8rem}
+#peoplePanel.is-stale .room-live{color:var(--warn);font-weight:650}
+#peoplePanel.is-stale .room-cards{opacity:.7}
+#roomRecentBox{margin-top:var(--sc-space-lg)}
+#roomRecentBox h3{margin:0;font-size:1rem}
+.room-recent{gap:2px;font-size:.84rem}
+.room-recent li{display:flex;justify-content:space-between;gap:var(--sc-space-sm);min-width:0}
+.room-recent li>span{overflow-wrap:anywhere}
+.room-recent time{color:var(--muted);white-space:nowrap}
+#roomRecentBox>a{display:inline-flex;align-items:center;min-height:44px}
+.room-survey:empty{display:none}
+.room-survey{margin-top:var(--sc-space-lg)}
+/* issue 3999: Queue and Room remain separate at all widths. */
+@media(prefers-reduced-motion:reduce){.room-card{transition:none}}
+/* Compact media-list hierarchy: retain the complete queue, not a grid of cards. */
+#appBar .brand{flex:1 1 auto;gap:10px}
+#appBar .brand .site-mark{width:50px;height:50px;flex:none}
+#appBar .brand .site-mark svg{width:34px;height:34px}
+#appBar .brand h1{font-size:1.35rem}
+#appBar .brand .sc-version{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
+#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:44px;max-width:12rem;min-height:44px;padding:var(--sc-space-xs) 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
+/* issue 3987: small top-right control; a downloaded update glows orange (--warn). */
+#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 1px var(--warn),0 0 10px color-mix(in srgb,var(--warn) 45%,transparent);animation:scUpdateGlow 2.4s ease-in-out infinite alternate}
+@keyframes scUpdateGlow{from{box-shadow:0 0 0 1px var(--warn),0 0 4px color-mix(in srgb,var(--warn) 25%,transparent)}to{box-shadow:0 0 0 1px var(--warn),0 0 14px color-mix(in srgb,var(--warn) 60%,transparent)}}
+@media(prefers-reduced-motion:reduce){#appBar #updateBtn[data-update-ready]{animation:none}}
+@media(prefers-contrast:more){#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-width:2px;color:var(--text)}}
+#appBar #updateBtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#appBar .home-btn{flex:none}
+@media(max-width:560px){
+  #appBar .brand{gap:6px;min-width:0}
+  #appBar .brand .site-mark{width:38px;height:38px}
+  #appBar .brand .site-mark svg{width:28px;height:28px}
+  #appBar .brand h1{font-size:1.12rem}
+  #appBar .brand .sc-version{font-size:.69rem;line-height:1.2}
+  #appBar #updateBtn{max-width:34%;padding-inline:7px;font-size:.72rem}
+  #appBar:has(#updateBtn:not([hidden])) .bar-now{display:none}
+}
+#queuePanel #queue{gap:0;border-block:var(--hair)}
+#queuePanel #queue>.queue-item{padding:var(--sc-space-sm) var(--sc-space-xs);gap:6px;border:0;border-bottom:var(--hair);border-radius:0;background:transparent}
+#queuePanel #queue>.queue-item:first-child{border-top:0}
+#queuePanel #queue>.queue-item:last-child{border-bottom:0}
+#queuePanel #queue>.queue-item.now,#queuePanel #queue>.queue-item[aria-current="true"]{border-left:3px solid var(--accent);padding-left:10px;background:color-mix(in srgb,var(--accent) 7%,transparent)}
+#queuePanel #queue>.queue-item.incoming{border-style:solid}
+#queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px minmax(0,1fr);align-items:center}
+#queuePanel [data-queue-id] .queue-select{grid-row:1/3}
+#queuePanel [data-queue-id] .muted{line-height:1.4}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0 0 0 44px;gap:3px}
+#queuePanel .queue-actions button{padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.76rem}
+#queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:0}
+#queuePanel .queue-actions button[data-queue-action="play"]{background:transparent;color:var(--accent);border:1px solid var(--line)}
+#queuePanel .queue-toolbar{gap:var(--sc-space-xs)}
+#queuePanel #queueSelectionCount{flex:0 1 auto}
+#queuePanel{container-type:inline-size;container-name:queue-pane}
+@container queue-pane (min-width:650px){
+  #queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto;align-items:center}
+  #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0;max-width:350px;justify-content:flex-end}
+}
+@media(max-width:480px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+/* issue 2076 Live is home: preview and transport lead the card; room glance, quick cast and
+   diagnostics follow, compact or collapsed. The preview keeps a fixed 16:9 box once shown. */
+#homePanel>.room-heading{margin:0 0 var(--sc-space-sm)}
+#dashboard #homePanel #glance{margin:var(--sc-space-sm) 0 0}
+#playback #livePoster,#playback .np-art{display:block;margin:0 auto var(--sc-space-md);width:100%;max-width:360px}
+#playback #livePoster[hidden],#playback .np-art[hidden],#playback .np-app[hidden]{display:none}
+#playback .np-art{aspect-ratio:16/9;height:auto;object-fit:contain;border-radius:var(--sc-radius-md);background:var(--media-surface)}
+#playback #title.big{margin-top:0}
+#playback .np-app{margin:0 0 var(--sc-space-xs);font-size:.9rem;font-weight:650;color:var(--accent);overflow-wrap:anywhere}
+#playback .np-timeline{margin:var(--sc-space-md) 0}
+#playback .np-more>.help-body{display:grid;gap:var(--sc-space-xs)}
+#playback .np-more .np-diagnostics{margin-top:0}
+/* issue 3932: while the room is unreachable the splash covers it; this strip on the splash says
+   why (update restart or unreachable), for how long, and offers retry and the direct address. */
+.recovery-strip{width:min(90vw,30rem);margin:var(--sc-space-lg) auto 0;padding:var(--sc-space-xs) var(--sc-space-md);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--card);color:var(--text);text-align:left}
+.recovery-strip[hidden]{display:none}
+.recovery-strip .recovery-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);justify-content:space-between}
+.recovery-strip #recoveryLine{flex:1 1 12rem;margin:0;font-size:.88rem;font-weight:650}
+.recovery-strip button,.recovery-strip a{min-height:44px;display:inline-flex;align-items:center}
+.recovery-strip details{margin:0}
+"""
+
+# Live front page layout (#3983, #3985): its own module, appended last (#4123).
+from portal_page_live_css import LIVE_CSS  # noqa: E402
+
+CSS += LIVE_CSS
+
+# Owner queue and update refinement (#4167); preserve pinned transfer rows.
+CSS += """
+#queuePanel .queue-sr-heading:not(:focus){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+#queuePanel .room-heading{margin-bottom:0}
+#queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
+#queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
+#queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
+#queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
+#queuePanel [data-queue-id]>div:first-child>strong{cursor:grab}
+#queuePanel [data-queue-id]>div:first-child>strong:active{cursor:grabbing}
+#queuePanel #queue>.queue-item[aria-current="true"] .queue-position{color:var(--accent)}
+#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:calc(44px + 2.4rem + var(--sc-space-md))}
+#queuePanel .queue-actions button[data-queue-action="play"]{background:var(--accent);color:var(--on-accent);border-color:transparent}
+@container queue-pane (min-width:650px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+@container queue-pane (max-width:360px){#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding-left:0}}
+.update-status{border:0;border-radius:var(--sc-radius-sm);padding:5px 9px;margin:0 0 var(--sc-space-xs);background:var(--input);color:var(--muted);font-size:.78rem;line-height:1.45}
+.update-status:not([hidden])::before{content:"";display:inline-block;width:7px;height:7px;margin-right:7px;vertical-align:1px;border-radius:50%;background:var(--accent)}
+.update-status[data-tone=warn]::before,.update-status[data-tone=bad]::before{background:var(--warn)}
+.update-status[data-tone=warn],.update-status[data-tone=bad]{color:var(--text)}
+"""
