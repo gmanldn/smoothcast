@@ -63,7 +63,9 @@ def test_staged_update_waits_for_playback_and_never_restarts_itself():
     assert ready.state == "ready" and ready.actions == ("restart_now", "restart_when_idle")
     busy = d(candidate=B, candidate_signed=True, phase="staged", active_commit=A, staged_commit=B, playing=True)
     assert busy.state == "awaiting_idle" and busy.actions == ("restart_when_idle",)
-    assert "will not restart during playback" in busy.detail
+    assert "after playback" in busy.headline
+    assert "Playback stays uninterrupted" in busy.detail
+    assert not busy.running_new_version
 
 
 def test_activation_journal_states_have_honest_wording():

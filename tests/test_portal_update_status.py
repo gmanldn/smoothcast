@@ -85,7 +85,9 @@ def test_install_status_reports_staged_restart_and_settings(tmp_path, monkeypatc
     assert out["available"] and out["settings"]["check_release_updates"] is True
     assert out["state"] in ("ready", "unconfirmed") and out["headline"]
     if out["state"] == "ready":
-        assert out["restart_needed"] is True and "not yet running" in out["headline"]
+        assert out["restart_needed"] is True
+        assert out["headline"] == "Update ready"
+        assert "Restart to activate" in out["detail"]
 
 
 def test_install_status_degrades_on_bad_input_and_defaults_settings():
