@@ -310,9 +310,15 @@ function schedulePlayhead(){
   if(fast&&typeof requestAnimationFrame==="function"){playheadRaf=requestAnimationFrame(()=>{playheadRaf=0;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()});return}
   playheadTimer=setTimeout(()=>{playheadTimer=null;if(document.hidden||!csrf||stalePage)return;paintPlayhead();schedulePlayhead()},fast?33:250);
 }
+// #4000 ruling 1: our own cast runs from 0:00 the moment it is accepted (starting_age_ms is
+// the host's time since then, so every starting frame agrees); the receiver confirms afterwards.
+function startingView(s){if(!s||s.starting!==true||s.external_view||!s.active)return s;
+  const age=Number(s.starting_age_ms),p=Number(s.position);
+  return {...s,state:"PLAYING",position:(Number.isFinite(p)&&p>0?p:0)+(Number.isFinite(age)&&age>0?age/1000:0)}}
 function trackPlayhead(s,local){
   // Refresh the authoritative anchor, not the timer. Frequent SSE snapshots
   // must not continually postpone the next local projection tick.
+  if(!local)s=startingView(s);
   const now=performance.now(),age=Number(s.snapshot_age_ms)||0,prev=playhead,hold=playheadHold;
   const shown=prev?playheadPosition(now):null,next=projectPosition(s,age,0);
   if(!local&&hold){
@@ -1303,11 +1309,11 @@ function applyStatus(d){
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
-    if(!seekHelp.hidden)monitorText("seekHelp",duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
+    if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":"Source duration unavailable; seeking is disabled.");
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;
-    {const why=s.external_provenance?"Length reported by "+s.external_provenance:"";if(durationText.title!==why)durationText.title=why}
+    {const why=s.external_provenance?"Length reported by "+s.external_provenance:s.duration_provisional?"Length read from the file; the host confirms it":"";if(durationText.title!==why)durationText.title=why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
       const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
@@ -2546,6 +2552,25 @@ async function uploadStorage(mode, operation){
     }finally{db.close()}
   }catch(_){return undefined}
 }
+// #4000 ruling 3: read the length from the file's media header, locally, as a provisional
+// length for Now Playing; the host's ffprobe confirms and wins. Resolves once, to seconds or
+// null (unreadable, endless, error or timeout), and always revokes the object URL.
+function probeMediaDuration(file,timeoutMs=4000){
+  return new Promise(resolve=>{
+    let url="",el=null,timer=0,done=false;
+    const finish=value=>{if(done)return;done=true;clearTimeout(timer);
+      if(el){el.onloadedmetadata=el.onerror=null;try{el.removeAttribute("src");el.load()}catch(_){}}
+      if(url)try{URL.revokeObjectURL(url)}catch(_){}
+      resolve(typeof value==="number"&&Number.isFinite(value)&&value>0?value:null)};
+    try{
+      const type=String(file&&file.type||""),audio=type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(String(file&&file.name||""));
+      el=document.createElement(audio?"audio":"video");el.preload="metadata";el.muted=true;
+      el.onloadedmetadata=()=>finish(el.duration);el.onerror=()=>finish(null);
+      timer=setTimeout(()=>finish(null),timeoutMs);
+      url=URL.createObjectURL(file);el.src=url;
+    }catch(_){finish(null)}
+  });
+}
 const UPLOAD_FINGERPRINT_BYTES=64*1024;
 async function firstChunkHash(file,chunkSize,version=3){
   // Recognition only, NOT a content digest. v3 samples first, middle and last
@@ -2980,9 +3005,10 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
-        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);
+        const lengthProbe=probeMediaDuration(file);  // read alongside the fingerprint, bounded by its timeout
+        const fingerprint=await firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES),duration=await lengthProbe;
         if(cancelUpload){await discardUpload();break}
-        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint}),json);
+        state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.
           queueOnly=state.queue_only===true;
