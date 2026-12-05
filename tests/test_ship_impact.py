@@ -141,4 +141,4 @@ def test_board_shows_pending_deferrals_and_that_consume_is_manual(tmp_path):
     bc.record_deferral("b", ["tests/test_b.py"], ledger, files=["src/b.py"])
     line = bc.board_lines(ledger)[0]
     assert line.startswith("batch certification: 2 pending deferral(s), 1 with ship-UNVERIFIED files")
-    assert "batch_certify.py consume" in line
+    assert "batch_certify.py reconcile-hosted" in line  # #3766: hosted evidence, no local pytest

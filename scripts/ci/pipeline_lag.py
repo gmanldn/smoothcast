@@ -31,6 +31,8 @@ CACHE_TTL = 60
 CACHE_NAME = "sc-pipeline-lag-cache.json"
 WORKFLOW = "qualify-test.yml"
 CYCLES = 5
+RUN_ROWS = 30  # every develop push ticks the planner (#3766); look past the no-op ticks
+REAL_RUN_MINUTES = 5  # a no-op or cooldown tick plans and exits within a couple of minutes
 _CHANGES = re.compile(r"Integrated changes:\s*(\d+)")
 
 
@@ -147,10 +149,24 @@ def _cache_path(root: Path) -> Path | None:
     return (root / out.strip()).resolve() / CACHE_NAME if out and out.strip() else None
 
 
+def real_run(rows: list) -> dict | None:
+    """Newest qualification that really ran its lanes, not a plan-only tick (#3766).
+
+    A tick is short; a qualification runs far longer. A run still in progress or
+    without timestamps is kept only when nothing longer is known (never guessed green).
+    """
+    rows = [r for r in rows if isinstance(r, dict)]
+    for row in rows:
+        start, end = _ts(row.get("startedAt") or row.get("createdAt")), _ts(row.get("updatedAt"))
+        if start is not None and end is not None and (end - start) / 60 >= REAL_RUN_MINUTES:
+            return row
+    return rows[0] if rows else None
+
+
 def gh_facts(run: Callable[[list[str]], str | None] = _run) -> dict:
     """At most three read-only gh calls. A failed call is named in ``unavailable``."""
     calls = {
-        "run": ["gh", "run", "list", "--workflow", WORKFLOW, "--limit", "1", "--json",
+        "run": ["gh", "run", "list", "--workflow", WORKFLOW, "--limit", str(RUN_ROWS), "--json",
                 "status,conclusion,databaseId,createdAt,startedAt,updatedAt"],
         "promotions": ["gh", "pr", "list", "--state", "merged", "--search", "head:promote/test-",
                        "--limit", str(CYCLES), "--json", "number,body,mergedAt"],
@@ -167,7 +183,7 @@ def gh_facts(run: Callable[[list[str]], str | None] = _run) -> dict:
         if val is None:
             facts["unavailable"].append(key)
             val = [] if key != "run" else None
-        facts[key] = val[0] if key == "run" and val else (None if key == "run" else val)
+        facts[key] = (real_run(val) if isinstance(val, list) else None) if key == "run" else val
     return facts
 
 
