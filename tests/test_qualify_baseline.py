@@ -180,8 +180,10 @@ def test_load_junit_reads_per_lane_artifacts_and_marks_bad_ones_missing(tmp_path
     sha = "e" * 40
     (tmp_path / f"regressions-{sha}-ubuntu-24.04").mkdir()
     (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-results.xml").write_bytes(junit("m::t"))
+    (tmp_path / f"regressions-{sha}-ubuntu-24.04" / "regression-exit.txt").write_text("1\n")
     (tmp_path / f"regressions-{sha}-macos-15").mkdir()
     (tmp_path / f"regressions-{sha}-macos-15" / "regression-results.xml").write_bytes(b"<garbage")
+    (tmp_path / f"regressions-{sha}-macos-15" / "regression-exit.txt").write_text("1\n")
     loaded = pt.load_junit({LINUX: "failure", MAC: "failure", WIN: "failure", "Verify / Lint": "success"},
                            sha, str(tmp_path))
     assert loaded == {LINUX: {"m::t"}, MAC: None, WIN: None}
@@ -419,3 +421,28 @@ def test_pinned_bootstrap_cannot_excuse_mypy_or_missing_receipt(monkeypatch):
     monkeypatch.setattr(pt, "load_junit", lambda *a: {
         LINUX: frozenset({"a::1"}), MAC: None, WIN: frozenset()})
     assert not pt.judge(_args(), "snap", pt._BOOTSTRAP_TEST, FAIL_LANES).ok
+
+
+@pytest.mark.parametrize("conclusion,receipt,accepted", [
+    ("failure", b"1\n", True),
+    ("success", b"0\n", True),
+    ("failure", None, False),
+    ("failure", b"2\n", False),
+    ("failure", b"3\n", False),
+    ("failure", b"4\n", False),
+    ("failure", b"5\n", False),
+    ("failure", b"130\n", False),
+    ("failure", b"0\n", False),
+    ("success", b"1\n", False),
+    ("failure", b"\xff", False),
+])
+def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusion, receipt, accepted):
+    sha = "f" * 40
+    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory.mkdir()
+    ids = {"m::t"} if conclusion == "failure" else set()
+    (directory / "regression-results.xml").write_bytes(junit(*ids))
+    if receipt is not None:
+        (directory / "regression-exit.txt").write_bytes(receipt)
+    result = pt.load_junit({WIN: conclusion}, sha, str(tmp_path))
+    assert result[WIN] == (frozenset(ids) if accepted else None)
