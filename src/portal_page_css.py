@@ -268,8 +268,8 @@ main{padding-top:6px}
 #dashboard[data-room-blade="meshPanel"]>:not(nav):not(#errorDash):not(#meshPanel),
 #dashboard[data-room-blade="findPanel"]>:not(nav):not(#errorDash):not(#findPanel),
 #dashboard[data-room-blade="mediaPanel"]>:not(nav):not(#errorDash):not(#mediaPanel),
-#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none}
-#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none}
+#dashboard[data-room-blade="advancedPanel"]>:not(nav):not(#errorDash):not(#advancedPanel){display:none!important}
+#dashboard:not([data-room-blade])>:not(nav):not(#errorDash):not(#homePanel){display:none!important}
 #dashboard[data-room-blade]>#findPanel,#dashboard[data-room-blade]>#advancedPanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}
 #dashboard[data-room-blade]>#homePanel,#dashboard[data-room-blade]>#peoplePanel,#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel{grid-column:1/-1}
@@ -760,13 +760,7 @@ CSS += r"""
 #roomRecentBox>a{display:inline-flex;align-items:center;min-height:44px}
 .room-survey:empty{display:none}
 .room-survey{margin-top:var(--sc-space-lg)}
-@media(min-width:820px){
-  /* Up Next and Room side by side; the repeated #dashboard lifts these over the one-blade-at-a-time hide rules. */
-  #dashboard#dashboard#dashboard[data-room-blade="queuePanel"]>#peoplePanel,
-  #dashboard#dashboard#dashboard[data-room-blade="peoplePanel"]>#queuePanel{display:block}
-  #dashboard[data-room-blade="queuePanel"]>#queuePanel,#dashboard[data-room-blade="peoplePanel"]>#queuePanel{grid-column:1;align-self:start}
-  #dashboard[data-room-blade="queuePanel"]>#peoplePanel,#dashboard[data-room-blade="peoplePanel"]>#peoplePanel{grid-column:2;align-self:start}
-}
+/* #3999: Queue and Room remain separate at all widths. */
 @media(prefers-reduced-motion:reduce){.room-card{transition:none}}
 /* Compact media-list hierarchy: retain the complete queue, not a grid of cards. */
 #appBar .brand{flex:1 1 auto;gap:10px}
@@ -861,4 +855,8 @@ CSS += r"""
 body:has(#dashboard[hidden]) #barTransfers{display:none}
 @media(max-width:560px){#barTransfers{gap:4px;padding:0 7px;font-size:.72rem}#appBar:has(#barTransfers:not([hidden])) .bar-now{display:none}#barTransferProgress{max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @media(max-width:360px){#barTransferProgress{display:none}}
+"""
+
+CSS += r"""
+#dashboard>section{grid-column:1/-1;min-width:0}
 """
