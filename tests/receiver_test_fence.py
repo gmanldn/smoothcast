@@ -39,6 +39,7 @@ def _native_catt(executable, argv):
         return False
     words = [os.fsdecode(arg) for arg in argv if isinstance(arg, (str, bytes, os.PathLike))]
     return bool(words and (basename(words[0]) in names
+                or (len(words) > 1 and basename(words[1]) in names)
                 or "--_smoothcast-catt" in words
                 or any(a == "-m" and b in {"catt", "catt.cli"} for a, b in zip(words, words[1:]))))
 
@@ -47,6 +48,7 @@ def _hosted_catt_contract():
     # The existing native catt contract is restricted to hosted CI, never an
     # ordinary workstation test run. It deliberately discovers a loopback fake.
     return (os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("SMOOTHCAST_RUN_CATT_CONTRACT") == "1")
 
 
