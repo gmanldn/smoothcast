@@ -21,6 +21,7 @@ push to `develop`.
    distinct tickets. Retry definite contention in the assigned lane at most
    three times; stop on uncertainty. Work leases default 30/45/60 minutes;
    `--ttl` permits 30–180.
+   Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
 2. Keep the change small, stage **named files** and commit via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
