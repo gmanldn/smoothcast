@@ -250,3 +250,63 @@ def test_persistent_update_bounces_at_most_once_per_two_minutes_of_uptime(monkey
     now[0] += 1.0
     assert runner.check()["state"] == "restarting"
     assert calls == ["b" * 40, "quit"]
+
+
+def test_persistent_equivalent_update_never_bounces_during_playback(monkeypatch):
+    import update_admission
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    calls = []
+    state = {"state": "available"}
+    inner = SimpleNamespace(tip="a" * 40, check=lambda: None, snapshot=lambda: dict(state))
+    def settle(tip):
+        calls.append(tip)
+        state["state"] = "current"  # stands for the confirmed process-bound receipt
+        return True
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, settle=settle, busy=lambda: True,
+        bounce=lambda _: calls.append("bounce"), quit_app=lambda: calls.append("quit"))
+    assert runner.check()["state"] == "current"
+    assert calls == ["a" * 40]
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_failed_equivalence_does_not_fall_through_to_bounce(monkeypatch):
+    import update_admission
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    calls = []
+    inner = SimpleNamespace(tip="b" * 40, check=lambda: None,
+                            snapshot=lambda: {"state": "available"})
+    def fail(_):
+        raise RuntimeError("lost proof")
+    for settle in (lambda _: False, fail):
+        runner = portal_update_runner.PersistentStageRunner(
+            inner, lambda: True, settle=settle, busy=lambda: False,
+            bounce=lambda _: calls.append("bounce") or True,
+            quit_app=lambda: calls.append("quit"), min_uptime=0)
+        assert runner.check()["state"] == "deferred"
+    assert not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_core_change_retains_idle_bounce_and_coalesces_nested_check(monkeypatch):
+    import update_admission
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    calls = []
+    inner = SimpleNamespace(tip="c" * 40, check=lambda: calls.append("check"),
+                            snapshot=lambda: {"state": "available"})
+    def classify(_):
+        calls.append("classify")
+        assert runner.check()["state"] == "deferred"
+        return None
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, settle=classify, busy=lambda: False,
+        bounce=lambda _: calls.append("bounce") or True,
+        quit_app=lambda: calls.append("quit"), min_uptime=0)
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["check", "classify", "bounce", "quit"]
+    gate.release()
