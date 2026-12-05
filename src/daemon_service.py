@@ -20,6 +20,7 @@ from typing import TextIO
 
 import boot_telemetry
 import daemon_launch
+import daemon_spawn
 import store
 
 FOREGROUND_ENV = "SMOOTHCAST_BOOT_FOREGROUND"  # an OS service manager owns the daemon
@@ -28,21 +29,8 @@ STOP_GRACE_S = 30.0  # the daemon's ordered exit (cast stop, queue save) before 
 RESTART_STATUS = 75  # EX_TEMPFAIL: the daemon left without being asked, so restart it
 MAX_REQUEST_BYTES = 4096
 
-_attached: list | None = None  # set by run_foreground: spawn keeps the child instead of detaching
-
-
 def is_windows() -> bool:
     return os.name == "nt"
-
-
-def spawn_options(windows: bool, sp) -> tuple[dict, list | None]:
-    """Popen options and the attached-children list (None = detach as before)."""
-    attached = _attached
-    if windows:
-        # Attached: no DETACHED_PROCESS, so the child shares the console and Ctrl+Break works.
-        flags = 0 if attached is not None else getattr(sp, "DETACHED_PROCESS", 0)
-        return {"creationflags": flags | getattr(sp, "CREATE_NEW_PROCESS_GROUP", 0)}, attached
-    return ({} if attached is not None else {"start_new_session": True}), attached
 
 
 # -- graceful stop without a console or signal (Windows #3249) -------------------------
@@ -157,15 +145,14 @@ def run_foreground(start: Callable[..., int], command: list[str], *, cwd: Path, 
                    **supervise_options) -> int:
     """Run *start* (the normal launch, including any exact activation receipt) with an
     attached child, then stay alive supervising it. Returns the service exit status."""
-    global _attached
     requested = threading.Event()
     children: list[subprocess.Popen] = []
     restore = install(requested.set)
-    _attached = children
+    daemon_spawn.attach(children)
     try:
         result = start(command, cwd=cwd, env=env, opener=opener, quiet=quiet)
     finally:
-        _attached = None
+        daemon_spawn.attach(None)
     try:
         if result:
             return result

@@ -28,13 +28,20 @@ IGNORED = {BUILD_MARKER, SOURCE_MARKER, ".git", ".venv", "__pycache__", ".pytest
            ".ruff_cache", ".tox", "build", "dist", ".coverage", ".DS_Store"}
 
 
+def xdg_config_home(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
+    """The XDG config root for setup code that runs before ``paths`` is importable."""
+    home = Path.home() if home is None else home
+    env = os.environ if env is None else env
+    return Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+
+
 def config_path(target: str, *, home: Path | None = None,
                 env: dict[str, str] | None = None) -> Path:
     home = Path.home() if home is None else home
     env = os.environ if env is None else env
     if target == "windows":
         return Path(env.get("APPDATA") or home / "AppData" / "Roaming") / "SmoothCast" / "install-location"
-    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "smoothcast" / "install-location"
+    return xdg_config_home(home=home, env=env) / "smoothcast" / "install-location"
 
 
 def default_directory(target: str, *, home: Path | None = None,

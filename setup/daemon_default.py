@@ -29,9 +29,7 @@ def run(args: list[str], *, python: str | os.PathLike | None = None, root: Path,
         running: Callable[[], bool] | None = None,
         start: Callable[..., int] | None = None, attach: Callable[..., int] | None = None) -> int:
     """Start (or attach to) the sc-core daemon and open the web UI. Returns an exit status."""
-    src = str(root / "src")
-    if src not in sys.path:
-        sys.path.insert(0, src)
+    # ``src`` is importable here: the root ``sc.py`` entry wires it (#690).
     import browser_open
     import daemon_launch
     import daemon_service

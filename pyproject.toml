@@ -139,6 +139,7 @@ py-modules = [
     "crossfade_plan",
     "daemon_launch",
     "daemon_service",
+    "daemon_spawn",
     "daemon_telemetry",
     "demo_cast_helper",
     "demo_launch",

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 APP_DIR = "cast-control"
+CONFIG_HOME_ENV = "XDG_CONFIG_HOME"  # name only: for code that inspects another process's environment
 
 
 def _env_dir(name: str, fallback: Path) -> Path:
