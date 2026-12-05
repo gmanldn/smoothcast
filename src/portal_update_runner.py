@@ -13,6 +13,7 @@ from typing import Callable
 import link_acquisition
 import settings
 import update_action
+import update_admission
 
 
 PORTABLE_UPDATE_MESSAGE = (
@@ -91,7 +92,10 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
             if persistent:
-                return PersistentStageRunner(runner, lambda: auto_update.setting_enabled(install_root))
+                return PersistentStageRunner(
+                    runner, lambda: auto_update.setting_enabled(install_root),
+                    bounce=lambda tip: auto_update.claim_service_bounce(install_root, stage_root, tip),
+                    busy=busy, quit_app=quit_app)
             return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
             import error_log
@@ -169,34 +173,54 @@ class RetryableInitRunner:
 
 
 class PersistentStageRunner:
-    """The supervisor owns the installation locks; the child may only stage.
+    """Stage while running; request a voluntary idle exit for the supervisor.
 
-    Activation occurs at the next legitimate service start, never by quitting
-    this child or starting a competing installer.
+    The supervisor alone holds installation locks and activates the stage.
     """
 
     service_owned = True
 
-    def __init__(self, runner, enabled):
+    def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None):
         self.runner, self.enabled = runner, enabled
+        self._bounce, self._busy, self._quit = bounce, busy, quit_app
+        self._restarting = False
 
     def snapshot(self):
         result = dict(self.runner.snapshot())
-        if not self.enabled():
+        if self._restarting:
+            result.update(state="restarting", message="Restarting for the verified update.", can_update=False)
+        elif not self.enabled():
             result.update(state="paused", message="Enable automatic installed updates in Settings.",
                           can_update=False, target_version=None, candidate_label=None, behind=0)
         elif result.get("state") == "available":
-            result.update(state="deferred", message="Installs automatically on the next service start.",
+            result.update(state="deferred", message="Installs automatically when playback and transfers are idle.",
                           can_update=False)
         return result
 
     def check(self):
-        if self.enabled():
-            self.runner.check()
+        if self.enabled() and not self._restarting:
+            result = self.runner.check()
+            if result.get("state") == "available":
+                self._try_bounce()
         return self.snapshot()
 
+    def _try_bounce(self):
+        if self._bounce is None or self._busy is None or self._quit is None:
+            return
+        if not update_admission.shared.reserve(self._busy):
+            return
+        try:
+            tip = self.runner.tip
+            if self.enabled() and tip and self._bounce(tip):
+                self._restarting = True
+                self._quit()
+                return  # admission remains closed until process exit
+        except Exception:  # noqa: BLE001 - do not force an unsafe or failed bounce
+            self._restarting = False
+        update_admission.shared.release()
+
     def apply(self, *, confirmed=False):
-        return {"ok": False, "message": "The persistent service applies staged updates on its next start."}
+        return {"ok": False, "message": "The persistent service updates automatically when idle."}
 
 
 class IdleDaemonRunner:
@@ -232,7 +256,12 @@ def room_transfers_active(server) -> bool:
                                 for row in jobs.snapshot()):
         return True
     uploads = getattr(server, "uploads", None)
-    return bool(uploads is not None and uploads.transfers_active())
+    if uploads is None:
+        return False
+    if uploads.transfers_active():
+        return True
+    pending = getattr(uploads, "room_transfers", None)
+    return bool(pending is not None and pending())
 
 
 def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
