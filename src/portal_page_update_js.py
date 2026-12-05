@@ -36,7 +36,8 @@ JS = r"""(function(){
     if(line&&inst&&inst.available&&inst.restart_needed&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
-    const rt=d.runtime;if(line&&rt&&rt.stale&&typeof rt.headline==="string"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone="warn";line.textContent=rt.headline+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
+    const rt=d.runtime,runtimeStale=rt?.stale===true&&(!h||["idle","current"].includes(h.state));
+    if(line&&runtimeStale){line.hidden=false;line.dataset.tone="warn";line.textContent=(typeof rt.headline==="string"&&rt.headline?rt.headline:"Running build needs a restart")+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
     if(line&&d.state==="current"&&d.display_identity?.applied===true)line.hidden=true;
     btn.title=d.message||"";
     btn.dataset.updateState=d.state||"";
@@ -69,9 +70,13 @@ JS = r"""(function(){
     const tone=line?.dataset.tone||h?.tone||"";
     if(btn.hidden){
       btn.hidden=false;btn.disabled=true;
-      name(h?.headline||(d.state==="current"?"Up to date":"Update status"),detail);
+      name(d.state==="unavailable"?"Updates unavailable":d.state==="current"&&runtimeStale?"Restart needed":h?.headline||(d.state==="current"?"Up to date":"Update status"),detail);
     }
-    if(d.state==="current"){btn.dataset.statusDetail="Up to date";btn.dataset.statusTone="ok"}
+    if(d.state==="current"){
+      const restart=runtimeStale||inst?.available&&inst.restart_needed;
+      btn.dataset.statusDetail=restart?"Restart needed":tone==="warn"?"See details":"Up to date";
+      btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
+    }
     else if(d.state==="available"||d.state==="deferred"){
       btn.dataset.statusDetail=d.target_version||"Ready";
       btn.dataset.statusTone="warn";
