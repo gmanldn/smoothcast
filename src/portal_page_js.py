@@ -3715,7 +3715,7 @@ function syncMediaSession(s){
     if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
     // Downloaded and waiting for a service bounce: idle hosts roll over by themselves
     // (2-minute spacing, #3922); only a live cast or transfer waits for a click.
-    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Click For UI Restart","Update ready; casting is not interrupted, the restart waits until it finishes")}
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Click For UI Restart",d.restart_armed===true?"Restart armed; it happens automatically when casting stops":"Update ready; casting is not interrupted, the restart waits until it finishes");if(d.restart_armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent="Restart armed: it happens automatically when casting stops."}}
     else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name("Update ready","Restarts automatically when nothing is casting")}
     else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
@@ -3776,6 +3776,7 @@ function syncMediaSession(s){
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      if(d.armed===true&&line){line.hidden=false;line.dataset.tone="info";line.textContent=d.message||"Restart armed: it happens automatically when casting stops."}
       if(d.restarted===false){busy=false;return load()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");

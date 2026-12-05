@@ -199,6 +199,8 @@ class PersistentStageRunner:
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         self._restarting = False
+        # A click during a cast arms the restart for when casting stops (#3987).
+        self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
         self._started = clock()
 
@@ -226,6 +228,7 @@ class PersistentStageRunner:
         elif result.get("state") == "available":
             casting = self._casting()
             result.update(state="deferred", can_update=False, needs_restart=needs_restart, casting=casting,
+                          restart_armed=self._armed,
                           message=("Restarts when casting and transfers finish; casting is never interrupted."
                                    if casting else "Restarts automatically in a moment."))
         else:
@@ -258,13 +261,19 @@ class PersistentStageRunner:
 
     def apply(self, *, confirmed=False):
         """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
-        if self.enabled() and not self._restarting and self.runner.snapshot().get("state") == "available":
+        ready = self.enabled() and self.runner.snapshot().get("state") == "available"
+        if ready and not self._restarting:
             self._try_bounce()
         if self._restarting:
             return {"ok": True, "restarted": True, "message": "Restarting SmoothCast for the update…"}
-        return {"ok": False, "restarted": False,
-                "message": ("Casting or a transfer is active. SmoothCast restarts when it finishes."
-                            if self._casting() else "The update installs automatically in a moment.")}
+        # While casting is still in-process (#3989 open) a click never bounces the
+        # daemon: it arms the restart, which the next idle check performs.
+        if not ready:
+            return {"ok": False, "restarted": False, "message": "No prepared update is waiting for a restart."}
+        self._armed = True
+        return {"ok": True, "restarted": False, "armed": True,
+                "message": ("Restart armed: it happens automatically when casting stops."
+                            if self._casting() else "Restart armed: it happens automatically in a moment.")}
 
 
 class IdleDaemonRunner:

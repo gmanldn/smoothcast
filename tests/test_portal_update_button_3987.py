@@ -41,9 +41,12 @@ def test_casting_waits_and_reports_casting(gate):
     snap = runner.check()
     assert snap["state"] == "deferred" and snap["casting"] is True and snap["needs_restart"] is True
     result = runner.apply(confirmed=True)  # the click never interrupts a live cast (#3989 pending)
-    assert result["ok"] is False and result["restarted"] is False and not calls
+    assert result["restarted"] is False and result["armed"] is True and not calls
+    assert "automatically when casting stops" in result["message"]
+    assert runner.snapshot()["restart_armed"] is True
     busy[0] = False
-    assert runner.apply()["restarted"] is True and calls == ["c" * 40, "quit"]
+    assert runner.check()["state"] == "restarting"  # the armed restart needs no second click
+    assert calls == ["c" * 40, "quit"]
 
 
 def test_unreadable_busy_probe_counts_as_casting(gate):
@@ -123,12 +126,15 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.equal(btn.dataset.updateReady,"cast");
   assert.match(attrs["aria-label"],/^Click For UI Restart\\. .*casting/);
   assert.deepEqual(sent,[]);
-  // the click is refused while the cast runs: no splash, message shown
-  applied=new Error("Casting or a transfer is active. SmoothCast restarts when it finishes.");
+  // a click during the cast arms the restart instead: no bounce, no splash, short message
+  applied={ok:true,restarted:false,armed:true,message:"Restart armed: it happens automatically when casting stops."};
+  payload={...base,state:"deferred",needs_restart:true,casting:true,restart_armed:true,home:{state:"deferred",headline:"Update prepared",action:"check"}};
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.match(line.textContent,/Casting or a transfer is active/);
+  assert.equal(btn.textContent,"Click For UI Restart");
+  assert.match(attrs["aria-label"],/^Click For UI Restart\\. Restart armed/);
+  assert.equal(line.textContent,"Restart armed: it happens automatically when casting stops.");
   // the cast ended: the click restarts behind the splash with drafts saved first
   applied={ok:true,restarted:true,message:"Restarting SmoothCast for the update…"};
   await btn.click();
