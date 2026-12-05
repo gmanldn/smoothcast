@@ -3844,13 +3844,14 @@ function syncMediaSession(s){
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
-      if(automatic&&!hit&&current===generation&&csrf===session&&input.value.trim()===q)
-        input.dispatchEvent(new Event("sc-youtube-miss"));
+      if(automatic&&current===generation&&csrf===session&&input.value.trim()===q)
+        input.dispatchEvent(new Event(hit?"sc-youtube-hit":"sc-youtube-miss"));
       if(pending)void drain();
     }
   }
   search.addEventListener("click",()=>request());
   input.addEventListener("sc-local-miss",()=>request(true));
+  input.addEventListener("sc-local-hit",()=>request(true));
 })();
 (()=>{
   const input=$("findInput"),button=$("magnetSearch"),auto=$("magnetAuto"),panel=$("magnetResultsPanel"),
@@ -4001,7 +4002,7 @@ function syncMediaSession(s){
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-youtube-miss",fallback);
-  input.addEventListener("sc-local-hit",fallback);
+  input.addEventListener("sc-youtube-hit",fallback);
   auto.addEventListener("change",()=>{
     try{localStorage.setItem("sc_magnet_fallback",auto.checked?"1":"0")}catch(_){}
     if(!auto.checked){invalidate();return}
