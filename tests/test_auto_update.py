@@ -594,6 +594,17 @@ def test_ready_fd_and_ready_notify_stay_mutually_exclusive(capsys):
     assert "argument --ready-notify: not allowed with argument --ready-fd" in capsys.readouterr().err
 
 
+def test_help_prints_wrapped_usage_and_hides_the_readiness_flags(monkeypatch, capsys):
+    # A narrow terminal forces usage wrapping, the path that asserted in argparse <= 3.11 (#3600).
+    monkeypatch.setenv("COLUMNS", "40")
+    with pytest.raises(SystemExit) as exit_info:
+        A.main(["--help"])
+    assert exit_info.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("usage:") and "--install-timer" in out
+    assert "--ready-fd" not in out and "--ready-notify" not in out
+
+
 def _fake_world(monkeypatch, tmp_path, pids):
     import types
     state = {"pids": list(pids), "intent": [], "events": []}
