@@ -12,7 +12,7 @@ receiver, multi-voter quorum or verification fences.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import math
 from typing import Literal
@@ -297,8 +297,6 @@ def admit_prepared_service(step: ServiceStep, *, expected: MediaHandoff,
     activation, under the reservation fence; do not interpret as restart
     authority for the casting process or a whole node.
     """
-    from dataclasses import replace
-
     if (not isinstance(expected, MediaHandoff) or not _valid_sha(expected.candidate_sha)
             or any(not isinstance(value, str) or not value or len(value) > 256
                    for value in (expected.operation, expected.service,
@@ -326,3 +324,104 @@ def admit_prepared_service(step: ServiceStep, *, expected: MediaHandoff,
                                      buffer_age_s=now - ack.sampled_at,
                                      handoff_budget_s=handoff_budget_s),
                               expected_sha=expected.candidate_sha)
+
+
+@dataclass(frozen=True)
+class MediaReservation:
+    """Owner-local state; serialize transitions with the live media mutation fence.
+
+    Sequence numbers never reset during a worker instance. A new instance must
+    have a new identity. Persist consumed operations before issuing a bounce;
+    this pure state machine is not itself a durable journal or an IPC authority.
+    """
+
+    worker_instance: str
+    serial: int = 0
+    phase: Literal["idle", "preparing", "ready", "activating", "recovery"] = "idle"
+    handoff: MediaHandoff | None = None
+    previous_sha: str | None = None
+    started_at: float = 0.0
+    deadline: float = 0.0
+    budget_s: float = 0.0
+    last_sample: float = -1.0
+    receipt: MediaReady | None = None
+
+    def _clear(self) -> MediaReservation:
+        return MediaReservation(self.worker_instance, self.serial)
+
+    def prepare(self, request: MediaHandoff, *, previous_sha: str, live_epoch: str,
+                now: float, ttl_s: float, budget_s: float) -> MediaReservation:
+        """Accept only the next owner-scoped operation, with a fixed bounded budget."""
+        if (self.phase != "idle" or not isinstance(request, MediaHandoff)
+                or request.worker_instance != self.worker_instance
+                or request.operation != str(self.serial + 1)
+                or request.media_epoch != live_epoch
+                or not all(isinstance(x, str) and 0 < len(x) <= 256 for x in
+                           (request.worker_instance, request.media_epoch, request.service))
+                or not _valid_sha(request.candidate_sha) or not _valid_sha(previous_sha)
+                or previous_sha == request.candidate_sha
+                or not all(_finite_seconds(x) for x in (now, ttl_s, budget_s))
+                or not 0 < budget_s < ttl_s <= 120.0
+                or not _finite_seconds(now + ttl_s) or now + ttl_s <= now):
+            return self
+        return MediaReservation(self.worker_instance, self.serial + 1, "preparing",
+                                request, previous_sha, now, now + ttl_s, budget_s)
+
+    def observe(self, *, now: float, live_epoch: str) -> MediaReservation:
+        """Expire unconsumed holds; uncertain consumed holds require reconciliation."""
+        if self.phase in ("idle", "recovery"):
+            return self
+        invalid = (not _finite_seconds(now) or now < self.started_at
+                   or now < self.last_sample or now >= self.deadline
+                   or live_epoch != self.handoff.media_epoch)
+        if invalid:
+            return replace(self, phase="recovery", receipt=None) if self.phase == "activating" else self._clear()
+        if self.phase == "ready" and (now - self.last_sample > 2.0
+                                      or self.receipt.expires_at - now <= self.budget_s
+                                      or self.receipt.buffered_s - (now - self.last_sample) <= self.budget_s):
+            return replace(self, phase="preparing", receipt=None)
+        return self
+
+    def acknowledge(self, ack: MediaReady, *, now: float, live_epoch: str) -> MediaReservation:
+        """Newer evidence replaces older evidence, including a worker's NOT READY."""
+        state = self.observe(now=now, live_epoch=live_epoch)
+        if (state.phase not in ("preparing", "ready") or not isinstance(ack, MediaReady)
+                or ack.handoff != state.handoff or not _finite_seconds(ack.sampled_at)
+                or not state.started_at <= ack.sampled_at <= now
+                or ack.sampled_at < state.last_sample):
+            return state
+        if ack.sampled_at == state.last_sample:
+            # Conflicting evidence at the same clock tick cannot re-arm a hold.
+            return state if ack == state.receipt else replace(state, phase="preparing", receipt=None)
+        usable = (ack.ready is True and _finite_seconds(ack.expires_at)
+                  and ack.expires_at <= state.deadline
+                  and ack.expires_at - now > state.budget_s
+                  and _finite_seconds(ack.buffered_s) and now - ack.sampled_at <= 2.0
+                  and ack.buffered_s - (now - ack.sampled_at) > state.budget_s)
+        return replace(state, phase="ready" if usable else "preparing",
+                       last_sample=ack.sampled_at, receipt=ack if usable else None)
+
+    def consume(self, request: MediaHandoff, step: ServiceStep, *, now: float,
+                live_epoch: str) -> MediaReservation:
+        """Only READY -> ACTIVATING authorises one attempt, after durable recording."""
+        state = self.observe(now=now, live_epoch=live_epoch)
+        if state.phase != "ready" or state.handoff != request:
+            return state
+        if not admit_prepared_service(step, expected=request, ack=state.receipt,
+                                      now=now, handoff_budget_s=state.budget_s).allowed:
+            return state
+        return replace(state, phase="activating", receipt=None)
+
+    def cancel(self, request: MediaHandoff) -> MediaReservation:
+        if self.handoff != request or self.phase not in ("preparing", "ready"):
+            return self
+        return self._clear()
+
+    def reconcile(self, request: MediaHandoff, *, loaded_sha: str | None,
+                  continuity_verified: bool) -> MediaReservation:
+        """Release only after exact candidate or rollback plus positive continuity proof."""
+        if self.handoff != request or self.phase not in ("activating", "recovery"):
+            return self
+        if continuity_verified is True and loaded_sha in (request.candidate_sha, self.previous_sha):
+            return self._clear()
+        return replace(self, phase="recovery", receipt=None)
