@@ -77,7 +77,7 @@ PANE = r"""() => {
   return {
     sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth
       + panel.scrollWidth - panel.clientWidth,
-    small: [...panel.querySelectorAll('button, input, a, [role=tab]')].filter(shown)
+    small: [...panel.querySelectorAll('button, input, select, a, [role=tab]')].filter(shown)
       .map(el => [el.getAttribute('aria-label') || el.textContent.trim().slice(0, 40),
                   Math.round(box(el).width), Math.round(box(el).height)])
       .filter(([, w, h]) => w < 44 || h < 44),
@@ -128,6 +128,24 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
                 "() => [...document.querySelectorAll('#mediaList button')].map(b => b.getAttribute('aria-label')).join('|')")
             assert pane["small"] == [], f"controls under 44 px on the Music tab: {pane['small'][:4]}"
 
+            # Sort and filter the loaded rows without losing pagination.
+            sort = page.locator("#mediaSort")
+            titles = page.locator("#mediaList .media-title strong")
+            sort.select_option("title-desc")
+            assert titles.first.inner_text() == "Track 00119"
+            page.locator("#mediaAvailability").select_option("unavailable")
+            _wait_rows(page, "n === 24")
+            assert page.locator("#mediaList .media-item.away").count() == 24
+            assert "24 shown of 120 loaded" in page.locator("#mediaStatus").inner_text()
+            page.locator("#mediaSource").select_option("shared")
+            _wait_rows(page, "n === 0")
+            assert not page.locator("#mediaMore").is_hidden()
+            page.locator("#mediaSource").select_option("all")
+            page.locator("#mediaAvailability").select_option("all")
+            sort.select_option("title")
+            _wait_rows(page, "n === 120")
+            assert titles.first.inner_text() == "Track 00000"
+
             page.locator("#mediaSearch").fill("00042")
             _wait_rows(page, "n === 1")
             assert page.evaluate(PANE)["tabs"][:2] == ["Video 1", "Music 1"], "search narrows every count"
@@ -146,6 +164,9 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaMore", "Show more keeps focus"
             assert page.evaluate(PANE)["sideways"] == 0
             assert ("video", 240, "") in library.calls, "paging asks the library for the next page only"
+            page.locator("#mediaSort").select_option("title-desc")
+            assert page.locator("#mediaList .media-title strong").first.inner_text().startswith("Film 00359")
+            assert "360 shown of 360 loaded" in page.locator("#mediaStatus").inner_text()
             ann.assert_clean()
     finally:
         room.close()
