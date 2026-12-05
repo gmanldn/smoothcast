@@ -70,6 +70,10 @@ SCENARIO = r"""
 const card=column.parentInserted;
 assert.ok(card,"card is inserted before the player column, not inside it");
 assert.equal(card.id,"getStarted");
+assert.equal(card.children[0].attrs.class,"get-started-head");
+assert.equal(card.children[0].children[1].id,"getStartedHide");
+assert.equal(card.children[0].children[1].attrs["aria-label"],"Dismiss getting started");
+assert.equal(card.children.length,3,"no redundant introduction or full-width dismissal row");
 // No timer: the status render syncs the card in the same frame as the player (#3396).
 assert.equal(intervals.length,0,"the card must not lag status on a timer");
 assert.equal(typeof window.scSyncGetStarted,"function");
