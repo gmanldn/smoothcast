@@ -69,6 +69,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Check for updates again.
   2. Use Copy diagnostics if it keeps happening.
 
+<a id="errors-app-update-scope-failed"></a>
+## `app.update_scope_failed`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not confirm which services the update needs to restart. It will use the conservative restart policy.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-app-update-prepare-failed"></a>
 ## `app.update_prepare_failed`
 
@@ -202,6 +211,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Free disk space on the computer running SmoothCast.
   2. Retry the upload.
+
+<a id="errors-upload-warm-failed"></a>
+## `upload.warm_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not prepare the upload fingerprint cache. A later lookup may take longer.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
 
 <a id="errors-upload-retention-sweep-failed"></a>
 ## `upload.retention_sweep_failed`
@@ -465,6 +483,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Install an FFmpeg build with the zscale and tonemap filters.
   2. Restart SmoothCast and choose the film again.
   3. Choose a non-HDR version of the film.
+
+<a id="errors-knowledge-harvest-failed"></a>
+## `knowledge.harvest_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save optional media probe knowledge. The file remains available for playback.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
 
 <a id="errors-media-probe-failed"></a>
 ## `media.probe_failed`

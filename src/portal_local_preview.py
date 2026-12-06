@@ -107,4 +107,6 @@ window.scLocalPreview={
 
 
 def panel_html() -> str:
-    return f"<style>{CSS}</style>{HTML}<script>{SCRIPT}</script>"
+    # Like the other inline components, retain an explicit script type.
+    # The bare script tag is reserved for the room controller's test boundary.
+    return f'<style>{CSS}</style>{HTML}<script type="text/javascript">{SCRIPT}</script>'
