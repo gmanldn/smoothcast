@@ -90,7 +90,7 @@ class MediaKnowledge:
                 provenance TEXT NOT NULL, observed_at REAL NOT NULL,
                 schema INTEGER NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS estimates_age ON estimates_v1(observed_at, identity)")
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - close SQLite handle before re-raising
             db.close()
             raise
         return db
