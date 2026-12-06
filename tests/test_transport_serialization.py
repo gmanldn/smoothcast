@@ -25,7 +25,7 @@ def fixture(mode="direct", *, paused=False, real_deferred_seek=False, real_resta
     source = "class Transport:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(methods[name]), "    ")
         for name in ("toggle_play", "seek_to", "stop_stream", "_defer_seek",
-                     "_retry_deferred_seek", "_detect_external", "_restart_at")
+                     "_retry_deferred_seek", "_restart_at")
     )
     jobs = []
     timers = []
@@ -158,7 +158,7 @@ def takeover(window):
         "content_id": "http://192.168.1.50:8767/other.m3u8",
     }
     window.device_state = "PLAYING"
-    window._detect_external()
+    window.external = True
 
 
 @requires_gui_modules("cast_discovery.py")
