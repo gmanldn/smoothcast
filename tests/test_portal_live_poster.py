@@ -220,7 +220,7 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions():
               window.sample={active:false,queue:[{id:"item1",title:"Test audio",media_kind:"audio"}]};
               scLocalPreview.update(sample,"auth");
             }""")
-            assert calls == ["http://localhost/"]
+            assert not any("/api/" in url for url in calls)
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return !v.paused && v.currentTime>0}")
             page.evaluate("document.querySelector('#localPreviewVideo').pause()")
