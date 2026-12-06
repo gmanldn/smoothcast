@@ -312,7 +312,7 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     room_reset = _fn("resetRoomNameEdit")
     assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
     assert 'id="queueHeading" tabindex="-1"' in portal._HTML
-    assert '">Up Next</h2>' in portal._HTML
+    assert '">Queue</h2>' in portal._HTML
     assert portal._HTML.index('id="queue"') < portal._HTML.index('id="selectVisibleQueue"')
     assert 'id="homeHeading" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
@@ -737,7 +737,8 @@ def test_optional_panels_are_dashboard_children_and_not_login_siblings():
     assert document.parents["uploadCard"] == "queueContribution"
     assert document.parents["linkAcquisition"] == "queueContribution"
     assert document.parents["videoFile"] == "uploadCard"
-    assert document.parents["transferJourney"] == "uploadCard"
+    assert document.parents["queueTransferDiagnostics"] == "uploadCard"
+    assert document.parents["transferJourney"] == "queueTransferDiagnostics"
     assert document.parents["linkForm"] == "linkAcquisition"
     assert document.parents["login"] is None  # main has no id; login is outside dashboard
     assert '#dashboard>#screensPanel' in portal._HTML
@@ -1033,9 +1034,12 @@ class Node{
   constructor(){this.children=[];this.dataset={};this.textContent="";this.hidden=false;this.max=1;this.value=0;this.className=""}
   get firstChild(){return this.children[0]||null}
   append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n)}}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes)}
   setAttribute(){}
   addEventListener(){}
   getAttribute(){return null}
+  hasAttribute(name){return name==="value"&&this.value!==undefined}
+  removeAttribute(name){if(name==="value")this.value=undefined}
   querySelectorAll(){return this.children.filter(n=>n.className.includes("pinned"))}
   querySelector(){return null}
   insertBefore(n,b){moves++;if(n.parent)n.remove();n.parent=this;this.children.splice(b?this.children.indexOf(b):this.children.length,0,n)}
@@ -1053,7 +1057,7 @@ const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].m
 const $=id=>header.get(id)||null;
 const monitorText=(id,text)=>{const node=$(id);if(node)node.textContent=String(text)};
 const requestAnimationFrame=f=>{f();return 0};
-const mediaKindLabel=x=>x,fileUnits=x=>String(x);
+const mediaKindLabel=x=>x||"",fileUnits=x=>String(x);
 const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"",clock=x=>String(x),performance={now:()=>0};
 let cancelUpload=false,batchTotal=0;
 """
@@ -1063,6 +1067,7 @@ const b={...a,id:"b",title:"Second",intent:"queue"};
 const q=queueElement;
 renderRoomTransfers({room_transfers:[a,b]});
 const first=q.children[0],second=q.children[1],count=made,initialMoves=moves;
+const facts=first.children[3].children[0],progressCell=facts.children[1];
 assert.equal(first.children[1].firstChild.textContent,"Uploading 0%");
 assert.equal($("barTransfers").hidden,false);
 assert.equal($("barTransferCount").textContent,"2 ↑");
@@ -1073,6 +1078,9 @@ assert.equal(badgeWrites,writes,"an unchanged repaint must not rewrite the heade
 renderRoomTransfers({room_transfers:[{...a,received:60,stage:"receiving"},b]});
 assert.equal(made,count);assert.equal(moves,initialMoves);
 assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
+assert.equal(first.children[3].children[0],facts);
+assert.equal(facts.children[1],progressCell);
+assert.match(progressCell.children[1].textContent,/60%/);
 assert.equal(first.children[1].firstChild.textContent,"Uploading 60%");
 assert.equal($("barTransferProgress").textContent,"30%");
 renderRoomTransfers({room_transfers:[b]});
@@ -1258,7 +1266,7 @@ def test_web_skip_thirty_buttons_are_wired_to_fenced_seek():
 
 def test_empty_states_tell_new_guests_what_to_do_next():
     source = portal._page().decode("utf-8")
-    up_next = "Up Next is empty. Add a file, link or media below."
+    up_next = "Queue is empty. Add media below."
     # The static markup and the JS renderer must agree so the text never flickers.
     assert source.count(up_next) == 2
     assert "Nothing in Up Next yet" not in source

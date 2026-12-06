@@ -1157,9 +1157,17 @@ function queueTransferFacts(row,rate,label){
 }
 function appendQueueFacts(node,facts){
   const key=JSON.stringify(facts);if(node.dataset.facts===key)return;node.dataset.facts=key;
-  const grid=document.createElement("dl");grid.className="queue-facts";
-  for(const [name,value] of facts){const cell=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=name;dd.textContent=value;cell.append(dt,dd);grid.append(cell)}
-  node.replaceChildren(grid);
+  let grid=node.children[0];
+  if(!grid){grid=document.createElement("dl");grid.className="queue-facts";node.append(grid)}
+  if(grid.children.length!==facts.length){
+    const cells=facts.map(()=>{const cell=document.createElement("div");cell.append(document.createElement("dt"),document.createElement("dd"));return cell});
+    grid.replaceChildren(...cells);
+  }
+  facts.forEach(([name,value],i)=>{
+    const [dt,dd]=grid.children[i].children;
+    if(dt.textContent!==name)dt.textContent=name;
+    if(dd.textContent!==value)dd.textContent=value;
+  });
 }
 function paintIncoming(){
   const q=queueElement;if(!q)return;
