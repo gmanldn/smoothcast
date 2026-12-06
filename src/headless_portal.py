@@ -313,7 +313,11 @@ class HostedPortal:
         self.on_pin_rotated: Callable[[str], object] | None = None
         self.server.pin_rotated = self._pin_rotated
         self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit, still_lookup=host._still_lookup)
-        self.server.cover_bridge = portal_cover.CoverBridge(host._cover_submit)
+        from portal_cover_cache import PreparedCoverCache
+
+        host._prepared_covers = PreparedCoverCache()
+        self.server.cover_bridge = portal_cover.CoverBridge(
+            host._cover_submit, resolve=host._prepared_covers.resolve)
         host._portal = SimpleNamespace(server=self.server)
         host.enable_queue_crawl_from_env()
         self.publish()
