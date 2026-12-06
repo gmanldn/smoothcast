@@ -61,7 +61,9 @@ class UploadProbe:
         try:
             self.keys.get(path)
         except Exception:  # noqa: BLE001 - warming is best effort
-            pass
+            import error_log
+            error_log.log_throttled("upload.warm", "Upload fingerprint warm-up failed",
+                                    code="upload.warm_failed")
 
     # -- tiers (index lookups only) --------------------------------------
     def _own_upload(self, owner: str, key: str, size: int) -> dict | None:

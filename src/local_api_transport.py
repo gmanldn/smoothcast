@@ -144,7 +144,7 @@ class LocalApiServer:
                 "local-api", self._scope, lambda _scope: self._serve(), thread_name="local-api")
             if self._thread is None:
                 raise RuntimeError("local API listener worker unavailable")
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - close listener state before re-raising
             self.close()
             raise
         return self
@@ -230,7 +230,7 @@ class LocalApiServer:
                 worker = task_runtime.shared().spawn_daemon(
                     "local-api-client", self._scope, lambda _scope, c=conn: self._client(c),
                     thread_name="local-api-client", run_after_cancel=True)
-            except BaseException:
+            except BaseException:  # noqa: BLE001 - close accepted socket before re-raising
                 conn.close()
                 raise
             if worker is None:

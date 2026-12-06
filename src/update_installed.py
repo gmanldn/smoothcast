@@ -393,7 +393,10 @@ class InstalledRunner:
                     elif value == "core" and reason == "loaded_path_changed":
                         scope = "core"
             except Exception:  # noqa: BLE001 - advisory proof is unavailable
-                pass
+                import error_log
+                error_log.log_throttled("update.scope_classify",
+                                        "Advisory update scope classification failed; assuming restart may be needed.",
+                                        code="app.update_scope_failed")
         self._set("available", "A newer build is downloaded and ready; installing takes a moment.",
                   1, tip, target_version, candidate_label, restart_scope=scope)
         return self.snapshot()

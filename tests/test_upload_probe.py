@@ -201,3 +201,19 @@ def test_manager_reusable_lists_only_the_owners_live_finished_uploads(tmp_path):
     add("e" * 32, "alice", 11)
     assert manager.reusable("alice", 10) == [("a" * 32, tmp_path / "f")]
     assert manager.reusable("", 10) == [] and manager.reusable("alice", "10") == []
+
+
+def test_warm_failure_logs_coded_diagnostic(tmp_path, monkeypatch):
+    import error_log
+
+    logged = []
+    monkeypatch.setattr(error_log, "log_throttled",
+                        lambda key, msg, *, code, interval=60.0: logged.append((key, code)))
+
+    class BrokenKeys:
+        def get(self, _path):
+            raise OSError("disk error")
+
+    probe = make(tmp_path, keys=BrokenKeys())
+    probe.warm(tmp_path / "missing.mkv")
+    assert logged == [("upload.warm", "upload.warm_failed")]
