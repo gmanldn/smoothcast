@@ -136,10 +136,13 @@ def file_generation(info: os.stat_result) -> str:
 def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
                  head: bool = False,
                  mesh_generation: bool = False,
+                 expected_generation: str | None = None,
                  write_headers: Callable[[int, dict], None]) -> None:
     """Send one file (or one byte range of it) to *handler*'s socket."""
     file, size = open_regular(path)
     with file:
+        if expected_generation is not None and file_generation(os.fstat(file.fileno())) != expected_generation:
+            raise MediaError(409, "Local preview source changed")
         try:
             span = parse_range(handler.headers.get("Range"), size)
         except MediaError as exc:
