@@ -230,6 +230,7 @@ class QueueCrawler:
             self.store.put(job.key, summary)
         job.summary = summary
         if self._prepare is not None and not job.prepared:
+            self._changed()  # publish the duration before optional artwork work
             if cancelled():
                 return
             if not self._allowed():
