@@ -378,3 +378,37 @@ def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_rec
     assert promote.index('"$STRICT_RELEASE" != success') < promote.index('promote "${common[@]}"')
     assert '--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE"' in promote
     assert "strict qualification cannot seed a baseline" in promote
+
+
+def test_incomplete_admitted_run_reports_without_artifacts_or_promotion(monkeypatch):
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: test)
+    monkeypatch.setattr(pt, "git", lambda *args: "42")
+    monkeypatch.setattr(pt, "_tracking_issues", lambda repo: [2142])
+    def no_judge(*args):
+        pytest.fail("incomplete lanes cannot be judged as complete")
+    monkeypatch.setattr(pt, "judge", no_judge)
+    writes = []
+    monkeypatch.setattr(pt, "api", lambda path, method="GET", payload=None:
+                        writes.append((path, method, payload)))
+    assert pt.main(["red", "--sha", sha, "--run-url", "run",
+                    "--lane", "regressions=failure", "--lane", "browser=cancelled",
+                    "--lane", "promotion=skipped", "--run-id", "42", "--evidence-dir", "missing"]) == 0
+    assert len(writes) == 1
+    path, method, payload = writes[0]
+    assert path.endswith("/issues/2142") and method == "PATCH"
+    assert "qualification was incomplete" in payload["body"]
+    assert "browser: cancelled; no qualification evidence" in payload["body"]
+    assert "promotion: skipped; no qualification evidence" in payload["body"]
+
+
+def test_incomplete_report_never_attempts_a_promotion_or_runs_on_idle_ticks():
+    text = workflow("qualify-test.yml")
+    report = text.split("\n  report-incomplete:\n", 1)[1].split("\n  mark:\n", 1)[0]
+    assert "needs.plan.outputs.qualify == 'true'" in report
+    assert "needs.promote.result == 'skipped'" in report
+    assert "promote_test.py red" in report
+    assert "promote_test.py promote" not in report
+    assert "download-artifact" not in report
+    assert "exit 1" in report
+    assert "cancel-in-progress: false" in text
