@@ -14,7 +14,7 @@ CSS = """
 
 HTML = """
 <div id="localPreview" hidden role="group" aria-label="Local playback on this device">
-<video id="localPreviewVideo" controls playsinline preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
+<video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
 <button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play here</button>
 <button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
@@ -60,7 +60,9 @@ async function begin(){
     const reply=await fetch(url,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
     if(!reply.ok)throw new Error(reply.status===415?"This format needs conversion for local playback.":"Local media unavailable. Check the queue.");
     const d=await reply.json();
-    if(token!==epoch||controller.signal.aborted)return;
+    if(token!==epoch)return;
+    if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
+    clearTimeout(timer);
     if(!d.ok||typeof d.generation!=="string"||!/^[0-9a-f]{64}$/.test(d.generation)
         ||typeof d.mime!=="string"||!video.canPlayType(d.mime))throw new Error("This browser needs a converted preview for this media.");
     startAt=selected.position;
