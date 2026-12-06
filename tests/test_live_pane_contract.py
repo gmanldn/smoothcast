@@ -205,11 +205,13 @@ def test_R1_live_pane_has_preview_window_start_end_and_playhead(pane):
       const vis = id => { const e = document.getElementById(id); if (!e || e.hidden) return false;
         const r = e.getBoundingClientRect(); return card.contains(e) && r.width > 0 && r.height > 0; };
       const r = document.getElementById('livePoster').getBoundingClientRect();
-      return {poster: vis('livePoster'), start: vis('elapsed'), end: vis('duration'), playhead: vis('seek'),
+      return {poster: vis('livePoster'), start: vis('timelineStart'), position: vis('elapsed'), end: vis('duration'), playhead: vis('seek'),
               w: r.width, h: r.height}; })()""")
-    assert box["poster"] and box["start"] and box["end"] and box["playhead"], box
-    assert 100 < box["w"] <= 400, box  # small
+    assert box["poster"] and box["start"] and box["position"] and box["end"] and box["playhead"], box
+    assert 100 < box["w"] <= 440, box
+    assert pane.page.locator("#timelineStart").inner_text() == "0:00"
     assert pane.page.evaluate("document.getElementById('duration').textContent") == "1:30:00"
+    assert float(pane.page.locator("#seek").evaluate("(e)=>parseFloat(e.style.getPropertyValue('--sc-seek-fill'))")) > 0
 
 
 def test_R2_playhead_moves_live_for_local_files(pane):
@@ -332,17 +334,30 @@ def test_idle_preview_stays_visible_and_playback_precedes_onboarding(pane):
         return result
     pane.room.rig.server.dispatch = dispatch
     _refresh(pane)
-    _wait(pane, "document.getElementById('livePoster').getAttribute('aria-label') === 'Preview: no media loaded'")
-    for width in (390, 1000, 1440):
+    _wait(pane, "document.getElementById('livePoster').dataset.idle === 'true'")
+    widths = []
+    for width in (320, 390, 768, 1000, 1440):
         pane.page.set_viewport_size({"width": width, "height": 800})
         layout = pane.page.evaluate("""() => {
           const rect = id => document.getElementById(id).getBoundingClientRect();
           const p = rect('playback'), art = rect('livePoster'), first = rect('getStarted');
+          const overview=document.querySelector('#playback .np-overview').getBoundingClientRect();
           return {player:p.top, art:art.top, artBottom:art.bottom, setup:first.top,
-                  width:art.width, pageWidth:document.documentElement.scrollWidth, inner:innerWidth,
+                  width:art.width,height:art.height,overview:overview.width,
+                  pageWidth:document.documentElement.scrollWidth, inner:innerWidth,
                   timeline:document.querySelector('#playback .np-timeline').getBoundingClientRect().top};
         }""")
-        assert 100 < layout["width"] <= 240
+        widths.append(layout["width"])
+        assert 100 < layout["width"] <= layout["overview"], layout
+        assert abs(layout["width"] / layout["height"] - 16 / 9) < .08, layout
+        if width <= 640:
+            assert abs(layout["width"] - layout["overview"]) < 2, layout
         assert layout["pageWidth"] <= layout["inner"]
         assert layout["player"] < layout["setup"]
         assert layout["artBottom"] <= layout["timeline"]
+    assert widths[-1] > widths[0], widths
+    brand = pane.page.locator("#livePoster .lp-brand-mark")
+    assert brand.is_visible()
+    pane.page.emulate_media(reduced_motion="reduce")
+    assert brand.evaluate("(e)=>getComputedStyle(e).animationName") == "none"
+    assert pane.page.locator("#timelineStart").inner_text() == "—"
