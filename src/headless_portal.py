@@ -24,6 +24,7 @@ import headless_portal_room
 import portal
 import portal_commands
 import portal_cover
+import portal_cover_cache
 import portal_preview
 import portal_dispatch
 import portal_loopback
@@ -76,6 +77,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._closing = False
         self._portal: object | None = None
         self._preview_scope = None
+        self._prepared_covers: portal_cover_cache.PreparedCoverCache | None = None
         self.queue_durations: dict = {}
         self.on_queue_change: Callable[[], object] = lambda: None  # the daemon saves its checkpoint
         self.on_queue_delivery: Callable[[str], bool] | None = None
@@ -313,7 +315,9 @@ class HostedPortal:
         self.on_pin_rotated: Callable[[str], object] | None = None
         self.server.pin_rotated = self._pin_rotated
         self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit, still_lookup=host._still_lookup)
-        self.server.cover_bridge = portal_cover.CoverBridge(host._cover_submit)
+        prepared = host._prepared_covers = portal_cover_cache.PreparedCoverCache()
+        self.server.cover_bridge = portal_cover.CoverBridge(
+            host._cover_submit, resolve=prepared.resolve)
         host._portal = SimpleNamespace(server=self.server)
         host.enable_queue_crawl_from_env()
         self.publish()

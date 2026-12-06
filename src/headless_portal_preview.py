@@ -129,9 +129,24 @@ class HeadlessPreviewMixin:
         self._queue_crawler = crawler or queue_crawl.QueueCrawler(
             queue_crawl.thread_submit,
             busy=lambda: self._closing or bool(self.owner.loading()),
-            on_change=self._publish_portal_status)
+            on_change=self._publish_portal_status,
+            prepare=self._prepare_queue_cover)
         self._crawl_last = None
         self._crawl_sync()
+
+    def _prepare_queue_cover(self, path, summary, cancelled) -> None:
+        """Reuse the Live cover resolver on the existing low-priority crawl worker."""
+        cache = getattr(self, "_prepared_covers", None)
+        if cache is None or cancelled() or self._closing:
+            return
+        from pathlib import Path
+        from video_settings import VideoSettings
+
+        source = Path(path)
+        title, year = portal_cover.parse_title(source.name)
+        cover = portal_cover.Cover(source, title, year, summary.video_stream is None,
+                                   VideoSettings.from_config(self.cfg).show_cover_art)
+        cache.resolve(cover, cancelled=lambda: cancelled() or self._closing)
 
     def enable_queue_crawl_from_env(self) -> None:
         """Tests never crawl real media unless asked; SMOOTHCAST_QUEUE_CRAWL=0 opts out."""
