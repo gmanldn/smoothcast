@@ -180,3 +180,63 @@ def test_preview_session_and_scrub_retries_are_independent():
             assert page.evaluate("calls.length") == count
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_local_browser_preview_plays_and_scrubs_without_room_actions():
+    """Real native audio decoding through a fake same-origin media endpoint."""
+    import wave
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\0\0" * 80000)
+    audio = output.getvalue()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            calls = []
+
+            def route(request):
+                url = request.request.url
+                calls.append(url)
+                if url == "http://localhost/":
+                    request.fulfill(content_type="text/html", body=local.panel_html())
+                elif url.endswith("?preview=1"):
+                    request.fulfill(json={"ok": True, "generation": "a" * 64, "mime": "audio/wav"})
+                elif url.endswith("&generation=" + "a" * 64):
+                    request.fulfill(content_type="audio/wav", body=audio)
+                else:
+                    request.abort()
+
+            page.route("**/*", route)
+            page.goto("http://localhost/")
+            page.evaluate("""() => {
+              window.sample={active:false,queue:[{id:"item1",title:"Test audio",media_kind:"audio"}]};
+              scLocalPreview.update(sample,"auth");
+            }""")
+            assert calls == ["http://localhost/"]
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return !v.paused && v.currentTime>0}")
+            page.evaluate("document.querySelector('#localPreviewVideo').pause()")
+            page.evaluate("document.querySelector('#localPreviewVideo').currentTime=4")
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused && !v.seeking && Math.abs(v.currentTime-4)<.1}")
+            page.locator("#localPreviewStop").click()
+            assert page.locator("#localPreviewVideo").is_hidden()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+            assert all("/api/action" not in url and "/api/screens" not in url for url in calls)
+            page.evaluate("scLocalPreview.update({...sample,external_view:true},'auth')")
+            assert page.locator("#localPreview").is_hidden()
+            page.evaluate("scLocalPreview.update(sample,'auth')")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("() => scLocalPreview.active()")
+            page.evaluate("scLocalPreview.update(sample,null)")
+            assert page.locator("#localPreview").is_hidden()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+        finally:
+            browser.close()
