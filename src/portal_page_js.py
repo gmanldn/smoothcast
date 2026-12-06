@@ -3644,7 +3644,7 @@ function bindMediaSession(){
   set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10)))});
   set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
 }
-window.addEventListener("sc-local-preview-change",()=>syncMediaSession(shortcutState));
+window.addEventListener("sc-local-preview-change",()=>{if(csrf&&!stalePage)syncMediaSession(shortcutState)});
 function mediaAudio(){
   if(!MEDIA.audio){const a=new Audio("/silence.wav");a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
   return MEDIA.audio;
