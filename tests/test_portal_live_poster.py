@@ -262,3 +262,21 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             assert not page.locator("#localPreviewVideo").get_attribute("src")
         finally:
             browser.close()
+
+
+def test_local_preview_component_preserves_served_room_controller_script_boundary():
+    """The security/upload Node harnesses execute the bare room script, not a component."""
+    import portal
+    import portal_local_preview
+
+    component = portal_local_preview.panel_html()
+    assert "<script>" not in component
+    assert '<script type="text/javascript">' + portal_local_preview.SCRIPT + "</script>" in component
+    page = portal._HTML
+    source = page.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert "function refresh(" in source
+    assert "function applyStatus(" in source
+    assert "async function sendChunk(" in source
+    assert "window.scLocalPreview?.update(s,csrf)" in source
+    assert "window.scLocalPreview={" not in source
+    assert page.index(component) < page.index("<script>")
