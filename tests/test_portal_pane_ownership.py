@@ -9,7 +9,6 @@ as ``test_live_pane_contract.py``); no receiver, no desktop display.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
 
