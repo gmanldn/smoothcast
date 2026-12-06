@@ -152,6 +152,7 @@ def test_portal_server_scope_is_cancelled_when_stopped():
 def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
+    script += source[source.index("function queueTransferFacts("):source.index("function paintIncoming(){")]
     harness = r"""
 const assert = require("node:assert/strict");
 let textWrites=0,attributeWrites=0,replacements=0;
