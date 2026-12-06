@@ -66,15 +66,19 @@ def _read(path: Path) -> Art | None:
     return Art(data, mime) if mime else None
 
 
-def find_art(cover: Cover, *, embedded=None) -> Art | None:
-    """Sidecar, embedded audio art or one bounded non-black video still."""
+def find_sidecar(cover: Cover) -> Art | None:
+    """Sidecar precedence is path-specific, so always check it afresh."""
     folder, stem = cover.path.parent, cover.path.stem
     for name in (f"{stem}-poster", stem, *_STEMS):
         for ext in _EXTS:
             art = _read(folder / (name + ext))
             if art is not None:
                 return art
-    # No artwork: decode only once, on the existing bounded cover worker.
+    return None
+
+
+def generate_art(cover: Cover, *, embedded=None) -> Art | None:
+    """One bounded local decode; no sidecar lookup or remote acquisition."""
     # For audio, never decode a motion-video frame; honour the cover setting.
     if cover.audio and not cover.embedded:
         return None
@@ -91,6 +95,11 @@ def find_art(cover: Cover, *, embedded=None) -> Art | None:
         return None
     mime = _sniff(data) if isinstance(data, bytes) and len(data) <= MAX_ART_BYTES else None
     return Art(data, mime) if mime else None
+
+
+def find_art(cover: Cover, *, embedded=None) -> Art | None:
+    """Sidecar, embedded audio art or one bounded non-black video still."""
+    return find_sidecar(cover) or generate_art(cover, embedded=embedded)
 
 
 class CoverBridge:

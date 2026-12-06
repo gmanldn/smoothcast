@@ -298,3 +298,32 @@ def test_dedicated_worker_admission_uses_runtime(monkeypatch):
     assert ran == [True]
     runtime.spawn_daemon = lambda *args, **kw: None
     assert queue_crawl.thread_submit(lambda: None) is False
+
+
+def test_preparation_runs_after_probe_before_stills_and_only_once_per_job(tmp_path):
+    env = Env(tmp_path)
+    events = []
+    env.crawler._prepare = lambda path, summary, cancelled: events.append(
+        (path, summary.duration, cancelled(), len(env.decodes)))
+    env.crawler.sync(["/m/a.mkv"])
+    assert events == [("/m/a.mkv", 60.0, False, 0)]
+    env.crawler.sync(["/m/a.mkv"])
+    assert len(events) == 1 and env.crawler.status("/m/a.mkv")["state"] == "ready"
+
+
+def test_removed_queued_item_never_prepares_art(tmp_path):
+    env = Env(tmp_path, inline=False)
+    events = []
+    env.crawler._prepare = lambda *args: events.append(args)
+    env.crawler.sync(["/m/a.mkv"])
+    env.crawler.sync([])
+    env.run_tasks()
+    assert not events
+
+
+def test_optional_preparation_failure_preserves_duration_and_stills(tmp_path):
+    env = Env(tmp_path)
+    env.crawler._prepare = lambda *args: 1 / 0
+    env.crawler.sync(["/m/a.mkv"])
+    assert env.crawler.status("/m/a.mkv")["state"] == "ready"
+    assert len(env.decodes) == N
