@@ -1,7 +1,7 @@
 """Remote copy receipts are separate from queue membership and fence revoked sessions."""
 from types import SimpleNamespace
 
-from cast_portal_queue import PortalQueueMixin
+from cast_portal_queue import PortalQueueMixin, portal_queue_id
 
 
 class Host(PortalQueueMixin):
@@ -56,3 +56,22 @@ def test_copy_failure_is_reported_without_private_exception():
     assert not host.queue
     assert host._portal_copy_status()[0]["stage"] == "failed"
     assert "secret" not in str(host._portal_copy_status())
+
+
+def test_copy_progress_and_completion_correlate_by_queue_identity():
+    host = Host()
+    def fetch(*args, progress, **kwargs):
+        progress(None, None, "Peer 2")
+        progress(40, 100, "Peer 2")
+        row, = host._portal_copy_status()
+        assert (row["received"], row["size"], row["origin"]) == (40, 100, "Peer 2")
+        progress(100, 100, "Peer 2")
+        return "/private/film.mkv"
+    host._mesh_library.fetch_remote = fetch
+    host._portal_fetch_remote("key", "Alex", "session")
+    host.done(host.work())
+    row, = host._portal_copy_status()
+    assert row["stage"] == "ready"
+    assert row["queue_id"] == portal_queue_id(host.queue[0])
+    assert row["size"] == row["received"] == 100
+    assert "/private/" not in str(row)

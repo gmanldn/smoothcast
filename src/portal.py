@@ -1167,6 +1167,17 @@ class _Handler(BaseHTTPRequestHandler):
         state["queue"] = merged
         uploads = self.server.uploads
         state["room_transfers"] = uploads.room_transfers() if uploads is not None else []
+        receipts = uploads.room_queue_receipts(live_ids) if uploads is not None else {}
+        for copy in state.get("library_copies") or []:
+            if (isinstance(copy, dict) and copy.get("stage") == "ready"
+                    and isinstance(copy.get("queue_id"), str) and copy["queue_id"] in live_ids):
+                receipts.setdefault(copy["queue_id"], {
+                    "stage": "ready", "size": copy.get("size"),
+                    "received": copy.get("received"), "source": copy.get("origin"),
+                })
+        for item in merged:
+            if item["id"] in receipts:
+                item["transfer_receipt"] = receipts[item["id"]]
         state["room"] = self.server.room.snapshot(participant_id)
         state["room"]["can_rename"] = host
         # Role only (#708): which people are the host computer's own browser, never an address.
