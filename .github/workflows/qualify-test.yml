@@ -332,6 +332,42 @@ jobs:
           # 10 means test already contains this commit: success, nothing to do.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi
 
+  # An admitted run with cancelled/skipped child lanes is not a qualification.
+  # Keep the blocker current even when promote was correctly refused; do not
+  # attempt to download missing artefacts or move any branch.
+  report-incomplete:
+    name: Record incomplete qualification (no promotion)
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote]
+    if: >-
+      always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
+      needs.promote.result == 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Record the actual incomplete lanes against the pinned candidate
+        env:
+          GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; incomplete qualification not recorded"; exit 1; }
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/ci/promote_test.py red --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
+            --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
+            --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
+            --lane "promotion=skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::error::Qualification incomplete; test was not promoted"
+          exit 1
+
   # Every open ticket whose commits this green run covered is told so, once.
   # Only after the lanes passed and test was promoted; the run stays the evidence.
   mark:

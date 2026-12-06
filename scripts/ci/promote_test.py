@@ -174,7 +174,9 @@ def issue_body(*, sha: str, test: str, behind: int, run_url: str, lanes: dict[st
                new_failures: Optional[dict] = None, reasons: Optional[list] = None) -> str:
     """Single tracking issue body, rewritten in place on every red run. Pure."""
     lines = [
-        "The newest fully tested `develop` commit could not advance `test`.",
+        ("The admitted `develop` qualification was incomplete; `test` did not advance."
+         if any(result not in ("success", "failure") for result in lanes.values())
+         else "The newest fully tested `develop` commit could not advance `test`."),
         "",
         f"- Failing commit: `{sha}`",
         f"- Last promoted (test): `{test}`",
@@ -731,7 +733,13 @@ def cmd_red(args) -> int:
     if test is None:
         raise PromoteError("the test branch does not exist; the owner must seed it")
     behind = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
-    verdict = judge(args, sha, test, lanes) if args.run_id is not None and args.evidence_dir else None
+    incomplete = [f"{name}: {result}; no qualification evidence"
+                  for name, result in sorted(lanes.items())
+                  if result not in ("success", "failure")]
+    if incomplete:
+        verdict = qb.Verdict(False, incomplete)
+    else:
+        verdict = judge(args, sha, test, lanes) if args.run_id is not None and args.evidence_dir else None
     body = issue_body(sha=sha, test=test, behind=behind, run_url=args.run_url, lanes=lanes,
                       new_failures=verdict.new if verdict else None,
                       reasons=verdict.reasons if verdict else None)
