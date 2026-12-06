@@ -38,7 +38,8 @@ nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);margin:var(--sc-space-md)
 
 /* Guest-first room layout: semantic tokens, progressive disclosure and touch-safe help. */
 [hidden]{display:none!important}
-main{max-width:1120px;padding:clamp(var(--sc-space-md),3vw,28px)}
+/* Owner request: every pane fills the window width instead of a centred 1120px column. */
+main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 .site-mark{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:var(--sc-radius-md);background:var(--accent);color:var(--on-accent);font-size:1.6rem;font-weight:800}
 .eyebrow{font-size:.74rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 #login{max-width:660px;margin:24px auto}
