@@ -9,6 +9,7 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
+  window.scLocalPreview?.reset();
   stopPlayhead();
   roomEvents.stop();
   void syncRemoteWakeLock();
@@ -251,6 +252,7 @@ async function rejoinAfterRestart(saved){
 function expireSession(){
   stopPlayhead();playhead=null;transportRollback=null;
   csrf="";forgetLiveSnapshot();
+  window.scLocalPreview?.reset();
   resetProfileEdit();
   resetRoomNameEdit();
   roomEvents.stop();
@@ -1417,6 +1419,7 @@ function applyStatus(d){
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
+    window.scLocalPreview?.update(s,csrf);
     syncExternalAcquire(raw);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
@@ -1553,6 +1556,7 @@ function paintLiveSnapshot(s){
   renderPlaybackToggle(s.state);
   document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
   window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
+  window.scLocalPreview?.reset();
   return true;
 }
 function clearLiveSnapshotMarker(){const card=$("playback");if(card&&card.dataset.stale){card.classList.remove("is-stale");delete card.dataset.stale}}
@@ -2135,7 +2139,8 @@ for(const [id,action] of extraTransportControls){
 }
 window.addEventListener("keydown",event=>{
   if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
+  if(window.scLocalPreview?.active())return; // local preview must never trigger room shortcuts
+  if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,video,audio,[contenteditable],[role=textbox],[role=slider]"))return;
   if($("shortcutsHelp").open)return;
   const key=event.key.length===1?event.key.toLowerCase():event.key;
   const shortcut=shortcutMap.get(key);
@@ -3630,7 +3635,7 @@ function bindMediaSession(){
   const ms=navigator.mediaSession,state=()=>shortcutState||{};
   const set=(name,fn)=>{try{ms.setActionHandler(name,fn)}catch(_){}};
   // An external cast allows only what its receiver reports (#2076).
-  const ok=a=>{const s=state();return !s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false)};
+  const ok=a=>{if(window.scLocalPreview?.active())return false;const s=state();return !s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false)};
   set("play",()=>{if(ok("play_pause")&&state().state!=="PLAYING")act("play_pause")});
   set("pause",()=>{if(ok("play_pause")&&state().state==="PLAYING")act("play_pause")});
   set("nexttrack",()=>{if(ok("next"))act("next")});
@@ -3639,6 +3644,7 @@ function bindMediaSession(){
   set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10)))});
   set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
 }
+window.addEventListener("sc-local-preview-change",()=>{if(csrf&&!stalePage)syncMediaSession(shortcutState)});
 function mediaAudio(){
   if(!MEDIA.audio){const a=new Audio("/silence.wav");a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
   return MEDIA.audio;
@@ -3646,6 +3652,7 @@ function mediaAudio(){
 function syncMediaSession(s){
   if(!mediaSupported()||!lockControlsOn()||!s)return;
   const ms=navigator.mediaSession,playing=s.state==="PLAYING";
+  if(window.scLocalPreview?.active()){if(MEDIA.audio)MEDIA.audio.pause();ms.playbackState="none";ms.metadata=null;return}
   const active=playing||s.state==="PAUSED"||s.state==="BUFFERING";
   if(!s.title||!active){
     ms.playbackState="none";if(MEDIA.audio)MEDIA.audio.pause();return;

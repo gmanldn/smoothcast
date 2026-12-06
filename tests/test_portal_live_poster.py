@@ -180,3 +180,85 @@ def test_preview_session_and_scrub_retries_are_independent():
             assert page.evaluate("calls.length") == count
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("kind", ["audio", "video"])
+def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, kind):
+    """Real native decoding through a fake same-origin, ranged media endpoint."""
+    import subprocess
+    import wave
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+    import portal_media
+
+    if kind == "audio":
+        output = io.BytesIO()
+        with wave.open(output, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(8000)
+            wav.writeframes(b"\0\0" * 80000)
+        media, mime = output.getvalue(), "audio/wav"
+    else:
+        ffmpeg = portal_media.ffmpeg_path()
+        assert ffmpeg, "FFmpeg is required for the synthetic video acceptance fixture"
+        target = tmp_path / "local.webm"
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                        "-i", "testsrc2=size=160x90:rate=15", "-t", "8", "-c:v", "libvpx",
+                        "-b:v", "100k", "-threads", "1", "-y", str(target)],
+                       check=True, timeout=30)
+        media, mime = target.read_bytes(), "video/webm"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            calls = []
+
+            def route(request):
+                url = request.request.url
+                calls.append(url)
+                if url == "http://localhost/":
+                    request.fulfill(content_type="text/html", body=local.panel_html())
+                elif url.endswith("?preview=1"):
+                    request.fulfill(json={"ok": True, "generation": "a" * 64, "mime": mime})
+                elif url.endswith("&generation=" + "a" * 64):
+                    span = portal_media.parse_range(request.request.headers.get("range"), len(media))
+                    if span is None:
+                        request.fulfill(content_type=mime, body=media, headers={"Accept-Ranges": "bytes"})
+                    else:
+                        first, last = span
+                        request.fulfill(status=206, content_type=mime, body=media[first:last + 1],
+                                        headers={"Accept-Ranges": "bytes",
+                                                 "Content-Range": f"bytes {first}-{last}/{len(media)}"})
+                else:
+                    request.abort()
+
+            page.route("**/*", route)
+            page.goto("http://localhost/")
+            page.evaluate("""kind => {
+              window.sample={active:false,queue:[{id:"item1",title:"Test media",media_kind:kind}]};
+              scLocalPreview.update(sample,"auth");
+            }""", kind)
+            assert not any("/api/" in url for url in calls)
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return !v.paused && v.currentTime>0}")
+            if kind == "video":
+                assert page.locator("#localPreviewVideo").evaluate("(v)=>v.videoWidth") == 160
+            page.evaluate("document.querySelector('#localPreviewVideo').pause()")
+            page.evaluate("document.querySelector('#localPreviewVideo').currentTime=4")
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused && !v.seeking && Math.abs(v.currentTime-4)<.1}")
+            page.locator("#localPreviewStop").click()
+            assert page.locator("#localPreviewVideo").is_hidden()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+            assert all("/api/action" not in url and "/api/screens" not in url for url in calls)
+            page.evaluate("scLocalPreview.update({...sample,external_view:true},'auth')")
+            assert page.locator("#localPreview").is_hidden()
+            page.evaluate("scLocalPreview.update(sample,'auth')")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("() => scLocalPreview.active()")
+            page.evaluate("scLocalPreview.update(sample,null)")
+            assert page.locator("#localPreview").is_hidden()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+        finally:
+            browser.close()
