@@ -752,3 +752,31 @@ def test_verified_tracked_upload_is_not_expired_by_age(tmp_path):
         assert uid in manager._uploads and upload.partial_path.exists()
     finally:
         manager.close()
+
+
+def test_queue_upload_receipts_follow_exact_identity_across_restart(tmp_path):
+    from cast_portal_queue import portal_queue_id
+
+    owner = "p" * 43
+    first = portal_uploads.UploadManager(tmp_path)
+    try:
+        uid = first.create(owner, "same.mkv", 3)["id"]
+        first.append(owner, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+        path, _, dispatch = first.finalize(owner, uid, queue_only=True)
+        assert dispatch
+        ident = portal_queue_id(str(path))
+        other = portal_queue_id(str(tmp_path / "same.mkv"))
+        assert first.room_queue_receipts({ident, other}) == {}
+        first.finish_dispatch(owner, uid, accepted=True)
+        expected = {"stage": "ready", "size": 3, "received": 3, "committed": 3,
+                    "kind": "video", "source": "Upload → room"}
+        assert first.room_queue_receipts({ident, other}) == {ident: expected}
+        assert first.room_queue_receipts({other}) == {}
+        assert first.room_transfers() == []
+    finally:
+        first.close()
+    second = portal_uploads.UploadManager(tmp_path)
+    try:
+        assert second.room_queue_receipts({ident, other}) == {ident: expected}
+    finally:
+        second.close()
