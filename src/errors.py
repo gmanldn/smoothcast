@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import threading
 import time
 
-CATEGORIES = ("app", "cast", "discovery", "dlna", "entry", "ffmpeg", "media", "network", "portal",
+CATEGORIES = ("app", "cast", "discovery", "dlna", "entry", "ffmpeg", "knowledge", "media", "network", "portal",
               "room", "runtime", "subtitle", "ui", "upload", "internal")
 SEVERITIES = ("info", "warning", "error")
 
@@ -61,6 +61,9 @@ CATALOGUE: dict[str, ErrorSpec] = {s.code: s for s in (
           "Check for updates again.", "Use Copy diagnostics if it keeps happening."),
     _spec("app.update_revision_refused", "warning", True,
           "The update revision or forward ancestry could not be verified.",
+          "Check for updates again.", "Use Copy diagnostics if it keeps happening."),
+    _spec("app.update_scope_failed", "warning", True,
+          "SmoothCast could not confirm which services the update needs to restart. It will use the conservative restart policy.",
           "Check for updates again.", "Use Copy diagnostics if it keeps happening."),
     _spec("app.update_prepare_failed", "warning", True,
           "The update could not prepare a recovery copy or new generation.",
@@ -111,6 +114,9 @@ CATALOGUE: dict[str, ErrorSpec] = {s.code: s for s in (
     _spec("upload.disk_full", "error", False,
           "Not enough free space to receive this file. Free some space, then retry.",
           "Free disk space on the computer running SmoothCast.", "Retry the upload."),
+    _spec("upload.warm_failed", "info", True,
+          "SmoothCast could not prepare the upload fingerprint cache. A later lookup may take longer.",
+          "No action is needed.", "Use Copy diagnostics if it keeps happening."),
     _spec("upload.retention_sweep_failed", "info", True,
           "SmoothCast could not clean up old uploads this time. Uploads and playback are not affected.",
           "No action is needed.", "Use Copy diagnostics and include it in a bug report if it keeps happening."),
@@ -203,6 +209,9 @@ CATALOGUE: dict[str, ErrorSpec] = {s.code: s for s in (
           "Install an FFmpeg build with the zscale and tonemap filters.",
           "Restart SmoothCast and choose the film again.",
           "Choose a non-HDR version of the film."),
+    _spec("knowledge.harvest_failed", "info", True,
+          "SmoothCast could not save optional media probe knowledge. The file remains available for playback.",
+          "No action is needed.", "Use Copy diagnostics if it keeps happening."),
     _spec("media.probe_failed", "warning", True,
           "SmoothCast could not read this file. Check that it is a playable media file.",
           "Check that the file opens in another player.", "Choose a different file."),
