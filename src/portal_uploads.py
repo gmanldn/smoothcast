@@ -1263,6 +1263,35 @@ class UploadManager:
             uploads = list(self._uploads.values())
         return [self._summary(upload, now) for upload in uploads]
 
+    def room_queue_receipts(self, queue_ids: set[str]) -> dict[str, dict]:
+        """Historical accepted, durable upload facts for exact queue identities.
+
+        No filesystem work, private upload handle, owner or path in the result.
+        The existing saved receipt is recovered on bounce; this is not a new
+        assertion that the underlying file is currently reachable.
+        """
+        if not queue_ids:
+            return {}
+        from cast_portal_queue import portal_queue_id
+
+        receipts = {}
+        with self._lock:
+            for upload in self._uploads.values():
+                path = upload.complete_path
+                if (path is None or upload.cancelled or not upload.cast_submitted
+                        or not upload.receipt_saved or not upload.media_catalogued
+                        or not upload.directory_synced or upload.committed != upload.size):
+                    continue
+                queue_id = portal_queue_id(str(path))
+                if queue_id in queue_ids:
+                    receipts[queue_id] = {
+                        "stage": "ready", "size": upload.size,
+                        "received": upload.size, "committed": upload.committed,
+                        "kind": "audio" if upload.audio_only else "video",
+                        "source": "Upload → room",
+                    }
+        return receipts
+
     def room_transfers(self) -> list[dict]:
         """Authenticated room projection of submitted, not-yet-delivered media.
 

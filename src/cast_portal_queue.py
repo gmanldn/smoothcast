@@ -294,8 +294,14 @@ class PortalQueueController:
             current = getattr(getattr(w, "_portal", None), "server", None)
             return current is not server or server is None or not server.session_key_active(session_key)
 
+        def progress(have, total, origin):
+            # Worker publishes only bounded scalar facts. Reset when a
+            # different peer takes over; no inferred bytes for a cache hit.
+            receipt.update(origin=origin, received=have, size=total)
+
         def work():
-            return mesh.fetch_remote(key, source, cancelled=cancelled, keep=keep)
+            return mesh.fetch_remote(key, source, cancelled=cancelled, keep=keep,
+                                     progress=progress)
 
         def done(path):
             pending.discard(key)
@@ -306,7 +312,10 @@ class PortalQueueController:
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
                 w._portal_enqueue_contributed(str(path), contributor, "library")
-                receipt["stage"] = "ready" if str(path) in w.queue else "failed"
+                if str(path) in w.queue:
+                    receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
+                else:
+                    receipt["stage"] = "failed"
             except Exception:  # noqa: BLE001 - queue acceptance unconfirmed is reported as uncertain
                 receipt["stage"] = "uncertain"
                 w.toast("Library copy finished but queue acceptance could not be confirmed.", error=True)
