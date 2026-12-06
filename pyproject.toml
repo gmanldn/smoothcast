@@ -377,6 +377,7 @@ py-modules = [
     "portal_cast_upload",
     "portal_commands",
     "portal_cover",
+    "portal_cover_cache",
     "portal_cover_external",
     "portal_cover_route",
     "portal_dispatch",

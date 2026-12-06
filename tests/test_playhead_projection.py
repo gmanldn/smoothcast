@@ -48,7 +48,11 @@ def test_page_wires_projection_to_a_timer_without_overwriting_scrubs():
     paint = next(line for line in html.splitlines() if line.startswith("function paintPlayhead("))
     # The seek control is painted only when the guest is not editing it.
     assert 'if(!editingControls.has("seek")){' in paint
-    assert '$("seek").value' in paint
+    # The real timer/DOM contract below executes this function and verifies
+    # that a local scrub is not overwritten. Keep the binding check independent
+    # of the local variable used for the seek element.
+    assert 'seek=$("seek")' in paint
+    assert 'seek.value=value' in paint
     assert "trackPlayhead(s)" in html
 
 
@@ -236,7 +240,12 @@ def test_scrub_wiring_previews_without_network_and_cancels_escape():
     assert 'function commitSeekPreview(){' in html
     assert 'function cancelSeekPreview(){' in html
     assert '"seek").addEventListener("input",()=>{' in html
-    assert 'if(!seekCanceled)$("elapsed").textContent=clock(' in html
+    start = html.index('$("seek").addEventListener("input",()=>{')
+    end = html.index('$("seek").addEventListener("pointercancel"', start)
+    input_handler = html[start:end]
+    assert 'if(!seekCanceled){' in input_handler
+    assert '$("elapsed").textContent=clock(value)' in input_handler
+    assert 'act(' not in input_handler and 'post(' not in input_handler
     assert '"seek").addEventListener("pointercancel",cancelSeekPreview)' in html
     assert 'event.key==="Escape"' in html
     assert '"seek").addEventListener("change",commitSeekPreview)' in html
