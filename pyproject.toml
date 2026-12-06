@@ -400,6 +400,8 @@ py-modules = [
     "portal_library_attach",
     "portal_library_http",
     "portal_live_poster",
+    "portal_local_preview",
+    "portal_local_preview_http",
     "portal_loopback",
     "portal_media",
     "portal_mesh_http",

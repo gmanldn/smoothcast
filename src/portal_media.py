@@ -78,7 +78,9 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
 
 def open_regular(path: str | os.PathLike[str]) -> tuple[BinaryIO, int]:
     """Open *path* read-only, refusing symlinks, devices and directories."""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    # Windows CRT descriptors must be binary before any read or seek.
+    flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_BINARY", 0))
     try:
         # Windows has no O_NOFOLLOW, so a link would be followed: refuse it explicitly.
         if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
