@@ -639,8 +639,10 @@ def cmd_plan(args) -> int:
 def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     """Tickets of a red snapshot that no new failing test touches, plus the comment note.
 
-    Lane evidence must still exist (missing, skipped or cancelled lanes block); crash or
-    no-JUnit failures name no test, so they are reported but cannot hold a ticket back.
+    Normal marking still requires the baseline verdict. The advisory
+    partial-receipts mode scopes reported failures only; missing lanes are
+    neither green nor evidence of a failure in a particular ticket. Positive
+    named acceptance evidence is checked separately by reconcile.
     """
     lanes = parse_lanes(args.lane)
     if getattr(args, "partial_receipts", False):
@@ -740,8 +742,10 @@ def cmd_mark(args) -> int:
 def cmd_held(args) -> int:
     """Tickets the snapshot's closure sweep must not close: those a new failing test touches.
 
-    Same scoping as ``mark --scoped`` (#3905). Evidence that cannot be scoped (crash,
-    missing lane or JUnit) holds every ticket: ``held=all``. Writes nothing to GitHub.
+    By default use the conservative marking verdict. With partial receipts,
+    scope known failures; require positive acceptance evidence in the subsequent
+    closure sweep. Unidentifiable reported failures still hold all tickets.
+    Writes nothing to GitHub.
     """
     sha, previous = _check_sha(args.sha), _check_sha(args.previous)
     if not is_ancestor(previous, sha):

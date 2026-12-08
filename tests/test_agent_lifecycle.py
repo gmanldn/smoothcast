@@ -2086,9 +2086,13 @@ def _sweep(monkeypatch, *, head, promoted, ready_for):
     monkeypatch.setattr(agent, "regression_run", lambda s: None)
     monkeypatch.setattr(agent, "qualification_run", lambda s: run if s == promoted else None)
     monkeypatch.setattr(agent, "latest_ticket_commits", lambda *a: {})
-    monkeypatch.setattr(agent.closure_evidence, "fetch_reports", lambda repo, sha, rid: calls.append(
-        ("reports", sha, rid)) or {platform: [("tests.test_core", "test_example", "passed")]
-                                   for platform in agent.closure_evidence.PLATFORMS})
+    def receipt_reports(repo, sha, rid):
+        calls.append(("reports", sha, rid))
+        return {platform: [("tests.test_core", "test_example", "passed")]
+                for platform in agent.closure_evidence.PLATFORMS}
+
+    monkeypatch.setattr(agent.closure_evidence, "fetch_reports", receipt_reports)
+    monkeypatch.setattr(agent.closure_evidence, "fetch_snapshot_reports", receipt_reports)
     monkeypatch.setattr(agent, "_closure_ready", lambda n, tested, **kw:
                         ready_for.get(n) if tested == promoted else None)
     monkeypatch.setattr(agent, "cmd_claim", lambda a: calls.append(("claim", a.number)) or 0)
@@ -2249,9 +2253,10 @@ def test_qualification_workflow_closes_from_its_own_snapshot_evidence():
     job = workflow.split("\n  close-tested:\n", 1)[1].split("\n  # ", 1)[0]
     assert "name: Close verified tickets (advisory)" in job and "continue-on-error: true" in job
     assert "needs: [plan, regressions, verify, browser-journeys]" in job
-    assert "contains(fromJSON('[\"success\",\"failure\"]'), needs.regressions.result)" in job
+    assert "always() && !cancelled() && needs.plan.outputs.qualify == 'true'" in job
+    assert "contains(fromJSON(" not in job
     assert "pattern: '*-${{ github.sha }}-*'" in job
-    assert 'promote_test.py held --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in job
+    assert 'promote_test.py held --partial-receipts --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in job
     assert 'reconcile --close-tested --limit 100 --tested-sha "$GITHUB_SHA"' in job
     assert '--run-id "$GITHUB_RUN_ID" --hold "$held"' in job
     # Fail closed: the hold defaults to every ticket unless scoping printed a held= line.
@@ -2283,13 +2288,17 @@ def test_snapshot_run_accepts_running_qualification_once_suites_finished(monkeyp
     for states in (SNAPSHOT_SUITES, red):
         monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, states))
         assert agent.snapshot_run(sha, 77) == url
-    for bad in ({"Regressions / Regression suite (windows-2025)": ("completed", "cancelled")},
-                {"Regressions / Regression suite (windows-2025)": ("completed", "skipped")},
-                {"Regressions / Regression suite (ubuntu-24.04)": ("in_progress", None)}):
-        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, dict(SNAPSHOT_SUITES, **bad)))
-        assert agent.snapshot_run(sha, 77) is None
+    for incomplete in ({"Regressions / Regression suite (windows-2025)": ("completed", "cancelled")},
+                       {"Regressions / Regression suite (windows-2025)": ("completed", "skipped")}):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, dict(SNAPSHOT_SUITES, **incomplete)))
+        assert agent.snapshot_run(sha, 77) == url
+    running = dict(SNAPSHOT_SUITES, **{"Regressions / Regression suite (ubuntu-24.04)": ("in_progress", None)})
+    monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, running))
+    assert agent.snapshot_run(sha, 77) is None
     missing = {k: v for k, v in SNAPSHOT_SUITES.items() if "windows" not in k}
     monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, missing))
+    assert agent.snapshot_run(sha, 77) == url
+    monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, {k: ("completed", "cancelled") for k in SNAPSHOT_SUITES}))
     assert agent.snapshot_run(sha, 77) is None
     base = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "push",
             "path": ".github/workflows/qualify-test.yml"}

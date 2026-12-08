@@ -392,6 +392,7 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
         rows = payload["jobs"]
         if (identity["id"] != run_id or identity["head_sha"] != sha
                 or identity["head_branch"] != "develop"
+                or identity.get("event") not in ("push", "schedule", "workflow_dispatch")
                 or not str(identity["path"]).endswith(".github/workflows/qualify-test.yml")
                 or not isinstance(rows, list) or len(rows) >= 100
                 or payload["total_count"] != len(rows)):
