@@ -30,10 +30,13 @@ def validate(base: str, head: str, branch: str) -> None:
     if recovery is not None:
         parent = git("rev-parse", head + "^")
         if (branch.startswith("sc/release-") or parent == base
+                or git("rev-parse", parent + "^1") != base
                 or git("show", f"{parent}:{VERSION_FILE}") != old
                 or validate_recovery(head, parent) != recovery or after != recovery):
             raise VersionHistoryError("regressed develop requires exact high-water recovery")
         check_range(base, head)
+        if int(git("show", "-s", "--format=%ct", head)) < int(git("show", "-s", "--format=%ct", base)):
+            raise VersionHistoryError("recovery head committer date is older than current develop")
         return
     if not valid_transition(before, after):
         raise VersionHistoryError(f"invalid release transition {before} -> {after}")
