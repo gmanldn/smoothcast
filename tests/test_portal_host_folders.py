@@ -190,6 +190,9 @@ def test_guest_and_unknown_operations_are_refused_without_mutation(home):
 def test_subtitle_file_pick_is_confined_and_clearable(home, monkeypatch, tmp_path):
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    # Exercise confinement against an explicit root set, independently of
+    # Windows' legitimate host-only whole-drive browsing policy.
+    monkeypatch.setattr(hf, "roots", lambda: [home])
     good = home / "Films" / "movie.en.srt"
     good.write_text("1")
     (home / "Films" / "movie.mkv").write_text("x")
@@ -224,14 +227,29 @@ def test_hostile_request_paths_refuse_cleanly(home, bad):
             fn(bad)
 
 
-def test_traversal_and_symlink_escape_refused(home, tmp_path):
+def test_traversal_and_symlink_escape_refused(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "roots", lambda: [home])
     outside = tmp_path / "outside"
     outside.mkdir()
-    if os.name != "nt":
-        (home / "Films" / "link").symlink_to(outside)
+    link = home / "Films" / "link"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        # A Windows junction needs no developer-mode symlink privilege.
+        import subprocess
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                       capture_output=True, check=True, timeout=10)
+    try:
         with pytest.raises(hf.FolderError):
-            hf.resolve_allowed(str(home / "Films" / "link"))
+            hf.resolve_allowed(str(link))
         assert all(e["name"] != "link" for e in hf.browse(str(home / "Films"))["folders"])
+    finally:
+        if os.name == "nt" and not link.is_symlink():
+            link.rmdir()
+        else:
+            link.unlink()
     with pytest.raises(hf.FolderError):
         hf.resolve_allowed(str(home / "Films" / ".." / ".." / "outside"))
 
