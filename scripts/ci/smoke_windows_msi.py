@@ -210,7 +210,7 @@ def smoke(directory: Path, report: Path) -> None:
         steps["payload_parity"] = "pending"
         windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
         executable = windows / "System32" / "msiexec.exe"
-        install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "SmoothCast"
+        install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "smoothcast"
         shortcut = (Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" /
                     "Start Menu" / "Programs" / "SmoothCast" / "SmoothCast.lnk")
         if install.exists() or shortcut.exists() or install.is_symlink():

@@ -28,7 +28,7 @@ ESCALATE_S = 60
 CONTACT_WINDOW_S = 600
 SNAPSHOT_KEY = "sc.recovery"
 RESTART_COMMAND = "systemctl --user restart smoothcast-core"
-REPAIR_COMMAND = "python3 ~/.local/opt/SmoothCast/sc.py --clean"
+REPAIR_COMMAND = "python3 ~/.local/opt/smoothcast/sc.py --clean"
 STATUS_COMMAND = "journalctl --user -u smoothcast-core -n 50"
 
 _CSS = (

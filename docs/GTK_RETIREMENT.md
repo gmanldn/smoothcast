@@ -220,7 +220,7 @@ existing SmoothCast owner, then (once the installed build supports this):
 
 ```sh
 sudo loginctl enable-linger "$USER"
-cd ~/.local/opt/SmoothCast   # or your registered installation directory
+cd ~/.local/opt/smoothcast   # or your registered installation directory
 python3 setup/boot_service.py --enable
 systemctl --user status smoothcast-core.service --no-pager
 journalctl --user -u smoothcast-core.service -n 30 --no-pager

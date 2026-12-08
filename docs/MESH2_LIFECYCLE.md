@@ -31,7 +31,7 @@ a developer checkout for the official remote installed update.
 | Report | daemon_launch.py, [lan_entry_check.py](../src/lan_entry_check.py) | Publish private endpoint and exact loaded build; verify entry URL before preferring it |
 | Maintain | [headless_mesh.py](../src/headless_mesh.py), [headless_discovery.py](../src/headless_discovery.py) | Refresh network and receiver observations independently of browser |
 
-Default application root is typically ~/.local/opt/SmoothCast. Persistent
+Default application root is typically ~/.local/opt/smoothcast. Persistent
 state uses XDG paths (see [INSTALL_STATE](INSTALL_STATE.md)); app generations,
 cache and persistent state are separate lifetimes. Do not remove user data
 during repair or update. The installed source revision and loaded revision

@@ -53,7 +53,7 @@ $startup = foreach ($d in [Environment]::GetFolderPath('Startup'), [Environment]
 SHORTCUT_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'SmoothCast\SmoothCast.lnk'
-$facts = [ordered]@{ exists = (Test-Path -LiteralPath $lnk); install = (Join-Path $env:LOCALAPPDATA 'Programs\SmoothCast') }
+$facts = [ordered]@{ exists = (Test-Path -LiteralPath $lnk); install = (Join-Path $env:LOCALAPPDATA 'Programs\smoothcast') }
 if ($facts.exists) {
   $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
   $facts.target = $s.TargetPath; $facts.workdir = $s.WorkingDirectory; $facts.icon = $s.IconLocation

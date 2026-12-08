@@ -49,26 +49,32 @@ def default_directory(target: str, *, home: Path | None = None,
     home = Path.home() if home is None else home
     env = os.environ if env is None else env
     if target == "linux":
-        return home / ".local" / "opt" / "SmoothCast"
+        return home / ".local" / "opt" / "smoothcast"
     if target == "macos":
-        return home / "Applications" / "SmoothCast"
+        return home / "Applications" / "smoothcast"
     if target == "windows":
-        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Programs" / "SmoothCast"
+        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Programs" / "smoothcast"
     raise ValueError(f"Unknown platform: {target}")
+
+
+def saved_directory(target: str, *, home: Path | None = None,
+                    env: dict[str, str] | None = None) -> Path | None:
+    """Read the registered path even when an uninstall removed its files."""
+    pointer = config_path(target, home=home, env=env)
+    try:
+        candidate = Path(pointer.read_text(encoding="utf-8").strip()).expanduser()
+        return candidate if candidate.is_absolute() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def previous_directory(target: str, *, home: Path | None = None,
                        env: dict[str, str] | None = None) -> Path | None:
-    pointer = config_path(target, home=home, env=env)
+    candidate = saved_directory(target, home=home, env=env)
     try:
-        saved = pointer.read_text(encoding="utf-8").strip()
-        candidate = Path(saved).expanduser()
-        if candidate.is_absolute() and (candidate / "setup" / "bootstrap.py").is_file():
-            return candidate
-    except (OSError, ValueError, RuntimeError):
-        # RuntimeError: expanduser() of a corrupt "~unknownuser" pointer.
-        pass
-    return None
+        return candidate if candidate is not None and (candidate / "setup" / "bootstrap.py").is_file() else None
+    except OSError:
+        return None
 
 
 def select_directory(target: str, *, explicit: str | None = None,

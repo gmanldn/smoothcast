@@ -14,6 +14,21 @@ import playback_state
 MAX_PENDING = 32
 MAX_RECENT = 256
 
+# Explicit receiver labels only; no domain guessing, URL parsing or app/session IDs.
+_PROVIDERS = {
+    "netflix": "netflix", "prime video": "prime-video", "amazon prime video": "prime-video",
+    "disney+": "disney-plus", "disney plus": "disney-plus", "apple tv": "apple-tv",
+    "apple tv+": "apple-tv", "paramount+": "paramount-plus", "paramount plus": "paramount-plus",
+    "bbc iplayer": "bbc-iplayer", "itvx": "itvx", "channel 4": "channel-4",
+    "now": "now", "now tv": "now", "max": "max", "hbo max": "max",
+    "hulu": "hulu", "peacock": "peacock", "youtube": "youtube", "spotify": "spotify",
+}
+
+
+def _reported_provider(info):
+    label = info.get("display_name")
+    return _PROVIDERS.get(label.strip().casefold()) if isinstance(label, str) and len(label) <= 80 else None
+
 
 def _quantity(value, maximum):
     if type(value) in (int, float) and 0 < value <= maximum and math.isfinite(value):
@@ -32,9 +47,15 @@ def evidence(info):
     if key is None and query and query[0] == "programme":
         # Bare title only: observations, never a trusted runtime cache key.
         key = json.dumps(query, ensure_ascii=True)
-    if key is None:
-        return None
-    facts = {}
+    provider = _reported_provider(info)
+    # Anonymous provider observations deliberately have no programme runtime or
+    # byte evidence: several unrelated titles can share the same receiver app.
+    provider_only = key is None
+    if provider_only:
+        if provider is None:
+            return None
+        key = "provider:" + provider
+    facts = {"reported_provider": provider} if provider else {}
     metadata = info.get("media_metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
     for field, maximum in (("duration", 7 * 86400), ("size_bytes", 2**53 - 1),
@@ -55,6 +76,9 @@ def evidence(info):
     stream = info.get("stream_type")
     if stream in ("LIVE", "BUFFERED", "NONE"):
         facts["stream_type"] = stream
+    if provider_only:
+        facts = {field: value for field, value in facts.items()
+                 if field in ("reported_provider", "content_type", "stream_type")}
     if not facts:
         return None
     return key, json.dumps(facts, sort_keys=True, separators=(",", ":"))

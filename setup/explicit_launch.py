@@ -57,30 +57,79 @@ def prune_runtime_backups(installed: Path) -> list[Path]:
     return removed
 
 
-def _stop(installed: Path, stage: Path) -> bool:
-    """Use a runtime with psutil; scan/clean in the same interpreter on all OSes."""
+def cleanup_python(installed: Path, *previous_roots: Path, stage: Path | None = None) -> Path | None:
+    """Prefer the installed runtime and prove it can import the staged cleanup code."""
     import fresh_start
+    candidates = [root / ".venv" / p for root in (installed, *previous_roots)
+                  for p in ("bin/python", "bin/python3", "Scripts/python.exe")]
+    if fresh_start.psutil is not None:
+        candidates.append(Path(sys.executable))
+    for python in candidates:
+        if not python.is_file():
+            continue
+        if stage is None:
+            return python
+        try:
+            env = dict(_env(), PYTHONPATH=os.pathsep.join((str(stage / "setup"), str(stage / "src"))))
+            probe = subprocess.run([str(python), "-c",
+                                    "import fresh_start, launch, owner_arbitration, startup_cleanup; "
+                                    "raise SystemExit(0 if fresh_start.psutil is not None else 1)"],
+                                   env=env, cwd=stage, timeout=15, check=False,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if probe.returncode == 0:
+                return python
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
 
-    candidates = [Path(sys.executable)] if fresh_start.psutil is not None else []
-    candidates += [installed / ".venv" / p for p in
-                   ("bin/python", "bin/python3", "Scripts/python.exe")]
-    python = next((p for p in candidates if p.is_file()), None)
+
+def _stop(installed: Path, stage: Path, *previous_roots: Path, maintenance: bool = False) -> bool:
+    """Stop verified same-user primaries and helpers; refuse surviving ownership."""
+    python = cleanup_python(installed, *previous_roots, stage=stage)
     if python is None:
         _say("cannot safely enumerate old processes: runtime unavailable")
         return False
+    # The exact former registered script is recognisable even if uninstall
+    # deleted its files. Never match an arbitrary process/executable name.
     code = (
-        "import sys; "
-        "import fresh_start, launch; "
-        "sys.exit(0 if fresh_start.psutil is not None and "
-        "fresh_start.reset(launch.gui_instances(all_installations=True), "
-        "__import__('pathlib').Path(sys.argv[2])) and "
-        "not launch.gui_instances(all_installations=True) else 1)"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import fresh_start, launch, owner_arbitration\n"
+        "roots = tuple(Path(root).resolve() for root in sys.argv[4:])\n"
+        "maintenance = sys.argv[3] == '1'\n"
+        "targets = tuple(str(root / 'src' / script) for root in roots "
+        "for script in launch.APP_SCRIPTS)\n"
+        "if maintenance:\n"
+        "    import clean_recovery\n"
+        "    writers = clean_recovery.writer_scripts(roots)\n"
+        "    excluded = {p.pid for p in fresh_start.psutil.Process().parents()}\n"
+        "    targets += tuple(str(path) for path in writers)\n"
+        "else:\n"
+        "    writers, excluded = (), set()\n"
+        "def recognise(argv):\n"
+        "    return any(launch.is_gui_python_command(argv, candidate) for candidate in targets) or "
+        "any(launch.known_gui_script(candidate) and launch.is_gui_python_command(argv, candidate) "
+        "for candidate in argv[1:])\n"
+        "def scan():\n"
+        "    found = set(launch.gui_instances(all_installations=True))\n"
+        "    for root in roots:\n"
+        "        found.update(launch.gui_instances(target=root / 'src/cast_control.py'))\n"
+        "    for writer in writers:\n"
+        "        found.update(launch.gui_instances(target=writer, exclude=excluded))\n"
+        "    return sorted(found - excluded)\n"
+        "ok = (fresh_start.psutil is not None and "
+        "fresh_start.reset(scan(), Path(sys.argv[2]), strict_helpers=True, "
+        "primary_check=recognise, installation_roots=roots) "
+        "and not scan() and not owner_arbitration.core_owns() "
+        "and not owner_arbitration.gtk_owns())\n"
+        "sys.exit(0 if ok else 1)\n"
     )
     try:
         # The stage's setup and src come first through PYTHONPATH, not sys.path edits (#690).
         env = dict(_env(), PYTHONPATH=os.pathsep.join((str(stage / "setup"), str(stage / "src"))))
         result = subprocess.run([str(python), "-c", code, str(stage / "setup"),
-                                 str(stage / "src")], env=env, cwd=stage,
+                                 str(stage / "src"), "1" if maintenance else "0", str(installed),
+                                 *(str(root) for root in previous_roots)], env=env, cwd=stage,
                                 timeout=150, check=False)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -139,7 +188,9 @@ def _install(installed: Path, stage: Path, target: str, tip: str, *, clean_runti
         result = subprocess.run(
             [sys.executable, str(installed / "setup" / "bootstrap.py"),
              "--target", target, "--in-place", "--yes"],
-            cwd=installed, env=dict(_env(), SMOOTHCAST_INSTALL_PHASE="prepare"), timeout=1800, check=False)
+            cwd=installed, env=dict(_env(), SMOOTHCAST_INSTALL_PHASE="prepare",
+                                    SMOOTHCAST_CLEAN_MAINTENANCE="1" if clean_runtime else "0"),
+            timeout=1800, check=False)
         if result.returncode or checkout_refresh.installed_revision(installed) != tip:
             raise RuntimeError("installer failed or installed revision did not match")
         install_location.remember_directory(target, installed)
