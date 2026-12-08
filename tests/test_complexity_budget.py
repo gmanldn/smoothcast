@@ -86,10 +86,12 @@ def test_room_page_asset_fragments_remain_in_served_order():
     from portal_page_live_css import LIVE_CSS
     from portal_page_update_js import JS as update_js
     import portal_first_run
+    import portal_launcher_tab
     import portal_music_folder
 
     assert CSS.endswith(LIVE_CSS + finish_css)
     assert CSS.count(finish_css) == 1
-    assert JS.endswith(update_js + portal_music_folder.SCRIPT + portal_first_run.SCRIPT)
+    assert JS.endswith(update_js + portal_launcher_tab.SCRIPT + portal_music_folder.SCRIPT
+                       + portal_first_run.SCRIPT)
     assert JS.count(update_js) == 1
     assert 'id="updateBtn"' not in update_js  # JS binds the existing button, not a new one
