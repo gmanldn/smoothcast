@@ -99,7 +99,15 @@ class HlsFetcher:
                 cors = response.headers.get("Access-Control-Allow-Origin")
                 body = response.read(max_bytes + 1)
         except (HTTPError, OSError, TimeoutError) as exc:
-            detail = getattr(exc, "code", None) or f"network: {type(exc).__name__}"
+            detail = getattr(exc, "code", None)
+            if detail is None:
+                # URLError wraps the actual socket exception. Keep its type and
+                # numeric errno, never the raw exception message or URL.
+                reason = getattr(exc, "reason", exc)
+                errno = getattr(reason, "errno", None)
+                detail = f"network: {type(exc).__name__}/{type(reason).__name__}"
+                if type(errno) is int:
+                    detail += f" errno={errno}"
             raise MediaFetchError(f"HTTP fetch failed ({detail})") from exc
         if len(body) > max_bytes:
             raise MediaFetchError("HLS resource exceeds the fake receiver size limit")
