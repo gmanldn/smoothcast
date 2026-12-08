@@ -1638,7 +1638,10 @@ async function refresh(){
       statusFailures=Math.min(statusFailures+1,4);
       setRoomLive(false,Date.now()<rateDelayUntil?"busy":"");renderRecoveryStrip(false,Date.now()<rateDelayUntil?"busy":"");
       showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":(err instanceof TypeError||err.message==="Connection lost")?OFFLINE_COPY:err.message);
-      window.scBootShow?.();roomEvents.stop();
+      // An already joined room retains its last snapshot and recovery controls.
+      // Only initial entry, session recovery and build replacement own the splash.
+      if($("dashboard").hidden)window.scBootShow?.();
+      roomEvents.stop();
     }
   }finally{
     clearTimeout(deadline);
