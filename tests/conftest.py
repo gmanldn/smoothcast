@@ -579,3 +579,37 @@ def isolated_headless_runtime(monkeypatch):
         yield runtime
     finally:
         assert runtime.shutdown(budget=10.0), runtime.last_shutdown_overdue
+
+
+@pytest.fixture
+def linux_receipt_metadata(monkeypatch):
+    """Exercise synthetic Linux /proc receipts on hosts without POSIX chmod.
+
+    Only applied_identity's fstat permission bits are simulated on Windows.
+    File type, size, native I/O, receipt content, and all policy branches
+    remain real. POSIX hosts use actual filesystem permission metadata.
+    This is not a test or claim of native Windows ACL security.
+    """
+    import stat
+    from types import SimpleNamespace
+
+    import applied_identity
+
+    mode = 0o600
+
+    def set_mode(value):
+        nonlocal mode
+        mode = value
+
+    if os.name == "nt":
+        class LinuxReceiptOS:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            def fstat(self, fd):
+                native = os.fstat(fd)
+                return SimpleNamespace(st_mode=stat.S_IFMT(native.st_mode) | mode,
+                                       st_size=native.st_size, st_uid=native.st_uid)
+
+        monkeypatch.setattr(applied_identity, "os", LinuxReceiptOS())
+    return set_mode
