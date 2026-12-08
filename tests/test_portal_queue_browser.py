@@ -662,50 +662,60 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("width", [320, 768, 1440])
-def test_global_transfer_badge_persists_on_other_blades(width):
-    from playwright.sync_api import sync_playwright
-    rig = PortalRig()
-    rig.server.pin_required = False
-    origin = f"http://{rig.host}"
+def test_global_transfer_badge_persists_on_other_blades(width, tmp_path):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from playwright.sync_api import sync_playwright, expect
+
+    import portal_uploads
+
+    # Exercise the authoritative server projection for BOTH polling and SSE.
+    # Intercepting only /api/status creates a fictitious transfer that the next
+    # real event legitimately removes.
+    now = [100.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
     try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
-            page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
-            # The synthetic transfer must survive every status poll: serving it
-            # from the status route keeps the badge state deterministic, where a
-            # one-shot JS injection is wiped by the next room refresh.
-            transfer = {"id": "synthetic", "title": "Clip", "stage": "receiving",
-                        "received": 50, "committed": 40, "size": 100, "intent": "queue"}
-
-            def carry_transfer(route):
-                response = route.fetch()
-                data = response.json()
-                # applyStatus feeds the nested room snapshot to the painters.
-                if isinstance(data.get("state"), dict):
-                    data["state"]["room_transfers"] = [transfer]
-                headers = {name: value for name, value in response.headers.items()
-                           if name.lower() not in ("content-length", "content-encoding", "transfer-encoding")}
-                route.fulfill(status=response.status, headers=headers, json=data)
-
-            page.route("**/api/status", carry_transfer)
-            try:
-                page.goto(origin + "/", wait_until="domcontentloaded")
-                assert not page.locator("#barTransfers").is_visible()
-                page.locator("#name").fill("Transfer indicator")
-                page.locator("#loginForm button").click()
-                page.locator("#dashboard").wait_for()
-                page.locator("#barTransfers").wait_for()
-                assert "50%" in page.locator("#barTransfers").get_attribute("aria-label")
-                page.locator('nav a[href="#findPanel"]').click()
-                assert page.locator("#barTransfers").is_visible()
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                page.locator("#barTransfers").click()
-                page.locator("#queuePanel").wait_for()
-                assert page.locator("#queue").inner_text().find("Durably saved 40 B") >= 0
-            finally:
-                browser.close()
+        created = uploads.create("test-transfer-owner", "Clip.mp4", 100, queue_only=True)
+        now[0] += portal_uploads.CHECKPOINT_SECONDS + 1
+        uploads.append("test-transfer-owner", created["id"], "bytes 0-39/100", 40, BytesIO(b"x" * 40))
+        uploads.append("test-transfer-owner", created["id"], "bytes 40-49/100", 10, BytesIO(b"x" * 10))
+        row, = uploads.room_transfers()
+        assert (row["received"], row["committed"], row["size"]) == (50, 40, 100)
+        rig = PortalRig(uploads=uploads)
+        rig.server.pin_required = False
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+                page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
+                try:
+                    page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+                    badge = page.locator("#barTransfers")
+                    assert not badge.is_visible()
+                    page.locator("#name").fill("Transfer indicator")
+                    page.locator("#loginForm button").click()
+                    page.locator("#dashboard").wait_for()
+                    expect(badge).to_be_visible()
+                    expect(badge).to_have_attribute("aria-label", "1 file transfer · 50% · Open Queue")
+                    page.locator('nav a[href="#findPanel"]').click()
+                    assert badge.is_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    # A real change must reach the client on the existing status
+                    # transport while another pane is selected.
+                    uploads.append("test-transfer-owner", created["id"], "bytes 50-59/100", 10, BytesIO(b"x" * 10))
+                    expect(badge).to_have_attribute("aria-label", "1 file transfer · 60% · Open Queue")
+                    assert badge.is_visible()
+                    badge.click()
+                    page.locator("#queuePanel").wait_for()
+                    expect(page.locator("#queue")).to_contain_text("Durably saved 40 B")
+                finally:
+                    browser.close()
+        finally:
+            rig.close()
     finally:
-        rig.close()
+        uploads.close()
 
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
