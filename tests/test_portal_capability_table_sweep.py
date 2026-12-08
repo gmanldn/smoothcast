@@ -53,7 +53,8 @@ def test_anonymous_caller_is_refused_every_gated_route(rig, path, method):
     rig.calls.clear()
     status, _body, _ = rig.request(method.upper(), _concrete(path),
                                    {} if method in ("post", "put") else None,
-                                   origin=f"http://{rig.host}")
+                                   origin=f"http://{rig.host}",
+                                   retry_transient=True)  # refused before dispatch: idempotent
     assert status in (401, 403), (path, method, status)
     assert rig.calls == []
 
@@ -69,7 +70,8 @@ def test_session_missing_exactly_the_declared_capability_is_refused(rig, monkeyp
                                   {} if method in ("post", "put") else None,
                                   cookie=f"sc_portal_session={token}",
                                   csrf=csrf if method != "get" else None,
-                                  origin=f"http://{rig.host}")
+                                  origin=f"http://{rig.host}",
+                                  retry_transient=True)  # refused before dispatch: idempotent
     assert status == 403, (path, method, status, body[:120])
     assert json.loads(body).get("code") == "portal.missing_capability"
     assert rig.calls == []
