@@ -36,7 +36,17 @@ class PreparedCoverCache:
         key = hashlib.sha256(repr((1, fingerprint, bool(audio))).encode("ascii")).hexdigest()
         return self.root / (key + ".art")
 
-    def resolve(self, cover, *, cancelled=lambda: False):
+    def cached_generated(self, cover):
+        """Read prepared bytes only; never decode on a peer request."""
+        if self.root.is_symlink() or (cover.audio and not cover.embedded):
+            return None
+        fingerprint = queue_metadata.file_fingerprint(cover.path)
+        if fingerprint is None:
+            return None
+        hit = portal_cover._read(self._target(fingerprint, cover.audio))
+        return hit if queue_metadata.file_fingerprint(cover.path) == fingerprint else None
+
+    def resolve(self, cover, *, cancelled=lambda: False, peer_art=None):
         """Return valid art for the exact current file, never wait for another job."""
         if cancelled():
             return None
@@ -58,6 +68,15 @@ class PreparedCoverCache:
         hit = None if self.root.is_symlink() else portal_cover._read(target)
         if hit is not None:
             return hit if current() else None
+        if peer_art is not None and current():
+            try:
+                remote = peer_art(cover)
+            except Exception:  # optional peer lookup must not prevent local generation
+                remote = None
+            if remote is not None and current():
+                return remote  # never persist peer bytes beyond current sharing authority
+        if not current():
+            return None
         art = self._generate(cover)
         if art is None or not current():
             return None
