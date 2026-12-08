@@ -13,7 +13,10 @@ address are masked only in the images, not in geometry assertions.
 Pixel comparison is a separate explicit acceptance stage. There were no
 committed PNG baselines when this work began. CI uploads candidate images from
 the actual admitted SHA; download and inspect all 32 before committing the
-approved images to `tests/visual_baselines/`. Do not claim pixel acceptance
+approved images to `tests/visual_baselines/` and set the committed contract's
+`pixel_baseline_status` to `approved` in the same PR. The capture artifact's
+`visual-status.json` distinguishes geometry passed from pixel pending/failed/passed.
+Deleting all approved PNGs cannot disable the gate. Do not claim pixel acceptance
 during bootstrap. Never auto-rebaseline from CI, never change the threshold to
 hide a regression. Once any PNG is committed, every required baseline/render
 must exist and pass the existing 0.2% changed-pixel/8-channel tolerance.
