@@ -16,7 +16,7 @@ import sys
 
 import impact_select as imp
 
-VERSION = 2
+VERSION = 3
 CONFIG_FILES = ("pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini",
                 "setup.py", "MANIFEST.in", "uv.lock", "poetry.lock", "Pipfile.lock")
 TEST_ENV = ("PYTEST_ADDOPTS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_PLUGINS",
@@ -45,6 +45,8 @@ def context_fingerprint(root: Path) -> str:
 
 
 def key_for(test: str, idx: imp.Index) -> str | None:
+    if idx.broken or test not in idx.tests:
+        return None  # incomplete graphs cannot establish a reusable pass
     # Index is a snapshot; compute global context once, not for every test.
     if not hasattr(idx, "_result_cache_context"):
         try:
@@ -55,8 +57,8 @@ def key_for(test: str, idx: imp.Index) -> str | None:
     if context is None:
         return None
     h = hashlib.sha256(context.encode())
-    shared = sorted(r for r in idx.records if Path(r).name == "conftest.py")
-    for rel in (test, *sorted(idx.dependencies(test)), *shared):
+    # Include fixture helpers as well as conftest itself; deduplicate paths.
+    for rel in sorted({test} | idx.dependencies(test) | idx.shared):
         h.update(f"|{rel}={idx.blob_of(rel)}".encode())
     return h.hexdigest()
 
@@ -70,7 +72,7 @@ class ResultCache:
                 data = json.loads(path.read_text())
                 if data.get("version") == VERSION:
                     self.passed = dict(data["passed"])
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 pass
 
     def hit(self, test: str, idx: imp.Index) -> bool:
