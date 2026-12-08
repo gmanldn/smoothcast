@@ -1692,11 +1692,13 @@ async function loadHostSettings(){
 }
 async function saveHostSetting(key,input){
   if(stalePage||!csrf)return;
+  window.scMarkDraft?.(input);
   input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
   const value=input.type==="checkbox"?input.checked:input.value;
   try{
     const data=await post("/api/settings",{key,value});
     renderHostSettings(data.settings);
+    if(data.settings&&Object.prototype.hasOwnProperty.call(data.settings,key))window.scDraftSaved?.(input);
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }

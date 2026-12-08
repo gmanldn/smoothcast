@@ -164,12 +164,17 @@ JS = r"""(function(){
 // unsaved settings are not serializable: block auto reload rather than replay.
 (()=>{
   const key="sc_reload_draft_v1",find=$("findInput");
-  let restored=null,read=false,dirty=false;
+  let restored=null,read=false;
+  const dirty=new Set();
+  window.scMarkDraft=control=>{if(control)dirty.add(control)};
+  window.scDraftSaved=control=>dirty.delete(control);
   document.addEventListener("input",event=>{
     const t=event.target;
-    if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea,#linkInput'))dirty=true;
+    // Navigation is not a pending write; a link draft is tracked by its actual value.
+    if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
+        !["settingsFilter","settingsGroupSelect","linkInput"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty||!!$("linkInput")?.value?.trim();
+  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim();
   window.scSaveDrafts=()=>{
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
       hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
