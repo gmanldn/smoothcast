@@ -29,7 +29,7 @@ def test_resume_and_dedupe_after_partial_failure(monkeypatch):
 
     def api(path, method="GET", payload=None, ok_missing=False):
         parts = path.split("/")
-        number = int(parts[3])
+        number = int(parts[4])
         if method == "POST":
             if number in fail:
                 raise replay.pt.PromoteError("temporary write failure")
