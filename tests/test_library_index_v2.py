@@ -219,17 +219,42 @@ def test_hostile_stored_rel_path_is_not_resolved(tmp_path, rel):
     assert idx.revalidate(key) is None
 
 
-def test_non_utf8_filename_is_skipped_without_aborting_the_scan(tmp_path):
+@pytest.mark.parametrize("synthetic", [False, True])
+def test_non_utf8_filename_is_skipped_without_aborting_the_scan(tmp_path, monkeypatch, synthetic):
     idx, _f, lib = make(tmp_path)
-    (lib / "a.mkv").write_bytes(b"x" * 10)
-    try:
-        with open(os.path.join(os.fsencode(lib), b"bad\xff.mkv"), "wb") as handle:
-            handle.write(b"y" * 10)
-    except OSError:
-        pytest.skip("filesystem rejects non-UTF-8 names")
-    (lib / "z.mkv").write_bytes(b"z" * 10)
+    first, last = lib / "a.mkv", lib / "z.mkv"
+    first.write_bytes(b"x" * 10)
+    last.write_bytes(b"z" * 10)
+    malformed = "bad\udcff.mkv"
+    # Windows byte paths are UTF-8/surrogatepass, not POSIX surrogateescape.
+    # Keep native enumeration for valid files and inject the malformed name
+    # at the discovery boundary when the filesystem cannot represent it.
+    native = False
+    if not synthetic and os.name != "nt":
+        try:
+            (lib / malformed).write_bytes(b"y" * 10)
+            native = True
+        except (OSError, UnicodeError):
+            pass
+    if not native:
+        placeholder = lib / "bad-é.mkv"
+        placeholder.write_bytes(b"y" * 10)
+        walk = idx._walk
+
+        def discovered(root):
+            found, complete = walk(root)
+            assert complete and sum(rel == placeholder.name for rel, _ in found) == 1
+            return [(malformed if rel == placeholder.name else rel, info)
+                    for rel, info in found], complete
+
+        monkeypatch.setattr(idx, "_walk", discovered)
+
     result = idx.scan_all()
     assert result["added"] == 2 and result["skipped"] == 1 and idx.count() == 2
+    first.unlink()
+    again = idx.scan_all()
+    assert again["removed"] == 1 and idx.count() == 1
+    assert again["added"] == 0 and again["skipped"] == 2
 
 
 def test_technical_facts_persist_without_duration_and_backfill_once(tmp_path, monkeypatch):
