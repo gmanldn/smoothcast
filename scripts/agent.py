@@ -3665,7 +3665,10 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
         return None
     state = {str(j.get("name")): (j.get("status"), j.get("conclusion")) for j in rows if isinstance(j, dict)}
     suites = [f"Regressions / Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
-    if all(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
+    # Ticket closure can consume one completed platform or the complete browser
+    # aggregate. The evidence reader checks each named selector independently.
+    suites.append(closure_evidence.BROWSER_JOB)
+    if any(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
         return f"https://github.com/{REPO}/actions/runs/{run_id}"
     return None
 
@@ -3902,7 +3905,9 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                     raise closure_evidence.EvidenceError(report_error)
                 if reports is None:
                     try:
-                        reports = closure_evidence.fetch_reports(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                        reader = (closure_evidence.fetch_snapshot_reports if snapshot_sweep
+                                  else closure_evidence.fetch_reports)
+                        reports = reader(REPO, tested, int(run.rsplit("/", 1)[-1]))
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise

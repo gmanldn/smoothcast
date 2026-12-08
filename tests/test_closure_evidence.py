@@ -204,3 +204,33 @@ def test_browser_report_is_fetched_once_and_only_when_a_journey_is_required():
     assert missing[E.BROWSER] is None
     with pytest.raises(E.EvidenceError, match="no browser-journeys evidence"):
         E.check(missing, selector)
+
+
+
+def test_snapshot_keeps_completed_lane_and_rejects_interrupted_or_partial_receipts():
+    import json
+
+    sha = "a" * 40
+    rows = [{"name": f"Regressions / Regression suite ({runner})",
+             "status": "completed", "conclusion": conclusion}
+            for runner, conclusion in zip(E.PLATFORMS.values(), ("success", "timed_out", "failure"))]
+
+    def run(args, **kwargs):
+        if args[1] == "api":
+            obj = ({"jobs": rows, "total_count": len(rows)} if "/jobs?" in args[2]
+                   else {"id": 10, "head_sha": sha, "head_branch": "develop",
+                         "path": ".github/workflows/qualify-test.yml"})
+            return SimpleNamespace(returncode=0, stdout=json.dumps(obj))
+        dest = Path(args[args.index("--dir") + 1])
+        assert dest.name != "macos"
+        (dest / "regression-exit.txt").write_text("0" if dest.name == "linux" else "2")
+        (dest / "regression-results.xml").write_text(
+            '<testsuite><testcase classname="tests.test_core" name="test_example"/></testsuite>')
+        return SimpleNamespace(returncode=0)
+
+    result = E.fetch_snapshot_reports("gmanldn/smoothcast", sha, 10, run=run)
+    assert set(result) == {"linux", E.BROWSER}
+    assert E.check(result, "linux:tests/test_core.py::test_example") == "linux: 1 required cases passed"
+    with pytest.raises(E.EvidenceError, match="macos"):
+        E.check(result, "tests/test_core.py::test_example")
+    assert result[E.BROWSER] is None
