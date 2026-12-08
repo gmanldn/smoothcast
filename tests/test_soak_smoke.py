@@ -117,35 +117,41 @@ def _run_smoke_child(report_path):
         _shutdown_smoke_runtime(runtime, threads_before)
 
 
-def test_smoke_runtime_teardown_joins_an_idle_disk_worker():
-    import task_runtime
-
-    before = set(threading.enumerate())
-    runtime = task_runtime.Runtime(limits={"disk": 1})
-    try:
-        worker = runtime.submit("disk", runtime.scope(), lambda _scope: threading.current_thread()).result(2)
-        assert worker.is_alive() and worker not in before
-        _shutdown_smoke_runtime(runtime, before)
-        assert not worker.is_alive()
-    finally:
-        runtime.shutdown()
-
-
-def test_smoke_runtime_teardown_rejects_an_unowned_surviving_thread():
+def _exercise_runtime_teardown(mode):
     import task_runtime
 
     before = set(threading.enumerate())
     runtime = task_runtime.Runtime(limits={"disk": 1})
     release = threading.Event()
-    worker = threading.Thread(target=release.wait, name="injected-survivor", daemon=True)
-    worker.start()
+    worker = None
     try:
-        with pytest.raises(RuntimeError, match="the soak left threads running.*injected-survivor"):
-            _shutdown_smoke_runtime(runtime, before, budget=0.05)
+        if mode == "idle":
+            worker = runtime.submit("disk", runtime.scope(), lambda _scope: threading.current_thread()).result(2)
+            assert worker.is_alive() and worker not in before
+            _shutdown_smoke_runtime(runtime, before)
+            assert not worker.is_alive()
+        elif mode == "survivor":
+            worker = threading.Thread(target=release.wait, name="injected-survivor", daemon=True)
+            worker.start()
+            with pytest.raises(RuntimeError, match="the soak left threads running.*injected-survivor"):
+                _shutdown_smoke_runtime(runtime, before, budget=0.05)
+        else:
+            raise ValueError(mode)
     finally:
         release.set()
-        worker.join(2)
+        if worker is not None and mode == "survivor":
+            worker.join(2)
         runtime.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["idle", "survivor"])
+def test_smoke_runtime_teardown(mode):
+    # Keep the same fresh-process measurement boundary as the real soak.
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--teardown", mode],
+        cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_a_150_cycle_soak_passes_quickly_and_writes_a_report(tmp_path):
@@ -206,4 +212,7 @@ def test_an_unbounded_map_is_detected():
 
 
 if __name__ == "__main__":
-    _run_smoke_child(Path(sys.argv[1]))
+    if sys.argv[1] == "--teardown":
+        _exercise_runtime_teardown(sys.argv[2])
+    else:
+        _run_smoke_child(Path(sys.argv[1]))
