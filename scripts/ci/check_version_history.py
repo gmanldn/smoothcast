@@ -20,6 +20,13 @@ import sys
 VERSION_FILE = "src/version.py"
 ZERO = "0" * 40
 RECOVERY_SUBJECT = "chore(version): recover published PATCH high-water [sc-auto-patch]"
+# Incident #4725: two immutable merges already published before the required
+# identity check completed. They remain errors until an exact recovery merge
+# restores the high-water. No other historical or future regression is waived.
+INCIDENT_DEVELOP = "26b5167f090bf885b84dd5866d56788f6f14bfc2"
+INCIDENT_MERGES = frozenset({INCIDENT_DEVELOP, "a8baf5b0f2a644edff7b5f326bee210f4c47ee7b"})
+INCIDENT_PEAK = (2, 6, 738)
+INCIDENT_LOW = (2, 6, 729)
 _SHA = re.compile(r"[a-fA-F0-9]{40,64}\Z")
 
 
@@ -145,6 +152,38 @@ def validate_recovery(commit: str, parent: str) -> tuple[int, int, int]:
     return expected
 
 
+def recovered_incident_span(tip: str) -> frozenset[str]:
+    """Return the invalid published identities only after exact recovery.
+
+    Preserve the immutable incident and refuse any additional regression.
+    A newer version alone is not evidence of a valid recovery transaction.
+    """
+    if git("merge-base", "--is-ancestor", INCIDENT_DEVELOP, tip, missing_ok=True) is None:
+        return frozenset()
+    if revision_version(INCIDENT_DEVELOP) != INCIDENT_LOW:
+        raise VersionHistoryError("recorded incident identity mismatch")
+    rows = (git("log", "--first-parent", "--reverse", "--format=%H%x09%P",
+                f"{INCIDENT_DEVELOP}..{tip}") or "").splitlines()
+    affected = {INCIDENT_DEVELOP}
+    previous, previous_version = INCIDENT_DEVELOP, INCIDENT_LOW
+    for row in rows:
+        commit, sep, parent_text = row.partition("\t")
+        parents = parent_text.split()
+        if not sep or not _SHA.fullmatch(commit) or not parents or parents[0] != previous:
+            raise VersionHistoryError("incident recovery is not on first-parent history")
+        current = revision_version(commit)
+        if (len(parents) == 2 and git("show", "-s", "--format=%s", parents[1]) == RECOVERY_SUBJECT):
+            check_integrated_tip(commit)
+            if current <= INCIDENT_PEAK or revision_version(tip) < current:
+                raise VersionHistoryError("incident high-water not restored")
+            return frozenset(affected)
+        if not previous_version <= current <= INCIDENT_PEAK:
+            raise VersionHistoryError("unreviewed version transition during recovery")
+        affected.add(commit)
+        previous, previous_version = commit, current
+    return frozenset()
+
+
 def valid_transition(before: tuple[int, int, int], after: tuple[int, int, int]) -> bool:
     major, minor, patch = before
     return after in ((major, minor, patch), (major, minor, patch + 1),
@@ -239,6 +278,7 @@ def check_range(before: str, after: str) -> int:
         raw = git("log", "--reverse", "--topo-order",
                   "--format=%H%x09%P%x09%s%x09END", f"{before}..{after}")
     checked = 0
+    incident_seen = False
     seen: dict[str, str] | None = None
     records: list[tuple[str, list[str], str]] = []
     revisions: dict[str, str] = {}
@@ -305,11 +345,20 @@ def check_range(before: str, after: str) -> int:
             # number or discard the newest one.
             highest = max(version(parent) for parent in parents)
             if current != highest:
-                raise VersionHistoryError(
-                    f"{commit[:12]} merge resolves to {current} but the highest "
-                    f"merged version is {highest}"
-                )
+                if (commit in INCIDENT_MERGES and current == INCIDENT_LOW
+                        and highest == INCIDENT_PEAK):
+                    incident_seen = True
+                else:
+                    raise VersionHistoryError(
+                        f"{commit[:12]} merge resolves to {current} but the highest "
+                        f"merged version is {highest}"
+                    )
         checked += 1
+    if incident_seen:
+        if not recovered_incident_span(after):
+            raise VersionHistoryError("known PATCH regression #4725 remains unrecovered")
+        print("Recorded immutable PATCH regression #4725; exact high-water recovery verified",
+              file=sys.stderr)
     return checked
 
 
@@ -335,6 +384,8 @@ def check_integrated_tip(tip: str) -> None:
         if (len(parents) != 3
                 or git("show", "-s", "--format=%s", parents[2]) != RECOVERY_SUBJECT
                 or recovery_version(base) != new
+                or git("rev-parse", parents[2] + "^^1") != base
+                or git("show", f"{parents[2]}^:{VERSION_FILE}") != git("show", f"{base}:{VERSION_FILE}")
                 or validate_recovery(parents[2], git("rev-parse", parents[2] + "^")) != new):
             raise VersionHistoryError(f"integrated tip must advance exactly one release: {old} -> {new}")
     # A merge from the source-bound PR must not discard or edit its version.
