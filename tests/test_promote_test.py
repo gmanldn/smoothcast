@@ -140,7 +140,7 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     text = workflow("qualify-test.yml")
     assert "uses: ./.github/workflows/develop-regressions.yml\n    with:\n      full: true" in text
     assert "uses: ./.github/workflows/verify.yml\n    with:\n      lane: full" in text
-    assert "needs: [plan, regressions, verify]" in text
+    assert "needs: [plan, regressions, verify, browser-journeys]" in text
     assert "!contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')" in text
     # Baseline-relative (#3697): failed lanes are judged by promote_test.py, never ignored.
     assert '--lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"' in text
