@@ -498,3 +498,21 @@ def test_incomplete_exact_sha_retry_is_bounded(attempts, age, conclusion, expect
         return {"workflow_runs": [{"id": i + 1, "updated_at": stamp, "conclusion": conclusion}
                                   for i in range(attempts)]}
     assert pt.qualification_due("owner/repo", "a" * 40, 43, "push", now, get)[0] is expected
+
+
+def test_browser_partition_and_strict_verdict_agree_and_have_bounded_watchdogs():
+    import re
+    from scripts.ci import major_browser_smoke as smoke, qualify_baseline as baseline
+
+    text = workflow("qualify-test.yml")
+    job = text.split("\n  browser-shards:\n", 1)[1].split("\n  browser-journeys:\n", 1)[0]
+    matrix = re.search(r"shard: \[([0-9, ]+)\]", job)
+    assert matrix is not None
+    indices = [int(part) for part in matrix.group(1).split(",")]
+    assert indices == list(range(1, smoke.BROWSER_SHARDS + 1))
+    assert baseline.BROWSER_SHARD_JOBS == tuple(f"Browser shard ({i})" for i in indices)
+    assert "fail-fast: false" in job
+    assert "timeout-minutes: 55" in job and "timeout-minutes: 40" in job
+    assert "'pytest-timeout>=2.3,<3'" in job
+    assert "--timeout=300 --timeout-method=signal" in job
+    assert "if-no-files-found: error" in job
