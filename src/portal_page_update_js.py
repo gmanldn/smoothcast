@@ -44,12 +44,13 @@ JS = r"""(function(){
     delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
     if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
     if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
-    // The installed supervisor already retries at idle. A passive status
-    // is sufficient when the runner can schedule the restart itself.
+    // The installed supervisor already retries at idle. A host may request
+    // a fresh check, but cannot bypass the playback/transfer fence here.
     else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
-      btn.hidden=false;btn.disabled=true;btn.dataset.updateReady="queued";
+      btn.hidden=false;btn.disabled=busy||!d.can_start;btn.dataset.updateReady="queued";
+      if(d.can_start)btn.dataset.updateAction="check";
       const detail=d.message||"Applies automatically when the room is ready";
-      name("Update ready",detail);
+      name(d.can_start?"Update ready — recheck":"Update ready",detail);
       btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
       if(line)line.hidden=true;
     }
@@ -117,6 +118,14 @@ JS = r"""(function(){
     }catch(_){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}
     finally{if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
   }
+  // A response may overlap an older status poll. Wait for that bounded
+  // poll, then reconcile with a new GET instead of replaying the command.
+  async function refreshAfterCommand(){
+    const pending=window.scUpdateInflight;
+    if(pending)await pending;
+    busy=false;
+    return load();
+  }
   btn.addEventListener("click",async()=>{
     if(busy||btn.disabled||btn.hidden)return;
     busy=true;btn.disabled=true;
@@ -125,27 +134,29 @@ JS = r"""(function(){
         btn.textContent="Checking updates…";
         await post("/api/update",{action:"check"});
         checkUntil=Date.now()+15000;
-        busy=false;
-        return load();
+        return refreshAfterCommand();
       }
       if(btn.dataset.stash){
         const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
-        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){busy=false;return load()}
+        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand()}
         const s=await post("/api/update",{action:"stash_update",confirmed:true});
         btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
         void scReloadWhenBack(()=>{busy=false;load()});return;
       }
       let d=await post("/api/update",{});
-      if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){busy=false;return load()}d=await post("/api/update",{confirmed:true})}
+      if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return refreshAfterCommand()}d=await post("/api/update",{confirmed:true})}
       if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
-      if(d.restarted===false){busy=false;return load()}
+      if(d.restarted===false){return refreshAfterCommand()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       rollOver();
     }catch(e){
       showError("errorDash",e.message);
       btn.dataset.statusTone="warn";btn.dataset.statusDetail="Retry";btn.title=e.message||"Update request failed.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true;
-      busy=false;btn.disabled=false;
+      // A timeout or lost response does not prove the server rejected it.
+      // Keep the action fenced until fresh status makes it available again.
+      btn.disabled=true;
+      await refreshAfterCommand();
     }
   });
   // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.

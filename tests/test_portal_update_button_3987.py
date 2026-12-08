@@ -250,15 +250,17 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.match(attrs["aria-label"],/^Update ready\\. Update prepared$/);
   assert.deepEqual(sent,[]);
   assert.deepEqual(events,[]);
-  // The persistent runner schedules itself; showing this state never writes or hides Live.
+  // Persistent scheduling stays safe: an explicit recheck never applies or bounces.
   await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
-  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.textContent,"Update ready — recheck");
   assert.equal(btn.hidden,false);
-  assert.equal(btn.disabled,true);
+  assert.equal(btn.disabled,false);
   assert.equal(line.hidden,true);
+  applied={ok:true};
   await btn.click();
-  assert.deepEqual(sent,[]);
+  assert.deepEqual(sent,[{action:"check"}]);
   assert.deepEqual(events,[]);
+  sent.length=0;
   // A legacy runner can still be asked to schedule the update.
   await tick({state:"deferred",needs_restart:true,casting:true,home:{state:"deferred",headline:"Update prepared",action:"check"}});
   assert.equal(btn.textContent,"Update ready");
@@ -271,9 +273,10 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.textContent,"Update ready — recheck");
   assert.equal(btn.hidden,false);
-  assert.equal(btn.disabled,true);
+  assert.equal(btn.disabled,false);
+  assert.equal(btn.dataset.updateAction,"check");
   assert.ok(attrs["aria-label"].includes("Update ready"));
   assert.equal(line.hidden,true);
   // An explicitly requested non-supervisor restart still saves drafts.
