@@ -29,6 +29,7 @@ API = f"https://api.github.com/repos/{REPO}"
 ARCHIVE = f"https://codeload.github.com/{REPO}/tar.gz/{{sha}}"
 HOSTS = ("api.github.com", "codeload.github.com")
 MAX_BYTES = 256 * 1024 * 1024
+ARCHIVE_BUDGET_S = 120.0  # elapsed transfer budget, checked between bounded reads
 MAX_JSON = 1024 * 1024
 # Ancestry (#3003, #2985): never a single large GitHub `compare` answer (it grows with the gap and
 # its `files` list is unbounded). Walk the tip's commit list in fixed-size pages instead; every
@@ -283,10 +284,21 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
         raise FetchError(f"staging failed: {type(exc).__name__}") from exc
     try:
         archive = scratch / "source.tar.gz"
+        deadline = time.monotonic() + ARCHIVE_BUDGET_S
         with _open(ARCHIVE.format(sha=tip), opener, "application/octet-stream", 60.0) as response, \
                 open(archive, "wb") as out:
             total = 0
-            for chunk in iter(lambda: response.read(1 << 20), b""):
+            # HTTPResponse.read1 returns available bytes without waiting to fill
+            # the whole buffer. Retain read for compatible injected transports.
+            read = getattr(response, "read1", response.read)
+            while True:
+                if time.monotonic() >= deadline:
+                    raise FetchError("archive transfer exceeded its time budget")
+                chunk = read(1 << 20)
+                if time.monotonic() >= deadline:
+                    raise FetchError("archive transfer exceeded its time budget")
+                if not chunk:
+                    break
                 total += len(chunk)
                 if total > MAX_BYTES:
                     raise FetchError("archive larger than the allowed size")

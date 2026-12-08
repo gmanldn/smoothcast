@@ -359,3 +359,54 @@ def test_plain_permission_denial_is_not_a_rate_limit():
     with pytest.raises(mf.FetchError) as error:
         mf.latest_tip_checked(denied)
     assert not isinstance(error.value, mf.RateLimitError)
+
+
+@pytest.mark.parametrize("late_eof", [False, True])
+def test_archive_elapsed_budget_refuses_slow_chunks_and_late_eof(tmp_path, monkeypatch, late_eof):
+    now = [0.0]
+    reads = []
+    monkeypatch.setattr(mf, "ARCHIVE_BUDGET_S", 10.0)
+    monkeypatch.setattr(mf.time, "monotonic", lambda: now[0])
+    archive = make_archive()
+
+    class SlowReply(io.BytesIO):
+        def read1(self, n):
+            reads.append(n)
+            now[0] += 6.0
+            if late_eof:
+                return super().read(n)
+            return super().read(1)
+
+    net = Net()
+
+    def opener(request, timeout=0):
+        if request.full_url.startswith("https://codeload.github.com/"):
+            return SlowReply(archive)
+        return net(request, timeout=timeout)
+
+    with pytest.raises(mf.FetchError, match="time budget"):
+        mf.fetch_stage(tmp_path, TIP, opener)
+    assert len(reads) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_archive_transfer_finishes_within_budget(tmp_path, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(mf, "ARCHIVE_BUDGET_S", 10.0)
+    monkeypatch.setattr(mf.time, "monotonic", lambda: now[0])
+    net = Net()
+
+    class Reply(io.BytesIO):
+        def read1(self, n):
+            now[0] += 1.0
+            return super().read(n)
+
+    def opener(request, timeout=0):
+        if request.full_url.startswith("https://codeload.github.com/"):
+            return Reply(net.archive)
+        return net(request, timeout=timeout)
+
+    stage = mf.fetch_stage(tmp_path, TIP, opener)
+    assert stage == tmp_path / TIP[:12]
+    assert (stage / "src" / ".smoothcast-build").is_file()
+    assert now[0] == 2.0
