@@ -17,6 +17,7 @@ import install_location
 UNIT = "smoothcast-core.service"
 ROOT = Path(__file__).resolve().parents[1]
 MARKER = b"smoothcast-core-service-v1\n"
+_ROOT_PREFIX = "# SmoothCast boot service root: "
 
 
 def unit_text(root: Path, python: str) -> str:
@@ -24,7 +25,7 @@ def unit_text(root: Path, python: str) -> str:
 
     root = root.resolve()
     return (
-        f"# SmoothCast boot service root: {root}\n"
+        f"{_ROOT_PREFIX}{root}\n"
         "[Unit]\nDescription=SmoothCast headless media service\n"
         # Permit routine idle updates while still bounding genuine crash storms.
         "StartLimitIntervalSec=60\nStartLimitBurst=8\n\n"
@@ -69,9 +70,19 @@ def _call(run, *args):
 def _assert_unit_owner(path: Path, root: Path) -> None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise OSError("Refusing an unrecognised boot unit.")
-    if path.exists() and path.read_text(encoding="utf-8").splitlines()[:1] != [
-            f"# SmoothCast boot service root: {root}"]:
-        raise OSError("Existing boot unit belongs to another installation; not replaced.")
+    if not path.exists():
+        return
+    first = path.read_text(encoding="utf-8").splitlines()[:1]
+    if first == [f"{_ROOT_PREFIX}{root}"]:
+        return
+    # A unit registered by a removed installation cannot belong to a live one,
+    # so a clean reinstall may adopt it and preserve registration (#3857). A
+    # unit whose recorded installation still exists is never replaced.
+    if len(first) == 1 and first[0].startswith(_ROOT_PREFIX):
+        recorded = Path(first[0][len(_ROOT_PREFIX):])
+        if recorded.is_absolute() and not recorded.exists():
+            return
+    raise OSError("Existing boot unit belongs to another installation; not replaced.")
 
 
 def _write_unit(path: Path, content: str) -> None:
