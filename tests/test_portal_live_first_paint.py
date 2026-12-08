@@ -198,7 +198,10 @@ def test_browser_live_renders_snapshot_then_reconciles_without_layout_shift():
             assert page.locator('[data-action="play_pause"]').is_disabled()
             before = page.locator("#playback").bounding_box()
             release.set()
-            page.wait_for_function("!document.getElementById('playback').classList.contains('is-stale')", timeout=10000)
+            # Locator polling works with the production CSP, unlike a bare
+            # JavaScript expression passed to wait_for_function (uses eval).
+            page.locator("#playback:not(.is-stale)").wait_for(state="visible", timeout=10000)
+            page.locator("#playback.is-stale").wait_for(state="detached", timeout=10000)
             assert page.locator("#title").text_content() == "Big Buck Bunny"
             assert not page.locator('[data-action="play_pause"]').is_disabled()
             after = page.locator("#playback").bounding_box()
