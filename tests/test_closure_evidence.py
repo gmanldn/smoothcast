@@ -219,11 +219,12 @@ def test_snapshot_keeps_completed_lane_and_rejects_interrupted_or_partial_receip
         if args[1] == "api":
             obj = ({"jobs": rows, "total_count": len(rows)} if "/jobs?" in args[2]
                    else {"id": 10, "head_sha": sha, "head_branch": "develop",
-                         "path": ".github/workflows/qualify-test.yml", "event": "push"})
+                         "path": ".github/workflows/qualify-test.yml", "event": "push", "run_attempt": 2})
             return SimpleNamespace(returncode=0, stdout=json.dumps(obj))
         dest = Path(args[args.index("--dir") + 1])
         assert dest.name != "macos"
         (dest / "regression-exit.txt").write_text("0" if dest.name == "linux" else "2")
+        (dest / "regression-identity.txt").write_text(f"{sha} 10 2\n")
         (dest / "regression-results.xml").write_text(
             '<testsuite><testcase classname="tests.test_core" name="test_example"/></testsuite>')
         return SimpleNamespace(returncode=0)
@@ -234,3 +235,58 @@ def test_snapshot_keeps_completed_lane_and_rejects_interrupted_or_partial_receip
     with pytest.raises(E.EvidenceError, match="macos"):
         E.check(result, "tests/test_core.py::test_example")
     assert result[E.BROWSER] is None
+
+
+@pytest.mark.parametrize("provenance", [None, "{sha} 10 1", "{sha} 11 2", "bad 10 2", "garbage"])
+def test_snapshot_rejects_missing_or_stale_attempt_artifact(provenance):
+    import json
+
+    sha = "a" * 40
+    meta = {"id": 10, "head_sha": sha, "head_branch": "develop", "run_attempt": 2,
+            "path": ".github/workflows/qualify-test.yml", "event": "push"}
+    rows = [{"name": f"Regressions / Regression suite ({E.PLATFORMS['linux']})",
+             "status": "completed", "conclusion": "success"}]
+
+    def run(args, **kwargs):
+        if args[1] == "api":
+            if "/jobs?" in args[2]:
+                assert "/attempts/2/jobs?" in args[2]
+                obj = {"jobs": rows, "total_count": len(rows)}
+            else:
+                obj = meta
+            return SimpleNamespace(returncode=0, stdout=json.dumps(obj))
+        dest = Path(args[args.index("--dir") + 1])
+        (dest / "regression-exit.txt").write_text("0")
+        (dest / "regression-results.xml").write_text(
+            '<testsuite><testcase classname="tests.test_core" name="test_example"/></testsuite>')
+        if provenance is not None:
+            (dest / "regression-identity.txt").write_text(provenance.format(sha=sha))
+        return SimpleNamespace(returncode=0)
+
+    result = E.fetch_snapshot_reports("gmanldn/smoothcast", sha, 10, run=run)
+    assert "linux" not in result
+
+
+def test_snapshot_refuses_attempt_change_after_collecting_reports():
+    import json
+
+    sha = "a" * 40
+    meta = {"id": 10, "head_sha": sha, "head_branch": "develop", "run_attempt": 2,
+            "path": ".github/workflows/qualify-test.yml", "event": "push"}
+    rows = [{"name": f"Regressions / Regression suite ({E.PLATFORMS['linux']})",
+             "status": "completed", "conclusion": "success"}]
+
+    def run(args, **kwargs):
+        if args[1] == "api":
+            obj = {"jobs": rows, "total_count": len(rows)} if "/jobs?" in args[2] else meta
+            return SimpleNamespace(returncode=0, stdout=json.dumps(obj))
+        dest = Path(args[args.index("--dir") + 1])
+        (dest / "regression-exit.txt").write_text("0")
+        (dest / "regression-identity.txt").write_text(f"{sha} 10 2")
+        (dest / "regression-results.xml").write_text(
+            '<testsuite><testcase classname="tests.test_core" name="test_example"/></testsuite>')
+        meta["run_attempt"] = 3
+        return SimpleNamespace(returncode=0)
+
+    with pytest.raises(E.EvidenceError, match="attempt changed"):
+        E.fetch_snapshot_reports("gmanldn/smoothcast", sha, 10, run=run)
