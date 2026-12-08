@@ -1574,6 +1574,7 @@ function paintLiveSnapshot(s){
   const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
   pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
   $("seekHelp").hidden=seekable||!s.active;
+  monitorText("timelineStart",duration>0?"0:00":"—");
   $("elapsed").textContent=clock(position);
   $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
   const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
