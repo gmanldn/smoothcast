@@ -296,7 +296,7 @@ def fetch_stage(stage_root: Path, tip: str, opener=None) -> Path:
             managed_archive.unpack_archive(archive, tree, strip_prefix=f"smoothcast-{tip}")
         except managed_generations.StageError as exc:
             raise FetchError(f"archive refused: {exc}") from exc
-        (tree / MARKER).write_text(f"{tip}\n{date}\n", encoding="utf-8")
+        (tree / MARKER).write_bytes(f"{tip}\n{date}\n".encode("ascii"))
         if final.exists() or final.is_symlink():
             verify_stage(final, tip)
         else:

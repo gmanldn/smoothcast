@@ -61,7 +61,7 @@ def test_stage_is_unpacked_from_the_pinned_archive_with_the_build_marker(tmp_pat
     net = Net()
     stage = mf.fetch_stage(tmp_path, TIP, net)
     assert stage == tmp_path / TIP[:12] and (stage / "sc.py").is_file()
-    assert (stage / "src" / ".smoothcast-build").read_text() == f"{TIP}\n2026-12-03 102030\n"
+    assert (stage / "src" / ".smoothcast-build").read_bytes() == f"{TIP}\n2026-12-03 102030\n".encode("ascii")
     assert not (stage / ".git").exists()
     assert f"https://codeload.github.com/gmanldn/smoothcast/tar.gz/{TIP}" in net.urls
     import version
