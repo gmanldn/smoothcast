@@ -424,6 +424,7 @@ jobs:
     outputs:
       promoted: ${{ steps.promote.outputs.promoted }}
       known_red: ${{ steps.promote.outputs.known_red }}
+      red_recorded: ${{ steps.promote.outputs.red_recorded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -476,6 +477,7 @@ jobs:
           if [ "$STRICT" = "--strict" ] && { [ "$STRICT_RELEASE" != success ] ||
                [ "$BROWSER" != success ] || [ "$REGRESSIONS" != success ] || [ "$VERIFY" != success ]; }; then
             python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf 'red_recorded=true\n' >> "$GITHUB_OUTPUT"
             printf 'promoted=false\nknown_red=0\n' >> "$GITHUB_OUTPUT"
             # A strict refusal is not a successful promotion receipt.
             exit 1
@@ -486,20 +488,22 @@ jobs:
           # 11 means new failures or missing evidence: record red, develop is untouched.
           if [ "$status" = 11 ]; then
             python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf 'red_recorded=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # 10 means test already contains this commit: success, nothing to do.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then exit "$status"; fi
 
-  # An admitted run with cancelled/skipped child lanes is not a qualification.
-  # Keep the blocker current even when promote was correctly refused; do not
-  # attempt to download missing artefacts or move any branch.
+  # An admitted run without a promotion receipt is not a qualification.
+  # Also report infrastructure failure before the promoter recorded red.
+  # Never download missing artefacts or move a branch from this fallback.
   report-incomplete:
     name: Record incomplete qualification (no promotion)
     needs: [plan, regressions, verify, browser-journeys, strict-release, promote]
     if: >-
       always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
-      needs.promote.result == 'skipped'
+      (needs.promote.result == 'skipped' ||
+       (needs.promote.result == 'failure' && needs.promote.outputs.red_recorded != 'true'))
     concurrency:
       group: smoothcast-test-promotion-writer
       cancel-in-progress: false
@@ -519,15 +523,17 @@ jobs:
           VERIFY: ${{ needs.verify.result }}
           BROWSER: ${{ needs.browser-journeys.result }}
           STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::error::SC_PATCH_TOKEN is not set; incomplete qualification not recorded"; exit 1; }
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$PROMOTION" in skipped|failure) ;; *) exit 1 ;; esac
           python3 scripts/ci/promote_test.py red --sha "$GITHUB_SHA" --run-url "$RUN_URL" \
             --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
             --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
-            --lane "promotion=skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+            --lane "promotion=$PROMOTION-before-report" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "::error::Qualification incomplete; test was not promoted"
           exit 1
 
