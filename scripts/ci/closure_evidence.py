@@ -50,9 +50,24 @@ BROWSER_IDENTITY = "browser-identity.txt"
 class SnapshotReports(dict):
     """Parsed reports from one exact qualification attempt, including lazy browser evidence."""
 
-    def __init__(self, attempt: int):
+    def __init__(self, attempt: int, *, repository: str, sha: str, run_id: int):
         super().__init__()
-        self.attempt = attempt
+        if (not isinstance(repository, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+                or not isinstance(sha, str) or not _SHA.fullmatch(sha)
+                or type(run_id) is not int or run_id <= 0
+                or type(attempt) is not int or attempt <= 0):
+            raise EvidenceError("invalid snapshot report identity")
+        self._identity = (repository, sha, run_id, attempt)
+
+    @property
+    def attempt(self) -> int:
+        return self._identity[3]
+
+    def require_identity(self, repository: str, sha: str, run_id: int, attempt: int) -> None:
+        if (type(run_id) is not int or type(attempt) is not int
+                or self._identity != (repository, sha, run_id, attempt)):
+            raise EvidenceError("mismatched snapshot report identity (repository, SHA, run or attempt)")
 
 
 @functools.lru_cache(maxsize=1)
@@ -348,6 +363,8 @@ def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, re
     A missing or unreadable artifact is recorded as None, so ``check`` refuses with the
     reason instead of trying again per ticket. It never replaces a portable report.
     """
+    if isinstance(reports, SnapshotReports):
+        reports.require_identity(repository, sha, run_id, reports.attempt)
     if BROWSER in reports or not any(platforms == ("linux",) and is_browser_journey(module)
                                      for platforms, module, _node in selectors(required)):
         return
@@ -453,7 +470,7 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
         if row["name"] in by_name:
             raise EvidenceError("ambiguous snapshot job")
         by_name[row["name"]] = (row.get("status"), row.get("conclusion"))
-    result = SnapshotReports(attempt)
+    result = SnapshotReports(attempt, repository=repository, sha=sha, run_id=run_id)
     # The browser aggregate is usable only if every shard completed normally;
     # add_browser_report will still require the complete combined artifact.
     browser_states = [by_name.get(f"Browser shard ({i})") for i in range(1, 9)]

@@ -213,6 +213,55 @@ def test_sweep_rechecks_pressure_between_prs(monkeypatch):
     assert seen == [1]
 
 
+def test_persistent_coordinator_fences_changed_helpers_before_prepare(monkeypatch):
+    loaded, base, head = "a" * 40, "b" * 40, "c" * 40
+    monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "1")
+    monkeypatch.setattr(q, "require_lease", lambda holder: None)
+    monkeypatch.setattr(q, "inspect", lambda number: {
+        "headRefName": "sc/issue-4744-test", "headRefOid": head})
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: base)
+    monkeypatch.setattr(q, "ancestor", lambda a, b: (a, b) == (loaded, base))
+    commands = []
+
+    def git(*args):
+        commands.append(args)
+        if args == ("rev-parse", "HEAD"):
+            return loaded
+        assert args == ("diff", "--name-only", loaded, base, "--", *q.RUNTIME_HELPERS)
+        return "scripts/ci/ship_patch.py"
+
+    monkeypatch.setattr(q, "git", git)
+    monkeypatch.setattr(q, "prepare", lambda *args: pytest.fail("stale allocator executed"))
+    with pytest.raises(q.RuntimeReload, match="restart before allocation"):
+        q.integrate(4744, True, "holder")
+    assert len(commands) == 2
+
+
+def test_runtime_fence_allows_unchanged_helpers_but_refuses_divergent_base(monkeypatch):
+    loaded, base = "a" * 40, "b" * 40
+    monkeypatch.setattr(q, "git", lambda *args: loaded if args == ("rev-parse", "HEAD") else "")
+    monkeypatch.setattr(q, "ancestor", lambda *args: True)
+    q.require_current_runtime(base)
+    monkeypatch.setattr(q, "ancestor", lambda *args: False)
+    with pytest.raises(q.RuntimeReload, match="no longer descends"):
+        q.require_current_runtime(base)
+
+
+def test_runtime_reload_stops_sweep_before_younger_tickets(monkeypatch):
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    seen = []
+
+    def integrate(number, apply, holder):
+        seen.append(number)
+        raise q.RuntimeReload("refresh required")
+
+    monkeypatch.setattr(q, "integrate", integrate)
+    with pytest.raises(q.RuntimeReload):
+        q.sweep(True, 20, "holder", rows=[1, 2])
+    assert seen == [1]
+
+
 def test_pressure_without_getloadavg_is_portable(monkeypatch, tmp_path):
     monkeypatch.delattr(q.os, "getloadavg", raising=False)
     assert q.pressure(str(tmp_path / "missing"), disk=lambda p: type("U", (), {"free": 10 * 1024**3})) == ""
