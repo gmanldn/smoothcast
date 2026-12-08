@@ -249,3 +249,34 @@ deferred-closure receipt that names one without a platform can never close. Name
 failed, errored or skipped case still refuses, and the error says which. That job runs
 `major_browser_smoke.py` on hosted Ubuntu with Chromium, never gates promotion and
 never disqualifies the run. Portable selectors still need all three platforms.
+
+## Live-node verification and host constraints
+
+**Verified facts — do not re-investigate:**
+
+- The every-30 s self-update only **stages**: its journal says *"boot service owns restart
+  authority; disable it for maintenance. No update applied."* The gate
+  (`setup/auto_update.py:decide_flip`) returns `wait` for a running primary (#1973/#2438) and
+  applies a `restart_scope=="none"` candidate with no process action (#1976), so staging a
+  develop build never drops a live stream.
+- Promotion CI (qualify, regressions, browser journeys) runs on **GitHub-hosted** runners, not
+  here; the self-hosted runner serves the private `gmanldn/smoothcast-runner` repo only.
+
+**Confirm a clean session:** `systemctl --user show smoothcast-core -p NRestarts -p
+ActiveEnterTimestamp` and `journalctl --user -u smoothcast-core --since <start>` — a clean run
+adds no `smoothcast-core` restart.
+
+**Known gap (owner-level):** `earlyoom` here is `--prefer ^(python3|...)$` and the node runs as
+`python3` (`oom_score_adj=200`), so heavy local load under memory pressure can get it killed
+and drop the stream; keep local load minimal until the core is excluded from `earlyoom`.
+
+
+## Fake receiver test harness
+
+**Fake receivers (#278):** `tests/fake_receivers.py` provides `FakeDlnaRenderer`
+(loopback HTTP/SOAP; `allow_loopback()`) and `FakeCast` (POSIX `catt` stand-in).
+Clock: `advance(seconds)`; script `fail`/`drop`/`go_offline`/`delay`; inspect
+`calls`. Six DLNA profiles and loopback-only `fetch_media()` cover token media.
+SSDP discovery uses loopback; CLI: `python3 tests/fake_receivers.py --help`. See
+the [profile guide](fake_receivers.md); device testing remains required.
+
