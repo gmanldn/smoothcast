@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Delete only immutable, confirmed merged PR source refs, with a Git lease.
+"""Delete confirmed merged PR refs and explicitly approved ancestor refs with a Git lease.
 
 The default is an auditable dry run. A trusted develop workflow passes --apply;
 this module never needs a GitHub App administration permission or a shell.
@@ -51,6 +51,15 @@ BACKFILL = (
     (222, "docs/develop-branch-model", "e02a3ed36e15b2b048d11336b02c57355c333874"),
     (224, "fix/223-library-ctime-test-portability", "59bc5814707967e296eff24d1f8267fd3f7aa96b"),
     (225, "integrate/191-preferences-current", "21dabbb823b83af571d89200f9f3d93ced47be3f"),
+)
+# Owner-approved one-time backfill (#4597). Unlike merged PR receipts, these
+# exact tips were verified to be ancestors of develop; recheck at execution.
+ANCESTOR_BACKFILL = (
+    ("agent/live-catalogue-art-title-20261208", "14c34585113acbf7ea9d8996ae77df3e619e3721"),
+    ("agent/mesh-prepared-art-20261208", "3964395abbb4ebb5bfc99060119e960cc4590da2"),
+    ("sc/issue-2007-386fdb41d0", "0b2e6e6749458cccfb7dfdfda2bbd3651c088d5a"),
+    ("sc/issue-4175-rebase-494", "962e6e20442ff41ce484ebc2dff1b1141d367095"),
+    ("sc/issue-undefined-ruff-guest-gate", "61885205c793efa6977e985acd82982f6a28cb39"),
 )
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
@@ -157,6 +166,49 @@ def prune(number: int, branch: str, expected: str, *,
     return f"DELETED {branch}: {expected}"
 
 
+def github_ancestor(expected: str, token: str | None = None) -> bool:
+    """Prove the exact head is reachable from current official develop."""
+    if not SHA.fullmatch(expected):
+        return False
+    headers = {"Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = f"https://api.github.com/repos/{REPOSITORY}/compare/develop...{expected}"
+    with urlopen(Request(url, headers=headers), timeout=12) as response:
+        data = json.load(response)
+    if not isinstance(data, dict):
+        return False
+    merge_base = data.get("merge_base_commit")
+    return (
+        type(data.get("ahead_by")) is int and data["ahead_by"] == 0
+        and data.get("status") in {"behind", "identical"}
+        and isinstance(merge_base, dict) and merge_base.get("sha") == expected
+    )
+
+
+def prune_ancestor(branch: str, expected: str, *, check=github_ancestor,
+                   git=run_git, apply: bool = False,
+                   open_refs: set[tuple[str, str]] | None = None) -> str:
+    """Only the pinned owner-approved ancestry backfill, never arbitrary refs."""
+    if (branch, expected) not in ANCESTOR_BACKFILL or not _safe_branch(branch):
+        return "SKIP unapproved ancestor ref"
+    if open_refs is None or (REPOSITORY, branch) in open_refs:
+        return f"SKIP {branch}: open PR or inventory unknown"
+    if not check(expected):
+        return f"SKIP {branch}: ancestry not proven"
+    ref = f"refs/heads/{branch}"
+    rows = git("ls-remote", "--heads", "origin", ref).strip().splitlines()
+    if not rows:
+        return f"SKIP {branch}: already absent"
+    if len(rows) != 1 or rows[0].split() != [expected, ref]:
+        return f"SKIP {branch}: remote ref advanced or mismatched"
+    if not apply:
+        return f"READY {branch}: {expected}"
+    git("push", "--porcelain", f"--force-with-lease={ref}:{expected}", "origin", f":{ref}")
+    return f"DELETED {branch}: {expected}"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--apply", action="store_true", help="Delete confirmed merged refs (dry run otherwise)")
@@ -182,6 +234,17 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             print(f"ERROR {branch}: {type(exc).__name__}", flush=True)
             failures += 1
+    if opts.event in {"push", "backfill"}:
+        for branch, sha in ANCESTOR_BACKFILL:
+            try:
+                outcome = prune_ancestor(
+                    branch, sha, check=lambda head: github_ancestor(head, token),
+                    apply=opts.apply, open_refs=github_open_pr_refs(token),
+                )
+                print(outcome, flush=True)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(f"ERROR {branch}: {type(exc).__name__}", flush=True)
+                failures += 1
     return 1 if failures else 0
 
 
