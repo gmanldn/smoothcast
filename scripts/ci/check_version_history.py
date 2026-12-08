@@ -19,6 +19,7 @@ import sys
 
 VERSION_FILE = "src/version.py"
 ZERO = "0" * 40
+RECOVERY_SUBJECT = "chore(version): recover published PATCH high-water [sc-auto-patch]"
 _SHA = re.compile(r"[a-fA-F0-9]{40,64}\Z")
 
 
@@ -71,6 +72,77 @@ def parse_version(source: str) -> tuple[int, int, int]:
                 if bound in canonical_names:
                     raise VersionHistoryError(f"unexpected imported binding {bound}")
     return parts["MAJOR"], parts["MINOR"], parts["PATCH"]
+
+
+def first_parent_peak(base: str) -> tuple[int, int, int]:
+    """Highest published SemVer, including versions lost by an invalid merge.
+
+    Inspect the first-parent version-changing revisions, not private branches.
+    Batch object reads so thousands of allocations cost one process per chunk.
+    """
+    if not _SHA.fullmatch(base) or git("rev-parse", "--is-shallow-repository") != "false":
+        raise VersionHistoryError("complete immutable history required for PATCH high-water")
+    rows = (git("log", "--first-parent", "--full-history", "--format=%H",
+                base, "--", VERSION_FILE) or "").splitlines()
+    if not rows or len(rows) > 50000 or any(not _SHA.fullmatch(row) for row in rows):
+        raise VersionHistoryError("invalid first-parent version history")
+    blobs = set()
+    for offset in range(0, len(rows), 100):
+        batch = rows[offset:offset + 100]
+        found = (git("rev-parse", *(f"{rev}:{VERSION_FILE}" for rev in batch)) or "").splitlines()
+        if len(found) != len(batch) or any(not _SHA.fullmatch(blob) for blob in found):
+            raise VersionHistoryError("incomplete published version history")
+        blobs.update(found)
+    peak = revision_version(base)
+    ordered = sorted(blobs)
+    for offset in range(0, len(ordered), 128):
+        batch = ordered[offset:offset + 128]
+        try:
+            proc = subprocess.run(["git", "cat-file", "--batch"],
+                                  input=("\n".join(batch) + "\n").encode("ascii"),
+                                  capture_output=True, timeout=45, check=False)
+            if proc.returncode or len(proc.stdout) > 16 * 1024 * 1024:
+                raise VersionHistoryError("published version blob read failed")
+            cursor = 0
+            for blob in batch:
+                end = proc.stdout.index(b"\n", cursor)
+                name, kind, size_text = proc.stdout[cursor:end].decode("ascii").split()
+                size = int(size_text)
+                start, stop = end + 1, end + 1 + size
+                if (name != blob or kind != "blob" or not 0 < size <= 131072
+                        or proc.stdout[stop:stop + 1] != b"\n"):
+                    raise VersionHistoryError("invalid published version blob")
+                peak = max(peak, parse_version(proc.stdout[start:stop].decode("utf-8")))
+                cursor = stop + 1
+            if cursor != len(proc.stdout):
+                raise VersionHistoryError("unexpected version blob output")
+        except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
+            raise VersionHistoryError("cannot establish published version high-water") from exc
+    return peak
+
+
+def recovery_version(base: str) -> tuple[int, int, int] | None:
+    """A recovery may skip reused PATCH numbers, never a MAJOR or MINOR."""
+    current, peak = revision_version(base), first_parent_peak(base)
+    if peak == current:
+        return None
+    if peak[:2] != current[:2] or peak[2] >= 2_147_483_647:
+        raise VersionHistoryError("owner release decision required for cross-line/overflow recovery")
+    return peak[0], peak[1], peak[2] + 1
+
+
+def validate_recovery(commit: str, parent: str) -> tuple[int, int, int]:
+    from ship_patch import shipment_source
+    expected = recovery_version(parent)
+    before = git("show", f"{parent}:{VERSION_FILE}")
+    actual = git("show", f"{commit}:{VERSION_FILE}")
+    if (expected is None or before is None or actual is None
+            or git("rev-list", "--parents", "-n", "1", commit) != f"{commit} {parent}"
+            or git("diff", "--name-only", parent, commit) != VERSION_FILE
+            or git("show", "-s", "--format=%s", commit) != RECOVERY_SUBJECT
+            or actual != shipment_source(before, parent, patch_floor=expected[2] - 1).strip()):
+        raise VersionHistoryError("not an exact high-water recovery allocation")
+    return expected
 
 
 def valid_transition(before: tuple[int, int, int], after: tuple[int, int, int]) -> bool:
@@ -216,7 +288,10 @@ def check_range(before: str, after: str) -> int:
             continue
         previous, current = version(parents[0]), version(commit)
         if len(parents) == 1:
-            if not valid_transition(previous, current):
+            if subject == RECOVERY_SUBJECT:
+                if validate_recovery(commit, parents[0]) != current:
+                    raise VersionHistoryError("incorrect recovery release version")
+            elif not valid_transition(previous, current):
                 raise VersionHistoryError(
                     f"{commit[:12]} changes {previous} -> {current}; "
                     "only unchanged, +1 PATCH, +1 MINOR (reset PATCH), "
@@ -255,7 +330,13 @@ def check_integrated_tip(tip: str) -> None:
     base = parents[1]
     old, new = revision_version(base), revision_version(tip)
     if new <= old or not valid_transition(old, new):
-        raise VersionHistoryError(f"integrated tip must advance exactly one release: {old} -> {new}")
+        # The sole exception is a separately verified, source-bound recovery
+        # allocation that jumps over already-published/reused PATCH numbers.
+        if (len(parents) != 3
+                or git("show", "-s", "--format=%s", parents[2]) != RECOVERY_SUBJECT
+                or recovery_version(base) != new
+                or validate_recovery(parents[2], git("rev-parse", parents[2] + "^")) != new):
+            raise VersionHistoryError(f"integrated tip must advance exactly one release: {old} -> {new}")
     # A merge from the source-bound PR must not discard or edit its version.
     if len(parents) == 3:
         if git("rev-parse", f"{tip}:{VERSION_FILE}") != git(
