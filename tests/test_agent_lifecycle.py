@@ -2088,7 +2088,7 @@ def _sweep(monkeypatch, *, head, promoted, ready_for):
     monkeypatch.setattr(agent, "latest_ticket_commits", lambda *a: {})
     def receipt_reports(repo, sha, rid):
         calls.append(("reports", sha, rid))
-        result = agent.closure_evidence.SnapshotReports(2)
+        result = agent.closure_evidence.SnapshotReports(2, repository=repo, sha=sha, run_id=rid)
         result.update({platform: [("tests.test_core", "test_example", "passed")]
                        for platform in agent.closure_evidence.PLATFORMS})
         return result

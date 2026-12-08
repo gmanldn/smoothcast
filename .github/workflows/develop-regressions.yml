@@ -136,7 +136,7 @@ jobs:
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
         # Explicit setuptools is needed by isolated setup.py metadata tests.
-        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
       - name: Verify the portable interpreter has no PyGObject
         run: python -c "import importlib.util; import sys; sys.exit('PyGObject must be absent from the portable regression lane' if importlib.util.find_spec('gi') else 0)"
       - name: Compile application and launchers
@@ -147,12 +147,18 @@ jobs:
         # Every portable lane exercises real media tools. No missing-tool
         # false failures from uploads, and no skipped headless acceptance.
         run: python scripts/ci/ensure_ffmpeg.py
+      - name: Prove native timeout recovery and JUnit attribution
+        timeout-minutes: 2
+        run: python scripts/ci/native_watchdog_probe.py
       - name: Run full portable regression suite
+        # Keep time for evidence publication; an interrupted suite never has a
+        # normal exit receipt and cannot certify its partial JUnit.
+        timeout-minutes: 28
         shell: bash
         run: |
           rm -f regression-exit.txt regression-results.xml regression-identity.txt
           code=0
-          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml || code=$?
+          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
           printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
           exit "$code"
