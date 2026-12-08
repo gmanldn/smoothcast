@@ -511,7 +511,7 @@ body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;heigh
 #dashboard nav{justify-self:start;max-width:100%;margin:var(--sc-space-sm) 0 2px;padding:5px;gap:2px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--card);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);scrollbar-width:none}
 #dashboard nav a{min-height:44px;padding:0 17px;border:0;border-radius:var(--sc-radius-pill);font-size:.9rem;font-weight:620;color:var(--muted)}
 #dashboard nav a:hover{background:var(--tint);color:var(--text)}
-#dashboard nav a[aria-current="page"]{background:var(--accent);color:var(--on-accent);font-weight:720}
+#dashboard nav a[aria-current="page"]{background:var(--accent);color:var(--on-accent);font-weight:800}
 @media(max-width:560px){#dashboard nav{margin-inline:0;border-radius:var(--sc-radius-lg)}#dashboard nav a{padding:0 13px}}
 @media(prefers-reduced-transparency:reduce){#dashboard nav,.bar-now{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}header.app-bar{background:var(--bg)}}
 /* Surfaces: a pane is a card; anything inside a pane is a flat inset. */
