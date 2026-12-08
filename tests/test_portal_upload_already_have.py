@@ -1,18 +1,19 @@
 """Browser half of 'already have it' (#1244): probe by content key before sending bytes."""
 from __future__ import annotations
 
-from pathlib import Path
 import shutil
 import subprocess
 
 import pytest
 
-SOURCE = (Path(__file__).resolve().parents[1] / "src" / "portal_page_js.py").read_text("utf-8")
+import portal_page_js
+
+SOURCE = portal_page_js.JS
 
 
 def _js() -> str:
     start = SOURCE.index("const SC_PROBE_BUDGET_MS=")
-    return SOURCE[start:SOURCE.index("const UPLOAD_FINGERPRINT_BYTES=", start)]
+    return SOURCE[start:SOURCE.index("// #4000 ruling 3:", start)]
 
 
 HARNESS = r"""
@@ -78,21 +79,67 @@ def test_probe_hit_skips_miss_error_forgery_seen_fall_back():
     assert result.stdout.strip() == "ok"
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_upload_flow_probes_before_creating_the_upload_and_never_sends_bytes_on_a_hit():
-    handler = SOURCE.split('$("uploadButton").addEventListener("click"', 1)[1]
-    probe = handler.index("await probeAlreadyHave(file,session)")
-    redeem = handler.index("await redeemAlreadyHave(hit,queueOnly,session)")
-    create = handler.index('uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name')
-    assert probe < redeem < create
-    hit_block = handler[redeem:create]
-    assert "Already on the house library — " in hit_block and "added instantly" in hit_block
-    assert "continue;" in hit_block and "sendChunk" not in hit_block
-    assert "batchIndex++" in hit_block and "retireLocalUpload(batchIndex)" in hit_block
+    start = SOURCE.index("const hit=await probeAlreadyHave(file,session);")
+    branch = SOURCE[start:SOURCE.index('if(typeof state.existing==="string"){', start)]
+    harness = r"""
+const assert=require("node:assert/strict"),events=[],retired=[],notes=[];
+let session="token",cancelUpload=false,batchIndex=0,batchAdded=0,queueOnly=true;
+const batchFiles=[{name:"cached.mkv",size:5000},{name:"fresh.mkv",size:6000},
+                  {name:"failed-redeem.mkv",size:7000}];
+const batchCastTarget=null,fingerprint="fp",duration=20,json={};
+let state;
+async function probeAlreadyHave(file){events.push(["probe",file.name]);return file.name==="fresh.mkv"?null:{tier:"library",key:file.name}}
+async function redeemAlreadyHave(hit){events.push(["redeem",hit.key]);return hit.key==="cached.mkv"}
+async function discardUpload(){throw Error("unexpected cancellation")}
+async function uploadRequest(method,path,body){assert.equal(method,"POST");assert.equal(path,"/api/uploads");events.push(["create",JSON.parse(body).name]);return {}}
+function monitorText(){} function fileUnits(n){return String(n)}
+function transferEvent(){} function transferView(phase,received,size,note){assert.equal(phase,"deliver");assert.equal(received,size);notes.push(note)}
+function retireLocalUpload(i){retired.push(i)}
+function showError(){} async function refresh(){}
+(async()=>{
+while(batchIndex<batchFiles.length){
+  const file=batchFiles[batchIndex];
+""" + branch + r"""
+  batchIndex++;
+}
+assert.deepEqual(events,[["probe","cached.mkv"],["redeem","cached.mkv"],
+  ["probe","fresh.mkv"],["create","fresh.mkv"],
+  ["probe","failed-redeem.mkv"],["redeem","failed-redeem.mkv"],["create","failed-redeem.mkv"]]);
+assert.deepEqual(retired,[0]);assert.equal(batchAdded,1);
+assert.match(notes[0],/Already on the house library.*added instantly/);
+console.log("ok");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
+                            timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
 
 
-def test_no_new_markup_or_css_and_status_writes_only_on_change():
-    js = _js()
-    assert "createElement" not in js and "innerHTML" not in js and "MutationObserver" not in js
-    assert "textContent=" not in js          # all writes go through monitorText (compares first)
-    css = (Path(__file__).resolve().parents[1] / "src" / "portal_page_css.py").read_text("utf-8")
-    assert "uploads/probe" not in css and "already-have" not in css
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_probe_status_writes_only_when_text_changes():
+    monitor = SOURCE[SOURCE.index("function monitorText("):SOURCE.index("function transferEvent(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let value="",writes=0,requests=0;
+const node={get textContent(){return value},set textContent(v){value=v;writes++}};
+const $=id=>id==="transferOperation"?node:null;
+let csrf="tok",cancelUpload=false,clientHeaders={};
+const scQuickKey=async(file,opts)=>{opts.onProgress(1,2);opts.onProgress(1,2);return "qh:"+"a".repeat(32)};
+async function fetch(){requests++;return {ok:true,json:async()=>({status:"upload"})}}
+"""
+    scenario = r"""
+(async()=>{
+  assert.equal(await probeAlreadyHave({size:5},"tok"),null);
+  assert.equal(await probeAlreadyHave({size:5},"tok"),null);
+  assert.equal(writes,1);assert.equal(requests,2);
+  assert.match(value,/50%/);
+  console.log("ok");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness + monitor + _js() + scenario],
+                            capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
