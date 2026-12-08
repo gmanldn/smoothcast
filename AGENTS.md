@@ -43,6 +43,15 @@ Builds record Git commit SHA, date and mnemonic (`smoothcast --version`).
 Hosted agents and version races: [coordination](docs/COORDINATION.md). Main and
 MINOR/MAJOR are owner-directed. Journal: [CHANGELOG](docs/CHANGELOG.md).
 
+## Clean installation (P0, owner #4595)
+
+Every agent owns the cross-platform `sc.py --clean` contract: acquire and verify
+latest official `develop`, force-stop recognised app and maintenance processes
+before taking their locks, reinstall application files and a fresh runtime,
+then start and verify the exact running SHA. No manual uninstall, passive wait
+behind a persistent service, stale fallback or false success. Protect user data,
+other processes and the development checkout. See [clean-install acceptance](docs/agents/preferences.md#clean-install-and-restart-contract).
+
 ## Product and quality (P0)
 
 UX first: users choose media and targets; SmoothCast handles discovery,

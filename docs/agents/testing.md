@@ -16,6 +16,19 @@ qualified ancestor, even when a later PATCH supersedes a pending run. Proven
 baseline failures stay recorded but do not block unrelated integration;
 new/unclassified and mandatory integrity failures block checked shipments.
 
+**Clean-install release invariant (#4595):** Changes to launcher, bootstrap,
+process cleanup, boot services, updater, installation location or runtime
+replacement must preserve the [owner clean-install contract](preferences.md#clean-install-and-restart-contract).
+Add deterministic tests for verify-before-stop, bounded TERM/KILL escalation,
+service/updater quiescence before lock acquisition, no passive wait or stale
+fallback, fresh runtime at the same SHA, failed/partial install recovery,
+exact running SHA and restoration of scheduling only after successful restart.
+Exercise Linux, macOS and Windows using isolated installations, mocked native
+services or dedicated test users, synthetic media and loopback/fake receivers.
+Do not run `sc.py --clean` against the real user's installation in automated
+tests. Keep platform-specific evidence explicit; a green mocked test is not
+proof of native service or package-manager behaviour.
+
 **Setup import boundary (#690):** run
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
 after changing bootstrap or installed-service imports. The auto-update systemd
