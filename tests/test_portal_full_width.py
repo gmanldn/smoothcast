@@ -113,6 +113,7 @@ def test_each_pane_uses_the_whole_window_width():
 @pytest.mark.skipif(sync_playwright is None, reason="Playwright is not installed")
 def test_reviewed_all_pane_visual_contract(tmp_path):
     """One real capture matrix in the existing browser gate; no additional runner."""
+    import json
     import os
     from scripts import visual_gallery as gallery
 
@@ -125,8 +126,14 @@ def test_reviewed_all_pane_visual_contract(tmp_path):
     # Committed geometry/colour contract is mandatory from day one. PNG review
     # bootstrap is explicit, never a claimed comparison pass. Once even one
     # approved PNG is present the entire set is mandatory and no auto-update.
-    if gallery.BASELINES.exists() and any(gallery.BASELINES.glob("*.png")):
-        ok, lines = gallery.check_dir(gallery.BASELINES, out, out / "diffs")
+    required = gallery.pixel_review_required(gallery.BASELINES, gallery.contract())
+    ok, lines = gallery.check_dir(gallery.BASELINES, out, out / "diffs") if required else (False, [])
+    status = {"sha": os.environ.get("GITHUB_SHA", "local-unverified"),
+              "scenario_count": len(gallery.room_names()),
+              "geometry": "passed", "pixel_comparison": "passed" if ok else "failed" if required else "pending_review",
+              "differences": lines}
+    (out / "visual-status.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    if required:
         assert ok, "\n".join(lines)
     else:
         print("PIXEL BASELINES UNVERIFIED: capture candidates require owner review")
