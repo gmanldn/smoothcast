@@ -72,7 +72,7 @@ class StopProcessTests(unittest.TestCase):
 class ResetTests(unittest.TestCase):
     def test_reap_helpers_uses_source_directory_in_child_process(self):
         src_dir = ROOT / "src"
-        result = mock.Mock(stdout='{"stopped": [12], "files_removed": 3}')
+        result = mock.Mock(stdout='{"stopped": [12], "files_removed": 3, "unresolved": [], "errors": [], "remaining": []}')
         with mock.patch.object(fresh_start.subprocess, "run", return_value=result) as run:
             report = fresh_start.reap_helpers(src_dir, keep_streaming=True)
         command = run.call_args.args[0]
@@ -101,6 +101,21 @@ class ResetTests(unittest.TestCase):
                 mock.patch.object(fresh_start, "reap_helpers", return_value=report) as reap:
             self.assertTrue(fresh_start.reset([5], ROOT / "src", say=lambda _t: None))
             reap.assert_called_once()
+
+
+    def test_strict_cleanup_refuses_surviving_helpers_or_errors(self):
+        for fields in ({"unresolved": [13]}, {"remaining": [14]}, {"errors": ["failed cleanup"]}):
+            report = mock.Mock(**dict({"stopped": [], "files_removed": 0, "unresolved": [],
+                                       "remaining": [], "errors": []}, **fields))
+            with mock.patch.object(fresh_start, "reap_helpers", return_value=report):
+                self.assertFalse(fresh_start.reset([], ROOT / "src", strict_helpers=True,
+                                                   say=lambda _t: None))
+
+    def test_strict_cleanup_refuses_unreadable_report(self):
+        with mock.patch.object(fresh_start, "reap_helpers", side_effect=RuntimeError("bad report")):
+            self.assertFalse(fresh_start.reset([], ROOT / "src", strict_helpers=True,
+                                               say=lambda _t: None))
+            self.assertTrue(fresh_start.reset([], ROOT / "src", say=lambda _t: None))
 
 
 class FlagTests(unittest.TestCase):

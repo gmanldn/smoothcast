@@ -83,8 +83,14 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
     try:
         import launch
         launch_args = launch.media_arguments_from_caller(launch_args, Path.cwd())
-        root = install_location.select_directory(target, explicit=destination, yes=yes)
+        saved = install_location.saved_directory(target)
+        if saved is not None:
+            install_location.wait_install_idle(saved)
+        # Explicit --clean already authorises the rebuild; do not prompt for
+        # the destination again. Existing registered/custom paths stay intact.
+        root = install_location.select_directory(target, explicit=destination, yes=yes or clean)
         registered = install_location.previous_directory(target)
+        extra_roots = (saved,) if saved is not None and saved.resolve() != root.resolve() else ()
         if (root / ".git").exists():
             raise ValueError("An installer must not overwrite a development checkout.")
         if root.resolve() != launcher_root.resolve():
@@ -119,17 +125,18 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             suspended = True
             if install_location.boot_service_registered(root):
                 raise RuntimeError("Service maintenance fence remains; installation not changed.")
-        # For an existing installation, stop before replacing any app files.
-        # A virgin destination has no runtime yet. Install into that separate
-        # directory first, then use its interpreter to clean older cache nodes.
+        # Stop before replacing any app files whenever a cleanup interpreter
+        # exists, even after uninstall. A truly virgin host without psutil
+        # needs the verified runtime first; it may never launch before cleanup.
         existing = root.exists() and any(root.iterdir())
         with install_location.update_lock(root):
-            if existing and not explicit_launch._stop(root, stage):
+            stop_first = existing or explicit_launch.cleanup_python(root, *extra_roots) is not None
+            if stop_first and not explicit_launch._stop(root, stage, *extra_roots):
                 raise RuntimeError("Could not safely stop prior SmoothCast processes; installation unchanged.")
             explicit_launch._install(root, stage, target, tip, clean_runtime=clean)
             if auto_update.selected_revision(root) != tip:
                 raise RuntimeError("Installed launcher does not select the requested develop revision.")
-            if not existing and not explicit_launch._stop(root, stage):
+            if not stop_first and not explicit_launch._stop(root, stage, *extra_roots):
                 raise RuntimeError("Application installed, but prior processes could not be safely cleaned; no launch attempted.")
         if suspended:
             lan_offer_done = _offer_lan_before_restore(root, yes=yes)
@@ -156,6 +163,8 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
                                 cwd=root, env=env, timeout=240, check=False)
         if result.returncode:
             raise RuntimeError("Application installed, but the WebUI did not start successfully.")
+        if not suspended and not persistent and not auto_update.await_live_build(root, tip):
+            raise RuntimeError("Application installed, but the restarted running build was not verified.")
         for old in explicit_launch.prune_runtime_backups(root):
             print(f"SmoothCast: removed retired runtime backup {old.name}", flush=True)
         import install_summary
@@ -164,8 +173,9 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         print(f"  Selected develop  : {tip[:12]}")
         print(f"  Runtime           : {'rebuilt' if clean else 'prepared'}")
         print(f"  Primary scan      : {len(primaries)} recognised before maintenance")
-        print("  Process cleanup   : primary cleanup returned success; see helper diagnostics")
-        print(f"  Persistent node   : {'restored; live build verified' if persistent else 'see launch output'}")
+        print("  Process cleanup   : recognised primaries and helpers stopped")
+        print(f"  Running revision  : {tip[:12]} verified")
+        print(f"  Persistent node   : {'restored; live build verified' if persistent else 'not previously registered'}")
         print("  Mesh readiness    : not independently verified")
         print("  LAN entry         : see native verification and fallback above")
         install_summary.report(root)

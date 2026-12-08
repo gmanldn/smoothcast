@@ -29,10 +29,12 @@ def world(tmp_path, monkeypatch):
     events = []
     monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
     monkeypatch.setattr(install_location, "previous_directory", lambda _: root)
+    monkeypatch.setattr(install_location, "saved_directory", lambda _: root)
     monkeypatch.setattr(install_location, "select_directory", lambda *a, **k: root)
     monkeypatch.setattr(portable_cache, "resolve", lambda *a: portable_cache.Choice(stage, "fresh", TIP))
     monkeypatch.setattr(managed_fetch, "verify_stage", lambda *_: events.append("verify"))
     monkeypatch.setattr(auto_update, "selected_revision", lambda *_: TIP)
+    monkeypatch.setattr(auto_update, "await_live_build", lambda *_: True)
     monkeypatch.setattr(explicit_launch, "_stop", lambda *_: events.append("stop") or True)
     monkeypatch.setattr(explicit_launch, "_install", lambda *a, **k: events.append(("install", k["clean_runtime"])))
     monkeypatch.setattr(operator_install.subprocess, "run",
@@ -198,3 +200,27 @@ def test_launch_success_prunes_owned_backups(world, monkeypatch):
     monkeypatch.setattr(explicit_launch, "prune_runtime_backups", lambda r: seen.append(r) or [])
     assert operator_install.run("linux", world.source, yes=True) == 0
     assert seen == [world.root]
+
+
+def test_successful_launch_without_exact_live_sha_is_failure(world, monkeypatch):
+    monkeypatch.setattr(auto_update, "await_live_build", lambda *_: False)
+    pruned = []
+    monkeypatch.setattr(explicit_launch, "prune_runtime_backups", lambda r: pruned.append(r))
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
+    assert world.events[:3] == ["verify", "stop", ("install", True)]
+    assert "summary" not in world.events and not pruned
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_clean_after_uninstall_stops_known_old_root_and_rebuilds(world, monkeypatch, available):
+    old = world.root.parent / "SmoothCast"
+    new = world.root.parent / "smoothcast"
+    monkeypatch.setattr(install_location, "saved_directory", lambda _: old)
+    monkeypatch.setattr(install_location, "previous_directory", lambda _: None)
+    monkeypatch.setattr(install_location, "select_directory", lambda *a, **kw: new)
+    monkeypatch.setattr(explicit_launch, "cleanup_python", lambda *a: Path(sys.executable) if available else None)
+    monkeypatch.setattr(explicit_launch, "_stop", lambda *a: world.events.append(("stop", a)) or True)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
+    stop = ("stop", (new, world.stage, old))
+    install = ("install", True)
+    assert world.events[:3] == (["verify", stop, install] if available else ["verify", install, stop])

@@ -57,30 +57,44 @@ def prune_runtime_backups(installed: Path) -> list[Path]:
     return removed
 
 
-def _stop(installed: Path, stage: Path) -> bool:
-    """Use a runtime with psutil; scan/clean in the same interpreter on all OSes."""
+def cleanup_python(installed: Path, *previous_roots: Path) -> Path | None:
+    """Find an interpreter for cleanup, including a still-present prior runtime."""
     import fresh_start
-
     candidates = [Path(sys.executable)] if fresh_start.psutil is not None else []
-    candidates += [installed / ".venv" / p for p in
-                   ("bin/python", "bin/python3", "Scripts/python.exe")]
-    python = next((p for p in candidates if p.is_file()), None)
+    candidates += [root / ".venv" / p for root in (installed, *previous_roots)
+                   for p in ("bin/python", "bin/python3", "Scripts/python.exe")]
+    return next((p for p in candidates if p.is_file()), None)
+
+
+def _stop(installed: Path, stage: Path, *previous_roots: Path) -> bool:
+    """Stop verified same-user primaries and helpers; refuse surviving ownership."""
+    python = cleanup_python(installed, *previous_roots)
     if python is None:
         _say("cannot safely enumerate old processes: runtime unavailable")
         return False
+    # The exact former registered script is recognisable even if uninstall
+    # deleted its files. Never match an arbitrary process/executable name.
     code = (
-        "import sys; "
-        "import fresh_start, launch; "
-        "sys.exit(0 if fresh_start.psutil is not None and "
-        "fresh_start.reset(launch.gui_instances(all_installations=True), "
-        "__import__('pathlib').Path(sys.argv[2])) and "
-        "not launch.gui_instances(all_installations=True) else 1)"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import fresh_start, launch, owner_arbitration\n"
+        "def scan():\n"
+        "    found = set(launch.gui_instances(all_installations=True))\n"
+        "    for root in sys.argv[3:]:\n"
+        "        found.update(launch.gui_instances(target=Path(root) / 'src/cast_control.py'))\n"
+        "    return sorted(found)\n"
+        "ok = (fresh_start.psutil is not None and "
+        "fresh_start.reset(scan(), Path(sys.argv[2]), strict_helpers=True) "
+        "and not scan() and not owner_arbitration.core_owns() "
+        "and not owner_arbitration.gtk_owns())\n"
+        "sys.exit(0 if ok else 1)\n"
     )
     try:
         # The stage's setup and src come first through PYTHONPATH, not sys.path edits (#690).
         env = dict(_env(), PYTHONPATH=os.pathsep.join((str(stage / "setup"), str(stage / "src"))))
         result = subprocess.run([str(python), "-c", code, str(stage / "setup"),
-                                 str(stage / "src")], env=env, cwd=stage,
+                                 str(stage / "src"), str(installed),
+                                 *(str(root) for root in previous_roots)], env=env, cwd=stage,
                                 timeout=150, check=False)
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):

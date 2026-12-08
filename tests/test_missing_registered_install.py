@@ -46,13 +46,25 @@ def test_missing_root_routes_to_repair_not_portable(entry):
     sc._bootstrap.assert_not_called()
 
 
-def test_failed_repair_never_attaches(entry):
+def test_missing_clean_uses_full_operator_reinstall_and_never_falls_back(entry, monkeypatch):
     sc, _, explicit_launch = entry
-    explicit_launch.repair_missing.return_value = 1
+    install = Mock(return_value=1)
+    monkeypatch.setitem(sys.modules, "operator_install", SimpleNamespace(run=install))
     assert sc.main(["--clean"]) == 1
+    install.assert_called_once_with("linux", ROOT, clean=True, launch_args=["--web-daemon"])
+    explicit_launch.repair_missing.assert_not_called()
     sc._launch_installed.assert_not_called()
     sc._run_portable_cache.assert_not_called()
     sys.modules["launch"].gui_instances.assert_not_called()
+
+
+def test_uninstalled_legacy_default_is_not_recreated(entry, monkeypatch):
+    sc, missing, _ = entry
+    import install_location
+    pointer = install_location.config_path("linux")
+    pointer.write_text(str(missing.parent / "SmoothCast"))
+    monkeypatch.setattr(install_location, "default_directory", lambda *_: missing.parent / "smoothcast")
+    assert sc._missing_registered_root("linux") is None
 
 
 @pytest.mark.parametrize("args", [["--version"], ["--boot"]])

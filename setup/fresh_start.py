@@ -96,7 +96,9 @@ def reap_helpers(src_dir: Path, *, keep_streaming: bool):
     code = (
         "import json, startup_cleanup, sys; "
         "r = startup_cleanup.cleanup_before_window(keep_streaming=sys.argv[1] == '1'); "
-        "print(json.dumps({'stopped': r.stopped, 'files_removed': r.files_removed}))"
+        "remaining = [] if sys.argv[1] == '1' else [p.pid for p in startup_cleanup.discover()]; "
+        "print(json.dumps({'stopped': r.stopped, 'files_removed': r.files_removed, "
+        "'unresolved': r.unresolved, 'errors': r.errors, 'remaining': remaining}))"
     )
     try:
         result = subprocess.run(
@@ -111,16 +113,20 @@ def reap_helpers(src_dir: Path, *, keep_streaming: bool):
     try:
         data = json.loads(result.stdout.strip().splitlines()[-1])
         stopped, removed = data["stopped"], data["files_removed"]
-        if (not isinstance(stopped, list) or type(removed) is not int):
+        unresolved, errors, remaining = data["unresolved"], data["errors"], data["remaining"]
+        if (not all(isinstance(items, list) for items in (stopped, unresolved, errors, remaining))
+                or type(removed) is not int):
             raise TypeError("unexpected report shape")
     except (IndexError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError("helper cleanup returned an unreadable report") from exc
-    return SimpleNamespace(stopped=stopped, files_removed=removed)
+    return SimpleNamespace(stopped=stopped, files_removed=removed,
+                           unresolved=unresolved, errors=errors, remaining=remaining)
 
 
 def reset(pids: list[int], src_dir: Path, *, keep_streaming: bool = False,
+          strict_helpers: bool = False,
           say: Callable[[str], None] = lambda text: print(text, file=sys.stderr)) -> bool:
-    """Stop `pids`, then clean helpers. True when no listed process survives."""
+    """Stop primaries, then clean helpers; explicit install requires positive cleanup."""
     if pids and psutil is None:
         say("SmoothCast: cannot verify or stop old processes without psutil; leaving them untouched.")
         return False
@@ -133,8 +139,12 @@ def reset(pids: list[int], src_dir: Path, *, keep_streaming: bool = False,
         report = reap_helpers(src_dir, keep_streaming=keep_streaming)
         say(f"SmoothCast fresh start: stopped {len(gone)} stale window(s), "
             f"{len(report.stopped)} helper(s), removed {report.files_removed} stream file(s).")
-    except Exception as exc:  # cleanup trouble must never block starting
+        if strict_helpers and (report.unresolved or report.remaining or report.errors):
+            say("SmoothCast: helper cleanup incomplete; refusing reinstall/restart.")
+            return False
+    except Exception as exc:
         say(f"SmoothCast fresh start: helper cleanup failed: {exc}")
+        return not strict_helpers
     return True
 
 
