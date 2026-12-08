@@ -2088,9 +2088,12 @@ def _sweep(monkeypatch, *, head, promoted, ready_for):
     monkeypatch.setattr(agent, "latest_ticket_commits", lambda *a: {})
     def receipt_reports(repo, sha, rid):
         calls.append(("reports", sha, rid))
-        return {platform: [("tests.test_core", "test_example", "passed")]
-                for platform in agent.closure_evidence.PLATFORMS}
+        result = agent.closure_evidence.SnapshotReports(2)
+        result.update({platform: [("tests.test_core", "test_example", "passed")]
+                       for platform in agent.closure_evidence.PLATFORMS})
+        return result
 
+    monkeypatch.setattr(agent, "snapshot_attempt_matches", lambda *a: True)
     monkeypatch.setattr(agent.closure_evidence, "fetch_reports", receipt_reports)
     monkeypatch.setattr(agent.closure_evidence, "fetch_snapshot_reports", receipt_reports)
     def closure_ready(n, tested, **kw):
@@ -2341,6 +2344,7 @@ def test_snapshot_closure_closes_on_own_tests_and_honours_holds(monkeypatch, cap
     receipt = agent.selective_receipt.read({"author_association": "OWNER", "body": records[0]})
     assert receipt["issue"] == 584 and receipt["snapshot"] == tested and receipt["run_id"] == 91
     assert receipt["source"] == source and receipt["acceptance"] == "f" * 64
+    assert receipt["attempt"] == 2
 
 
 def test_snapshot_closure_refuses_without_scoping_or_identity(monkeypatch, capsys):
@@ -2484,3 +2488,18 @@ def test_snapshot_closure_can_drain_more_than_thirty_receipts(monkeypatch, capsy
     assert [c[1] for c in calls if c[0] == "close"] == list(ready)
     assert calls.count(("reports", tested, 91)) == 1
     assert "closed 48/100" in capsys.readouterr().out
+
+
+def test_snapshot_closure_does_not_close_after_attempt_changes(monkeypatch, capsys):
+    tested = "c" * 40
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested,
+                   ready_for={584: ("a" * 40, "Required tests: tests/test_core.py")})
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid:
+                        f"https://github.com/{agent.REPO}/actions/runs/91")
+    monkeypatch.setattr(agent, "snapshot_attempt_matches", lambda *a: False)
+    args = agent.build_parser().parse_args(["reconcile", "584", "--close-tested",
+                                            "--tested-sha", tested, "--run-id", "91"])
+    assert agent.cmd_reconcile(args) == 0
+    assert ("claim", 584) in calls and ("release", 584) in calls
+    assert not any(c[0] in ("record", "close") for c in calls)
+    assert "closure evidence changed" in capsys.readouterr().out
