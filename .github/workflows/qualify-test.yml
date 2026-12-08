@@ -183,6 +183,7 @@ jobs:
       - name: Run one complete partition of browser journeys
         env:
           SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
+          SMOOTHCAST_VISUAL_OUT: ${{ runner.temp }}/visual-gallery
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -199,6 +200,15 @@ jobs:
           name: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
           path: ${{ runner.temp }}/browser-journeys.xml
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Preserve all-pane visual review evidence and diffs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-gallery-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}
+          path: ${{ runner.temp }}/visual-gallery/
+          if-no-files-found: ignore
           retention-days: 30
 
   # Keep the existing named gate and exact-SHA canonical JUnit artifact. A
