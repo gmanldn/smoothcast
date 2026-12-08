@@ -22,6 +22,26 @@ def junit(*bad, good=("t::ok",)):
     return f'<testsuites><testsuite>{cases}</testsuite></testsuites>'.encode()
 
 
+def test_temporary_macos_advisory_never_excuses_other_required_jobs():
+    from release_qualification import macos_native_advisory
+    assert macos_native_advisory("2.6.739") and macos_native_advisory("2.7.0")
+    assert not any(macos_native_advisory(v) for v in ("2.5.1", "2.7.1", "2.8.0", "3.0.0", "garbage"))
+    jobs = {name: "success" for name in qb.STRICT_RELEASE_JOBS if name != MAC}
+    jobs[qb.MACOS_ADVISORY_JOB] = "failure"
+    assert not qb.strict_required_failures(jobs, macos_advisory=True)
+    assert qb.strict_required_failures(jobs) == [f"{MAC}: missing/unfinished"]
+    for job in (LINUX, WIN, "Verify / Setup contract (macos-15)",
+                "Verify / Installed wheel contract (macos-15)",
+                "Browser journeys (release evidence)"):
+        red = dict(jobs, **{job: "failure"})
+        assert qb.strict_required_failures(red, macos_advisory=True) == [f"{job}: failure"]
+    reports = {job: frozenset() for job in jobs if qb.artifact_name(job, "")}
+    assert qb.evaluate(jobs, reports, None, strict=True, macos_advisory=True).ok
+    assert not qb.evaluate(jobs, reports, None, strict=True).ok
+    assert not qb.evaluate(jobs, dict(reports, **{WIN: None}), None,
+                           strict=True, macos_advisory=True).ok
+
+
 def test_junit_failures_take_failures_and_errors_only():
     raw = (b'<testsuite><testcase classname="a.b" name="x"><failure/></testcase>'
            b'<testcase classname="a.b" name="y"><error/></testcase>'
