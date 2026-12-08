@@ -53,12 +53,12 @@ BLOCKED = 11  # lanes ran but the baseline-relative rule found new failures or n
 ID_LIMIT = 40  # failing ids listed per issue body; the rest are counted, not dropped silently
 JOURNAL_LIMIT = 40
 MARK_LIMIT = 100  # tickets commented per run; the rest are listed, not dropped silently
-QUALIFICATION_INTERVAL = 1800
+INCOMPLETE_RETRY_DELAY = 300
 # One-time owner-approved recovery of the 29 November test tip (#4256).
 _BOOTSTRAP_TEST = "66be282328d801b54849e1bbdd3f8f9feefa277f"
 _BOOTSTRAP_BASELINE = "13fe7e0ded99f88fd433dde4f4e07aa923c75ef9"
-# Automatic ticks (#3766): the cron fallback and every develop push. They share the
-# no-automatic-retry rule; only an explicit workflow_dispatch may retry a red snapshot.
+# Automatic ticks share one admission policy; only explicit owner dispatch may
+# repeat deterministic red, and incomplete admitted runs get one bounded retry.
 AUTOMATIC_EVENTS = ("schedule", "push")
 MARK_LOOKBACK_DAYS = 7  # a rerun of the same qualification finds its own markers
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -459,46 +459,40 @@ def _run_rows(payload) -> list[dict]:
 
 def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
                       get=api) -> tuple[bool, str]:
-    """One expensive admission per half hour; no automatic retry of unchanged work.
+    """Admit changed heads immediately; retry an incomplete exact SHA once.
 
-    Read completed runs and their actual first lane jobs, not workflow success
-    (a no-op plan also succeeds). Never use a skipped run as test evidence.
-    This runs inside the existing singleton workflow concurrency group.
+    The workflow's singleton owns serialization. Inspect only exact-SHA history:
+    neither a previous candidate's duration nor a no-op tick spends this budget.
     """
+    if event == "workflow_dispatch":
+        return True, "explicit owner retry"
     endpoint = f"repos/{repo}/actions/workflows/qualify-test.yml/runs"
-    recent = _run_rows(get(endpoint + "?branch=develop&status=completed&per_page=100"))
     exact = _run_rows(get(endpoint + f"?branch=develop&head_sha={sha}&status=completed&per_page=100"))
-    candidates = {}
-    for row in recent:
-        if row["id"] != run_id and _timestamp(row.get("updated_at")) >= now - QUALIFICATION_INTERVAL:
-            candidates[row["id"]] = row
-    automatic = event in AUTOMATIC_EVENTS
-    if automatic:
-        for row in exact:
-            if row["id"] != run_id:
-                candidates[row["id"]] = row
-    for number, row in candidates.items():
-        payload = get(f"repos/{repo}/actions/runs/{number}/jobs?per_page=100")
+    if len(exact) >= 100:
+        return False, "unchanged snapshot history saturated; manual review required"
+    attempts = []
+    for row in exact:
+        if row["id"] == run_id:
+            continue
+        payload = get(f"repos/{repo}/actions/runs/{row['id']}/jobs?per_page=100")
         jobs = payload.get("jobs") if isinstance(payload, dict) else None
         if not isinstance(jobs, list) or len(jobs) >= 100:
             raise PromoteError("qualification job history unavailable or truncated")
-        # These are the entry jobs of the two expensive reusable workflows.
-        # Missing jobs on skipped/no-op plans do not count as admissions.
-        starts = [_timestamp(job.get("started_at")) for job in jobs
-                  if isinstance(job, dict) and job.get("name") in
-                  ("Regressions / Classify release bump", "Verify / Test lane")
-                  and job.get("conclusion") != "skipped" and job.get("started_at")]
-        if not starts:
-            continue
-        if now - max(starts) < QUALIFICATION_INTERVAL:
-            return False, "half-hour cooldown: previous qualification started less than 30 minutes ago"
-        if automatic and row.get("head_sha") == sha:
-            return False, "unchanged snapshot already attempted; await new develop or manual retry"
-    if automatic and len(exact) == 100:
-        # An old attempt may precede the bounded history of idle ticks.
-        return False, "unchanged snapshot history saturated; manual review required"
-    return True, "half-hour budget available"
-
+        if any(isinstance(job, dict) and job.get("name") in
+               ("Regressions / Classify release bump", "Verify / Test lane")
+               and job.get("conclusion") != "skipped" and job.get("started_at")
+               for job in jobs):
+            incomplete = row.get("conclusion") in ("cancelled", "timed_out") or any(
+                isinstance(job, dict) and job.get("conclusion") in ("cancelled", "timed_out")
+                for job in jobs)
+            attempts.append((row, incomplete))
+    if not attempts:
+        return True, "unattempted snapshot; no cooldown"
+    if len(attempts) == 1 and attempts[0][1]:
+        if now - _timestamp(attempts[0][0].get("updated_at")) >= INCOMPLETE_RETRY_DELAY:
+            return True, "one bounded retry of incomplete qualification"
+        return False, "incomplete qualification retry backoff"
+    return False, "unchanged snapshot already attempted; await new develop or manual retry"
 
 
 EARLY_JOB = "Early portable rejection proof"
@@ -615,6 +609,8 @@ def cmd_plan(args) -> int:
     if qualify and args.cadence:
         run_id = os.environ.get("GITHUB_RUN_ID", "")
         event = os.environ.get("GITHUB_EVENT_NAME", "")
+        if event == "workflow_dispatch" and os.environ.get("SC_QUALIFICATION_CONTINUATION") == "true":
+            event = "push"  # internal dispatch is not an owner retry
         if not run_id.isdecimal() or event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
             raise PromoteError("missing scheduled qualification identity")
         if args.guard_active or args.recovery_from is not None:
@@ -886,7 +882,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         if name == "plan":
             command.add_argument("--cadence", action="store_true",
-                                 help="enforce the automatic half-hour admission budget")
+                                 help="enforce exact-SHA automatic admission and bounded retry")
             command.add_argument("--guard-active", action="store_true")
             command.add_argument("--recovery-from", type=int)
         elif name == "early-rejection":
