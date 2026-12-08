@@ -2594,3 +2594,32 @@ def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed, se
         assert state["receipts"] == [TIP, next_tip]
         assert A.settle_generation(tmp_path, tmp_path, next_tip, **options)  # receipt recovery only
         assert state["calls"] == [TIP, next_tip]
+
+
+@pytest.mark.parametrize("valid", ["current", "previous", "flat"])
+def test_restart_scope_tree_matches_verified_launch_selection(tmp_path, monkeypatch, valid):
+    import checkout_refresh
+    import managed_activation as ma
+    import managed_probe
+    import managed_startup
+
+    current, previous, flat = "a" * 40, "b" * 40, "c" * 40
+    for commit in (current, previous):
+        (tmp_path / "releases" / commit).mkdir(parents=True)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: flat)
+    monkeypatch.setattr(managed_startup, "activated", lambda _: True)
+    monkeypatch.setattr(ma, "generation_shadowed", lambda _: False)
+    monkeypatch.setattr(ma, "read_active", lambda _: {
+        "current": current, "previous": previous, "runtime": {"python": "fake"}})
+    monkeypatch.setattr(ma, "runtime_matches", lambda *_: True)
+    monkeypatch.setattr(managed_probe, "entry_present", lambda _: True)
+    expected = {"current": current, "previous": previous, "flat": flat}[valid]
+
+    def verify(_root, commit):
+        if commit != expected:
+            raise ma.ActivationError("unverified generation")
+
+    monkeypatch.setattr(ma, "verify_release", verify)
+    expected_tree = tmp_path if valid == "flat" else tmp_path / "releases" / expected
+    assert A.selected_revision(tmp_path) == expected
+    assert A._running_tree(tmp_path) == (expected_tree, expected)
