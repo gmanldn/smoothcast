@@ -9,10 +9,10 @@ name: Qualify develop and promote test
 # missing JUnit blocks. Each open ticket the run covered is then marked tested.
 # Every develop push asks for a tick (#3766): GitHub fired the half-hourly cron
 # only every 6-8 hours, so the cron is now the fallback, not the clock. A tick
-# is a cheap plan job; promote_test.py plan --cadence still admits at most one
-# ordinary qualification per 30 minutes. A definitively rejected candidate may
-# open one bounded recovery slot while its remaining evidence finishes. Pending
-# ordinary ticks coalesce; unchanged snapshots never retry automatically. Immutable snapshots; unchanged heads
+# is a cheap plan job. One admitted candidate runs to completion; new heads
+# do not pay a cooldown. A final tick dispatches the newest changed head.
+# Pending ticks coalesce; deterministic red snapshots wait for changes.
+# Incomplete snapshots receive one bounded automatic retry. Unchanged heads
 # cost no full run. main is owner-controlled and never read or written here.
 on:
   push:
@@ -21,10 +21,10 @@ on:
     - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
-      recovery_from:
-        description: Internal recovery admission; requires an older definitive-red dispatch job
-        type: string
-        default: ''
+      continuation:
+        description: Internal latest-head continuation (automatic admission rules)
+        type: boolean
+        default: false
       seed_baseline:
         description: Owner only; test has no baseline file, so trust the one in the snapshot
         type: boolean
@@ -38,10 +38,9 @@ permissions:
   contents: read
   actions: read
 
-# Two fixed slots at most. Only the proven-red dispatch can open recovery.
-# Running candidates are never cancelled; ordinary pending ticks coalesce.
+# One non-preemptive slot. Pending ticks may coalesce, admitted cycles may not.
 concurrency:
-  group: smoothcast-qualify-test${{ inputs.recovery_from && '-recovery' || '' }}
+  group: smoothcast-qualify-test
   cancel-in-progress: false
 
 jobs:
@@ -60,16 +59,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Admit a changed snapshot only when the half-hour budget permits
+      - name: Admit a new immutable snapshot without a cooldown
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          RECOVERY_FROM: ${{ inputs.recovery_from }}
+          SC_QUALIFICATION_CONTINUATION: ${{ inputs.continuation }}
         run: |
           set -euo pipefail
-          recovery=()
-          if [ -n "$RECOVERY_FROM" ]; then recovery=(--recovery-from "$RECOVERY_FROM"); fi
-          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence --guard-active "${recovery[@]}" | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence --guard-active | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Load bounded historical browser timings (scheduling only)
         id: browser-history
@@ -98,9 +95,9 @@ jobs:
   # all. Unrelated reds never block. Advisory: never gates promotion or writes a branch.
   close-tested:
     name: Close verified tickets (advisory)
-    needs: [plan, regressions, verify]
+    needs: [plan, regressions, verify, browser-journeys]
     if: >-
-      always() && needs.plan.outputs.qualify == 'true' &&
+      always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
       contains(fromJSON('["success","failure"]'), needs.regressions.result) &&
       contains(fromJSON('["success","failure"]'), needs.verify.result)
     continue-on-error: true
@@ -281,63 +278,6 @@ jobs:
     with:
       lane: full
       skip_native_suite: true
-
-  # Read-only early proof from completed native/Verify evidence. A known-red
-  # baseline failure is not a definitive rejection. Missing evidence is not proof.
-  early-verdict:
-    name: Early portable rejection proof
-    needs: [plan, regressions, verify]
-    if: >-
-      always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
-      !inputs.recovery_from && !inputs.seed_baseline &&
-      contains(fromJSON('["success","failure"]'), needs.regressions.result) &&
-      contains(fromJSON('["success","failure"]'), needs.verify.result)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      rejected: ${{ steps.proof.outputs.rejected }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: '*-${{ github.sha }}-*'
-          path: ${{ runner.temp }}/early-junit
-      - name: Prove an older candidate cannot promote
-        id: proof
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STRICT: ${{ inputs.strict == true && '--strict' || '' }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 scripts/ci/promote_test.py early-rejection --sha "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" --evidence-dir "$RUNNER_TEMP/early-junit" $STRICT | tee -a "$GITHUB_STEP_SUMMARY"
-
-  recovery-dispatch:
-    name: Dispatch recovery for definitively red candidate
-    needs: [plan, early-verdict]
-    if: needs.plan.outputs.qualify == 'true' && needs.early-verdict.outputs.rejected == 'true' && !inputs.recovery_from
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Open one recovery slot only for a changed head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STRICT: ${{ inputs.strict == true }}
-        run: |
-          set -euo pipefail
-          newest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq .object.sha)"
-          if [ "$newest" != "$GITHUB_SHA" ]; then
-            gh workflow run qualify-test.yml --repo "$GITHUB_REPOSITORY" --ref develop \
-              -f recovery_from="$GITHUB_RUN_ID" -f strict="$STRICT"
-          fi
 
   # Separate strict sign-off from ordinary baseline-relative staging. The verdict
   # is bound to this run and SHA; a skipped mandatory subjob is not a pass.
@@ -545,11 +485,11 @@ jobs:
     name: Mark covered tickets tested
     continue-on-error: true
     needs: [plan, regressions, verify, promote]
-    # Green: every covered ticket. Red: only tickets no new failing test touches
-    # (`mark --scoped`), so a failure elsewhere never holds back unrelated work.
+    # Delivery notice only. Red-cycle certification is exclusively the positive
+    # named-test receipt sweep above, not absence of an attributed failure.
     if: >-
       always() && needs.plan.outputs.qualify == 'true' && needs.promote.result == 'success' &&
-      !contains(needs.*.result, 'cancelled')
+      needs.promote.outputs.promoted == 'true' && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -558,35 +498,45 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Download every lane's JUnit evidence for this exact commit
-        if: needs.promote.outputs.promoted != 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: '*-${{ github.sha }}-*'
-          path: ${{ runner.temp }}/junit
       - name: Comment on each covered open ticket
         env:
           # Same owner token as promotion; the job token stays read-only.
           GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
           PREVIOUS_TEST: ${{ needs.plan.outputs.previous_test }}
           KNOWN_RED: ${{ needs.promote.outputs.known_red }}
-          PROMOTED: ${{ needs.promote.outputs.promoted }}
-          REGRESSIONS: ${{ needs.regressions.result }}
-          VERIFY: ${{ needs.verify.result }}
-          EVIDENCE: ${{ runner.temp }}/junit
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; tickets were not marked"; exit 0; }
           status=0
-          scoped=()
-          if [ "$PROMOTED" != true ]; then
-            scoped=(--scoped --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY"
-                    --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE")
-          fi
           python3 scripts/ci/promote_test.py mark --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
-            --run-url "$RUN_URL" --known-red "${KNOWN_RED:-0}" "${scoped[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            --run-url "$RUN_URL" --known-red "${KNOWN_RED:-0}" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # Marking is a notice: a comment failure must never turn a green qualification red.
           if [ "$status" != 0 ] && [ "$status" != 10 ]; then
             echo "::warning::some covered tickets were not marked (exit $status)"
+          fi
+
+  # A push may have arrived while tests were running. Queue a fresh immutable
+  # event at the latest develop only after all work/evidence has finished.
+  # The same concurrency group prevents this continuation from starting early.
+  continue-qualification:
+    name: Queue newest develop after qualification
+    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark]
+    if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Request latest changed head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STRICT: ${{ inputs.strict == true }}
+        run: |
+          set -euo pipefail
+          newest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq .object.sha)"
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            gh workflow run qualify-test.yml --repo "$GITHUB_REPOSITORY" --ref develop \
+              -f continuation=true -f strict="$STRICT"
           fi

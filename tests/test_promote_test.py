@@ -122,7 +122,10 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "  push:\n    branches: [develop]\n" in events
     assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
-    assert "  group: smoothcast-qualify-test${{ inputs.recovery_from && '-recovery' || '' }}\n  cancel-in-progress: false\n" in text
+    assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
+    assert "recovery-dispatch:" not in text
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark]" in text
+    assert "-f continuation=true" in text
     assert text.count("group: smoothcast-test-promotion-writer") == 2
     assert text.count("queue: max") == 2
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
@@ -162,7 +165,7 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     promote = text.split("\n  promote:\n", 1)[1]
     assert "permissions:\n  contents: read\n  actions: read\n" in text
     # Dispatch alone can request a workflow; no branch-write permissions.
-    dispatch = text.split("  recovery-dispatch:\n", 1)[1].split("\n  # Separate strict", 1)[0]
+    dispatch = text.split("  continue-qualification:\n", 1)[1]
     assert "actions: write" in dispatch and text.count(": write") == 1
     assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
     # Only the owner token passes the test ruleset; no silent job-token fallback.
@@ -251,10 +254,12 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
     assert "previous_test: ${{ steps.plan.outputs.previous_test }}" in plan
     mark = text.split("\n  mark:\n", 1)[1]
     assert "needs: [plan, regressions, verify, promote]" in mark
-    # Red runs mark only tickets outside every new failing test's scope; cancelled lanes mark nothing.
+    # Only an actual branch promotion gets the bulk delivery notice.
     assert "needs.promote.result == 'success'" in mark
+    assert "needs.promote.outputs.promoted == 'true'" in mark
     assert "!contains(needs.*.result, 'cancelled')" in mark
-    assert '[ "$PROMOTED" != true ]' in mark and "--scoped" in mark
+    assert "--scoped" not in mark
+    assert "needs: [plan, regressions, verify, browser-journeys]" in text
     assert '--known-red "${KNOWN_RED:-0}"' in mark
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in mark
     assert '--from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in mark
@@ -264,16 +269,16 @@ def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red
 
 @pytest.mark.parametrize("event, same, seconds, expected", [
     ("schedule", True, 3600, False),
-    ("schedule", False, 1799, False),
+    ("schedule", False, 1799, True),
     ("schedule", False, 1800, True),
     ("workflow_dispatch", True, 3600, True),
-    ("workflow_dispatch", True, 100, False),
-    # A develop push tick is automatic: same cooldown, never retries an attempted snapshot.
+    ("workflow_dispatch", True, 100, True),
+    # A new SHA is admitted immediately; deterministic same-SHA reds wait.
     ("push", True, 3600, False),
-    ("push", False, 1799, False),
+    ("push", False, 1799, True),
     ("push", False, 1800, True),
 ])
-def test_half_hour_admission_and_unchanged_red_snapshot(event, same, seconds, expected):
+def test_immediate_admission_and_unchanged_red_snapshot(event, same, seconds, expected):
     from datetime import datetime, timezone
     now = 2_000_000_000
     stamp = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat()  # noqa: E731
@@ -471,3 +476,22 @@ def test_superseded_red_does_not_reopen_tracking_issue(monkeypatch):
     monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old == sha and new == test)
     monkeypatch.setattr(pt, "api", lambda *a, **kw: pytest.fail("superseded red wrote to GitHub"))
     assert pt.main(["red", "--sha", sha, "--run-url", "run", "--lane", "verify=failure"]) == 0
+
+
+@pytest.mark.parametrize("attempts,age,conclusion,expected", [
+    (1, 299, "cancelled", False),
+    (1, 300, "cancelled", True),
+    (1, 300, "failure", False),
+    (2, 600, "cancelled", False),
+])
+def test_incomplete_exact_sha_retry_is_bounded(attempts, age, conclusion, expected):
+    from datetime import datetime, timezone
+    now = 2_000_000_000
+    stamp = datetime.fromtimestamp(now - age, timezone.utc).isoformat()
+    def get(path):
+        if "/jobs?" in path:
+            return {"jobs": [{"name": "Verify / Test lane", "started_at": stamp, "conclusion": "success"}]}
+        assert "head_sha=" in path
+        return {"workflow_runs": [{"id": i + 1, "updated_at": stamp, "conclusion": conclusion}
+                                  for i in range(attempts)]}
+    assert pt.qualification_due("owner/repo", "a" * 40, 43, "push", now, get)[0] is expected
