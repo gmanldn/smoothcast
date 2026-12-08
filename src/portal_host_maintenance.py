@@ -104,19 +104,36 @@ def browse_response(handler) -> None:
         handler._error(400, str(exc))
 
 
+def _owner_state(handler, operation: str, payload: dict) -> dict | None:
+    """Run one owner operation, answering a civil error if it returns no mapping.
+
+    The owner answers with the new state as a mapping. A differently wired host
+    can return something else, and that must fail as one polite message rather
+    than an unhandled ``TypeError`` raised while building the response body.
+    """
+    from portal_errors import PortalRequestError
+    try:
+        state = handler.server.dispatch(operation, payload)
+    except PortalRequestError as exc:
+        handler._error(exc.status, str(exc))
+        return None
+    if not isinstance(state, dict):
+        handler._error(500, "SmoothCast could not read that setting just now.")
+        return None
+    return state
+
+
 def folders_response(handler) -> None:
     """Answer ``POST /api/update {action: folders, op, ...}`` through the app owner."""
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    from portal_errors import PortalRequestError
     body = handler._body_cache
     payload = {k: body[k] for k in ("op", "id", "path", "label", "kind", "shared") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
-    try:
-        handler._send(200, {"ok": True, **handler.server.dispatch("host_folders", payload)})
-    except PortalRequestError as exc:
-        handler._error(exc.status, str(exc))
+    state = _owner_state(handler, "host_folders", payload)
+    if state is not None:
+        handler._send(200, {"ok": True, **state})
 
 
 _BENCHMARK_LOCK = threading.Lock()
@@ -178,7 +195,9 @@ def playback_response(handler) -> None:
                 handler._error(400, "Could not read this media file. Check that it is still available.")
                 return
             payload.update(path=target["path"], position=target["position"], digest=digest)
-        result = handler.server.dispatch("host_playback", payload)
+        result = _owner_state(handler, "host_playback", payload)
+        if result is None:
+            return
         result.pop("target", None)
         handler._send(200, {"ok": True, **result})
     except PortalRequestError as exc:
