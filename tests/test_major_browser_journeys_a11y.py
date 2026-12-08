@@ -49,7 +49,11 @@ LIB = r"""
     return 0.2126*ch[0] + 0.7152*ch[1] + 0.0722*ch[2]; };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05)/(Math.min(x, y) + 0.05); };
   const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.closest('[hidden],[inert],[aria-hidden=true]'); };
+    if (!(r.width > 0 && r.height > 0) || s.visibility === 'hidden' || el.closest('[hidden],[inert],[aria-hidden=true]')) return false;
+    // Collapsed queue rows keep their subtree laid out inside a clipped 0fr
+    // wrapper while animating opacity to 0; their text is not shown to anyone.
+    for (let e = el; e; e = e.parentElement) if (Number(getComputedStyle(e).opacity) === 0) return false;
+    return true; };
   const disabled = el => Boolean(el.closest('button:disabled,input:disabled,select:disabled,textarea:disabled,fieldset:disabled,[aria-disabled=true]'));
   // Every backdrop the text can sit on: each background layer from the root up, a gradient
   // contributing each stop, so the worst stop decides. An image we cannot read is unknown.
@@ -497,7 +501,9 @@ def test_live_desktop_uses_workspace_and_keeps_title_compact():
             assert page.locator("#title").evaluate(
                 "el => parseFloat(getComputedStyle(el).fontSize)") <= 24
             guest.open("queuePanel")
-            assert page.locator("main").bounding_box()["width"] <= 1120
+            # Owner now requires every pane to occupy the same workspace.
+            assert abs(page.locator("main").bounding_box()["width"] - main_width) <= 2
+            assert page.locator("#queuePanel").bounding_box()["width"] >= 0.90 * 1760
             guest.assert_clean()
     finally:
         room.close()

@@ -1385,8 +1385,22 @@ function renderExternalCast(s){
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
   if(line){const text=ext?"From "+(s.external_app||"another app"):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
   if(!art)return;const src=ext?s.external_art:"";
-  if(src){if(art.getAttribute("src")!==src)art.setAttribute("src",src);art.alt="Artwork for "+s.title;art.hidden=false;if(poster)poster.hidden=true}
-  else{if(!art.hidden){art.hidden=true;art.removeAttribute("src");art.alt=""}if(ext&&poster&&poster.hidden)poster.hidden=false}
+  // Keep the already-rendered preview visible until the current image really
+  // loads. Do not retry an unchanged broken URL on every room snapshot.
+  const show=()=>{art.hidden=false;if(poster)poster.hidden=true};
+  const fallback=()=>{art.hidden=true;if(poster)poster.hidden=false};
+  if(src){
+    if(art.getAttribute("src")!==src){
+      fallback();art.alt="Artwork for "+s.title;
+      art.onload=()=>{if(art.getAttribute("src")===src&&art.naturalWidth>0)show()};
+      art.onerror=()=>{if(art.getAttribute("src")===src)fallback()};
+      art.setAttribute("src",src);
+    }
+    if(art.complete&&art.naturalWidth>0)show();else fallback();
+  }else{
+    art.onload=art.onerror=null;art.hidden=true;art.removeAttribute("src");art.alt="";
+    if(ext&&poster)poster.hidden=false;
+  }
 }
 // Transport feels instant: the clock and Play/Pause flip locally at once; the next snapshot confirms or corrects it.
 // A rejected control restores exactly what was on screen before it (clock anchor, toggle, state line).
@@ -1692,11 +1706,13 @@ async function loadHostSettings(){
 }
 async function saveHostSetting(key,input){
   if(stalePage||!csrf)return;
+  window.scMarkDraft?.(input);
   input.disabled=true;$("hostSettingsStatus").textContent="Saving host setting…";
   const value=input.type==="checkbox"?input.checked:input.value;
   try{
     const data=await post("/api/settings",{key,value});
     renderHostSettings(data.settings);
+    if(data.settings&&Object.prototype.hasOwnProperty.call(data.settings,key))window.scDraftSaved?.(input);
     $("hostSettingsStatus").textContent="Saved on this computer. Changes apply to its interface immediately.";
   }catch(error){$("hostSettingsStatus").textContent=error.message||"Could not save this setting.";input.disabled=false}
 }
