@@ -11,18 +11,15 @@ import os
 import signal
 import sys
 import threading
-import time
 from pathlib import Path
 
 import boot_telemetry
 import daemon_launch
-import daemon_service
 import daemon_telemetry
 import portal
 import headless_portal
 import headless_state
 import local_api_transport
-import network_recovery
 import owner_arbitration
 import sc_core
 import sc_core_steps
@@ -85,26 +82,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None,
         sc_core_steps.start_install_store()
         daemon_launch.publish_build_identity()
         boot_telemetry.note_boot(timer, receiver_state)
-        next_service_check = 0.0
-        next_network_check = 0.0
-        migration = (network_recovery.MigrationMonitor()
-                     if owner_fd is not None and hosted and network_recovery.enabled(os.environ)
-                     else None)
-        while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
-            if daemon_service.consume_stop_request():  # graceful stop where no signal can arrive
-                stop.set()
-                continue
-            now = time.monotonic()
-            if migration is not None and now >= next_network_check:
-                next_network_check = now + network_recovery.POLL_SECONDS
-                if network_recovery.recover_if_idle(migration, hosted[0], owner, stop):
-                    continue
-            if hosted and now >= next_service_check:
-                next_service_check = now + 10.0
-                runner = getattr(hosted[0].server, "update_runner", None)
-                if getattr(runner, "service_owned", False):
-                    import portal_update_status
-                    portal_update_status.start_first_check(runner, runner.snapshot())
+        sc_core_steps.wait_for_stop(stop, hosted, owner, owner_fd is not None, os.environ)
     finally:
         sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
         daemon_telemetry.stop()
