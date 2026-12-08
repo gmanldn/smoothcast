@@ -183,7 +183,7 @@ CSS += r"""
 CSS += r"""
 #dashboard #homePanel #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,24%,184px))}
 #dashboard #homePanel #playback .np-overview #livePoster[data-external="true"],#dashboard #homePanel #playback .np-overview #nowArt{max-width:184px;max-height:103.5px;aspect-ratio:16/9}
-#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card{isolation:isolate;overflow:hidden;gap:2px;padding:4px}
+#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card{isolation:isolate;overflow:hidden;gap:2px;padding:var(--sc-space-xs)}
 #livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card>.sc-cityscape{display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-2;opacity:.22;pointer-events:none}
 #livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-brand-mark{display:block;position:absolute;bottom:4px;right:4px;width:22%;opacity:.16;z-index:-1;pointer-events:none}
 #livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card strong{font-size:clamp(.68rem,1.1vw,1rem);line-height:1.15;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
