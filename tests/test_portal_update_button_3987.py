@@ -521,3 +521,33 @@ def test_baseline_changes_during_scope_proof_cannot_authorise_bounce(gate):
     assert not calls
     assert gate.reserve(lambda: False)
     gate.release()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed for the update client contract")
+def test_update_status_healthy_fast_and_http_failure_backoff():
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    prefix = prefix.replace(
+        "const fetch=async()=>({ok:true,json:async()=>payload});",
+        "let reads=0,healthy=true;const fetch=async path=>{if(path==='/api/update')reads++;"
+        "return {ok:healthy,json:async()=>payload}};")
+    check = r"""
+const base={ok:true,can_start:true,state:"current",home:{state:"current",action:"check"}};
+payload=base;
+async function tick(ms){now+=ms;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  await tick(0);assert.equal(reads,1);
+  await tick(9999);assert.equal(reads,1);
+  await tick(1);assert.equal(reads,2);
+  healthy=false;
+  await tick(10000);assert.equal(reads,3);
+  await tick(19999);assert.equal(reads,3);
+  await tick(1);assert.equal(reads,4);
+  await tick(39999);assert.equal(reads,4);
+  healthy=true;
+  await tick(1);assert.equal(reads,5);
+  await tick(10000);assert.equal(reads,6);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", prefix + _block() + check],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
