@@ -75,6 +75,43 @@ plumbing must remain elegant, fast and largely invisible to the user.
   directory and verify the actual on-disk spelling. Keep unverified native
   checks explicit and do not treat path existence alone as casing evidence.
 
+## Clean install and restart contract (8 December 2026, owner #4595)
+
+All agents are responsible for preserving and improving this invariant on Linux,
+macOS and Windows, including developer and end-user entry points. `python3 sc.py
+--clean` (Windows `py -3 sc.py --clean`; `--fresh` is the alias) is explicit
+consent to interrupt local SmoothCast playback and perform a full application
+reinstall, not an ordinary rolling update or a request to attach to an old node.
+
+- Resolve the current official remote `develop` to an immutable SHA and verify
+  its source before destructive maintenance. Obtain the latest verified remote
+  snapshot without relying on the caller's branch, dirty checkout, old cached
+  build, or hosted CI/test promotion. Never rewrite the developer's checkout.
+  If the remote cannot be verified, report failure clearly, not a fresh install.
+- Quiesce all recognised owned SmoothCast schedulers, persistent services,
+  installers, detached updaters, primaries and workers; stop them with bounded
+  graceful shutdown followed by forced termination where necessary. Revalidate
+  user, PID/birth identity and ownership; protect unrelated and test processes.
+  Stop service respawn before claiming its locks; never wait two minutes behind
+  a lifetime owner or unlink a live kernel lock to simulate exclusivity.
+- Reinstall app-managed sources and rebuild the application-owned runtime even
+  when the installed SHA already matches. Reset stale transient process/stream
+  state; do not silently attach to old generations. Use the lowercase default
+  on new installs, respect legitimate custom paths, preserve settings, media
+  and durable transfer data. Repair/reinstall after uninstall or interrupted
+  setup; no manual deletion, uninstall or reboot should be a prerequisite.
+- Launch the newly installed WebUI once, restore previously authorised services
+  and normal updater scheduling without a competing restart, and positively
+  verify a single live instance and the exact selected commit before success.
+  Report the actual installed and live SHA, cleanup and failure reasons.
+  If develop advances during installation, disclose the verified snapshot;
+  subsequent automatic updates may converge without an unbounded chase.
+- Treat violations as P0 regressions. Use isolated fake-process and native
+  temporary-install fixtures on all three operating systems, including
+  already-running, wedged, stale/updater-owned locks, persistent service,
+  missing installation, same-SHA reinstall, failure and rollback paths.
+  No live receiver or user desktop needed; no unverified acceptance claims.
+
 ## Media-first presentation
 
 `panel_ui.PanelMixin` builds the window (player beside a tabbed side panel) and
