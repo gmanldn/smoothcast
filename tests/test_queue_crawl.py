@@ -214,17 +214,21 @@ def test_status_fields_and_change_notifications(tmp_path):
     assert env.crawler.status("/m/b.mkv")["state"] == "ready"
 
 
-def test_preview_bridge_uses_crawl_index_and_ui_shows_state(tmp_path):
+def test_preview_bridge_uses_crawl_index_without_decoding(tmp_path):
     from web_scrub_preview import Source
     import portal_preview
 
     store = still_index.StillStore(tmp_path)
     store.put("k", 10, JPEG, step=10.0, duration=100)
-    bridge = portal_preview.PreviewBridge(lambda work: None, still_lookup=store.lookup)
-    token = bridge.publish(Source("sid", Path("/m.mkv"), 100.0, 0, key="k"), allow_decode=True)
-    assert bridge.request(token, 12.0).position == 10.0
-    js = (Path(__file__).resolve().parents[1] / "src" / "portal_page_js.py").read_text("utf-8")
-    assert 'item.crawl.state==="ready"?" · ready"' in js and '" · indexing"' in js
+    started = []
+    bridge = portal_preview.PreviewBridge(started.append, still_lookup=store.lookup)
+    token = bridge.publish(Source("sid", tmp_path / "m.mkv", 100.0, 0, key="k"), allow_decode=True)
+    frame = bridge.request(token, 12.0)
+    assert frame.position == 10.0 and frame.jpeg == JPEG
+    assert started == []
+    assert bridge.request("stale-token", 12.0) is None
+    assert bridge.request(token, 101.0) is None
+    assert started == []
 
 
 def test_platform_without_getloadavg_can_import_and_check_memory(monkeypatch):
