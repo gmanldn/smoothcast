@@ -68,6 +68,41 @@ assert(!nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));assert(window.scB
 """)
 
 
+def test_optional_mobile_route_failure_cannot_leave_room_hidden():
+    _run(r"""
+window.scBootRoute=()=>{throw new TypeError("Unsupported scroll behavior")};
+window.scBootReady();
+assert(!classes.has("sc-boot"));
+assert(!window.scBootPending());
+tick(150);assert(nodes.scBoot.hidden);
+assert.equal(timers.size,0);
+window.scBootShow();assert(window.scBootPending());assert(!nodes.scBoot.hidden);
+""")
+
+
+def test_boot_recovery_link_and_retry_survive_main_script_failure():
+    source = HTML.split('<script id="scBootPaint">', 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let reloads=0,pending=true,errors;
+const nodes={scBoot:{hidden:true},scBootReload:{hidden:true},scBootRetry:{addEventListener(k,fn){this.click=fn}}};
+const document={getElementById:id=>nodes[id]};
+const location={reload(){reloads++}};
+const window={scBootPending:()=>pending,addEventListener(k,fn){if(k==="error")errors=fn}};
+"""
+    checks = r"""
+assert(!nodes.scBoot.hidden);
+errors();assert(!nodes.scBootReload.hidden);
+nodes.scBootRetry.click();assert.equal(reloads,1);
+window.scRetrySession=()=>{};
+nodes.scBootRetry.click();assert.equal(reloads,1);
+pending=false;nodes.scBootReload.hidden=true;errors();
+assert(nodes.scBootReload.hidden);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
 def test_status_failure_does_not_claim_joined_or_reveal_splash():
     refresh = JS.split("async function refresh(){", 1)[1].split("function initials", 1)[0]
     assert "showJoinedRoom()" not in refresh

@@ -45,6 +45,17 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# A transport-level abort, reset, refusal or timeout that a single idempotent
+# retry may survive. A responder's HTTP status is never treated as transient.
+_TRANSIENT_REASONS = (ConnectionError, TimeoutError)
+
+
+def _transient_transport_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is a transport abort a bounded idempotent retry may resolve."""
+    reason = getattr(exc, "reason", exc)
+    return isinstance(reason, _TRANSIENT_REASONS)
+
+
 class HlsFetcher:
     """Fetch a finite HLS presentation from a loopback HTTP server only."""
 
@@ -90,25 +101,35 @@ class HlsFetcher:
         headers = {"Origin": "http://smoothcast-fake.local"}
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
-        request = Request(url, headers=headers)
-        try:
-            with self._opener.open(request, timeout=self.timeout) as response:
-                status = response.status
-                content_type = self._media_type(response.headers.get("Content-Type"))
-                content_range = response.headers.get("Content-Range")
-                cors = response.headers.get("Access-Control-Allow-Origin")
-                body = response.read(max_bytes + 1)
-        except (HTTPError, OSError, TimeoutError) as exc:
-            detail = getattr(exc, "code", None)
-            if detail is None:
-                # URLError wraps the actual socket exception. Keep its type and
-                # numeric errno, never the raw exception message or URL.
-                reason = getattr(exc, "reason", exc)
-                errno = getattr(reason, "errno", None)
-                detail = f"network: {type(exc).__name__}/{type(reason).__name__}"
-                if type(errno) is int:
-                    detail += f" errno={errno}"
-            raise MediaFetchError(f"HTTP fetch failed ({detail})") from exc
+        # A hosted runner can drop one loopback TCP connection under load
+        # (Windows WinError 10053, or a refusal while the daemon's server binds).
+        # A GET is idempotent, so retry exactly once; a second transient error
+        # still surfaces, so genuine breakage is never hidden.
+        attempt = 0
+        while True:
+            request = Request(url, headers=headers)
+            try:
+                with self._opener.open(request, timeout=self.timeout) as response:
+                    status = response.status
+                    content_type = self._media_type(response.headers.get("Content-Type"))
+                    content_range = response.headers.get("Content-Range")
+                    cors = response.headers.get("Access-Control-Allow-Origin")
+                    body = response.read(max_bytes + 1)
+                break
+            except (HTTPError, OSError, TimeoutError) as exc:
+                detail = getattr(exc, "code", None)
+                if detail is None and attempt == 0 and _transient_transport_error(exc):
+                    attempt = 1
+                    continue
+                if detail is None:
+                    # URLError wraps the actual socket exception. Keep its type and
+                    # numeric errno, never the raw exception message or URL.
+                    reason = getattr(exc, "reason", exc)
+                    errno = getattr(reason, "errno", None)
+                    detail = f"network: {type(exc).__name__}/{type(reason).__name__}"
+                    if type(errno) is int:
+                        detail += f" errno={errno}"
+                raise MediaFetchError(f"HTTP fetch failed ({detail})") from exc
         if len(body) > max_bytes:
             raise MediaFetchError("HLS resource exceeds the fake receiver size limit")
         if byte_range is None and status != 200:

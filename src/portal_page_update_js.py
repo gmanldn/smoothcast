@@ -4,11 +4,12 @@ JS = r"""(function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
   // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
-  let rolling=false;
+  let rolling=false,rolloverAttempted=false;
   function rollOver(){
-    if(rolling)return;rolling=true;
+    if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
     window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
-    const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
+    const back=()=>{rolling=false;busy=false;window.scBootReady?.();
+      showError("errorDash","Update restart was not verified. Checking the running build again.");void load()};
     if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
   }
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
@@ -21,6 +22,7 @@ JS = r"""(function(){
       if(line)line.hidden=true;
       return;
     }
+    if(d.state!=="restarting"&&!rolling)rolloverAttempted=false;
     const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
     {const id=d.display_identity||{},ver=typeof id.version==="string"&&id.version?id.version:null,rev=typeof id.revision==="string"&&/^[0-9a-f]{7,40}$/i.test(id.revision)?id.revision.slice(0,7):null;
       window.scNoteRecovery?.({version:ver?(ver.startsWith("v")?ver:"v"+ver):null,build:rev,update:d.state==="restarting"?"restarting":null,
@@ -56,7 +58,7 @@ JS = r"""(function(){
     }
     else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
     else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(d.needs_restart===false?"Applying update":"Update ready",d.message||"Applies automatically when the room is ready")}
-    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":rolloverAttempted&&!rolling?"Restart not verified":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else if(d.can_start&&d.state==="checking"){
@@ -140,13 +142,14 @@ JS = r"""(function(){
         const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
         if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand()}
         const s=await post("/api/update",{action:"stash_update",confirmed:true});
+        if(s?.ok!==true||s.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
         btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
-        void scReloadWhenBack(()=>{busy=false;load()});return;
+        rollOver();return;
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return refreshAfterCommand()}d=await post("/api/update",{confirmed:true})}
       if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
-      if(d.restarted===false){return refreshAfterCommand()}
+      if(d?.ok!==true||d.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       rollOver();
@@ -201,7 +204,7 @@ JS = r"""(function(){
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
-    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"instant"});
+    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
     restored=null;
   };
 })();
