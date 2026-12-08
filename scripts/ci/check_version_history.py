@@ -24,7 +24,15 @@ RECOVERY_SUBJECT = "chore(version): recover published PATCH high-water [sc-auto-
 # identity check completed. They remain errors until an exact recovery merge
 # restores the high-water. No other historical or future regression is waived.
 INCIDENT_DEVELOP = "26b5167f090bf885b84dd5866d56788f6f14bfc2"
-INCIDENT_MERGES = frozenset({INCIDENT_DEVELOP, "a8baf5b0f2a644edff7b5f326bee210f4c47ee7b"})
+# These two later branch merges propagated the same already-published
+# regression into tickets based on 738. Their parents and version blobs
+# were checked in #4742. They are not additional permitted transitions.
+INCIDENT_MERGES = frozenset({
+    INCIDENT_DEVELOP,
+    "a8baf5b0f2a644edff7b5f326bee210f4c47ee7b",
+    "8ea23f76e384a6c02f556a6c852fcc5c90ec6850",
+    "37048cc5b41a5adc44e373a0484bf9cf5ac366e6",
+})
 INCIDENT_PEAK = (2, 6, 738)
 INCIDENT_LOW = (2, 6, 729)
 _SHA = re.compile(r"[a-fA-F0-9]{40,64}\Z")
