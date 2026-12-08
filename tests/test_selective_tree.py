@@ -33,7 +33,8 @@ def history(tmp_path):
     head = commits[-1]
     digest = "f" * 64
     tickets = [Ticket(i, sha, digest, frozenset({name}), frozenset(), True,
-                      Receipt(sha, head, digest, 1, name != "b"))
+                      Receipt(sha, head, digest, 1, name != "b"),
+                      frozenset({f"tests/test_{name}.py"}))
                for i, (name, sha) in enumerate(zip("abc", commits), 1)]
     return tmp_path, base, head, tickets
 
@@ -77,6 +78,7 @@ def test_rejects_forged_plan_and_nonregular_delta(history):
     tip = git(repo, "rev-parse", "HEAD")
     tickets = [replace(t, receipt=replace(t.receipt, snapshot=tip)) for t in tickets]
     tickets.append(Ticket(4, tip, "f" * 64, frozenset({"link"}), frozenset(), True,
-                          Receipt(tip, tip, "f" * 64, 1, True)))
+                          Receipt(tip, tip, "f" * 64, 1, True),
+                          frozenset({"tests/test_link.py"})))
     with pytest.raises(CandidateError, match="non-regular"):
         build(repo, make_plan(repo, base, tip, tickets), tickets, already_staged=frozenset())
