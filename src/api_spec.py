@@ -188,7 +188,7 @@ PATHS: dict[str, dict] = {
                                         tag="mesh-library")},
     "/mesh/library/entry/{key}": {"get": _op(
         "Revalidate a shared library entry by opaque key", auth=False,
-        params=[_p("key", "path"), _p("revalidate", required=True)], tag="mesh-library")},
+        params=[_p("key", "path"), _p("revalidate", required=True), _p("artwork")], tag="mesh-library")},
     "/mesh/file/{key}": {"get": _op("Ranged bytes by content key (served or proxied; HEAD supported)",
                                     auth=False, params=[_p("key", "path")],
                                     content="application/octet-stream", tag="mesh-library")},

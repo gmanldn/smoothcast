@@ -316,8 +316,14 @@ class HostedPortal:
         self.server.pin_rotated = self._pin_rotated
         self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit, still_lookup=host._still_lookup)
         prepared = host._prepared_covers = portal_cover_cache.PreparedCoverCache()
+        def resolve_cover(cover):
+            def peer_art(c):
+                from mesh_prepared_art import peer_artwork
+                return peer_artwork(self.server.library_browser, c, lambda: host._closing)
+            return prepared.resolve(cover, cancelled=lambda: host._closing, peer_art=peer_art)
+
         self.server.cover_bridge = portal_cover.CoverBridge(
-            host._cover_submit, resolve=prepared.resolve)
+            host._cover_submit, resolve=resolve_cover)
         host._portal = SimpleNamespace(server=self.server)
         host.enable_queue_crawl_from_env()
         self.publish()

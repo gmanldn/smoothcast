@@ -175,6 +175,9 @@ class Replication:
             size, _folder_id = result
             status, payload = 200, {"ok": True, "size": size,
                                     "duration": entry.get("duration")}
+            if params.get("artwork") == "1":
+                from mesh_prepared_art import shared_artwork
+                payload["artwork"] = shared_artwork(self.indexer, key, entry)
         else:
             return 404, {"error": "not found"}, {}
         return status, payload, {}
