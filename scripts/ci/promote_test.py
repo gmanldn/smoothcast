@@ -379,10 +379,10 @@ def strict_run_jobs(repo: str, run_id: int, attempt: int, sha: str, get=api) -> 
 
 def load_junit(jobs: dict, sha: str, evidence_dir: str, *,
                native_identity: tuple[int, int] | None = None) -> dict:
-    """Load per-lane failing IDs; strict callers bind native reports to run/attempt."""
+    """Load per-lane failing IDs; strict callers bind all JUnit to run/attempt."""
     if native_identity is not None and (len(native_identity) != 2 or
             any(type(value) is not int or value <= 0 for value in native_identity)):
-        raise PromoteError("invalid native regression evidence identity")
+        raise PromoteError("invalid regression evidence identity")
     junit: dict = {}
     for job in jobs:
         name = qb.artifact_name(job, sha)
@@ -392,10 +392,11 @@ def load_junit(jobs: dict, sha: str, evidence_dir: str, *,
         found = [f for f in sorted(directory.glob("*.xml"))
                  if f.is_file() and not f.is_symlink()]
         try:
-            if native_identity is not None and job in qb.REQUIRED_JOBS:
+            if native_identity is not None:
                 run_id, attempt = native_identity
-                provenance = directory / "regression-identity.txt"
-                if (provenance.is_symlink() or not provenance.is_file()
+                provenance = directory / ("verify-identity.txt" if name.startswith("verify-")
+                                          else "regression-identity.txt")
+                if (directory.is_symlink() or provenance.is_symlink() or not provenance.is_file()
                         or provenance.stat().st_size > 128
                         or provenance.read_text(encoding="ascii").strip() != f"{sha} {run_id} {attempt}"):
                     junit[job] = None
