@@ -2,7 +2,7 @@
 
 JS = r"""(function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
-  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
+  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,checkShown=0,updateFailures=0;
   // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
   let rolling=false,rolloverAttempted=false;
   function rollOver(){
@@ -65,7 +65,12 @@ JS = r"""(function(){
       btn.hidden=false;btn.disabled=true;btn.textContent="Checking updates…";
     }
     else if(d.can_start&&h?.action==="check"){
-      btn.hidden=false;btn.disabled=busy;btn.textContent=h.action_label||"Check for updates";btn.dataset.updateAction="check";
+      // A manual check must be visibly acknowledged (#3987): hold the pending
+      // label for its bounded window, then reveal the settled result. Without
+      // this the label snapped straight back, so a click looked like a no-op.
+      const pending=Date.now()<checkShown;
+      btn.hidden=false;btn.disabled=busy||pending;
+      btn.textContent=pending?"Checking updates…":h.action_label||"Check for updates";btn.dataset.updateAction="check";
     }
     else btn.hidden=true;
     // Move routine state and full diagnostic copy into the header control.
@@ -77,7 +82,8 @@ JS = r"""(function(){
     }
     if(d.state==="current"){
       const restart=runtimeStale||inst?.available&&inst.restart_needed;
-      btn.dataset.statusDetail=restart?"Restart needed":tone==="warn"?"See details":"Up to date";
+      const pending=!restart&&Date.now()<checkShown;
+      btn.dataset.statusDetail=restart?"Restart needed":pending?"Checking…":tone==="warn"?"See details":"Up to date";
       btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
     }
     else if(d.state==="available"||d.state==="deferred"){
@@ -143,9 +149,11 @@ JS = r"""(function(){
     busy=true;btn.disabled=true;
     try{
       if(btn.dataset.updateAction==="check"){
+        // Arm the visible pending window before the request, so a click is
+        // acknowledged even when the check answers instantly (#3987).
         btn.textContent="Checking updates…";
+        checkUntil=Date.now()+15000;checkShown=Date.now()+3000;
         await post("/api/update",{action:"check"});
-        checkUntil=Date.now()+15000;
         return refreshAfterCommand();
       }
       if(btn.dataset.stash){
