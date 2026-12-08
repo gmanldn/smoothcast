@@ -1221,8 +1221,11 @@ def test_manual_apply_defers_if_process_discovery_fails(tmp_path):
 
 # ---- managed generations in the installer path (#581) ---------------------------------------
 
-_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _git(repo, *args):
@@ -1236,6 +1239,10 @@ def _candidate_repo(tmp_path):
     (repo / "src").mkdir()
     (repo / "src" / "cast_control.py").write_text("# app\n", encoding="utf-8")
     _git(repo, "init", "-q", "-b", "develop")
+    # Match the updater's isolated Git configuration on Windows and POSIX.
+    # Python text writes may contain CRLF on Windows; the local policy must
+    # be identical when committing and when verifying the clean staged tree.
+    _git(repo, "config", "--local", "core.autocrlf", "false")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "one")
     return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
@@ -1843,6 +1850,29 @@ def test_unverifiable_active_generation_allows_the_flat_repair(tmp_path, monkeyp
     monkeypatch.setattr(A, "install_build", lambda i, s, t, **kw: calls.append(t) or True)
     assert A.install_update(installed, repo, "b" * 40, log=lambda _m: None)
     assert calls == ["b" * 40]
+
+
+def test_staged_version_ignores_conflicting_global_line_ending_policy(tmp_path, monkeypatch):
+    config = tmp_path / "user-gitconfig"
+    config.write_text("[core]\n    autocrlf = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    repo, _ = _candidate_repo(tmp_path)
+    source = repo / "src" / "version.py"
+    source.write_bytes(b"MAJOR = 2\r\nMINOR = 3\r\nPATCH = 999\r\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "before")
+    before = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    source.write_bytes(b"MAJOR = 2\r\nMINOR = 4\r\nPATCH = 0\r\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "higher")
+    higher = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert _git(repo, "config", "--local", "--get", "core.autocrlf").stdout.strip() == "false"
+    assert A._git("status", "--porcelain", cwd=repo) == ""
+    assert A.revision_version(repo, before) == (2, 3, 999)
+    assert A.revision_version(repo, higher) == (2, 4, 0)
+    assert A.validate_staged(repo, higher, before)
+    source.write_bytes(b"MAJOR = 2\r\nMINOR = 4\r\nPATCH = 1\r\n")
+    assert not A.validate_staged(repo, higher, before)
 
 
 def test_exact_forward_revision_must_not_regress_semver(tmp_path):
