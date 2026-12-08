@@ -13,11 +13,19 @@ def verify(report: Path, exit_code: int) -> None:
     """Require ordinary failure, attributed timeout, and a surviving pass."""
     if exit_code != 1:
         raise RuntimeError(f"watchdog probe returned {exit_code}, expected test failure (1)")
-    cases = list(ET.parse(report).getroot().iter("testcase"))
-    hung = [c for c in cases if "test_a_hang" in c.get("name", "")]
-    passed = [c for c in cases if "test_z_survives" in c.get("name", "")]
-    if (len(hung) != 1 or not any(hung[0].find(tag) is not None for tag in ("error", "failure"))
-            or len(passed) != 1
+    try:
+        root = ET.parse(report).getroot()
+    except (OSError, ET.ParseError) as exc:
+        raise RuntimeError("watchdog JUnit missing or malformed") from exc
+    cases = list(root.iter("testcase"))
+    hung = [c for c in cases if c.get("name") == "test_a_hang"]
+    passed = [c for c in cases if c.get("name") == "test_z_survives"]
+    if (root.tag not in ("testsuite", "testsuites")
+            or len(cases) != 2 or len(hung) != 1 or len(passed) != 1
+            or hung[0].get("classname") != "test_watchdog"
+            or passed[0].get("classname") != "test_watchdog"
+            or hung[0].find("skipped") is not None
+            or not any(hung[0].find(tag) is not None for tag in ("error", "failure"))
             or any(passed[0].find(tag) is not None for tag in ("error", "failure", "skipped"))):
         raise RuntimeError("watchdog did not retain an attributed failure and independent pass")
 
