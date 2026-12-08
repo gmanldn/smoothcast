@@ -128,6 +128,11 @@ def launch_environment(base: Mapping[str, str], *, cfg: dict | None = None,
         cfg = config_persistence.load_config()
     env = dict(base)
     env.update(portal_environment(cfg, base, pick_ip=pick_ip))
+    # Only the managed Linux service has a supervisor that will recreate the
+    # room after an idle exit. An explicit address is not ours to change.
+    if base.get("SMOOTHCAST_PNODE_STAGE_OWNER") == "1":
+        env["SMOOTHCAST_AUTO_LAN_RECOVERY"] = (
+            "0" if base.get("SMOOTHCAST_PORTAL_BIND") else "1")
     return env
 
 
