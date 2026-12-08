@@ -33,6 +33,9 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
+# The workflow's own marker for an admitted run that wrote no promotion receipt:
+# an infrastructure refusal, never a verdict about the snapshot (#4833).
+INCOMPLETE_JOB = "Record incomplete qualification (no promotion)"
 MACOS_NATIVE_JOB = REQUIRED_JOBS[1]
 MACOS_ADVISORY_JOB = "Regressions / Native macOS advisory (2.7.0)"
 BROWSER_SHARD_JOBS = tuple(f"Browser shard ({index})" for index in range(1, 9))
@@ -45,7 +48,7 @@ ADVISORY_JOBS = frozenset({
     *BROWSER_SHARD_JOBS,
     "Strict release qualification verdict", "Promote test or record red",
     "Early portable rejection proof", "Dispatch recovery for definitively red candidate",
-    "Record incomplete qualification (no promotion)",
+    INCOMPLETE_JOB,
     "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
     MACOS_ADVISORY_JOB,
 })
