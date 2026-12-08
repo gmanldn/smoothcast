@@ -83,3 +83,33 @@ def test_live_brand_instance_has_independent_svg_ids():
     assert "scLiveBlue" in smoothcast_assets.brand_svg("scLive")
     assert 'id="scLiveBrand"' in portal_live_poster.panel_html()
     assert 'data-sc-scene="live"' in portal_live_poster.panel_html()
+
+
+def test_live_art_is_distinct_from_preview_and_keeps_shared_brand():
+    from portal_brand_scene import city_svg
+    from portal_live_poster import panel_html
+
+    idle, live = (city_svg(scope) for scope in ("idle", "live"))
+    preview, detail = (ET.fromstring(scene) for scene in (idle, live))
+    for scope, mark, scene in (("idle", preview, idle), ("live", detail, live)):
+        assert mark.get("viewBox") == "0 0 960 540"
+        assert mark.get("aria-hidden") == "true"
+        assert mark.get("focusable") == "false"
+        assert mark.get("class") == "sc-cityscape"
+        ids = [element.get("id") for element in mark.iter() if element.get("id")]
+        assert ids and len(ids) == len(set(ids))
+        assert all(name.startswith("sc-city-" + scope + "-") for name in ids)
+        assert "http://" not in scene and "https://" not in scene
+        assert city_svg(scope) == scene
+
+    # Compare actual geometry, not just scope-specific gradient identifiers.
+    preview_paths = {path.get("d") for path in preview.findall(".//path")}
+    detail_paths = {path.get("d") for path in detail.findall(".//path")}
+    assert preview_paths and detail_paths and preview_paths != detail_paths
+    assert len(detail_paths - preview_paths) >= 5
+    html = panel_html()
+    assert html.count(idle) == html.count(live) == 1
+    assert html.count(smoothcast_assets.brand_svg("scLive")) == 1
+    assert idle in html.split('<template id="scLiveBrand">')[0]
+    assert live in html.split('<template id="scLiveBrand">')[1].split("</template>")[0]
+
