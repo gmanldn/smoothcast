@@ -280,10 +280,10 @@ def test_dead_waiter_does_not_block_the_queue(tmp_path):
 def test_timed_out_waiter_leaves_no_ticket(tmp_path):
     held = pb.acquire(slots=1, wait=5, root=tmp_path)
     try:
-        pb.acquire(slots=1, wait=0.3, root=tmp_path)
-    except pb.BudgetWaitExceeded:
-        pass
-    held.release()
+        with pytest.raises(pb.BudgetWaitExceeded):
+            pb.acquire(slots=1, wait=0.3, root=tmp_path)
+    finally:
+        held.release()
     assert not list(tmp_path.glob("q-*"))
 
 
@@ -526,6 +526,50 @@ def _reaper_wins_the_create_lock_window(monkeypatch, *, keep_lock: bool):
 
 @pytest.mark.parametrize("keep_lock", [True, False], ids=["reaper-holds-lock", "reaper-already-unlinked"])
 def test_a_ticket_reaped_before_its_creator_locks_it_is_replaced(tmp_path, monkeypatch, keep_lock):
+    if pb._WINDOWS_TICKETS:
+        # On Windows a reaper must not even inspect the name before the
+        # creator finishes locking it. Exercise actual competing threads
+        # rather than attempting an impossible unlink of an open handle.
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        later = pb._Ticket(tmp_path)
+        early = tmp_path / "q-00000000000000000001-1-creator"
+        blocked = Event()
+        real = pb._try_lock
+
+        def observe(handle):
+            acquired = real(handle)
+            if Path(handle.name).name == ".queue-namespace.lock" and not acquired:
+                blocked.set()
+            return acquired
+
+        monkeypatch.setattr(pb, "_try_lock", observe)
+        creator = None
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with pb._ticket_namespace(tmp_path):
+                    creator = open(early, "a+b")
+                    result = pool.submit(later.is_head, tmp_path)
+                    assert blocked.wait(5), "reaper did not contend on namespace"
+                    assert not result.done() and early.exists()
+                    if keep_lock:
+                        assert real(creator)
+                    else:
+                        creator.close()  # creator died before acquiring its ticket
+                assert result.result(timeout=5) is (not keep_lock)
+            if keep_lock:
+                assert early.exists()
+                pb._unlock(creator)
+                assert later.is_head(tmp_path)
+            assert not early.exists()
+        finally:
+            if creator is not None and not creator.closed:
+                creator.close()
+            later.drop()
+        assert not list(tmp_path.glob("q-*"))
+        return
+
     raced = _reaper_wins_the_create_lock_window(monkeypatch, keep_lock=keep_lock)
     ticket = pb._Ticket(tmp_path)  # was: OSError "cannot lock ticket", or a queue spot on an unlinked file
     try:
@@ -550,4 +594,20 @@ def test_concurrent_tickets_never_fail_or_queue_on_a_reaped_file(tmp_path):
 
     with ThreadPoolExecutor(max_workers=16) as pool:
         list(pool.map(take, range(200)))
+    assert not list(tmp_path.glob("q-*"))
+
+
+def test_windows_ticket_namespace_closes_handles_before_removing_names(tmp_path, monkeypatch):
+    # Also run the Windows lifecycle on POSIX; the native Windows lane supplies
+    # the real mandatory sharing semantics. Both paths use actual OS locks.
+    monkeypatch.setattr(pb, "_WINDOWS_TICKETS", True)
+    stale = tmp_path / "q-00000000000000000001-1-stale"
+    stale.write_bytes(b"")
+    with pb.acquire(1, 1, tmp_path):
+        assert not list(tmp_path.glob("q-*"))
+        with pytest.raises(pb.BudgetWaitExceeded):
+            pb.acquire(1, 0.05, tmp_path)
+        assert not list(tmp_path.glob("q-*"))
+    assert not list(tmp_path.glob("q-*"))
+    pb.acquire(1, 1, tmp_path).release()
     assert not list(tmp_path.glob("q-*"))
