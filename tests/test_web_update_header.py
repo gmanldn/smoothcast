@@ -47,7 +47,8 @@ const fetch=async path=>{
   const isConfig=path==="/api/config";
   return {ok:isConfig||updateHttpOk,json:async()=>isConfig?config:payload};
 };
-const post=async(path,body)=>{sent.push([path,body]);return {ok:true}};
+let postError=null;
+const post=async(path,body)=>{sent.push([path,body]);if(postError)throw Error(postError);return {ok:true}};
 let ticks=[];
 const setInterval=(fn,ms)=>{ticks.push([fn,ms]);return ticks.length},clearInterval=()=>{};
 const showError=()=>{};
@@ -110,21 +111,32 @@ BLOCK
     candidate_label:"v2.6.527",home:{headline:"Update prepared"}};
   now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
-  assert.equal(btn.disabled,true);
+  assert.equal(btn.disabled,false);
   assert.equal(btn.dataset.updateReady,"queued");
-  assert.equal(btn.textContent,"Update ready");
+  assert.equal(btn.textContent,"Update ready — recheck");
   assert.equal(btn.dataset.statusTone,"warn");
   assert.equal(line.hidden,true);
   assert.match(btn.title,/v2.6.527/);
-  assert.equal(sent.length,1); // passive indicator never requests a restart
+  assert.equal(sent.length,1); // status polling never requests a restart
+  await btn.click();
+  assert.deepEqual(sent.at(-1),["/api/update",{action:"check"}]);
   payload={...payload,casting:false};
   now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
-  assert.equal(btn.textContent,"Update ready");
-  assert.equal(btn.disabled,true);
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.disabled,false);
   assert.equal(btn.dataset.updateReady,"queued");
+  postError="Update response timed out";
   await btn.click();
-  assert.equal(sent.length,1,"automatic restart status remains passive while idle");
+  assert.equal(sent.length,3,"timeout must never replay a POST");
+  assert.equal(btn.disabled,false,"fresh authoritative state restores safe recheck");
+  assert.equal(btn.dataset.updateAction,"check");
+  postError=null;
+  payload={...payload,can_start:false};
+  now+=5000; idleTick(); await new Promise(setImmediate);
+  assert.equal(btn.disabled,true,"guest cannot recheck an armed update");
+  await btn.click();
+  assert.equal(sent.length,3);
   csrf="";config={build:"new"};
   now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(paths.at(-1),"/api/config");
@@ -135,4 +147,31 @@ BLOCK
   assert.equal(paths.length,before);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("PAYLOAD", json.dumps(payload)).replace("BLOCK", block)
+    subprocess.run(["node", "-e", harness], check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_update_post_has_bounded_response_and_never_replays():
+    js = portal_page_js.JS
+    start = js.index("async function post(path,body){")
+    block = js[start:js.index("\nconst keepScreenOn=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let stalePage=false,csrf="paired",clientHeaders={},calls=0,delay=null,cleared=false,expire;
+const setTimeout=(fn,ms)=>{expire=fn;delay=ms;return 1};
+const clearTimeout=()=>{cleared=true};
+const fetch=(_path,options)=>{calls++;return new Promise((_resolve,reject)=>{
+  assert.ok(options.signal,"update commands require cancellation");
+  options.signal.addEventListener("abort",()=>reject(Error("aborted")));
+})};
+BLOCK
+(async()=>{
+  const pending=post("/api/update",{action:"check"});
+  assert.equal(delay,20000);
+  expire();
+  await assert.rejects(pending,/Update response timed out.*may have succeeded/);
+  assert.equal(calls,1);
+  assert.equal(cleared,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace("BLOCK", block)
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
