@@ -4,6 +4,9 @@ from __future__ import annotations
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 import threading
 
@@ -110,12 +113,38 @@ def test_room_home_sits_in_the_sticky_app_bar_and_returns_focus_to_the_top():
     assert '<p class="site-intro" id="roomTop" tabindex="-1">' in page  # focus target
     script = page[page.index("// #591"):]
     assert 'top.focus({preventScroll:true})' in script
-    # Navigation is intentionally instant for every motion preference.
+    # Portable auto scrolling is immediate with the served page CSS.
     home = script[script.index("const goHome=event=>"):script.index('home.addEventListener("click",goHome)')]
-    assert 'window.scrollTo({top:0,behavior:"instant"})' in home
+    assert 'window.scrollTo({top:0,behavior:"auto"})' in home
+    assert not re.search(r"(?<![-\w])scroll-behavior\s*:\s*smooth\b", page)
     assert 'behavior:"smooth"' not in home
     # Section nav docks under the bar instead of under the viewport top.
     assert "#dashboard nav{top:calc(var(--bar-h) + 6px)" in page
+
+
+def test_home_navigation_executes_with_portable_scroll_and_focus():
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js; mandatory browser lane also exercises navigation")
+    page = portal._page().decode("utf-8")
+    script = page[page.index("// #591"):]
+    handler = script[script.index("const goHome=event=>"):script.index('home.addEventListener("click",goHome)')]
+    harness = r"""
+const assert=require("node:assert/strict");
+const calls=[];
+const location={hash:"#queuePanel",pathname:"/",search:"?room=1"};
+const history={replaceState(a,b,url){calls.push(["history",url]);location.hash=""}};
+const window={scrollTo(options){assert.deepEqual(options,{top:0,behavior:"auto"});calls.push(["scroll"])}};
+const top={focus(options){assert.deepEqual(options,{preventScroll:true});calls.push(["focus"])}};
+let lastNavigatedHash=null;
+function syncRoomBlade(){assert.equal(location.hash,"");calls.push(["route"])}
+"""
+    checks = r"""
+goHome({preventDefault(){calls.push(["prevent"])}});
+assert.deepEqual(calls,[["prevent"],["history","/?room=1"],["route"],["scroll"],["focus"]]);
+assert.equal(lastNavigatedHash,"");
+"""
+    subprocess.run(["node", "-"], input=harness + handler + checks, text=True,
+                   check=True, timeout=10)
 
 
 def test_screen_home_returns_to_the_room_and_only_fades_during_untouched_playback():
