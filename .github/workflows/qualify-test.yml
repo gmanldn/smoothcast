@@ -534,7 +534,7 @@ jobs:
             --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
             --lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE" \
             --lane "promotion=$PROMOTION-before-report" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "::error::Qualification incomplete; test was not promoted"
+          echo "::error::Promotion job incomplete; inspect the recorded blocker and test ref"
           exit 1
 
   # Every open ticket whose commits this green run covered is told so, once.
