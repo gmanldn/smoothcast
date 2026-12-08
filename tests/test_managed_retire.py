@@ -63,9 +63,10 @@ def test_live_generations_reads_proc_cmdline_and_unknown_without_proc(tmp_path):
     root = make(tmp_path, current=C[8], previous=C[7])
     proc = tmp_path / "proc"
     (proc / "42").mkdir(parents=True)
-    line = f"python {root}/releases/{C[0]}/src/cast_control.py".encode().replace(b" ", b"\0")
+    script = root / "releases" / C[0] / "src" / "cast_control.py"
+    line = b"\0".join((b"python", str(script).encode("utf-8"), b""))
     (proc / "42" / "cmdline").write_bytes(line)
-    os.symlink(tmp_path, proc / "42" / "cwd")
+    os.symlink(tmp_path, proc / "42" / "cwd", target_is_directory=True)
     assert mr.live_generations(root, proc) == {C[0]}
     assert mr.live_generations(root, tmp_path / "nope") is None
 
@@ -90,7 +91,26 @@ def test_missing_cwd_does_not_discard_live_command_line(tmp_path):
     root = make(tmp_path, current=C[8], previous=C[7])
     proc = tmp_path / "proc"
     (proc / "42").mkdir(parents=True)
+    script = root / "releases" / C[0] / "src" / "sc_core_daemon.py"
     (proc / "42" / "cmdline").write_bytes(
-        f"python\\0{root}/releases/{C[0]}/src/sc_core_daemon.py\\0".replace("\\0", "\0").encode())
+        b"\0".join((b"python", str(script).encode("utf-8"), b"")))
     assert mr.live_generations(root, proc) == {C[0]}
     assert C[0] not in mr.retirement_candidates(root, live=mr.live_generations(root, proc), keep=0)
+
+
+def test_cwd_only_protects_live_generation_with_spaces(tmp_path, monkeypatch):
+    root = make(tmp_path / "profile with spaces", current=C[8], previous=C[7])
+    proc = tmp_path / "proc"
+    entry = proc / "42"
+    entry.mkdir(parents=True)
+    (entry / "cmdline").write_bytes(b"python\0worker.py\0")
+    # Model the kernel cwd link independently of Windows symlink privilege.
+    real = os.readlink
+    def readlink(path):
+        if path == entry / "cwd":
+            return str(root / "releases" / C[0])
+        return real(path)
+    monkeypatch.setattr(mr.os, "readlink", readlink)
+    live = mr.live_generations(root, proc)
+    assert live == {C[0]}
+    assert C[0] not in mr.retirement_candidates(root, live=live, keep=0)
