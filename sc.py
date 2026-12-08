@@ -141,10 +141,17 @@ def _installed_version(root: Path) -> str | None:
         }
         if len(live_revisions) == 1:
             revision = live_revisions.pop()
-            label = version.read_checkout_version(
-                root / "releases" / revision / "src" / "version.py")
-            if label:
-                return label
+            # The receipt identifies the loaded build, not the selected build.
+            # A flat installation can be live while a managed update is staged.
+            for tree in (root / "releases" / revision, root):
+                if version.read_checkout_revision(tree) == revision:
+                    label = version.read_checkout_version(tree / "src" / "version.py")
+                    if label:
+                        return label
+            # A newer on-disk version is not evidence of the running version.
+            return None
+        if live_revisions:
+            return None
 
         try:
             active = managed_activation.read_active(root)
@@ -408,6 +415,8 @@ def _main(argv: list[str] | None = None) -> int:
         if label:
             print(f"SmoothCast v{label}")
             return 0
+        print("SmoothCast: installed/running version could not be verified.", file=sys.stderr)
+        return 1
     # A new operator launch must not delegate freshness to a stale installed
     # updater or reactivate the old primary before selecting the remote build.
     # Internal activation/handoff children must never repeat this transaction.
