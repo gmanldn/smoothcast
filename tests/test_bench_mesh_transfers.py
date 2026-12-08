@@ -162,3 +162,27 @@ def test_committed_baseline_is_comparable_and_clean():
         assert bench._baseline_key(run) is not None
         assert run["invariants"] == []
         assert run["summary"]["corrupt_bytes"] == 0
+
+
+def test_benchmark_segment_is_invisible_until_complete(tmp_path, monkeypatch):
+    target = tmp_path / "segment-00000000000000000000000000000000-00000.ts"
+    payload = b"a" * 32768 + b"b" * 32768
+    observed = []
+    original = Path.write_bytes
+
+    def split_write(path, data):
+        if path.parent != tmp_path:
+            return original(path, data)
+        with path.open("wb") as stream:
+            stream.write(data[:len(data) // 2])
+            stream.flush()
+            observed.append(path.stat().st_size)
+            assert not target.exists(), "published segment visible during a partial write"
+            stream.write(data[len(data) // 2:])
+        return len(data)
+
+    monkeypatch.setattr(Path, "write_bytes", split_write)
+    bench._publish_benchmark_segment(target, payload)
+    assert observed == [32768]
+    assert target.read_bytes() == payload
+    assert list(tmp_path.iterdir()) == [target]
