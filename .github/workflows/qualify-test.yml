@@ -350,6 +350,7 @@ jobs:
           from scripts.ci import promote_test as pt
           from scripts.ci import major_browser_smoke as browser
           from scripts.ci import closure_evidence
+          from scripts.ci.release_qualification import canonical_version, macos_native_advisory
 
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
@@ -366,9 +367,14 @@ jobs:
 
           check_run_identity()
           jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)
-          failures = pt.qb.strict_required_failures(jobs)
+          advisory = macos_native_advisory(canonical_version())
+          if advisory:
+              print("Owner #4754: native macOS qualification deferred, not a pass; "
+                    f"advisory job conclusion={jobs.get(pt.qb.MACOS_ADVISORY_JOB, 'missing')}. "
+                    "See raw macOS logs and artifacts; setup/wheel remain required.")
+          failures = pt.qb.strict_required_failures(jobs, macos_advisory=advisory)
           verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"]),
-                                   None, strict=True)
+                                   None, strict=True, macos_advisory=advisory)
           failures.extend(verdict.reasons)
           closure_evidence.require_browser_identity(
               Path(os.environ["BROWSER_JUNIT"]).with_name(closure_evidence.BROWSER_IDENTITY),
@@ -385,7 +391,8 @@ jobs:
               print(f"Strict release BLOCKED sha={sha}")
               print("\n".join(failures))
               raise SystemExit(1)
-          print(f"Strict release PASS sha={sha}")
+          print(f"Strict release PASS sha={sha}" +
+                (" (required gates only; native macOS deferred #4754)" if advisory else ""))
           PY
 
       - name: Profile completed qualification jobs without rerunning tests
@@ -455,7 +462,8 @@ jobs:
           # Owner 2.7 policy: release staging cannot inherit baseline-red debt.
           # Read version from the checked-out candidate; parse failure fails closed.
           series="$(python3 -c 'from scripts.ci.release_qualification import canonical_version; print(".".join(canonical_version().split(".")[:2]))')"
-          if [ "$series" = "2.7" ]; then STRICT=--strict; fi
+          # During the temporary exception, do not also inherit baseline-red debt.
+          if [ "$series" = "2.7" ] || [ "$series" = "2.6" ]; then STRICT=--strict; fi
           strict_lanes=()
           if [ "$STRICT" = "--strict" ]; then
             test -z "$SEED" || { echo "::error::strict qualification cannot seed a baseline"; exit 1; }

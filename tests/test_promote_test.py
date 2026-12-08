@@ -397,15 +397,15 @@ def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_rec
     assert "needs: [plan, regressions, verify, browser-journeys]" in gate
     assert "jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)" in gate
     assert gate.count("check_run_identity()") == 3
-    assert "strict_required_failures(jobs)" in gate
-    assert "None, strict=True)" in gate
+    assert "strict_required_failures(jobs, macos_advisory=advisory)" in gate
+    assert "None, strict=True, macos_advisory=advisory)" in gate
     assert 'browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))' in gate
     assert "browser.verdict(0, counts)" in gate
     assert 'run.get("head_sha") != sha' in gate
     assert 'run.get("run_attempt")' in gate
     assert '("REGRESSIONS", "VERIFY", "BROWSER")' in gate
     assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
-    assert 'if [ "$series" = "2.7" ]; then STRICT=--strict; fi' in promote
+    assert 'if [ "$series" = "2.7" ] || [ "$series" = "2.6" ]; then STRICT=--strict; fi' in promote
     assert promote.index('"$STRICT_RELEASE" != success') < promote.index('promote "${common[@]}"')
     assert '--lane "browser=$BROWSER" --lane "strict-release=$STRICT_RELEASE"' in promote
     assert "strict qualification cannot seed a baseline" in promote
