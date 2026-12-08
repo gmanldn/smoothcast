@@ -27,6 +27,18 @@ def test_poster_is_self_hosted_text_safe_and_reuses_the_preview_route():
     assert "prefers-reduced-motion" in html
 
 
+def test_poster_style_is_emitted_once_before_the_script():
+    import portal_live_poster_style
+
+    assert poster.CSS == portal_live_poster_style.CSS
+    assert poster.FADE_MS == portal_live_poster_style.FADE_MS
+    html = poster.panel_html()
+    style = f"<style>{poster.CSS}</style>"
+    assert html.count(style) == 1
+    assert html.index(style) < html.index('<script type="text/javascript">')
+    assert "__FADE__" not in poster.CSS
+
+
 def test_poster_has_no_refresh_loop_and_bounded_retries():
     assert "setInterval" not in poster.SCRIPT and "document.hidden" not in poster.SCRIPT
     assert 0 < poster.MAX_TRIES <= 12 and poster.SETTLE_MS >= 100
