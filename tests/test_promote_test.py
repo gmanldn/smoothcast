@@ -545,3 +545,19 @@ def test_browser_jobs_checkout_only_the_exact_candidate_but_promotion_keeps_hist
     for name in ("plan", "promote"):
         job = text.split("\n  " + name + ":\n", 1)[1]
         assert "fetch-depth: 0" in job.split("      - name:", 1)[0]
+
+
+
+def test_partial_receipt_scope_does_not_require_green_sibling_lanes(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    args = SimpleNamespace(lane=["regressions=cancelled", "verify=failure"],
+                           partial_receipts=True, run_id=7, evidence_dir=str(tmp_path),
+                           repo="gmanldn/smoothcast")
+    monkeypatch.setattr(pt, "run_jobs", lambda *a: {"lane": "failure"})
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {"lane": frozenset({"tests.test_core::test_x"})})
+    def scope(sha, previous, tickets, ids):
+        assert ids == ["tests.test_core::test_x"]
+        return [4]
+    monkeypatch.setattr(pt, "scope_reported_failures", scope)
+    assert pt.scoped_tickets(args, "a" * 40, "b" * 40, [4, 5])[0] == [4]

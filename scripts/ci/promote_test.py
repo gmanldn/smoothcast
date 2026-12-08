@@ -643,6 +643,21 @@ def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     no-JUnit failures name no test, so they are reported but cannot hold a ticket back.
     """
     lanes = parse_lanes(args.lane)
+    if getattr(args, "partial_receipts", False):
+        # Only used by the advisory closure sweep, which additionally requires
+        # positive named acceptance evidence. Never used to mark or promote.
+        if not args.run_id or not args.evidence_dir:
+            raise PromoteError("partial receipt scoping requires exact-run evidence")
+        jobs = run_jobs(args.repo, args.run_id)
+        reports = load_junit(jobs, sha, args.evidence_dir)
+        ids = {test for failures in reports.values() if failures for test in failures}
+        browser = Path(args.evidence_dir) / f"browser-journeys-{sha}" / "browser-journeys.xml"
+        if browser.is_file():
+            try:
+                ids.update(qb.junit_failures(browser.read_bytes()))
+            except (OSError, qb.BaselineError) as exc:
+                raise PromoteError("unreadable browser failure scope") from exc
+        return scope_reported_failures(sha, previous, tickets, sorted(ids)), "partial receipt scoping"
     if qualified(lanes):
         return tickets, ""
     test = remote_tip(TEST)
@@ -655,17 +670,22 @@ def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     if hard:
         raise PromoteError("scoped marking refused: " + "; ".join(hard))
     ids = sorted({i for found in verdict.new.values() for i in found})
+    clear = scope_reported_failures(sha, previous, tickets, ids)
+    for reason in verdict.soft:
+        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
+    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+
+
+def scope_reported_failures(sha: str, previous: str, tickets: list, ids: list) -> list:
     names = git("ls-tree", "-r", "--name-only", sha, "--", "src", "scripts")
     known = frozenset(Path(n).stem for n in names.splitlines() if n.endswith(".py"))
     hit = scope.implicated(ids, lambda path: read_at(sha, path), known=known)
     raw = git("log", "--no-merges", "--name-only", "--format=%x1e%B%x1f", f"{previous}..{sha}")
     clear, held = scope.split_tickets(scope.parse_log(raw), covered_tickets, hit)
     clear = [n for n in clear if n in set(tickets)]
-    print(f"scoped: {len(ids)} new failing test id(s); held {len(held)} ticket(s): "
+    print(f"scoped: {len(ids)} reported failing test id(s); held {len(held)} ticket(s): "
           + (" ".join(f"#{n}" for n in held) or "none") + f"; clear {len(clear)}")
-    for reason in verdict.soft:
-        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
-    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+    return clear
 
 
 def cmd_mark(args) -> int:
@@ -914,6 +934,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--evidence-dir", required=True, help="gh run download target")
             command.add_argument("--baseline-out", required=True, help="e.g. docs/test-baseline.json")
         if name == "held":
+            command.add_argument("--partial-receipts", action="store_true",
+                                 help="advisory closure only: scope reported failures; require positive named tests")
             command.add_argument("--from", dest="previous", required=True,
                                  help="the test tip before this run promoted")
         if name == "mark":

@@ -91,15 +91,13 @@ jobs:
   # finished, instead of the last promoted test tip (which may lag thousands of
   # commits). A deferred receipt closes only when its own named tests passed on
   # every platform in this run's exact-SHA JUnit; tickets a new failing test
-  # touches are held (same scoping as mark --scoped), and unscopable evidence holds
-  # all. Unrelated reds never block. Advisory: never gates promotion or writes a branch.
+  # touches are held. Missing sibling lanes do not erase completed evidence;
+  # required missing selectors still block closure. Never gates promotion or writes a branch.
   close-tested:
     name: Close verified tickets (advisory)
     needs: [plan, regressions, verify, browser-journeys]
     if: >-
-      always() && !cancelled() && needs.plan.outputs.qualify == 'true' &&
-      contains(fromJSON('["success","failure"]'), needs.regressions.result) &&
-      contains(fromJSON('["success","failure"]'), needs.verify.result)
+      always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -114,6 +112,12 @@ jobs:
         with:
           pattern: '*-${{ github.sha }}-*'
           path: ${{ runner.temp }}/junit
+      - name: Download canonical browser failures when available
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-journeys-${{ github.sha }}
+          path: ${{ runner.temp }}/junit/browser-journeys-${{ github.sha }}
       - name: Sweep deferred acceptance receipts against this snapshot
         env:
           GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}
@@ -127,7 +131,7 @@ jobs:
           test -n "$GH_TOKEN" || { echo "::warning::SC_PATCH_TOKEN is not set; closure sweep skipped"; exit 0; }
           # Fail closed: no readable held= line (or a scoping error) holds every ticket.
           held=all
-          if scoped="$(python3 scripts/ci/promote_test.py held --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
+          if scoped="$(python3 scripts/ci/promote_test.py held --partial-receipts --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA" \
               --lane "regressions=$REGRESSIONS" --lane "verify=$VERIFY" \
               --run-id "$GITHUB_RUN_ID" --evidence-dir "$EVIDENCE")"; then
             printf '%s\n' "$scoped" >> "$GITHUB_STEP_SUMMARY"

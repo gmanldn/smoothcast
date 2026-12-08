@@ -367,3 +367,73 @@ def fetch_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run,
                 raise EvidenceError(f"{platform}: exact-run artifact unavailable")
             result[platform] = load_report(destination / "regression-results.xml")
         return result
+
+
+
+def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subprocess.run):
+    """Retain each completed platform independently for ticket acceptance only.
+
+    Interrupted suites may emit deceptively green partial XML. Require the
+    ordinary pytest exit receipt to agree with the exact run's job conclusion.
+    Missing evidence is omitted, never counted as passing. Strict release
+    qualification and the ordinary full-report reader remain unchanged.
+    """
+    if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or not _SHA.fullmatch(sha) or type(run_id) is not int or run_id <= 0):
+        raise EvidenceError("invalid exact run identity")
+    endpoint = f"repos/{repository}/actions/runs/{run_id}"
+    try:
+        meta = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
+        jobs = run(["gh", "api", endpoint + "/jobs?per_page=100"],
+                   capture_output=True, timeout=30, check=False)
+        if meta.returncode or jobs.returncode:
+            raise EvidenceError("snapshot metadata unavailable")
+        identity, payload = json.loads(meta.stdout), json.loads(jobs.stdout)
+        rows = payload["jobs"]
+        if (identity["id"] != run_id or identity["head_sha"] != sha
+                or identity["head_branch"] != "develop"
+                or not str(identity["path"]).endswith(".github/workflows/qualify-test.yml")
+                or not isinstance(rows, list) or len(rows) >= 100
+                or payload["total_count"] != len(rows)):
+            raise EvidenceError("snapshot identity or job list mismatch")
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        raise EvidenceError("snapshot metadata unavailable") from exc
+    by_name = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+            raise EvidenceError("invalid snapshot job")
+        if row["name"] in by_name:
+            raise EvidenceError("ambiguous snapshot job")
+        by_name[row["name"]] = (row.get("status"), row.get("conclusion"))
+    result = {}
+    # The browser aggregate is usable only if every shard completed normally;
+    # add_browser_report will still require the complete combined artifact.
+    browser_states = [by_name.get(f"Browser shard ({i})") for i in range(1, 9)]
+    complete = {("completed", "success"), ("completed", "failure")}
+    if (by_name.get(BROWSER_JOB) not in complete
+            or any(state not in complete for state in browser_states)):
+        result[BROWSER] = None
+    with tempfile.TemporaryDirectory(prefix="sc-snapshot-") as scratch:
+        for platform, runner in PLATFORMS.items():
+            state = by_name.get(f"Regressions / Regression suite ({runner})")
+            if state not in complete:
+                continue
+            expected = "0" if state[1] == "success" else "1"
+            destination = Path(scratch) / platform
+            destination.mkdir()
+            try:
+                proc = run(["gh", "run", "download", str(run_id), "--repo", repository,
+                            "--name", f"regressions-{sha}-{runner}", "--dir", str(destination)],
+                           capture_output=True, timeout=90, check=False)
+                receipt = destination / "regression-exit.txt"
+                if (proc.returncode or not receipt.is_file() or receipt.is_symlink()
+                        or receipt.stat().st_size > 16
+                        or receipt.read_text(encoding="ascii").strip() != expected):
+                    continue
+                report = load_report(destination / "regression-results.xml")
+                if any(case[2] in ("failure", "error") for case in report) != (expected == "1"):
+                    continue
+                result[platform] = report
+            except (OSError, UnicodeError, subprocess.TimeoutExpired, EvidenceError):
+                continue
+    return result
