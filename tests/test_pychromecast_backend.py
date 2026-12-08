@@ -100,8 +100,15 @@ class FakeCast:
         self.disconnected = []
         self.volume_calls = []
         self.receiver_calls = []
-        self.socket_client = SimpleNamespace(receiver_controller=SimpleNamespace(
-            update_status=lambda: self.receiver_calls.append("update_status")))
+        self.socket_client = SimpleNamespace(
+            receiver_controller=SimpleNamespace(update_status=lambda: self.receiver_calls.append("update_status")),
+            app_namespaces=["urn:x-cast:com.google.cast.media"],
+            send_app_message=self.send_app_message)
+
+    def send_app_message(self, namespace, data):
+        assert namespace in self.socket_client.app_namespaces
+        assert data == {"type": "GET_STATUS"}
+        self.media_controller.update_status()
 
     def register_connection_listener(self, listener):
         self.connection_listener = listener
@@ -137,6 +144,47 @@ def discovered_backend(casts):
 
     backend = PyChromecastBackend(discover=discover, connect_from_host=mock.Mock())
     return backend, browser
+
+
+@pytest.mark.parametrize("namespaces", [[], ["urn:x-cast:com.google.cast.youtube"]])
+def test_passive_startup_and_reconnect_never_launch_an_app(namespaces):
+    receiver = FakeCast()
+    receiver.socket_client.app_namespaces = namespaces
+    receiver.media_controller.update_status = mock.Mock(side_effect=AssertionError("would launch receiver"))
+    receiver.socket_client.send_app_message = mock.Mock()
+    backend, _ = discovered_backend([receiver])
+    try:
+        backend.scan(timeout=0)
+        backend.subscribe("Living Room", lambda status: None)
+        for _ in range(3):
+            receiver.connection_listener.new_connection_status(SimpleNamespace(status="LOST"))
+            receiver.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        assert receiver.receiver_calls == ["update_status"] * 3
+        receiver.socket_client.send_app_message.assert_not_called()
+        receiver.media_controller.update_status.assert_not_called()
+    finally:
+        backend.close()
+
+
+def test_passive_refresh_does_not_launch_when_media_namespace_disappears():
+    receiver = FakeCast()
+    receiver.media_controller.update_status = mock.Mock(side_effect=AssertionError("would launch receiver"))
+    def raced(namespace, data):
+        assert namespace == "urn:x-cast:com.google.cast.media"
+        assert data == {"type": "GET_STATUS"}
+        receiver.socket_client.app_namespaces = []
+        raise RuntimeError("app exited")
+    receiver.socket_client.send_app_message = mock.Mock(side_effect=raced)
+    backend, _ = discovered_backend([receiver])
+    try:
+        backend.scan(timeout=0)
+        receiver.socket_client.send_app_message.assert_called_once()
+        receiver.connection_listener.new_connection_status(SimpleNamespace(status="CONNECTED"))
+        receiver.media_controller.update_status.assert_not_called()
+        assert receiver.receiver_calls == ["update_status"]
+        assert receiver.socket_client.send_app_message.call_count == 1
+    finally:
+        backend.close()
 
 
 @pytest.mark.parametrize("same_uuid", [True, False])
