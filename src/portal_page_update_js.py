@@ -98,11 +98,12 @@ JS = r"""(function(){
     try{
       if(!csrf){
         const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(r.ok)reloadForChangedBuild(await r.json());
+        if(r.ok){updateFailures=0;reloadForChangedBuild(await r.json())}
+        else updateFailures=Math.min(updateFailures+1,3);
         return;
       }
       const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
-      updateFailures=0;
+      updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       const d=await r.json();
       if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
       if(reloadForChangedBuild(d))return;
@@ -113,8 +114,8 @@ JS = r"""(function(){
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(config.ok)reloadForChangedBuild(await config.json());
       }
-    }catch(_){updateFailures=Math.min(updateFailures+1,2);if(csrf&&!stalePage)show(null)}
-    finally{clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
+    }catch(_){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}
+    finally{if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
   }
   btn.addEventListener("click",async()=>{
     if(busy||btn.disabled||btn.hidden)return;
@@ -147,15 +148,15 @@ JS = r"""(function(){
       busy=false;btn.disabled=false;
     }
   });
-  // An unreachable host is asked every 15 s, then 30 s, then 60 s; any answer resets it (#3478).
+  // Visible healthy status every 10 s; failed responses back off 20/40/60 s.
   let last=-Infinity;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
-    const n=Date.now();if(n-last<Math.min(60000,15000*2**updateFailures))return;last=n;void load();
+    const n=Date.now();if(n-last<Math.min(60000,10000*2**updateFailures))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
   // discover changes, including after losing a session during restart.
-  setInterval(window.updateTick,15000);
+  setInterval(window.updateTick,10000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden){last=-Infinity;window.updateTick()}});
   window.addEventListener("online",()=>{last=-Infinity;window.updateTick()});
 })();
