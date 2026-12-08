@@ -107,3 +107,31 @@ def test_unknown_affected_scope_blocks_later_inference(scope):
 def test_reviewed_empty_affected_scope_is_distinct_from_unknown():
     a = replace(ticket(1, A, "docs/readme.md"), affected_tests=frozenset())
     assert run(a).selected == (1,)
+
+
+@pytest.mark.parametrize("withheld,later", [
+    ("src/module", "src/module/part.py"),
+    ("src/module/part.py", "src/module"),
+    ("src/module", "src/module/deep/part.py"),
+])
+def test_file_directory_overlap_holds_only_conflicting_ticket(withheld, later):
+    a = ticket(1, A, withheld, passed=False)
+    b = ticket(2, B, later)
+    c = ticket(3, C, "src/module_extra/part.py")
+    result = run(a, b, c)
+    assert result.selected == (3,)
+    assert "overlap with withheld source" in result.held[2]
+    assert later in result.held[2]
+
+
+def test_sibling_files_under_common_directory_are_independent():
+    a = ticket(1, A, "src/module/a.py", passed=False)
+    b = ticket(2, B, "src/module/b.py")
+    assert run(a, b).selected == (2,)
+
+
+def test_selected_file_directory_change_does_not_block_reviewed_successor():
+    a = ticket(1, A, "src/module")
+    b = ticket(2, B, "src/module/part.py", deps=(1,))
+    assert run(a, b).selected == (1, 2)
+
