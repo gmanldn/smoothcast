@@ -330,6 +330,44 @@ def run_jobs(repo: str, run_id: int, get=api) -> dict:
     raise PromoteError("qualification job list truncated")
 
 
+def strict_run_jobs(repo: str, run_id: int, attempt: int, sha: str, get=api) -> dict:
+    """Exact-attempt job metadata for the strict release verdict.
+
+    Unlike the legacy baseline reader, refuse ambiguous names, incomplete
+    pages and stale provenance. An unfinished job cannot supply a pass.
+    """
+    if (type(run_id) is not int or run_id <= 0 or type(attempt) is not int
+            or attempt <= 0):
+        raise PromoteError("invalid strict run identity")
+    _check_sha(sha)
+    jobs: dict = {}
+    total = None
+    for page in range(1, 6):
+        payload = get(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"
+                      f"?per_page=100&page={page}")
+        rows = payload.get("jobs") if isinstance(payload, dict) else None
+        count = payload.get("total_count") if isinstance(payload, dict) else None
+        if (not isinstance(rows, list) or len(rows) > 100 or type(count) is not int
+                or not 0 < count <= 500 or (total is not None and count != total)):
+            raise PromoteError("strict qualification job list unavailable or changing")
+        total = count
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                    or not row["name"] or row["name"] in jobs):
+                raise PromoteError("ambiguous strict qualification job identity")
+            if (row.get("run_id") != run_id
+                    or row.get("run_attempt", attempt) != attempt
+                    or row.get("head_sha", sha) != sha):
+                raise PromoteError("strict qualification job provenance mismatch")
+            jobs[row["name"]] = (row.get("conclusion")
+                                 if row.get("status") == "completed" else None)
+        if len(jobs) == total:
+            return jobs
+        if len(rows) < 100 or len(jobs) > total:
+            raise PromoteError("strict qualification job list truncated")
+    raise PromoteError("strict qualification job list truncated")
+
+
 def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
     """Job name -> failing ids from downloaded artefacts, None when absent or unreadable."""
     junit: dict = {}

@@ -344,11 +344,18 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
           run_id = int(os.environ["GITHUB_RUN_ID"])
-          run = pt.api(f"repos/{repo}/actions/runs/{run_id}")
-          if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
-                  or run.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
-              raise SystemExit("Strict release: run identity does not match candidate")
-          jobs = pt.run_jobs(repo, run_id)
+          attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+          endpoint = f"repos/{repo}/actions/runs/{run_id}"
+
+          def check_run_identity():
+              run = pt.api(endpoint)
+              if (run.get("id") != run_id or run.get("head_sha") != sha
+                      or run.get("head_branch") != "develop"
+                      or run.get("run_attempt") != attempt):
+                  raise SystemExit("Strict release: run identity does not match candidate")
+
+          check_run_identity()
+          jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)
           failures = pt.qb.strict_required_failures(jobs)
           verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"]),
                                    None, strict=True)
@@ -360,6 +367,7 @@ jobs:
           failures += [f"{key}: {os.environ.get(key, 'missing')}"
                        for key in ("REGRESSIONS", "VERIFY", "BROWSER")
                        if os.environ.get(key) != "success"]
+          check_run_identity()
           if failures:
               print(f"Strict release BLOCKED sha={sha}")
               print("\n".join(failures))

@@ -497,3 +497,52 @@ def test_focused_contracts_run_one_exhaustive_session_and_preserve_exit():
     assert 'exit "$code"' in focused
     assert "if: always()" in focused and "if-no-files-found: error" in focused
     assert "verify-focused.xml\n            regression-exit.txt" in focused
+
+
+def _attempt_job(name="lane", **updates):
+    return dict({"name": name, "run_id": 9, "run_attempt": 2,
+                 "head_sha": "a" * 40, "status": "completed",
+                 "conclusion": "success"}, **updates)
+
+
+def test_strict_run_jobs_uses_exact_attempt_and_ignores_unfinished_success():
+    calls = []
+    def get(path):
+        calls.append(path)
+        return {"total_count": 2, "jobs": [
+            _attempt_job(), _attempt_job("pending", status="in_progress")]}
+    assert pt.strict_run_jobs("o/r", 9, 2, "a" * 40, get=get) == {
+        "lane": "success", "pending": None}
+    assert calls == ["repos/o/r/actions/runs/9/attempts/2/jobs?per_page=100&page=1"]
+
+
+@pytest.mark.parametrize("rows,count,reason", [
+    ([_attempt_job(), _attempt_job()], 2, "ambiguous"),
+    ([_attempt_job(run_attempt=1)], 1, "provenance"),
+    ([_attempt_job(run_id=10)], 1, "provenance"),
+    ([_attempt_job(head_sha="b" * 40)], 1, "provenance"),
+    ([_attempt_job()], 2, "truncated"),
+    ([_attempt_job()], 0, "unavailable"),
+])
+def test_strict_run_jobs_refuses_ambiguous_stale_or_partial_lists(rows, count, reason):
+    with pytest.raises(pt.PromoteError, match=reason):
+        pt.strict_run_jobs("o/r", 9, 2, "a" * 40,
+                           get=lambda _: {"total_count": count, "jobs": rows})
+
+
+def test_strict_run_jobs_complete_pagination():
+    first = [_attempt_job(f"lane-{n}") for n in range(100)]
+    def get(path):
+        return {"total_count": 101, "jobs": (
+            first if path.endswith("page=1") else [_attempt_job("final")])}
+    assert len(pt.strict_run_jobs("o/r", 9, 2, "a" * 40, get=get)) == 101
+
+
+def test_strict_run_jobs_refuses_count_change_between_pages():
+    first = [_attempt_job(f"lane-{n}") for n in range(100)]
+    def get(path):
+        if path.endswith("page=1"):
+            return {"total_count": 101, "jobs": first}
+        return {"total_count": 102, "jobs": [_attempt_job("final")]}
+    with pytest.raises(pt.PromoteError, match="changing"):
+        pt.strict_run_jobs("o/r", 9, 2, "a" * 40, get=get)
