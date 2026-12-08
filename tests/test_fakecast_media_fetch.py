@@ -77,6 +77,20 @@ def test_fetches_playlist_and_byte_range_segments_with_cast_mime_and_no_cors(med
     assert elapsed >= 0.02
 
 
+def test_fetch_network_error_preserves_reason_type_without_raw_message(monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+
+    def refused(*_args, **_kwargs):
+        raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+
+    monkeypatch.setattr(fetcher._opener, "open", refused)
+    with pytest.raises(MediaFetchError) as raised:
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert str(raised.value) == "HTTP fetch failed (network: URLError/ConnectionRefusedError errno=111)"
+
+
 def test_rejects_non_loopback_segment_before_network_access(media_endpoint):
     playlist_url = media_endpoint
     body, _content_type, _cors = HlsFetcher()._get(playlist_url)
