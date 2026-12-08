@@ -274,6 +274,59 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
     assert main.receiver._volume == pytest.approx(0.25)
 
 
+class PacedPortalStatus:
+    """Poll actual status without treating rate limiting as a playback failure."""
+
+    def __init__(self, client, *, clock=time.monotonic):
+        self.client, self.clock = client, clock
+        self.next_at = 0.0
+
+    def __call__(self):
+        if self.clock() < self.next_at:
+            return {}
+        status, data, headers = self.client.request("GET", "/api/status")
+        self.next_at = self.clock() + 0.5
+        if status == 429:
+            assert data.get("code") == "room.rate_limited", data
+            delay = int(headers["Retry-After"])
+            assert delay >= 1, headers
+            self.next_at = self.clock() + delay
+            return {}
+        assert status == 200, f"status returned {status}: {data}"
+        return data["state"]
+
+
+def test_paced_portal_status_respects_rate_limit_and_propagates_real_failures():
+    now = [10.0]
+    requests = []
+    replies = iter([
+        (200, {"state": {"volume": 40}}, {}),
+        (429, {"code": "room.rate_limited"}, {"Retry-After": "2"}),
+        (200, {"state": {"muted": True}}, {}),
+        (503, {"error": "unavailable"}, {}),
+    ])
+
+    class Client:
+        def request(self, method, path):
+            requests.append((method, path))
+            return next(replies)
+
+    status = PacedPortalStatus(Client(), clock=lambda: now[0])
+    assert status() == {"volume": 40}
+    now[0] = 10.49
+    assert status() == {} and len(requests) == 1
+    now[0] = 10.5
+    assert status() == {} and len(requests) == 2
+    now[0] = 12.49
+    assert status() == {} and len(requests) == 2
+    now[0] = 12.5
+    assert status() == {"muted": True}
+    now[0] = 13.0
+    with pytest.raises(AssertionError, match="503"):
+        status()
+    assert requests == [("GET", "/api/status")] * 4
+
+
 def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_advance_service):
     """#3764: the room page's volume slider and mute button work with no GTK window.
     A private daemon: the shared one may still be settling another scenario's LOAD."""
@@ -282,16 +335,17 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     assert until(lambda: main.calls("LOAD"), LOAD_WAIT)
     client = main.client
     client.login()
-    assert until(lambda: client.state().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
+    status = PacedPortalStatus(client)
+    assert until(lambda: status().get("state") in ("PLAYING", "BUFFERING"), LOAD_WAIT)
     client.action("volume", value=40)
     assert until(lambda: main.receiver._volume == pytest.approx(0.4), TRANSPORT_WAIT)
-    assert until(lambda: client.state().get("volume") == 40, TRANSPORT_WAIT)
+    assert until(lambda: status().get("volume") == 40, TRANSPORT_WAIT)
     client.action("mute")  # toggle from a fresh receiver read
     assert until(lambda: main.receiver._muted is True, TRANSPORT_WAIT)
-    assert until(lambda: client.state().get("muted") is True, TRANSPORT_WAIT)
+    assert until(lambda: status().get("muted") is True, TRANSPORT_WAIT)
     client.action("mute")
     assert until(lambda: main.receiver._muted is False, TRANSPORT_WAIT)
-    assert until(lambda: client.state().get("muted") is False, TRANSPORT_WAIT)
+    assert until(lambda: status().get("muted") is False, TRANSPORT_WAIT)
 
 
 def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(auto_advance_service):
