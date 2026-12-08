@@ -1,8 +1,28 @@
 """The daemon's exit through lifecycle_core.shutdown (#3284, #2007)."""
 from __future__ import annotations
 
+import sys
+
+import pytest
+
 import headless_lifecycle
 import headless_owner
+import paths
+import shutdown_plan
+
+
+@pytest.fixture(autouse=True)
+def isolated_shutdown_state(tmp_path, monkeypatch):
+    """Use the native state selector even in tests which write the ledger indirectly."""
+    xdg, roaming = tmp_path / "xdg", tmp_path / "roaming"
+    monkeypatch.setenv("XDG_STATE_HOME", str(xdg))
+    monkeypatch.setenv("APPDATA", str(roaming))
+    expected = (roaming if sys.platform == "win32" else xdg) / paths.APP_DIR
+    assert paths.state_dir() == expected
+    ledger = shutdown_plan.ShutdownLedger()
+    assert ledger.path == expected / "shutdown.json"
+    assert not ledger.path.exists()
+    return ledger
 
 
 class Rx:
@@ -76,8 +96,6 @@ def test_no_receiver_attached_still_runs_the_plan():
 
 
 def test_a_finished_daemon_exit_is_recorded_clean_in_the_shutdown_ledger(tmp_path, monkeypatch):
-    import shutdown_plan
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     ledger = shutdown_plan.ShutdownLedger()
     assert ledger.begin() == "none"
     owner, _rx = _playing()
@@ -92,8 +110,6 @@ def test_a_finished_daemon_exit_is_recorded_clean_in_the_shutdown_ledger(tmp_pat
 
 def test_a_failed_shutdown_sequence_leaves_the_run_unclean(tmp_path, monkeypatch):
     import lifecycle_core
-    import shutdown_plan
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     ledger = shutdown_plan.ShutdownLedger()
     ledger.begin()
 
@@ -134,8 +150,6 @@ def test_shutdown_discards_replacement_but_stops_previously_dispatched_cast():
 
 
 def test_refused_receiver_stop_leaves_shutdown_ledger_unclean(tmp_path, monkeypatch):
-    import shutdown_plan
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     ledger = shutdown_plan.ShutdownLedger()
     ledger.begin()
     owner, rx = _playing()
@@ -145,8 +159,6 @@ def test_refused_receiver_stop_leaves_shutdown_ledger_unclean(tmp_path, monkeypa
 
 
 def test_deferred_clean_record_only_written_after_explicit_finalisation(tmp_path, monkeypatch):
-    import shutdown_plan
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     ledger = shutdown_plan.ShutdownLedger()
     ledger.begin()
     owner, _rx = _playing()
@@ -191,8 +203,6 @@ def test_shutdown_signals_inflight_preparation_without_waiting_for_load():
 def test_clean_exit_is_recorded_before_the_singleton_is_released(tmp_path, monkeypatch):
     """A successor that claims the core the moment the server closes must see 'clean'."""
     import sc_core_steps
-    import shutdown_plan
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     ledger = shutdown_plan.ShutdownLedger()
     ledger.begin()
     owner, _rx = _playing()
