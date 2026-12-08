@@ -34,6 +34,9 @@ class RejectGUI:
 
 sys.meta_path.insert(0, RejectGUI())
 sys.path.insert(0, sys.argv[1])
+MEDIA_ROOT = pathlib.Path(sys.argv[2])
+MEDIA_A, MEDIA_B, MEDIA_C, MEDIA_N = (str(MEDIA_ROOT / f"{name}.mkv") for name in ("a", "b", "c", "n"))
+assert MEDIA_ROOT.is_absolute()
 
 import portal_cast_upload
 import portal_dispatch  # noqa: F401
@@ -101,24 +104,24 @@ ports = queue_core.QueuePorts(
     duration_of=lambda path: 42.0, warm_key=warmed.append)
 
 # enqueue: items land, selection/probe happen through ports only.
-queue_core.enqueue(host, ports, ["/m/a.mkv", "/m/b.mkv"])
-assert host.queue == ["/m/a.mkv", "/m/b.mkv"] and host.selected == ["/m/a.mkv"]
+queue_core.enqueue(host, ports, [MEDIA_A, MEDIA_B])
+assert host.queue == [MEDIA_A, MEDIA_B] and host.selected == [MEDIA_A]
 assert host.toasts[-1] == ("Added 2 media items to the queue", False) and warmed == host.queue
 work, done, kw = jobs.pop()
 assert kw["domain"] == "media" and kw["valid"]() is True
 done(work())
-assert host.queue_durations == {"/m/a.mkv": 42.0, "/m/b.mkv": 42.0}
+assert host.queue_durations == {MEDIA_A: 42.0, MEDIA_B: 42.0}
 # duplicates add nothing and release upload pins
-queue_core.enqueue(host, ports, ["/m/a.mkv"])
-assert released == [1] and host.queue == ["/m/a.mkv", "/m/b.mkv"] and not jobs
+queue_core.enqueue(host, ports, [MEDIA_A])
+assert released == [1] and host.queue == [MEDIA_A, MEDIA_B] and not jobs
 
 # remove: stale revision refused, valid removal moves selection and prewarms.
 host.selected_index = 1
 assert queue_core.remove(host, ports, 5) is False
 assert queue_core.remove(host, ports, 0, expected_revision=-1) is False
-assert host.queue == ["/m/a.mkv", "/m/b.mkv"]
+assert host.queue == [MEDIA_A, MEDIA_B]
 assert queue_core.remove(host, ports, 0) is True
-assert host.queue == ["/m/b.mkv"] and host.selected_index == 0 and host.prewarms == 1
+assert host.queue == [MEDIA_B] and host.selected_index == 0 and host.prewarms == 1
 
 # clear: fenced no-op on a stale revision, then a real clear.
 assert queue_core.clear(host, ports, expected_revision=-1) is False
@@ -131,9 +134,9 @@ with tempfile.TemporaryDirectory() as tmp:
     queue_core.save_checkpoint(host, target)
     assert not target.exists()
     host._portal = object()
-    queue_core.enqueue(host, ports, ["/m/c.mkv"])
+    queue_core.enqueue(host, ports, [MEDIA_C])
     queue_core.save_checkpoint(host, target)
-    assert json.loads(target.read_text())["items"] == ["/m/c.mkv"]
+    assert json.loads(target.read_text())["items"] == [MEDIA_C]
     bad = pathlib.Path(tmp) / "no" / "dir" / "x.json"
     host._room_checkpoint_file = bad
     host._room_checkpoint_last = None
@@ -199,7 +202,7 @@ class UploadHost(Host):
 up = UploadHost()
 up.refuse = None
 up.external = True
-up.queue[:] = ["/m/a.mkv", "/m/b.mkv", "/m/c.mkv"]
+up.queue[:] = [MEDIA_A, MEDIA_B, MEDIA_C]
 up.store.sync(up.queue)
 
 
@@ -207,15 +210,15 @@ def call(operation, payload):
     return portal_dispatch.dispatch(up, operation, payload, scheduler=ImmediateScheduler())
 
 
-message = call("cast_upload", {"upload_id": "u1", "path": "/m/c.mkv", "early": True, "name": "C"})
+message = call("cast_upload", {"upload_id": "u1", "path": MEDIA_C, "early": True, "name": "C"})
 assert message == portal_cast_upload.ACCEPTED_MESSAGE
-assert up.cast == [("/m/c.mkv", 0, True)] and up._portal_early is False
-assert up.queue == ["/m/c.mkv", "/m/a.mkv", "/m/b.mkv"], up.queue  # fenced move to the front
-assert up._portal_cast_uploads == {"u1": ("/m/c.mkv", 7.5)} and up.selected == ["/m/c.mkv"]
-assert call("cast_upload", {"upload_id": "u1", "path": "/m/c.mkv"}) \
+assert up.cast == [(MEDIA_C, 0, True)] and up._portal_early is False
+assert up.queue == [MEDIA_C, MEDIA_A, MEDIA_B], up.queue  # fenced move to the front
+assert up._portal_cast_uploads == {"u1": (MEDIA_C, 7.5)} and up.selected == [MEDIA_C]
+assert call("cast_upload", {"upload_id": "u1", "path": MEDIA_C}) \
     == portal_cast_upload.DUPLICATE_MESSAGE and len(up.cast) == 1
 # A new, unqueued upload is noted (display name) and not moved.
-call("cast_upload", {"upload_id": "u2", "path": "/m/n.mkv", "name": "Nice name"})
+call("cast_upload", {"upload_id": "u2", "path": MEDIA_N, "name": "Nice name"})
 
 
 def expect(status, operation, payload):
@@ -227,24 +230,24 @@ def expect(status, operation, payload):
         raise AssertionError("accepted " + repr(payload))
 
 
-expect(409, "cast_upload", {"upload_id": "u3", "path": "/m/n.mkv", "cast_target": "other"})
+expect(409, "cast_upload", {"upload_id": "u3", "path": MEDIA_N, "cast_target": "other"})
 up.busy = True
-expect(409, "cast_upload", {"upload_id": "u3", "path": "/m/n.mkv"})
+expect(409, "cast_upload", {"upload_id": "u3", "path": MEDIA_N})
 up.busy = False
 up.refuse = "Receiver refused"
-expect(409, "cast_upload", {"upload_id": "u4", "path": "/m/n.mkv", "early": True})
+expect(409, "cast_upload", {"upload_id": "u4", "path": MEDIA_N, "early": True})
 # A refused cast is not an accepted one: the dedupe entry is undone for a retry.
 assert "u4" not in up._portal_accepted_uploads and "u4" not in up._portal_cast_uploads
 assert up._portal_early is False
 up.refuse = None
-assert call("cast_upload", {"upload_id": "u4", "path": "/m/n.mkv"}) \
+assert call("cast_upload", {"upload_id": "u4", "path": MEDIA_N}) \
     == portal_cast_upload.ACCEPTED_MESSAGE
 
 # Queue reorder through the same dispatch path; a stale revision is refused.
-item = cast_portal_queue.portal_queue_id("/m/b.mkv")
+item = cast_portal_queue.portal_queue_id(MEDIA_B)
 revision = up._portal_observe_queue()
 call("queue_move", {"id": item, "position": 0, "queue_revision": revision})
-assert up.queue[0] == "/m/b.mkv"
+assert up.queue[0] == MEDIA_B
 expect(409, "queue_move", {"id": item, "position": 1, "queue_revision": revision})
 
 # command: a real envelope through the fence; stale fences are refused with no effect.
@@ -273,7 +276,7 @@ print("OK")
 '''
 
 
-def test_queue_core_and_cast_upload_run_without_gi():
-    result = subprocess.run([sys.executable, "-I", "-c", PROBE, str(SRC)],
+def test_queue_core_and_cast_upload_run_without_gi(tmp_path):
+    result = subprocess.run([sys.executable, "-I", "-c", PROBE, str(SRC), str(tmp_path)],
                             capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert result.returncode == 0 and result.stdout.strip() == "OK", result.stderr[-2500:]
