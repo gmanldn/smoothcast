@@ -219,7 +219,7 @@ def test_snapshot_keeps_completed_lane_and_rejects_interrupted_or_partial_receip
         if args[1] == "api":
             obj = ({"jobs": rows, "total_count": len(rows)} if "/jobs?" in args[2]
                    else {"id": 10, "head_sha": sha, "head_branch": "develop",
-                         "path": ".github/workflows/qualify-test.yml"})
+                         "path": ".github/workflows/qualify-test.yml", "event": "push"})
             return SimpleNamespace(returncode=0, stdout=json.dumps(obj))
         dest = Path(args[args.index("--dir") + 1])
         assert dest.name != "macos"

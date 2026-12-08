@@ -3645,11 +3645,10 @@ def qualification_run(sha: str) -> str | None:
 def snapshot_run(sha: str, run_id: int) -> str | None:
     """This qualify-test run, while it is still running, once its suites produced JUnit (#3766).
 
-    The closure job runs inside the qualification it judges, so the run is not yet
-    ``completed``: require its exact develop identity and every portable regression
-    suite job finished as success or failure (cancelled, skipped or missing proves
-    nothing). Unrelated reds do not matter here; ``closure_evidence.check`` still
-    requires each receipt's own named tests to pass on every platform.
+    The closure job runs inside qualification. Require exact develop identity,
+    no observed acceptance suite still running, and at least one normal suite
+    completion. Missing/cancelled suites prove nothing; each required selector
+    must still have positive evidence in its declared platform report.
     """
     if type(run_id) is not int or run_id <= 0:
         return None
@@ -3668,6 +3667,8 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
     # Ticket closure can consume one completed platform or the complete browser
     # aggregate. The evidence reader checks each named selector independently.
     suites.append(closure_evidence.BROWSER_JOB)
+    if any(state.get(name, (None, None))[0] not in (None, "completed") for name in suites):
+        return None
     if any(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
         return f"https://github.com/{REPO}/actions/runs/{run_id}"
     return None
