@@ -150,8 +150,11 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     gate = workflow("develop-regressions.yml")
     assert 'if [ "$FORCE_FULL" = true ]; then\n            echo "class=minor_major"' in gate
     assert gate.index("release_class.py --before") < gate.index('echo "class=minor_major"')
-    # The reused gate must not share a queue with per-push runs, which would cancel it.
-    assert "${{ github.ref }}${{ inputs.full && '-qualify' || '' }}" in gate
+    # Full qualification has a run-specific queue; ordinary pushes coalesce
+    # separately and neither may preempt a running qualification.
+    concurrency = gate.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
+    assert "group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && format('-qualify-{0}', github.run_id) || '' }}" in concurrency
+    assert "cancel-in-progress: false" in concurrency
     verify = workflow("verify.yml")
     assert 'if [ "$FORCE_LANE" = full ]; then' in verify
     # A manual Verify run has no inputs (null): the native suite must still run.
