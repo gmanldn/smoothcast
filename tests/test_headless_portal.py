@@ -114,24 +114,25 @@ def test_served_portal_retention_pins_the_current_playback(tmp_path, monkeypatch
         served.close()
 
 
-def test_status_names_the_up_next_row_that_is_playing():
+def test_status_names_the_up_next_row_that_is_playing(tmp_path):
     """The daemon publishes which Up Next row plays, so the room marks it instead of offering a restart (#324)."""
     from cast_portal_queue import playing_queue_id
     from test_headless_owner import FakeReceiver
 
     h = hp.HeadlessPortalHost(headless_owner.HeadlessOwner(port=FakeReceiver()), cfg={},
                               save=lambda cfg: None)
-    h._enqueue(["/m/a.wav", "/m/b.wav"])
+    a, b_path = str(tmp_path / "a.wav"), str(tmp_path / "b.wav")
+    h._enqueue([a, b_path])
     assert h.status()["queue_playing_id"] is None, "nothing plays yet"
     rows = h._portal_queue_status()
     h._portal_queue_action("queue_play", {"id": rows[1]["id"]})
-    assert h.status()["queue_playing_id"] == rows[1]["id"] == playing_queue_id(h.queue, "/m/b.wav")
+    assert h.status()["queue_playing_id"] == rows[1]["id"] == playing_queue_id(h.queue, b_path)
     h._portal_handle("stop", {})
     assert h.status()["queue_playing_id"] is None, "a stopped item is not playing"
-    assert playing_queue_id(["/m/a.wav"], "/m/elsewhere.wav") is None
+    assert playing_queue_id([a], str(tmp_path / "elsewhere.wav")) is None
 
 
-def test_play_now_on_the_current_item_is_idempotent_and_keeps_its_position():
+def test_play_now_on_the_current_item_is_idempotent_and_keeps_its_position(tmp_path):
     """A double tap or an old page must not restart what is playing (#324)."""
     from cast_portal_queue import ALREADY_PLAYING
     from test_headless_owner import FakeReceiver
@@ -139,7 +140,8 @@ def test_play_now_on_the_current_item_is_idempotent_and_keeps_its_position():
     receiver = FakeReceiver()
     owner = headless_owner.HeadlessOwner(port=receiver)
     h = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
-    h._enqueue(["/m/a.wav", "/m/b.wav"])
+    a, b_path = str(tmp_path / "a.wav"), str(tmp_path / "b.wav")
+    h._enqueue([a, b_path])
     b = h._portal_queue_status()[1]["id"]
     h._portal_queue_action("queue_play", {"id": b})
     assert owner.handle("seek", {"position": 50.0})["accepted"]
@@ -149,7 +151,7 @@ def test_play_now_on_the_current_item_is_idempotent_and_keeps_its_position():
     assert receiver.calls == calls, "nothing is sent to the receiver: no reload, no seek to 0:00"
     assert owner.room.snapshot()["playback"] == playback
     loads = [call for call in calls if call[0] == "load"]
-    assert h.now_playing == "/m/b.wav"
+    assert h.now_playing == b_path
 
     h._portal_handle("stop", {})
     h._portal_queue_action("queue_play", {"id": b})

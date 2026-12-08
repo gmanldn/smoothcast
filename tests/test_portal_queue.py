@@ -403,9 +403,9 @@ def test_portal_queue_id_survives_non_utf8_filename():
     assert portal_queue_id("/music/ok.mp3") == portal_queue_id("/music/ok.mp3")
 
 
-def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths():
+def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths(tmp_path):
     host = QueueHost()
-    path = "/shared/film.mp4"
+    path = str(tmp_path / "film.mp4")
     cast = []
     host._portal_library_path = lambda key: Path(path)
     host._portal_contributor = lambda payload: "Guest"
@@ -432,10 +432,11 @@ def test_play_key_without_a_local_copy_reports_unavailable_and_does_not_play():
     assert cast == [] and host.queue == before
 
 
-def test_play_key_is_revision_fenced_and_refuses_while_busy():
+def test_play_key_is_revision_fenced_and_refuses_while_busy(tmp_path):
     host = QueueHost()
     host._portal_queue_status()
-    host._portal_library_path = lambda key: Path("/shared/film.mp4")
+    path = tmp_path / "film.mp4"
+    host._portal_library_path = lambda key: path
     host._cast_path = lambda p, start: None
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "k", "queue_revision": host._portal_queue_revision - 1})
@@ -443,4 +444,4 @@ def test_play_key_is_revision_fenced_and_refuses_while_busy():
     host.busy = True
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "k"})
-    assert error.value.status == 409 and "/shared/film.mp4" not in host.queue
+    assert error.value.status == 409 and str(path) not in host.queue
