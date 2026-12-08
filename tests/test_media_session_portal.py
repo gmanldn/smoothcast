@@ -28,7 +28,10 @@ def media_code() -> str:
 
 
 HARNESS = """
-const calls=[],handlers={},store={};
+const calls=[],handlers={},store={},windowEvents={};
+let previewActive=false,csrf="test-csrf",stalePage=false;
+global.window={scLocalPreview:{active:()=>previewActive},
+  addEventListener:(name,fn)=>{windowEvents[name]=fn}};
 let shortcutState={state:"PAUSED",position:50};
 const act=(a,v)=>calls.push([a,v]);
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
@@ -133,6 +136,27 @@ const out={idle,disabledUntouched:navigator.mediaSession.playbackState,title:nav
 """)
     assert out["idle"] == {"state": "none", "paused": True}
     assert out["disabledUntouched"] == "x" and out["title"] == "T"    # opt-out touches nothing
+
+
+def test_local_preview_suspends_remote_media_session_and_fences_actions():
+    out = run("""
+shortcutState={state:"PLAYING",title:"Remote",duration:100,position:20};
+syncMediaSession(shortcutState);
+previewActive=true;
+windowEvents["sc-local-preview-change"]();
+const local={state:navigator.mediaSession.playbackState,
+             metadata:navigator.mediaSession.metadata,paused:MEDIA.audio.paused};
+handlers.pause();handlers.seekto({seekTime:35});handlers.nexttrack();
+previewActive=false;
+windowEvents["sc-local-preview-change"]();
+const remote={state:navigator.mediaSession.playbackState,
+              title:navigator.mediaSession.metadata.title,paused:MEDIA.audio.paused};
+handlers.pause();
+const out={local,remote,calls};
+""")
+    assert out["local"] == {"state": "none", "metadata": None, "paused": True}
+    assert out["remote"] == {"state": "playing", "title": "Remote", "paused": False}
+    assert out["calls"] == [["play_pause", None]]
 
 
 def test_unsupported_browser_is_a_silent_noop():
