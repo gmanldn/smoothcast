@@ -636,3 +636,54 @@ def test_windows_ticket_namespace_closes_handles_before_removing_names(tmp_path,
     assert not list(tmp_path.glob("q-*"))
     pb.acquire(1, 1, tmp_path).release()
     assert not list(tmp_path.glob("q-*"))
+
+def test_local_release_between_check_and_wait_is_not_lost(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    # The only way to finish before the deadline is to observe the local
+    # release. A long polling interval is deliberate, not a speed assertion.
+    monkeypatch.setattr(pb, "POLL_SECONDS", 60)
+    first = pb.acquire(1, 0, tmp_path)
+    reached_wait = threading.Event()
+    allow_wait = threading.Event()
+    original = pb._wait_local_change
+
+    def controlled_wait(generation, timeout):
+        reached_wait.set()
+        assert allow_wait.wait(5)
+        return original(generation, timeout)
+
+    monkeypatch.setattr(pb, "_wait_local_change", controlled_wait)
+
+    def reserve():
+        with pb.acquire(1, 10, tmp_path) as permit:
+            return permit.index
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(reserve)
+        try:
+            assert reached_wait.wait(5)
+            assert not future.done()
+            first.release()
+            allow_wait.set()
+            assert future.result(timeout=5) == 0
+        finally:
+            first.release()
+            allow_wait.set()
+    assert not list(tmp_path.glob("q-*"))
+
+
+def test_partial_weighted_rollback_does_not_self_wake(tmp_path):
+    held = pb.acquire(2, 0, tmp_path)
+    ticket = pb._Ticket(tmp_path)
+    try:
+        before = pb._local_snapshot()
+        with pytest.raises(pb.BudgetWaitExceeded):
+            pb._acquire_in_order(ticket, 2, 2, time.monotonic(), tmp_path)
+        assert pb._local_snapshot() == before
+    finally:
+        ticket.drop()
+        held.release()
+    with pb.acquire(2, 0, tmp_path, weight=2):
+        pass
