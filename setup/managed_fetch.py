@@ -85,7 +85,17 @@ def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
     try:
         return (opener or default_open)(request, timeout=timeout)
     except (OSError, http.client.HTTPException) as exc:
-        raise FetchError(f"{type(exc).__name__} fetching {url.split('/')[2]}") from exc
+        host = url.split("/")[2]
+        if isinstance(exc, urllib.error.HTTPError):
+            detail = f"HTTP {exc.code}"
+            if exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0":
+                detail += " (GitHub API rate limit exhausted)"
+        elif isinstance(exc, urllib.error.URLError):
+            # Report the exception category, never proxy URLs or credentials.
+            detail = f"URLError ({type(exc.reason).__name__})"
+        else:
+            detail = type(exc).__name__
+        raise FetchError(f"{detail} fetching {host}") from exc
 
 
 def _json(url: str, opener, timeout: float = 15.0, limit: int = MAX_JSON, cache: bool = True):
@@ -124,14 +134,21 @@ def _decode(raw: bytes):
     return data
 
 
+def latest_tip_checked(opener=None, branch: str = "develop") -> str:
+    """Exact official tip, retaining safe diagnostics for explicit maintenance."""
+    data = _json(f"{API}/commits/{branch}", opener)
+    sha = data.get("sha") if isinstance(data, dict) else None
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        raise FetchError("official GitHub tip response did not contain an exact commit SHA")
+    return sha
+
+
 def latest_tip(opener=None, branch: str = "develop") -> str | None:
     """Exact tip of ``branch`` or None (offline, rate-limited, odd answer)."""
     try:
-        data = _json(f"{API}/commits/{branch}", opener)
-        sha = data.get("sha") if isinstance(data, dict) else None
+        return latest_tip_checked(opener, branch)
     except FetchError:
         return None
-    return sha if isinstance(sha, str) and _SHA.fullmatch(sha) else None
 
 
 def recent_history(count: int, opener=None, branch: str = "develop") -> list[str]:
