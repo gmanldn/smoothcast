@@ -105,6 +105,7 @@ class _Run:
             out = " M src/portal.py\n" if self.dirty else ""
         else:
             self.pytest_env = kwargs["env"]
+            self.pytest_command = command
             junit = Path(next(a for a in command if a.startswith("--junitxml="))[len("--junitxml="):])
             junit.write_text(f'<testsuite tests="{self.tests}" failures="0" errors="0" '
                              f'skipped="{self.skipped}"/>', encoding="utf-8")
@@ -318,3 +319,24 @@ def test_timing_export_includes_red_costs_but_excludes_skipped_modules(tmp_path)
                       '<testcase classname="tests.test_skip" name="test_skip" time="0"><skipped/></testcase>'
                       '</testsuite>', encoding="utf-8")
     assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5, "test_red": 0.1}
+
+
+@pytest.mark.parametrize("targets, argv, parallel", [
+    (["tests/test_major_browser_journeys_requests.py"], ["--shard", "1"], True),
+    (["tests/test_major_browser_journeys_requests.py", "tests/test_portal_queue_browser.py"],
+     ["--shard", "1"], False),
+    (["tests/test_portal_queue_browser.py"], ["--shard", "1"], False),
+    (["tests/test_major_browser_journeys_requests.py"], [], False),
+])
+def test_only_isolated_request_budget_shard_runs_in_parallel(monkeypatch, tmp_path,
+                                                              targets, argv, parallel):
+    monkeypatch.setattr(smoke, "shard_files", lambda _index: targets)
+    monkeypatch.setattr(smoke, "gate_files", lambda: targets)
+    run = _Run()
+    assert _main(monkeypatch, tmp_path, run, argv) == 0
+    command = run.pytest_command
+    assert command[-len(targets):] == targets
+    if parallel:
+        assert command[-len(targets) - 4:-len(targets)] == ["-n", "4", "--dist", "load"]
+    else:
+        assert "-n" not in command and "--dist" not in command

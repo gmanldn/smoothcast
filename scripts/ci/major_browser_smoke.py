@@ -324,8 +324,13 @@ def main(argv: list[str] | None = None) -> int:
     profile = Path(tempfile.mkdtemp(prefix="major-browser-profile-"))
     for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         env[key] = str(profile / key.lower())
+    # This one module spends minutes observing real polling intervals. Its
+    # four cases own separate loopback rooms, browsers and per-worker homes.
+    # Keep mixed shards and local/narrow runs serial; preserve every node ID.
+    parallel = (["-n", "4", "--dist", "load"] if args.shard and targets == [
+        "tests/test_major_browser_journeys_requests.py"] else [])
     command = [sys.executable, "-m", "pytest", "-vv", "-rA",
-               "-p", "no:cacheprovider", f"--junitxml={junit}", *targets]
+               "-p", "no:cacheprovider", f"--junitxml={junit}", *parallel, *targets]
     returncode = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     try:
         counts = parse_junit(junit) if junit.is_file() else None
