@@ -58,6 +58,10 @@ class LeaseLost(Refused):
     """Stop the entire sweep when coordinator ownership is uncertain."""
 
 
+class RuntimeReload(Refused):
+    """Stop the service before a ticket uses outdated integration helpers."""
+
+
 class MutationUncertain(Refused):
     """A remote write may have landed; stop the sweep and reobserve."""
 
@@ -496,6 +500,8 @@ def integrate(number, apply, holder=None):
             retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
+    if apply and os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
+        require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
     except Conflict as exc:
@@ -731,8 +737,8 @@ def sweep(apply, limit, holder=None, rows=None):
             return bool(rows)
         try:
             pending = not integrate_with_retry(number, apply, holder)
-        except LeaseLost:
-            raise  # do not continue publishing other PRs after losing ownership
+        except (LeaseLost, RuntimeReload):
+            raise  # stop publishing after losing ownership or observing new helper code
         except MutationUncertain as exc:
             print(f"PR #{number}: {exc}; pausing integration sweep", flush=True)
             return True
@@ -755,6 +761,15 @@ REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py"))
+
+
+def require_current_runtime(base):
+    """Fence allocations on the exact fetched base, including stale-base retries."""
+    loaded = identity(git("rev-parse", "HEAD"))
+    if not ancestor(loaded, base):
+        raise RuntimeReload("loaded coordinator no longer descends into fetched develop")
+    if git("diff", "--name-only", loaded, base, "--", *RUNTIME_HELPERS):
+        raise RuntimeReload(f"coordinator helpers changed at {base[:12]}; restart before allocation")
 
 
 class RuntimeRefresh:
@@ -835,6 +850,9 @@ def main():
                         else:
                             worked = sweep(args.apply, args.limit, holder, rows=rows)
                         idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
+                    except RuntimeReload as exc:
+                        print(str(exc), flush=True)
+                        return 0  # systemd restarts after the finally block releases the lease
                     except LeaseLost:
                         print("standby: integration lease unavailable", flush=True)
                         idle = IDLE_POLL_MAX // 2
