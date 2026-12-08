@@ -256,9 +256,9 @@ def test_scenario2_select_queue_play_reaches_the_fake_and_media_is_fetched(main)
     assert main.play(main.media[0])["accepted"] is True
     assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()
     assert main.calls("CONNECT") and main.calls("LAUNCH")
-    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, LOAD_WAIT)
-    assert not main.receiver.media_fetch_errors
-    assert any(r.bytes_received > 0 for r in main.receiver.media_fetch_results)
+    assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, LOAD_WAIT), main.failure()
+    assert not main.receiver.media_fetch_errors, main.failure()
+    assert any(r.bytes_received > 0 for r in main.receiver.media_fetch_results), main.failure()
     assert main.status()["room"]["playback"]["owner"] == "core"
 
 
@@ -389,7 +389,10 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert until(lambda: not own_processes(service.sandbox.root, "ffmpeg"), 5), "ffmpeg leaked"
 
 
-def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(main):
+def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(auto_advance_service):
+    # A previous scenario can exhaust the same-media recovery budget. This
+    # journey injects its own first refusal and destroys its own receiver.
+    main = auto_advance_service
     portal = e2e.PortalClient(main.sandbox.portal_port)
     portal.login("Host")
 
