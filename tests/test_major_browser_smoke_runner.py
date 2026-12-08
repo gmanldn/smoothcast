@@ -195,3 +195,90 @@ def test_stale_report_is_removed_before_pytest(monkeypatch, tmp_path, capsys):
 def test_invalid_counters_fail_even_without_xml():
     assert not smoke.verdict(0, smoke.Counts(1, -1, 0, 0))[0]
     assert not smoke.verdict(0, smoke.Counts(1, 0, 2, 0))[0]
+
+
+def test_shards_partition_every_gate_file_exactly_once():
+    files = smoke.gate_files()
+    shards = [smoke.shard_files(i) for i in range(1, smoke.BROWSER_SHARDS + 1)]
+    assert sorted(file for shard in shards for file in shard) == sorted(files)
+    assert all(shards)
+    assert max(map(len, shards)) - min(map(len, shards)) <= 1
+    with pytest.raises(ValueError):
+        smoke.shard_files(0)
+
+
+def test_shard_success_is_not_release_sign_off(monkeypatch, tmp_path, capsys):
+    assert _main(monkeypatch, tmp_path, _Run(), ("--shard", "1")) == 0
+    out = capsys.readouterr().out
+    assert "SHARD 1/4 OK" in out and "not release sign-off" in out and " PASS " not in out
+
+
+def _shard_evidence(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    files = [f"tests/test_example_{i}.py" for i in range(9)]
+    monkeypatch.setattr(smoke, "gate_files", lambda: files)
+    sha = "a" * 40
+    root = tmp_path / "pieces"
+    root.mkdir()
+    for i in range(1, smoke.BROWSER_SHARDS + 1):
+        shard = smoke.shard_files(i)
+        folder = root / f"browser-piece-{sha}.2.{i}"
+        folder.mkdir()
+        suite = ET.Element("testsuite", tests=str(len(shard)), failures="0", errors="0", skipped="0")
+        for file in shard:
+            ET.SubElement(suite, "testcase", classname=Path(file).stem, name="test_case")
+        ET.ElementTree(suite).write(folder / "browser-journeys.xml")
+    return root, sha
+
+
+def test_merge_exact_shards_preserves_every_case(tmp_path, monkeypatch):
+    root, sha = _shard_evidence(tmp_path, monkeypatch)
+    output = tmp_path / "combined.xml"
+    assert smoke.merge_shards(root, output, sha, "2") == smoke.Counts(9, 0, 0, 0)
+    assert smoke.verdict(0, smoke.parse_junit(output))[0]
+
+
+@pytest.mark.parametrize("defect", ["missing", "wrong-attempt", "duplicate", "omitted", "false-green", "empty"])
+def test_merge_refuses_incomplete_or_inconsistent_evidence(tmp_path, monkeypatch, defect):
+    import xml.etree.ElementTree as ET
+    import shutil
+
+    root, sha = _shard_evidence(tmp_path, monkeypatch)
+    folder = root / f"browser-piece-{sha}.2.1"
+    report = folder / "browser-journeys.xml"
+    if defect == "missing":
+        shutil.rmtree(folder)
+    elif defect == "wrong-attempt":
+        folder.rename(root / f"browser-piece-{sha}.1.1")
+    else:
+        suite = ET.parse(report).getroot()
+        cases = list(suite)
+        if defect == "duplicate":
+            suite.append(cases[0])
+            suite.set("tests", str(len(suite)))
+        elif defect == "omitted":
+            suite.remove(cases[0])
+            suite.set("tests", str(len(suite)))
+        elif defect == "false-green":
+            ET.SubElement(cases[0], "failure")
+        else:
+            suite.clear()
+        ET.ElementTree(suite).write(report)
+    with pytest.raises((ValueError, KeyError)):
+        smoke.merge_shards(root, tmp_path / "combined.xml", sha, "2")
+
+
+def test_merge_preserves_red_evidence_and_refuses_signoff(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    root, sha = _shard_evidence(tmp_path, monkeypatch)
+    report = root / f"browser-piece-{sha}.2.1" / "browser-journeys.xml"
+    suite = ET.parse(report).getroot()
+    ET.SubElement(suite[0], "skipped")
+    suite.set("skipped", "1")
+    ET.ElementTree(suite).write(report)
+    output = tmp_path / "combined.xml"
+    counts = smoke.merge_shards(root, output, sha, "2")
+    assert counts == smoke.Counts(9, 0, 0, 1)
+    assert not smoke.verdict(0, counts)[0]
