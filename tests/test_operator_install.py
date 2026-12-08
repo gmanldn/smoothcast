@@ -252,3 +252,39 @@ def test_clean_never_waits_on_install_lifetime_lock(world, monkeypatch):
     monkeypatch.setattr(install_location, "update_lock", lock)
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
     assert world.events[:5] == ["verify", "quiesce", "stop", "lock", ("install", True)]
+
+
+@pytest.mark.parametrize("phase", ["tip", "ancestry"])
+def test_rate_limit_uses_verified_git_before_stopping(world, monkeypatch, capsys, phase):
+    import installer_git
+    previous = "b" * 40
+    def limited(*a, **kw):
+        raise managed_fetch.RateLimitError(403, {"X-RateLimit-Remaining": "0"})
+    if phase == "tip":
+        monkeypatch.setattr(portable_cache, "resolve_install", limited)
+    else:
+        monkeypatch.setattr(managed_fetch, "is_forward", limited)
+    revisions = iter((previous, TIP))
+    monkeypatch.setattr(auto_update, "selected_revision", lambda *_: next(revisions))
+    def fallback(root, old, **kw):
+        assert old == previous
+        assert not world.events
+        return world.stage, TIP
+    monkeypatch.setattr(installer_git, "acquire", fallback)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
+    assert world.events[:3] == ["verify", "stop", ("install", True)]
+    assert "official HTTPS Git" in capsys.readouterr().out
+
+
+def test_exhausted_quota_and_failed_git_are_safe_and_actionable(world, monkeypatch, capsys):
+    import installer_git
+    def limited(*a, **kw):
+        raise managed_fetch.RateLimitError(403, {"X-RateLimit-Remaining": "0"})
+    def missing(*a, **kw):
+        raise managed_fetch.FetchError("Git is not installed")
+    monkeypatch.setattr(portable_cache, "resolve_install", limited)
+    monkeypatch.setattr(installer_git, "acquire", missing)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
+    assert not world.events
+    error = capsys.readouterr().err
+    assert "Git is not installed" in error and "Retry after the quota resets" in error
