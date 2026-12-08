@@ -107,7 +107,13 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             raise ValueError("Refusing to overwrite an unregistered source tree.")
         clean = choose_clean(yes=yes, clean=clean)
         print("SmoothCast: checking the latest official develop before stopping any processes.", flush=True)
-        choice = portable_cache.resolve(portable_cache.default_cache_root(target), launcher_root)
+        try:
+            choice = portable_cache.resolve_install(portable_cache.default_cache_root(target))
+        except managed_fetch.FetchError as exc:
+            raise RuntimeError(
+                f"Cannot confirm latest official develop ({exc}); "
+                "installation and running node left unchanged."
+            ) from exc
         if choice.source != "fresh" or not choice.sha:
             raise RuntimeError("Cannot confirm latest official develop; installation and running node left unchanged.")
         stage, tip = choice.tree.resolve(), choice.sha
