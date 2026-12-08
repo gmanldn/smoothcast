@@ -566,3 +566,16 @@ def _node_scripts_from_files_on_windows(monkeypatch):
         return real_run(args, *a, **kw)
 
     monkeypatch.setattr(_sp, "run", run)
+
+
+@pytest.fixture
+def isolated_headless_runtime(monkeypatch):
+    """Real workers and inline delivery, independent of preceding GTK/lifecycle tests."""
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "_SHARED", runtime)
+    try:
+        yield runtime
+    finally:
+        assert runtime.shutdown(budget=10.0), runtime.last_shutdown_overdue

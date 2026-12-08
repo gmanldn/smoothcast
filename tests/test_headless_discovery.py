@@ -127,27 +127,31 @@ def test_restore_by_uuid_after_scan_and_by_saved_ipv4_without_scan():
     assert not owner.has_receiver
 
 
-def test_refresh_queues_one_scan_and_runs_off_thread():
-    gate, started = threading.Event(), threading.Event()
+def test_refresh_queues_one_scan_and_runs_off_thread(isolated_headless_runtime):
+    gate, started, completed = threading.Event(), threading.Event(), threading.Event()
     seen = []
+    caller = threading.get_ident()
 
     def source():
         started.set()
         gate.wait(5)
-        seen.append(1)
+        seen.append(threading.get_ident())
         return [TV], []
 
     d, *_ = make()
     d._source, d._run = source, hd._background
-    for _ in range(3):
-        d.refresh()  # returns immediately while blocked
-    assert started.wait(5) and d.scan_busy
-    gate.set()
-    for _ in range(200):
-        if len(seen) == 2 and not d.scan_busy:
-            break
-        threading.Event().wait(0.02)
-    assert len(seen) == 2
+    d._on_change = lambda: completed.set() if not d.scan_busy else None
+    try:
+        for _ in range(3):
+            d.refresh()  # returns immediately while blocked
+        assert started.wait(5) and d.scan_busy
+        gate.set()
+        assert completed.wait(15), (seen, isolated_headless_runtime.errors)
+        assert len(seen) == 2 and all(tid != caller for tid in seen)
+        assert not d.scan_busy and d.rows()[0]["name"] == "Living Room"
+    finally:
+        gate.set()
+        d.close()
 
 
 def test_env_source_is_hermetic_under_test_context(tmp_path):
@@ -164,16 +168,17 @@ def host(**kw):
                                  save=lambda c: None, **kw)
 
 
-def test_status_publishes_receivers_and_host_ops_select_through_apply():
+def test_status_publishes_receivers_and_host_ops_select_through_apply(isolated_headless_runtime):
     h = host(scan_source=lambda: ([TV], []), port_factory=lambda a: FakePort(a))
     h._portal = SimpleNamespace(server=SimpleNamespace(session_key_is_host=lambda k: k == KEY, session_key_active=lambda k: True))
     assert h.status()["receivers"] == []
     out = h._portal_handle("host_receivers", {"op": "scan", "_portal_auth_key": KEY})
     assert out == {"scanning": True}
-    for _ in range(200):
+    for _ in range(750):
         if h.status()["receivers"]:
             break
         threading.Event().wait(0.02)
+    assert h.status()["receivers"], isolated_headless_runtime.errors
     assert h.status()["receivers"][0]["name"] == "Living Room"
     h._portal_handle("host_receivers", {"op": "select", "id": "cast:192.168.1.20:8009",
                                         "_portal_auth_key": KEY})
