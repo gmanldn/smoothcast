@@ -288,3 +288,32 @@ def test_folders_response_splats_a_mapping_and_keeps_owner_refusals():
     assert refused.sent == []
     assert refused.errors == [(403, "Only the host computer can change folders")]
 
+
+
+def test_manual_check_route_reports_real_admission(monkeypatch):
+    import portal_update_http as http
+    import portal_update_status as status
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self, host=True):
+            super().__init__(host)
+            self.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": "deferred"})
+        def _body(self): return {"action": "check"}
+
+    for admission, expected in (("scheduled", 202), ("in_progress", 202),
+                                ("overdue", 409), ("ineligible", 409), ("unavailable", 503)):
+        monkeypatch.setattr(status, "request_check", lambda *a, **k: admission)
+        handler = H()
+        assert http.route(handler, "POST", "/api/update")
+        (code, body), = handler.sent
+        assert code == expected and body["ok"] is (expected == 202)
+        assert body["check_admission"] == admission
+        if expected != 202:
+            assert body["message"]
+    def forbidden(*a, **k):
+        raise AssertionError("guest attempted check")
+    monkeypatch.setattr(status, "request_check", forbidden)
+    guest = H(host=False)
+    assert http.route(guest, "POST", "/api/update")
+    assert guest.errors[0][0] == 403
