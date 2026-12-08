@@ -456,11 +456,28 @@ def test_incomplete_report_never_attempts_a_promotion_or_runs_on_idle_ticks():
     report = text.split("\n  report-incomplete:\n", 1)[1].split("\n  mark:\n", 1)[0]
     assert "needs.plan.outputs.qualify == 'true'" in report
     assert "needs.promote.result == 'skipped'" in report
+    assert "needs.promote.result == 'failure'" in report
+    assert "needs.promote.outputs.red_recorded != 'true'" in report
+    assert 'PROMOTION: ${{ needs.promote.result }}' in report
+    assert '--lane "promotion=$PROMOTION-before-report"' in report
+    assert 'case "$PROMOTION" in skipped|failure)' in report
     assert "promote_test.py red" in report
     assert "promote_test.py promote" not in report
     assert "download-artifact" not in report
     assert "exit 1" in report
     assert "cancel-in-progress: false" in text
+
+
+
+def test_promotion_red_receipt_is_only_written_after_successful_reporting():
+    text = workflow("qualify-test.yml")
+    promote = text.split("\n  promote:\n", 1)[1].split("\n  report-incomplete:\n", 1)[0]
+    assert "red_recorded: ${{ steps.promote.outputs.red_recorded }}" in promote
+    red_call = 'python3 scripts/ci/promote_test.py red "${common[@]}" | tee -a "$GITHUB_STEP_SUMMARY"'
+    receipt = 'printf \'red_recorded=true\\n\' >> "$GITHUB_OUTPUT"'
+    assert promote.count(receipt) == 2
+    assert promote.count(red_call + "\n            " + receipt) == 2
+    assert "set -euo pipefail" in promote
 
 
 def test_early_rejection_never_guesses_from_known_red_or_missing_receipt():
