@@ -439,6 +439,8 @@ assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARB
 assert.equal(nowPlayingTitle("Mr. Robot"),"Mr. Robot");
 assert.equal(nowPlayingTitle("A.B.S01E02.Documentary"),"A.B.S01E02.Documentary");
 assert.equal(nowPlayingTitle("Nothing playing"),"Nothing playing");
+assert.equal(nowPlayingTitle("Promising Young Woman 2020 1080p BluRay DDP 5 1 10bit H 265-iVy.mkv"),"Promising Young Woman (2020)");
+assert.equal(nowPlayingTitle("2001 A Space Odyssey 1968 2160p BluRay.mkv"),"2001 A Space Odyssey (1968)");
 // Episode titles between the episode number and the quality tag are kept, not dropped.
 assert.equal(nowPlayingTitle("The.Expanse.S02E05.Home.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb[eztv].mkv"),
              "The Expanse · S02 E05 · Home");

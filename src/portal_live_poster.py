@@ -34,6 +34,16 @@ transition:opacity __FADE__ms ease}
 #livePoster .lp-card{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
 gap:4px;padding:12px;text-align:center;color:#eef3fa;background:linear-gradient(160deg,#16243a,#0b111a)}
 #livePoster .lp-card[hidden]{display:none}
+#livePoster .lp-card strong,#livePoster .lp-card span{position:relative;z-index:1}
+#playback .np-description{position:relative;isolation:isolate;min-width:0}
+#playback .np-brand{position:absolute;inset:0;overflow:hidden;z-index:-1;pointer-events:none;opacity:.13;mask-image:linear-gradient(90deg,transparent,currentColor)}
+#playback .np-brand .sc-cityscape{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#playback .np-brand-mark{position:absolute;right:5%;bottom:12%;width:16%;opacity:.35}
+#playback .np-brand-mark svg{width:100%;height:auto}
+#playback #nowFilename{font-size:.75rem;opacity:.75;overflow-wrap:anywhere;margin:.25rem 0 .5rem}
+#playback #nowTech{font-size:.76rem;color:var(--accent);font-weight:650;letter-spacing:.025em;margin:.2rem 0}
+#playback #nowFilename[hidden],#playback #nowTech[hidden]{display:none}
+@media(forced-colors:active){#playback .np-brand{display:none}}
 #livePoster .lp-card strong{font-size:1.05rem;overflow-wrap:anywhere}
 #livePoster .lp-card strong:empty{display:none}
 #livePoster .lp-card span{font-size:.8rem;color:#bac8da}
@@ -64,6 +74,8 @@ function lpMount(){
   const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
   if(!host.contains(fig))host.insertBefore(fig,line);
+  const description=host.querySelector(".np-description"),scene=document.getElementById("scLiveBrand");
+  if(description&&scene&&!description.querySelector(".np-brand"))description.prepend(scene.content.cloneNode(true));
   observed=true;return true;
 }
 function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
@@ -93,7 +105,7 @@ function lpPost(url,body,controller){
 }
 function lpMissingCover(){
   if(fig.dataset.kind==="placeholder"&&cardNote.textContent==="Finding artwork…"){
-    cardNote.textContent="Artwork unavailable";fig.setAttribute("aria-label","External source artwork unavailable");
+    cardNote.textContent="SmoothCast · external media";fig.setAttribute("aria-label","SmoothCast title card for "+cardTitle.textContent);
   }
 }
 async function lpFetchCover(){
@@ -182,9 +194,9 @@ window.scLivePoster={
     fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s);
     if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
     else if(external){
-      cardTitle.textContent="";
-      cardNote.textContent=coverToken?"Finding artwork…":"Preview unavailable";
-      fig.setAttribute("aria-label",coverToken?"External source artwork pending":"External source preview unavailable");
+      cardTitle.textContent=fig.dataset.title||"External media";
+      cardNote.textContent=coverToken?"Finding artwork…":"SmoothCast · external media";
+      fig.setAttribute("aria-label",coverToken?"External source artwork pending":"SmoothCast title card for "+cardTitle.textContent);
     }
     caption.hidden=external||!active;
     if(coverToken)void lpFetchCover();
@@ -207,5 +219,8 @@ def panel_html() -> str:
     """Style and script; the script moves its figure into the Now Playing card."""
     scene = portal_brand_scene.city_svg("idle")
     mark = smoothcast_assets.brand_svg("scIdle")
+    live = portal_brand_scene.city_svg("live")
+    emblem = smoothcast_assets.brand_svg("scLive")
     return (f'<template id="scIdleBrand">{scene}<div class="lp-brand-mark">{mark}</div></template>'
+            f'<template id="scLiveBrand"><div class="np-brand" aria-hidden="true">{live}<div class="np-brand-mark">{emblem}</div></div></template>'
             f'<style>{CSS}</style><script type="text/javascript">{SCRIPT}</script>')

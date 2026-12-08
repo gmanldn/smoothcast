@@ -32,6 +32,7 @@ class ExternalCover(NamedTuple):
     title: str
     year: int | None
     receiver: str
+    query: tuple | None = None
 
 
 def canonical_external_art(url: object) -> str | None:
