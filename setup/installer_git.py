@@ -121,7 +121,7 @@ def acquire(stage_root: Path, previous: str | None, *, report=print,
                 raise mf.FetchError("Git source archive exceeds the size limit")
             tree = scratch / "tree"
             managed_archive.unpack_archive(archive, tree, strip_prefix=f"smoothcast-{tip}")
-            (tree / mf.MARKER).write_text(f"{tip}\n{date}\n", encoding="utf-8")
+            (tree / mf.MARKER).write_bytes(f"{tip}\n{date}\n".encode("ascii"))
             if final.exists() or final.is_symlink():
                 mf.verify_stage(final, tip)
             else:
