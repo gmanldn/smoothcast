@@ -3,6 +3,8 @@ room_event_replay and find_schema (complements their existing test files)."""
 from __future__ import annotations
 
 import os
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 import sys
 
@@ -71,9 +73,23 @@ def test_key_file_ok_missing_directory_and_permissions(tmp_path):
     key.write_text("x")
     os.chmod(key, 0o644)
     ok, why = lan_tls_policy.key_file_ok(str(key))
-    assert ok is False and "chmod 600" in why
+    if os.name == "posix":
+        assert ok is False and "chmod 600" in why
+    else:
+        # Windows chmod cannot express ACL permissions.
+        assert (ok, why) == (True, "")
     os.chmod(key, 0o600)
     assert lan_tls_policy.key_file_ok(str(key)) == (True, "")
+
+
+@pytest.mark.parametrize("mode,allowed", [(0o600, True), (0o644, False), (0o640, False), (0o604, False)])
+def test_key_file_posix_permission_policy_on_every_host(monkeypatch, mode, allowed):
+    # Inject only the OS stat interface of this pure policy module.
+    monkeypatch.setattr(lan_tls_policy, "os", SimpleNamespace(
+        name="posix", stat=lambda path: SimpleNamespace(st_mode=stat.S_IFREG | mode)))
+    ok, why = lan_tls_policy.key_file_ok("key.pem")
+    assert ok is allowed
+    assert ("chmod 600" in why) is not allowed
 
 
 def test_cert_ok_window_and_name_matching():
