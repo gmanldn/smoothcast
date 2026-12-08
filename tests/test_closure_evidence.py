@@ -321,7 +321,7 @@ def test_browser_snapshot_requires_same_attempt(identity, attempts, pinned, pass
             (destination / E.BROWSER_IDENTITY).write_text(identity.format(sha=sha))
         return SimpleNamespace(returncode=0)
 
-    data = E.SnapshotReports(pinned)
+    data = E.SnapshotReports(pinned, repository="gmanldn/smoothcast", sha=sha, run_id=10)
     selector = "linux:tests/test_major_browser_journeys_settings.py::test_one"
     E.add_browser_report(data, "gmanldn/smoothcast", sha, 10, selector, run=transport)
     if passed:
@@ -330,3 +330,21 @@ def test_browser_snapshot_requires_same_attempt(identity, attempts, pinned, pass
         assert data[E.BROWSER] is None
         with pytest.raises(E.EvidenceError):
             E.check(data, selector)
+
+
+@pytest.mark.parametrize("foreign", [{"repository": "other/project"}, {"sha": "a" * 40},
+                                     {"run_id": 11}])
+@pytest.mark.parametrize("cached", [False, True])
+def test_browser_report_refuses_foreign_snapshot_even_when_cached(foreign, cached):
+    identity = dict(repository="gmanldn/smoothcast", sha="b" * 40, run_id=10)
+    data = E.SnapshotReports(2, **(identity | foreign))
+    if cached:
+        data[E.BROWSER] = [(JOURNEY, "test_one", "passed")]
+
+    def no_transport(*args, **kwargs):
+        pytest.fail("must reject foreign snapshot before API or cached report use")
+
+    with pytest.raises(E.EvidenceError, match="mismatched snapshot report identity"):
+        E.add_browser_report(data, **identity,
+                             required="linux:tests/test_major_browser_journeys_settings.py::test_one",
+                             run=no_transport)
