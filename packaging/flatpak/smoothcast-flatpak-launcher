@@ -22,9 +22,9 @@ BROWSER_FREE_ENV = "SMOOTHCAST_NO_BROWSER"  # same name as daemon_launch.BROWSER
 def build_environment(env: Mapping[str, str],
                       which: Callable[..., str | None] = shutil.which) -> dict[str, str]:
     result = dict(env)
-    parts = [p for p in result.get("PATH", "").split(os.pathsep) if p]
-    if APP_BIN not in parts:
-        result["PATH"] = os.pathsep.join([APP_BIN, *parts])
+    # Flatpak always runs on Linux, even when its contract is tested elsewhere.
+    parts = [p for p in result.get("PATH", "").split(":") if p and p != APP_BIN]
+    result["PATH"] = ":".join([APP_BIN, *parts])
     if not result.get(BROWSER_FREE_ENV) and which("xdg-open", path=result["PATH"]) is None:
         result[BROWSER_FREE_ENV] = "1"
     return result
