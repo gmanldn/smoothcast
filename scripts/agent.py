@@ -3674,6 +3674,18 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
     return None
 
 
+def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
+    """A run URL survives reruns; recheck the attempt before recording closure."""
+    if type(attempt) is not int or attempt <= 0:
+        return False
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    return (isinstance(run, dict) and run.get("id") == run_id
+            and run.get("head_sha") == sha and run.get("head_branch") == "develop"
+            and str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            and run.get("event") in ("push", "schedule", "workflow_dispatch")
+            and run.get("run_attempt") == attempt)
+
+
 def _gate_run(sha: str) -> str | None:
     payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                  f"?head_sha={sha}&branch=develop&event=push&per_page=50")
@@ -3929,6 +3941,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             try:
                 receipt = selective_receipt.make(issue=number, source=source, snapshot=tested,
                                                  acceptance=request[3], run_id=run_id,
+                                                 attempt=getattr(reports, "attempt", None),
                                                  required=required, reports=reports)
                 acceptance_marker = "\n" + selective_receipt.marker(receipt)
             except closure_evidence.EvidenceError as exc:
@@ -3946,7 +3959,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             continue
         try:
             git("fetch", "-q", "origin", "develop")
-            if _closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run:
+            if (_closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run
+                    or (snapshot_sweep and not snapshot_attempt_matches(tested, run_id, receipt["attempt"]))):
                 print(f"#{number}: closure evidence changed; retry review")
                 if a.close:
                     return 3
