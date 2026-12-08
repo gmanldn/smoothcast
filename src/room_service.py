@@ -266,7 +266,12 @@ class RoomService:
             if item in items:
                 queue.submit(key, "add", [item], expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="duplicate_item", duplicate=False)
-            events = queue.submit(key, "add", [item], expected_revision=base)
+            if isinstance(index, int) and not isinstance(index, bool) and 0 <= index <= len(items):
+                # Durable priority intent (#4407): insert after the current item
+                # instead of appending. One revision-fenced event either way.
+                events = queue.submit(key, "add_at", [item], index, expected_revision=base)
+            else:
+                events = queue.submit(key, "add", [item], expected_revision=base)
             ok, reason = bool(events), ""
         elif kind == "remove":
             if item not in items:

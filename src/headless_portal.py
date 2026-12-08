@@ -148,9 +148,16 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _rebuild_queue(self) -> None:
         self._publish_portal_status()
 
-    def _enqueue(self, paths: list[str]) -> None:
+    def _enqueue(self, paths: list[str], *, position: int | None = None,
+                 expected_revision: int | None = None) -> None:
+        at = position
         for path in paths:
-            self._queue_command("add", item=path)
+            if at is None:
+                self._queue_command("add", item=path)
+            else:
+                extra = {} if expected_revision is None else {"base_revision": expected_revision}
+                self._queue_command("add", item=path, index=at, **extra)
+                at += 1  # keep a batch contiguous in the intended order
         self._publish_portal_status()
 
     def _remove_queue(self, index: int, expected_revision: int | None = None) -> bool:
