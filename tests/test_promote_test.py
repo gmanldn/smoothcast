@@ -305,6 +305,23 @@ def test_idle_noop_does_not_spend_qualification_budget():
     assert pt.qualification_due("owner/repo", "a" * 40, 43, "schedule", 2_000_000_000, get)[0]
 
 
+@pytest.mark.parametrize("conclusions, expected_calls", [
+    (["failure", "cancelled", "cancelled"], 1),
+    (["cancelled", "timed_out", "cancelled"], 2),
+    (["cancelled", "failure", "cancelled"], 2),
+])
+def test_cadence_stops_querying_history_after_decisive_attempt(conclusions, expected_calls):
+    calls = []
+    def get(path):
+        if "/jobs?" not in path:
+            return {"workflow_runs": [{"id": i + 1, "conclusion": result}
+                                     for i, result in enumerate(conclusions)]}
+        calls.append(path)
+        return {"jobs": [{"name": "Verify / Test lane", "started_at": "t", "conclusion": "success"}]}
+    assert not pt.qualification_due("owner/repo", "a" * 40, 99, "push", 2_000_000_000, get)[0]
+    assert len(calls) == expected_calls
+
+
 def test_cadence_refuses_unreadable_history():
     with pytest.raises(pt.PromoteError, match="history"):
         pt.qualification_due("owner/repo", "a" * 40, 43, "schedule",
