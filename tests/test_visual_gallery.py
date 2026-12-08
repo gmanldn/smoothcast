@@ -73,3 +73,21 @@ def test_visual_contract_rejects_width_and_colour_regressions():
     nav[1]["color"] = "rgba(0, 0, 0, 0)"
     with pytest.raises(AssertionError):
         g.assert_layout(m, pane, "dark", rules)
+
+
+def test_approved_pixel_baseline_cannot_be_disabled_by_deleting_images(tmp_path):
+    assert not g.pixel_review_required(tmp_path, {"pixel_baseline_status": "pending_review"})
+    assert g.pixel_review_required(tmp_path, {"pixel_baseline_status": "approved"})
+    _png(tmp_path / "partial.png", (1, 2, 3))
+    assert g.pixel_review_required(tmp_path, {"pixel_baseline_status": "pending_review"})
+    with pytest.raises(ValueError):
+        g.pixel_review_required(tmp_path, {"pixel_baseline_status": "unknown"})
+
+
+def test_cli_refuses_to_overwrite_reviewed_images(tmp_path, monkeypatch):
+    baseline = tmp_path / "approved"
+    monkeypatch.setattr(g, "BASELINES", baseline)
+    monkeypatch.setattr(g, "render_web", lambda out: pytest.fail("must refuse before render"))
+    with pytest.raises(SystemExit) as exc:
+        g.main(["--capture", "--out", str(baseline)])
+    assert exc.value.code == 2
