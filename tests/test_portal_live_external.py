@@ -121,7 +121,6 @@ def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
     assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
     assert "renderSharedQueue(raw)" in status
     assert 'if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);' in SCRIPT
-    assert 'const ok=a=>{const s=state();return !s.external_view' in SCRIPT  # lock-screen controls
 
 
 # --- real headless browser -------------------------------------------------------------

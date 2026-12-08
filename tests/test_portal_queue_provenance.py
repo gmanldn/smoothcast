@@ -172,7 +172,9 @@ def test_installed_queue_projection_returns_immediately_without_file_stat(tmp_pa
 def test_queue_identity_cache_is_bounded_and_preserves_hash(monkeypatch):
     import hashlib
     import cast_portal_queue as q
+    import queue_metadata
 
+    assert q.portal_queue_id is queue_metadata.portal_queue_id
     q.portal_queue_id.cache_clear()
     original = hashlib.sha256
     calls = []
@@ -182,7 +184,7 @@ def test_queue_identity_cache_is_bounded_and_preserves_hash(monkeypatch):
         calls.append(data)
         return original(data)
 
-    monkeypatch.setattr(q.hashlib, "sha256", count)
+    monkeypatch.setattr(queue_metadata.hashlib, "sha256", count)
     try:
         for _ in range(100):
             assert q.portal_queue_id("/private/film.mkv") == expected
