@@ -201,7 +201,7 @@ JS = r"""(function(){
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
-    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"instant"});
+    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
     restored=null;
   };
 })();
