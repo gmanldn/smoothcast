@@ -273,7 +273,8 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
 
 
-def test_external_cast_survives_silent_version_change_in_same_document(external_page):
+@pytest.mark.parametrize("can_start", [True, False], ids=["host", "guest"])
+def test_external_cast_survives_silent_version_change_in_same_document(external_page, can_start):
     from headless_external import ExternalPlayback
 
     page, room = external_page.page, external_page.room
@@ -300,7 +301,7 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
         if route.request.method != "GET":
             writes.append(route.request.method)
         reads.append(live["state"])
-        route.fulfill(json={"ok": True, "can_start": True, **build, **live})
+        route.fulfill(json={"ok": True, "can_start": can_start, **build, **live})
 
     def next_poll():
         page.evaluate("""() => {
@@ -316,8 +317,13 @@ def test_external_cast_survives_silent_version_change_in_same_document(external_
     page.wait_for_function("() => document.getElementById('updateBtn').dataset.updateState === 'deferred'")
     assert page.locator("#scVersion").text_content() == original
     assert page.locator("#updateBtn").is_visible()
-    assert page.locator("#updateBtn").is_disabled()
-    assert page.locator("#updateBtn").text_content() == "Update ready"
+    button = page.locator("#updateBtn")
+    assert button.is_enabled() is can_start
+    assert button.get_attribute("data-update-action") == ("check" if can_start else None)
+    assert button.get_attribute("data-update-ready") == "queued"
+    assert button.text_content() == ("Update ready — recheck" if can_start else "Update ready")
+    # A queued host action may check only; neither role may autonomously POST.
+    assert not (writes or navigation or room.actions)
     assert "v2.6.901" in page.locator("#updateBtn").get_attribute("title")
     assert page.locator("#updateStatus").is_hidden()
 
