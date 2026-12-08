@@ -49,7 +49,7 @@ class CastReceiverPort:
         self._backend: Any = None
         self._device = ""
         self._cast: Any = None
-        self._app_started = False
+        self._routing_bound = False
         self._passive = False  # attached for observation only: never installed process-wide routing
         self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
@@ -97,11 +97,14 @@ class CastReceiverPort:
             return self._device
 
     def _connect(self) -> str:
-        """Attach, then launch the default media receiver once: only our own LOAD path
-        (and its status subscription) takes the receiver over."""
+        """Attach and route status/commands without launching a receiver app.
+
+        Only the prepared media LOAD helper may launch the app. A status
+        subscription or failed encoder must never wake a TV via HDMI-CEC.
+        """
         with self._lock:
             device = self._attach()
-            if not self._app_started:
+            if not self._routing_bound:
                 # Process-wide engine routing follows the receiver we cast to; a passive
                 # observer (another discovered receiver, #3920) never takes it.
                 castctl.set_backend(self._backend)
@@ -109,8 +112,7 @@ class CastReceiverPort:
                     sys.executable, str(pathlib.Path(__file__).with_name("headless_cast_helper.py")),
                     self.name, *args])
                 self._passive = False
-                self._cast.start_app(DEFAULT_APP)
-                self._app_started = True
+                self._routing_bound = True
             return device
 
     # -- ReceiverPort -------------------------------------------------------
@@ -144,12 +146,12 @@ class CastReceiverPort:
         if cancel is not None and cancel.is_set():
             return False
         try:
-            device = self._connect()
-            if cancel is not None and cancel.is_set():
-                return False
             info = streamer.ffprobe(pathlib.Path(media), **cancel_kw)
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
+            device = self._connect()
+            if cancel is not None and cancel.is_set():
+                return False
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             return False
