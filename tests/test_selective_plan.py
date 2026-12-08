@@ -18,7 +18,8 @@ def ancestor(old, new):
 
 def ticket(n, sha, path, *, deps=(), passed=True):
     return Ticket(n, sha, DIGEST, frozenset({path}), frozenset(deps), True,
-                  Receipt(sha, HEAD, DIGEST, 123, passed))
+                  Receipt(sha, HEAD, DIGEST, 123, passed),
+                  frozenset({f"tests/test_{n}.py"}))
 
 
 def run(*items, staged=()):
@@ -83,3 +84,26 @@ def test_duplicate_and_nonchronological_inventory_is_rejected():
 def test_receipt_must_match_every_identity(field, value):
     a = ticket(1, A, "src/a.py")
     assert not run(replace(a, receipt=replace(a.receipt, **{field: value}))).selected
+
+
+def test_disjoint_paths_with_shared_affected_test_are_held():
+    a = ticket(1, A, "src/a.py", passed=False)
+    b = replace(ticket(2, B, "src/b.py"), affected_tests=a.affected_tests)
+    c = ticket(3, C, "src/c.py")
+    result = run(a, b, c)
+    assert result.selected == (3,)
+    assert "overlap with withheld affected tests" in result.held[2]
+
+
+@pytest.mark.parametrize("scope", [None, frozenset({"*"}), frozenset({""})])
+def test_unknown_affected_scope_blocks_later_inference(scope):
+    a = replace(ticket(1, A, "src/a.py"), affected_tests=scope)
+    result = run(a, ticket(2, B, "src/b.py"))
+    assert result.selected == ()
+    assert "affected-test scope" in result.held[1]
+    assert "unknown scope" in result.held[2]
+
+
+def test_reviewed_empty_affected_scope_is_distinct_from_unknown():
+    a = replace(ticket(1, A, "docs/readme.md"), affected_tests=frozenset())
+    assert run(a).selected == (1,)
