@@ -523,6 +523,9 @@ def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
 
     The workflow's singleton owns serialization. Inspect only exact-SHA history:
     neither a previous candidate's duration nor a no-op tick spends this budget.
+    An attempt that wrote no promotion receipt (the workflow's own incomplete
+    marker job ran) produced no verdict, so a refused token/API call there is not
+    proof of a deterministic red and keeps the bounded retry (#4833).
     """
     if event == "workflow_dispatch":
         return True, "explicit owner retry"
@@ -542,8 +545,13 @@ def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
                ("Regressions / Classify release bump", "Verify / Test lane")
                and job.get("conclusion") != "skipped" and job.get("started_at")
                for job in jobs):
+            # A cancelled or timed-out attempt is incomplete; so is one whose own
+            # incomplete marker job actually ran, because the marker is written only
+            # when no promotion receipt exists. Only a red receipt ends the budget.
             incomplete = row.get("conclusion") in ("cancelled", "timed_out") or any(
-                isinstance(job, dict) and job.get("conclusion") in ("cancelled", "timed_out")
+                isinstance(job, dict) and (job.get("conclusion") in ("cancelled", "timed_out")
+                                           or (job.get("name") == qb.INCOMPLETE_JOB
+                                               and job.get("started_at")))
                 for job in jobs)
             attempts.append((row, incomplete))
             # One completed deterministic attempt or two incomplete attempts
@@ -864,8 +872,20 @@ def cmd_promote(args) -> int:
         if existing["object"]["sha"] != sha:
             raise PromoteError(f"{branch} exists at a different commit")
     opened = api(f"repos/{repo}/pulls?state=open&base={TEST}&head={owner}:{branch}")
-    pull = opened[0] if opened else api(f"repos/{repo}/pulls", "POST", {
-        "title": pr_title(version, sha), "body": body, "head": branch, "base": TEST})
+    if opened:
+        pull = opened[0]
+    else:
+        try:
+            pull = api(f"repos/{repo}/pulls", "POST", {
+                "title": pr_title(version, sha), "body": body, "head": branch, "base": TEST})
+        except PromoteError as exc:
+            # The pinned branch needs contents write; the promotion record needs a
+            # pull-request permission as well. Name that remedy and say plainly that
+            # test did not move, so a refusal is not mistaken for a red snapshot.
+            raise PromoteError(
+                f"the promotion PR was refused ({exc}); the pushing token (SC_PATCH_TOKEN in CI) "
+                "needs 'Pull requests: read and write' in addition to branch contents access; "
+                f"test is unchanged at {test[:12]}") from exc
     number = pull["number"]
     if pull["head"]["sha"] != sha or pull["base"]["ref"] != TEST:
         raise PromoteError(f"PR #{number} does not pin the tested commit")
