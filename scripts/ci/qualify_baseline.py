@@ -33,13 +33,14 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
+BROWSER_SHARD_JOBS = tuple(f"Browser shard ({index})" for index in range(1, 5))
 # These jobs are orchestration or nonblocking for baseline-relative staging.
 # Browser/strict jobs are checked separately by the strict release verdict.
 ADVISORY_JOBS = frozenset({
     "Plan qualification", "Close verified tickets (advisory)",
     "Browser journeys (advisory evidence)", "Browser journeys (release evidence)",
     # The aggregate browser gate remains authoritative for strict qualification.
-    *(f"Browser shard ({index})" for index in range(1, 5)),
+    *BROWSER_SHARD_JOBS,
     "Strict release qualification verdict", "Promote test or record red",
     "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
 })
@@ -48,7 +49,7 @@ ADVISORY_JOBS = frozenset({
 # Unlike baseline staging, release qualification requires these named jobs to
 # have actually executed successfully; aggregate success cannot excuse a skip.
 STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS,
-                       "Browser journeys (release evidence)",
+                       "Browser journeys (release evidence)", *BROWSER_SHARD_JOBS,
                        "Verify / Fake Cast reliability benchmark",
                        "Verify / Portable regressions (Python 3.10)",
                        "Verify / Portable regressions (Python 3.13)",
