@@ -248,6 +248,15 @@ assert.equal(facts.Size,"2.0 KiB");
 assert.equal(facts.Progress,"100% · 2.0 KiB");
 assert.equal(facts["Durable bytes"],"2.0 KiB");
 assert.equal(facts.Status,"Accepted by queue");
+// Crawl state is visible in the actual rendered row, not inferred from source strings.
+renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"indexing"}}]);
+const crawlRow=queue.children[0];
+assert.match(crawlRow.children[0].children[1].textContent,/Indexing/);
+assert.equal(crawlRow.dataset.expanded,"true");
+renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"ready"}}]);
+assert.equal(queue.children[0],crawlRow);
+assert.match(crawlRow.children[0].children[1].textContent,/Ready/);
+assert.equal(crawlRow.dataset.expanded,"false");
 serverQueue=[{id:"one",title:"First"},{id:"two",title:"Second"}];serverRevision=0;
 renderQueue(serverQueue,serverRevision);
 for(const row of queue.children){
