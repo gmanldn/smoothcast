@@ -86,6 +86,14 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
             def effective_revision():
                 return applied_revision() or version.RUNNING_REVISION
 
+            def preflight(tip):
+                candidate = stage_root / tip[:12]
+                if not auto_update.validate_staged(candidate, tip, effective_revision()):
+                    raise update_installed.PreflightRefused("revision")
+                if not auto_update.health_probe(candidate, installed=install_root):
+                    raise update_installed.PreflightRefused("health")
+                return True
+
             runner = update_installed.InstalledRunner(
                 install_root, stage_root=stage_root,
                 channel=channel,
@@ -96,9 +104,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                 outcome_path=paths.state_dir() / "last-manual-update.json",
                 preserve=(lambda: False) if idle_only else lambda: auto_update.qualified_handoff(install_root),
                 qualified=lambda tip: auto_update.update_eligible(install_root, tip),
-                preflight=lambda tip: (
-                    auto_update.validate_staged(stage_root / tip[:12], tip, effective_revision())
-                    and auto_update.health_probe(stage_root / tip[:12], installed=install_root)),
+                preflight=preflight,
                 classify_scope=lambda tip: auto_update.scope_for_stage(install_root, stage_root / tip[:12]),
                 spawn_apply=lambda tip, pid: update_installed.spawn_apply(
                     install_root, tip, pid, code_root=root))
