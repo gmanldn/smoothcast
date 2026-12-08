@@ -626,7 +626,7 @@ change or forced additional bounce is performed. Check the installed helper
 without restarting the node or requesting elevated access:
 
 ```sh
-python3 ~/.local/opt/SmoothCast/setup/lan80_install.py --status
+python3 ~/.local/opt/smoothcast/setup/lan80_install.py --status
 ```
 
 `ready` verifies the trusted executable and exact capability, not a live bind.
