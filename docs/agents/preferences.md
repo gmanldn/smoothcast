@@ -59,7 +59,7 @@ plumbing must remain elegant, fast and largely invisible to the user.
 
 - The default application directory basename is exactly `smoothcast` (all
   lowercase) on every supported platform: Linux `~/.local/opt/smoothcast`,
-  macOS `~/Applications/smoothcast`, Windows `%LOCALAPPDATA%\\Programs\\smoothcast`
+  macOS `~/Applications/smoothcast`, Windows `%LOCALAPPDATA%\Programs\smoothcast`
   (including the per-user fallback and MSI). Keep installer, bootstrap,
   repair, update, discovery, recovery commands and documentation aligned.
 - Product display branding remains **SmoothCast**. Branded shortcuts and app
