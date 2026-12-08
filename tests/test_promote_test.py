@@ -533,3 +533,15 @@ def test_browser_partition_and_strict_verdict_agree_and_have_bounded_watchdogs()
     assert "'pytest-timeout>=2.3,<3'" in job
     assert "--timeout=300 --timeout-method=signal" in job
     assert "if-no-files-found: error" in job
+
+
+def test_browser_jobs_checkout_only_the_exact_candidate_but_promotion_keeps_history():
+    text = workflow("qualify-test.yml")
+    shard = text.split("\n  browser-shards:\n", 1)[1].split("\n  browser-journeys:\n", 1)[0]
+    merge = text.split("\n  browser-journeys:\n", 1)[1].split("\n  regressions:\n", 1)[0]
+    for job in (shard, merge):
+        assert "fetch-depth: 1" in job and "ref: ${{ github.sha }}" in job
+        assert "fetch-depth: 0" not in job
+    for name in ("plan", "promote"):
+        job = text.split("\n  " + name + ":\n", 1)[1]
+        assert "fetch-depth: 0" in job.split("      - name:", 1)[0]
