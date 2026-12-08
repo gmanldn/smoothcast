@@ -41,8 +41,12 @@ let csrf="paired",stalePage=false,builds=[];
 const reloadForChangedBuild=d=>{if(d?.build==="new"){builds.push(d.build);return true}return false};
 let sent=[];
 let payload=PAYLOAD;
-let paths=[],config={build:"old"};
-const fetch=async path=>{paths.push(path);return {ok:true,json:async()=>path==="/api/config"?config:payload}};
+let paths=[],config={build:"old"},updateHttpOk=true;
+const fetch=async path=>{
+  paths.push(path);
+  const isConfig=path==="/api/config";
+  return {ok:isConfig||updateHttpOk,json:async()=>isConfig?config:payload};
+};
 const post=async(path,body)=>{sent.push([path,body]);return {ok:true}};
 let ticks=[];
 const setInterval=(fn,ms)=>{ticks.push([fn,ms]);return ticks.length},clearInterval=()=>{};
@@ -74,7 +78,9 @@ BLOCK
   assert.equal(line.hidden,true);
   await btn.click();
   assert.equal(sent.length,1,"unauthorised clients cannot send update commands");
-  payload={ok:false}; now+=60001; window.updateTick(); await new Promise(setImmediate);
+  updateHttpOk=false; payload={ok:false}; now+=60001;
+  window.updateTick(); await new Promise(setImmediate);
+  assert.deepEqual(paths.slice(-2),["/api/update","/api/config"],"HTTP failure checks public build");
   assert.equal(line.hidden,true);
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
@@ -82,11 +88,22 @@ BLOCK
   assert.match(btn.textContent,/Update status unavailable/);
   assert.match(attributes["aria-label"],/retry after reconnecting/);
   const idleTick=healthyTick;
+  for(const delay of [20000,40000,60000,60000]){
+    const failedRequests=paths.length;
+    now+=delay-1; idleTick(); await new Promise(setImmediate);
+    assert.equal(paths.length,failedRequests,"failure backoff must not poll early");
+    now+=1; idleTick(); idleTick(); await new Promise(setImmediate);
+    assert.equal(paths.length,failedRequests+2,"one failed update and one public build check");
+    assert.deepEqual(paths.slice(-2),["/api/update","/api/config"]);
+    assert.equal(btn.dataset.statusDetail,"Reconnecting");
+  }
+  updateHttpOk=true;
   payload={ok:true,state:"available",can_start:true,home:{headline:"Update ready",restarts:true}};
-  const failedRequests=paths.length;
-  now+=19999; idleTick(); await new Promise(setImmediate);
-  assert.equal(paths.length,failedRequests,"failure backoff remains twenty seconds");
+  const recoveryRequests=paths.length;
+  now+=59999; idleTick(); await new Promise(setImmediate);
+  assert.equal(paths.length,recoveryRequests);
   now+=1; idleTick(); await new Promise(setImmediate);
+  assert.equal(paths.length,recoveryRequests+1,"healthy response recovers without extra requests");
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Update and restart page");
   payload={ok:true,state:"deferred",can_start:true,needs_restart:true,auto_restart:true,casting:true,

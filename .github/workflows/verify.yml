@@ -125,7 +125,7 @@ jobs:
   focused-contracts:
     name: Focused behavioural contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -137,88 +137,84 @@ jobs:
             .github/workflows/verify.yml
       - name: Install focused behavioural and metadata test dependencies
         run: python -m pip install 'pytest>=8,<10' 'setuptools>=77' 'packaging>=24.2' wheel
-      - name: Verify DLNA responder failures never break discovery or leak details
-        run: python -m unittest discover -s tests -p test_dlna_discovery_failures.py
-      - name: Verify bounded receiver-learning persistence
-        run: python -m unittest discover -s tests -p test_receiver_memory.py
-      - name: Verify code and issue-body budget contracts
-        # One collection/session for the existing selectors; no repeated pip resolution.
-        run: >-
-          python -m pytest -q --durations=10 --junitxml=verify-focused.xml
-          tests/test_chrome_ingress_session.py
-          tests/test_mesh_cast_planner.py
-          tests/test_chrome_mesh_readiness.py
-          tests/test_complexity_budget.py
-          tests/test_issue_body_budget.py
-          tests/test_desktop_failure_notice.py
-          tests/test_notifications.py
-          tests/test_agent_coordination.py
-          tests/test_update_control.py
-          tests/test_launch_singleton.py
-          tests/test_version_integrity.py
-          tests/test_stale_runtime_notice.py
-          tests/test_preferences_ui.py
-          tests/test_config_control.py
-          tests/test_update_verification.py::OptOutTests::test_channel_develop_discovery_is_read_only_even_without_version_bump
-          tests/test_update_verification.py::OptOutTests::test_channel_main_does_not_fall_back_to_develop
-          tests/test_update_verification.py::OptOutTests::test_invalid_channels_are_rejected_without_git_or_network
-          tests/test_managed_generations.py
-          tests/test_managed_archive.py
-          tests/test_managed_activation.py
-      - name: Preserve JUnit evidence for baseline-relative qualification
+      - name: Run every focused behavioural contract even when individual tests fail
+        shell: bash
+        run: |
+          rm -f verify-focused.xml regression-exit.txt
+          code=0
+          python -m pytest -q --maxfail=0 --durations=15 --junitxml=verify-focused.xml \
+            tests/test_chrome_ingress_session.py \
+            tests/test_mesh_cast_planner.py \
+            tests/test_chrome_mesh_readiness.py \
+            tests/test_complexity_budget.py \
+            tests/test_issue_body_budget.py \
+            tests/test_desktop_failure_notice.py \
+            tests/test_notifications.py \
+            tests/test_agent_coordination.py \
+            tests/test_update_control.py \
+            tests/test_launch_singleton.py \
+            tests/test_version_integrity.py \
+            tests/test_stale_runtime_notice.py \
+            tests/test_preferences_ui.py \
+            tests/test_config_control.py \
+            tests/test_update_verification.py::OptOutTests::test_channel_develop_discovery_is_read_only_even_without_version_bump \
+            tests/test_update_verification.py::OptOutTests::test_channel_main_does_not_fall_back_to_develop \
+            tests/test_update_verification.py::OptOutTests::test_invalid_channels_are_rejected_without_git_or_network \
+            tests/test_managed_generations.py \
+            tests/test_managed_archive.py \
+            tests/test_managed_activation.py \
+            tests/test_picture_adjustments_preview.py \
+            tests/test_portal_transfer_journey.py \
+            tests/test_portal_guest_upload_smoke.py \
+            tests/test_capability_plan.py \
+            tests/test_receiver_memory.py \
+            tests/test_receiver_profiles.py \
+            tests/test_capability_gate.py \
+            tests/test_cast_recovery.py \
+            tests/test_cast_preflight_preservation.py \
+            tests/test_cast_retry_action.py \
+            tests/test_mesh_files.py \
+            tests/test_mesh_file_wire_bounds.py \
+            tests/test_mesh_range_resume.py \
+            tests/test_mesh_acquisition_assignment.py \
+            tests/test_mesh_acquisition_store.py \
+            tests/test_playhead_projection.py \
+            tests/test_media_session_portal.py \
+            tests/test_portal_uploads.py \
+            tests/test_portal_upload_fingerprint.py \
+            tests/test_portal_upload_retry.py \
+            tests/test_portal_upload_faults.py \
+            tests/test_demo_entrypoint_guard.py \
+            tests/test_media_matrix_descriptions.py \
+            tests/test_media_matrix_generated.py \
+            tests/test_transcode_fps_cap.py \
+            tests/test_room_activity.py \
+            tests/test_room_activity_safety.py \
+            tests/test_client_coherence.py \
+            tests/test_action_parity.py \
+            tests/test_state_parity.py \
+            tests/test_web_desktop_parity.py \
+            tests/test_portal_status.py \
+            tests/test_room_event_replay.py \
+            tests/test_room_conformance.py \
+            tests/test_jank_watchdog.py \
+            tests/test_dlna_discovery_failures.py \
+            tests/test_federated_cursor.py \
+            tests/test_local_search_cursor.py \
+            tests/test_demo_session.py \
+            tests/test_demo_cli_guard.py || code=$?
+          printf '%s\n' "$code" > regression-exit.txt
+          exit "$code"
+      - name: Preserve complete focused evidence, including ordinary red runs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-${{ github.sha }}-focused-contracts
-          path: verify-focused.xml
-          if-no-files-found: ignore
+          path: |
+            verify-focused.xml
+            regression-exit.txt
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Verify colour-adjusted local previews are bounded and stale-safe
-        run: python -m pytest -q tests/test_picture_adjustments_preview.py
-      - name: Verify staged browser transfers and queue controls
-        run: python -m pytest -q tests/test_portal_transfer_journey.py tests/test_portal_guest_upload_smoke.py
-      - name: Verify receiver capability planning
-        run: python -m pytest -q tests/test_capability_plan.py tests/test_receiver_memory.py tests/test_receiver_profiles.py tests/test_capability_gate.py
-      - name: Verify cast failure recovery planning
-        run: python -m pytest -q tests/test_cast_recovery.py tests/test_cast_preflight_preservation.py tests/test_cast_retry_action.py
-      - name: Verify mesh Range resume integrity
-        run: python -m pytest -q tests/test_mesh_files.py tests/test_mesh_file_wire_bounds.py tests/test_mesh_range_resume.py tests/test_mesh_acquisition_assignment.py tests/test_mesh_acquisition_store.py
-      - name: Verify source-second playheads and lock-screen controls
-        run: python -m pytest -q tests/test_playhead_projection.py tests/test_media_session_portal.py
-      - name: Verify browser upload resumability and bounded chunks
-        run: python -m pytest -q tests/test_portal_uploads.py tests/test_portal_upload_fingerprint.py tests/test_portal_upload_retry.py tests/test_portal_upload_faults.py
-      - name: Verify bounded federated search cursors
-        run: python -m unittest discover -s tests -p test_federated_cursor.py
-      - name: Verify bounded local library search cursors
-        run: python -m unittest discover -s tests -p test_local_search_cursor.py
-      - name: Verify no-device demo profile safety
-        run: |
-          python -m unittest discover -s tests -p test_demo_session.py
-          python -m pytest -q tests/test_demo_entrypoint_guard.py
-          python -m unittest discover -s tests -p test_demo_cli_guard.py
-      - name: Verify synthetic media source corpus
-        run: python -m pytest -q tests/test_media_matrix_descriptions.py tests/test_media_matrix_generated.py
-      - name: Verify Cast HLS frame-rate compatibility
-        run: python -m pytest -q tests/test_transcode_fps_cap.py
-      - name: Verify bounded room activity privacy and command receipts
-        run: python -m pytest -q tests/test_room_activity.py tests/test_room_activity_safety.py
-
-      - name: Verify the client-coherence gates the matrix cites (#630)
-        run: >-
-          python -m pytest -q
-          tests/test_client_coherence.py
-          tests/test_action_parity.py
-          tests/test_state_parity.py
-          tests/test_web_desktop_parity.py
-          tests/test_portal_status.py
-          tests/test_room_event_replay.py
-          tests/test_room_conformance.py
-
-      - name: Verify the UI-thread jank gates the matrix cites (#442)
-        run: >-
-          python -m pytest -q
-          tests/test_jank_watchdog.py
 
   mesh-protocol-contract:
     name: Mesh protocol safety (headless)
