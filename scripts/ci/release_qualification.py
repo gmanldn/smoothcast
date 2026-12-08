@@ -163,9 +163,16 @@ def validate_entry(release: str, entry: object) -> None:
             raise QualificationError(f"{release}: failure requires an HTTPS issue URL")
 
 
+def macos_native_advisory(release: str) -> bool:
+    """Owner #4754: temporary 2.7.0 preparation/release exception, never 2.7.1+."""
+    return bool(re.fullmatch(r"2\.6\.[0-9]+|2\.7\.0", release))
+
+
 def is_required(key: str, major_transition: bool, release: str = "") -> bool:
     """Owner-approved 2.7 automated release gates, without changing historical policy."""
     if release.split(".")[:2] == ["2", "7"]:
+        if key == "regression-macos" and macos_native_advisory(release):
+            return False
         if key == "cast-chromecast":
             return False
         if key in STRICT_27:
@@ -206,7 +213,9 @@ def summary(manifest: dict, release: str, *, major_transition: bool = False) -> 
         statuses[key] = status
     failures = [f for f in entry.get("known_failures", []) if f["status"] == "open"]
     required_missing = sum(statuses[key] != "pass" for key in CHECKS if required[key])
-    blocked = bool(failures or "fail" in statuses.values())
+    # Preserve the actual advisory status; do not count it as a pass.
+    blocked = bool(failures or any(status == "fail" for key, status in statuses.items()
+                                   if not (key == "regression-macos" and release == "2.7.0")))
     return {"release": release, "commit": entry["commit"], "recorded": True,
             "statuses": statuses, "checks": entry["checks"],
             "known_failures": failures, "ready": not blocked and required_missing == 0,
@@ -243,8 +252,12 @@ def markdown(result: dict) -> str:
         lines.append("")
     lines.append("Physical receiver checks require named hardware and recorded results; CI cannot replace them.")
     if result["release"].split(".")[:2] == ["2", "7"]:
-        lines.append("2.7 requires strict automated three-platform, browser and simulated-receiver evidence. "
-                     "Missing physical hardware evidence is not a release blocker; track it separately in #208.")
+        if result["release"] == "2.7.0":
+            lines.append("Owner #4754: full native macOS qualification is advisory and not claimed as passed. "
+                         "Linux, Windows, macOS setup/wheel, browser and simulated-receiver gates remain required.")
+        else:
+            lines.append("2.7 requires strict automated three-platform, browser and simulated-receiver evidence.")
+        lines.append("Missing physical hardware evidence is not a release blocker; track it separately in #208.")
     return "\n".join(lines) + "\n"
 
 
