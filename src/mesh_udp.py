@@ -186,8 +186,13 @@ class MeshLoop:
 
     # -- readers ---------------------------------------------------------------
     def add_reader(self, sock: socket.socket, callback: Callable[[], None]) -> None:
-        sock.setblocking(False)
-        self._selector.register(sock, selectors.EVENT_READ, callback)
+        with self._lock:
+            # SelectSelector can accept registrations even after close().
+            # Fence retired generations explicitly on every platform.
+            if self._closed:
+                raise ValueError("Mesh loop is closed; create a new generation")
+            sock.setblocking(False)
+            self._selector.register(sock, selectors.EVENT_READ, callback)
         self._wake()
 
     def remove_reader(self, sock: socket.socket) -> None:
