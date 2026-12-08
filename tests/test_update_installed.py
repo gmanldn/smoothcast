@@ -977,3 +977,39 @@ def test_equivalent_candidate_uses_settlement_even_during_playback():
     inner._applied_revision = lambda: TIP
     assert wrapper.snapshot()["state"] == "current"
     assert wrapper.snapshot()["restart_scope"] is None
+
+
+def test_failed_stage_preserves_freshness_evidence_without_enabling_apply():
+    runner, events = make(stage_error=RuntimeError("disk full"))
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["behind"] == 1
+    assert snap["running_revision"] == "b" * 40
+    assert snap["latest_revision"] == TIP
+    assert f"g{TIP[:12]}" in snap["message"]
+    assert not snap["can_update"] and not runner.apply()["ok"] and not events
+    runner._latest = lambda: None
+    snap = runner.check()
+    assert snap["latest_revision"] is None and snap["candidate_label"] is None
+    assert snap["running_revision"] == "b" * 40 and snap["state"] == "failed"
+
+
+@pytest.mark.parametrize("invalid", ["", "unknown", "a" * 39, "z" * 40])
+def test_invalid_remote_revision_never_stages_or_claims_current(invalid):
+    runner, events = make(latest=invalid)
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["latest_revision"] is None
+    assert not snap["can_update"] and not events
+
+
+def test_unknown_running_revision_cannot_authorize_staging():
+    runner, events = make(running=None)
+    snap = runner.check()
+    assert snap["state"] == "failed" and snap["running_revision"] is None
+    assert not snap["can_update"] and not events
+
+
+def test_current_requires_exact_running_and_remote_identity():
+    runner, events = make(running=TIP)
+    snap = runner.check()
+    assert snap["state"] == "current" and not events
+    assert snap["running_revision"] == snap["latest_revision"] == TIP
