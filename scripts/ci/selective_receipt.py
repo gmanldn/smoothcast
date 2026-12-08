@@ -42,7 +42,7 @@ def _validate(record: dict) -> None:
     evidence.selectors(record["required"])
 
 
-def make(*, issue: int, source: str, snapshot: str, acceptance: str, run_id: int,
+def make(*, repository: str, issue: int, source: str, snapshot: str, acceptance: str, run_id: int,
          attempt: int, required: str, reports: dict) -> dict:
     """Bind the passing selectors to the complete relevant parsed JUnit reports.
 
@@ -54,6 +54,7 @@ def make(*, issue: int, source: str, snapshot: str, acceptance: str, run_id: int
     if (type(attempt) is not int or attempt <= 0
             or not isinstance(reports, evidence.SnapshotReports) or reports.attempt != attempt):
         raise evidence.EvidenceError("missing or mismatched snapshot attempt")
+    reports.require_identity(repository, snapshot, run_id, attempt)
     evidence.check(reports, required)
     lanes = set()
     for platforms, module, _ in evidence.selectors(required):
@@ -96,7 +97,7 @@ def read(comment: dict) -> dict:
     return record
 
 
-def revalidate(record: dict, *, issue: int, source: str, snapshot: str, acceptance: str,
+def revalidate(record: dict, *, repository: str, issue: int, source: str, snapshot: str, acceptance: str,
                run_id: int, attempt: int, required: str, reports: dict) -> None:
     """Require fresh ticket/run identity and passing original report content.
 
@@ -104,7 +105,7 @@ def revalidate(record: dict, *, issue: int, source: str, snapshot: str, acceptan
     acceptance, later comments, and exact hosted run/artifact identity.
     """
     _validate(record)
-    actual = make(issue=issue, source=source, snapshot=snapshot, acceptance=acceptance,
+    actual = make(repository=repository, issue=issue, source=source, snapshot=snapshot, acceptance=acceptance,
                   run_id=run_id, attempt=attempt, required=required, reports=reports)
     if actual != record:
         raise evidence.EvidenceError("stale or mismatched acceptance receipt")
