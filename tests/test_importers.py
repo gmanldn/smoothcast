@@ -176,13 +176,13 @@ def test_verbose_listing_survives_surrogate_titles_and_paths(tmp_path, monkeypat
     xdg = tmp_path / "xdg"
     (xdg / "cast-control").mkdir(parents=True)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    media = tmp_path / "media"
+    media = tmp_path / "média"
     media.mkdir()
     if sys.platform == "win32":
         # Windows cannot create arbitrary POSIX byte names. Exercise a real
         # native Unicode scan, then inject malformed text at the scan boundary
         # so the same matching and strict stdout code is tested on every OS.
-        native = media / "Arrival (2016) café.mkv"
+        native = media / "Arrival (2016).mkv"
         native.write_bytes(b"x")
         real_scan = importers.scan
 
