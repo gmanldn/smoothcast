@@ -6,10 +6,12 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 import unittest
 from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/check_version_history.py"
+sys.path.insert(0, str(SCRIPT.parent))
 spec = importlib.util.spec_from_file_location("check_version_history", SCRIPT)
 assert spec and spec.loader
 guard = importlib.util.module_from_spec(spec)
@@ -46,9 +48,14 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
         import commit_identity
 
+        # A known invalid interval is not a sequence of valid releases. It
+        # remains red until the exact coordinator recovery is demonstrated.
+        affected = guard.recovered_incident_span(self._git("rev-parse", "HEAD"))
         builds = []
         for revision in self._git("log", "--first-parent", f"-{self.WINDOW}", "--format=%H",
                                   "HEAD", "--", "src/version.py").splitlines():
+            if revision in affected:
+                continue
             try:
                 version = guard.parse_version(self._git("show", f"{revision}:src/version.py"))
             except (guard.VersionHistoryError, subprocess.CalledProcessError):
