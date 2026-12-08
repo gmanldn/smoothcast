@@ -96,8 +96,13 @@ def test_live_poster_end_to_end_in_the_real_portal():
             page.locator("#loginForm button").click()
             page.locator("#dashboard").wait_for()
             page.locator('#livePoster[data-kind="placeholder"]').wait_for(timeout=15000)
-            caption = page.locator("#livePoster figcaption").text_content()
-            assert caption.startswith("SmoothCast"), caption
+            card = page.locator("#livePoster")
+            assert card.locator("figcaption").is_hidden()  # no false cover-art caption
+            assert card.locator(".lp-card strong").text_content() == "Poster film.mkv"
+            assert card.locator(".sc-cityscape").is_visible()
+            assert card.get_attribute("aria-label") == "SmoothCast title card for Poster film.mkv"
+            geometry = card.bounding_box()
+            assert abs(geometry["width"] / geometry["height"] - 16 / 9) < .05
             assert page.evaluate("""(() => {
               const poster = document.getElementById('livePoster');
               const line = document.querySelector('#playback .np-timeline');

@@ -500,6 +500,112 @@ def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
     return True, "half-hour budget available"
 
 
+
+EARLY_JOB = "Early portable rejection proof"
+RECOVERY_JOB = "Dispatch recovery for definitively red candidate"
+# These non-JUnit checks cannot be excused by a test-id baseline.
+HARD_RED_JOBS = frozenset({
+    "Regressions / Classify release bump", "Verify / Fast syntax",
+    "Verify / Ruff lint", "Verify / Type check (mypy)", "Verify / Dependency audit (pip-audit)",
+    "Verify / Mesh protocol safety (headless)", "Verify / Fake Cast reliability benchmark",
+    "Verify / FFmpeg MKV/SRT runtime integration",
+})
+
+
+def definitive_rejection(jobs: dict, junit: dict, baseline, *, strict: bool) -> list[str]:
+    """Only irreversible red proof; never infer failure from pending/missing evidence."""
+    red = []
+    for name, result in sorted(jobs.items()):
+        if result not in ("failure", "cancelled", "timed_out"):
+            continue
+        if name in HARD_RED_JOBS or (strict and name in qb.STRICT_RELEASE_JOBS):
+            red.append(f"{name}: {result}")
+        elif result == "failure" and baseline is not None and qb.artifact_name(name, ""):
+            fresh = (junit.get(name) or frozenset()) - baseline.get(name, frozenset())
+            if fresh:
+                red.append(f"{name}: {len(fresh)} failing id(s) outside the approved baseline")
+    return red
+
+
+def cmd_early_rejection(args) -> int:
+    sha = _check_sha(args.sha)
+    run = api(f"repos/{args.repo}/actions/runs/{args.run_id}")
+    if (run.get("head_sha") != sha or run.get("head_branch") != DEVELOP
+            or run.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
+        raise PromoteError("early rejection run identity mismatch")
+    test = remote_tip(TEST)
+    if test is None:
+        raise PromoteError("test tip unavailable")
+    if is_ancestor(sha, test):
+        set_output(rejected=False)
+        return 0
+    # Use the approved bootstrap baseline, not a potentially smaller candidate
+    # baseline. This is deliberately conservative: unknown history never opens
+    # a recovery slot, and approved red may only shrink thereafter.
+    baseline = qb.parse_baseline(read_at(test, qb.BASELINE_PATH))
+    if baseline is None and test == _BOOTSTRAP_TEST:
+        baseline = qb.parse_baseline(read_at(_BOOTSTRAP_BASELINE, qb.BASELINE_PATH))
+    strict = args.strict or version_label(git("show", f"{sha}:src/version.py")).startswith("v2.7.")
+    jobs = run_jobs(args.repo, args.run_id)
+    reasons = definitive_rejection(jobs, load_junit(jobs, sha, args.evidence_dir), baseline, strict=strict)
+    set_output(rejected=bool(reasons))
+    print("Definitive rejection: " + ("; ".join(reasons) if reasons else "not proved; preserve normal admission"))
+    return 0
+
+
+def recovery_admission(repo: str, sha: str, current: int, parent: int | None, *, get=api,
+                       ancestor=is_ancestor) -> tuple[bool, str]:
+    """Two fixed workflow slots; recovery needs an older run's explicit proof.
+
+    Never cancel a running candidate. Uncertain/duplicate/competing admission
+    defers to the next ordinary tick. Recovery does not recursively dispatch.
+    """
+    endpoint = f"repos/{repo}/actions/workflows/qualify-test.yml/runs"
+    payload = get(endpoint + "?branch=develop&status=in_progress&per_page=100")
+    active = _run_rows(payload)
+    if len(active) >= 100 or payload.get("total_count", len(active)) > len(active):
+        raise PromoteError("active qualification history truncated")
+    others = [row for row in active if row["id"] != current]
+    if parent is None:
+        if others:
+            return False, "another qualification slot is active"
+        return True, "ordinary slot available"
+    if parent == current or parent <= 0:
+        raise PromoteError("invalid recovery parent")
+    if any(row["id"] != parent for row in others):
+        return False, "another qualification is active"
+    previous = get(f"repos/{repo}/actions/runs/{parent}")
+    previous_sha = previous.get("head_sha", "")
+    if (previous.get("id") != parent or previous.get("head_branch") != DEVELOP
+            or str(previous.get("path", "")).split("@", 1)[0] != ".github/workflows/qualify-test.yml"
+            or not SHA.fullmatch(previous_sha) or previous_sha == sha
+            or not ancestor(previous_sha, sha)):
+        return False, "recovery parent is not an older qualification ancestor"
+    # Only this conditional dispatch job can issue a recovery token. It is
+    # created after the read-only definitive-red proof, never on a green candidate.
+    payload = get(f"repos/{repo}/actions/runs/{parent}/jobs?per_page=100")
+    rows = payload.get("jobs")
+    if not isinstance(rows, list) or len(rows) >= 100:
+        raise PromoteError("recovery parent job history unavailable")
+    if not any(row.get("name") == RECOVERY_JOB and
+               (row.get("status") == "in_progress" or row.get("conclusion") == "success")
+               for row in rows if isinstance(row, dict)):
+        return False, "recovery dispatch has no definitive-red proof"
+    exact = _run_rows(get(endpoint + f"?branch=develop&head_sha={sha}&status=completed&per_page=100"))
+    if len(exact) >= 100:
+        return False, "exact recovery history saturated"
+    for row in exact:
+        if row["id"] == current:
+            continue
+        jobs = get(f"repos/{repo}/actions/runs/{row['id']}/jobs?per_page=100").get("jobs")
+        if not isinstance(jobs, list) or len(jobs) >= 100:
+            raise PromoteError("recovery attempt history unavailable")
+        if any(job.get("name") in ("Regressions / Classify release bump", "Verify / Test lane")
+               and job.get("started_at") and job.get("conclusion") != "skipped"
+               for job in jobs if isinstance(job, dict)):
+            return False, "recovery snapshot already attempted"
+    return True, "bounded recovery slot: older candidate definitively rejected"
+
 def cmd_plan(args) -> int:
     sha = _check_sha(args.sha)
     develop, test = remote_tip(DEVELOP), remote_tip(TEST)
@@ -511,9 +617,17 @@ def cmd_plan(args) -> int:
         event = os.environ.get("GITHUB_EVENT_NAME", "")
         if not run_id.isdecimal() or event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
             raise PromoteError("missing scheduled qualification identity")
-        due, why = qualification_due(args.repo, sha, int(run_id), event, time.time(), get=api)
-        if not due:
-            qualify, reason = False, why
+        if args.guard_active or args.recovery_from is not None:
+            if args.recovery_from is not None and event != "workflow_dispatch":
+                raise PromoteError("recovery requires workflow_dispatch")
+            due, why = recovery_admission(args.repo, sha, int(run_id), args.recovery_from,
+                                          get=api, ancestor=is_ancestor)
+            if not due:
+                qualify, reason = False, why
+        if qualify and args.recovery_from is None:
+            due, why = qualification_due(args.repo, sha, int(run_id), event, time.time(), get=api)
+            if not due:
+                qualify, reason = False, why
     print(f"qualify={'true' if qualify else 'false'}")
     print(f"reason={reason}")
     # The range this run will test; promotion moves test, so record it first.
@@ -732,6 +846,9 @@ def cmd_red(args) -> int:
     test = remote_tip(TEST)
     if test is None:
         raise PromoteError("the test branch does not exist; the owner must seed it")
+    if is_ancestor(sha, test):
+        print("superseded red candidate: test already contains this SHA")
+        return 0
     behind = int(git("rev-list", "--first-parent", "--count", f"{test}..{sha}"))
     incomplete = [f"{name}: {result}; no qualification evidence"
                   for name, result in sorted(lanes.items())
@@ -749,6 +866,11 @@ def cmd_red(args) -> int:
                       {"title": ISSUE_TITLE, "body": body, "labels": [LABEL]})
         print(f"opened tracking issue #{created['number']}")
     else:
+        previous = api(f"repos/{repo}/issues/{issues[0]}")
+        match = re.search(r"(?m)^- Failing commit: `([0-9a-f]{40})`$", previous.get("body") or "")
+        if match and match[1] != sha and is_ancestor(sha, match[1]):
+            print("superseded red candidate: a newer blocker is already recorded")
+            return 0
         api(f"repos/{repo}/issues/{issues[0]}", "PATCH", {"body": body})
         print(f"updated tracking issue #{issues[0]}")
     return 0
@@ -758,13 +880,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in (("plan", cmd_plan), ("seed", cmd_seed), ("promote", cmd_promote), ("red", cmd_red),
-                          ("mark", cmd_mark), ("held", cmd_held)):
+                          ("mark", cmd_mark), ("held", cmd_held), ("early-rejection", cmd_early_rejection)):
         command = sub.add_parser(name)
         command.add_argument("--sha", required=True)
         command.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", REPOSITORY))
         if name == "plan":
             command.add_argument("--cadence", action="store_true",
                                  help="enforce the automatic half-hour admission budget")
+            command.add_argument("--guard-active", action="store_true")
+            command.add_argument("--recovery-from", type=int)
+        elif name == "early-rejection":
+            command.add_argument("--run-id", type=int, required=True)
+            command.add_argument("--evidence-dir", required=True)
+            command.add_argument("--strict", action="store_true")
         elif name not in ("seed", "held"):
             command.add_argument("--run-url", required=True)
         if name in ("promote", "red", "mark", "held"):

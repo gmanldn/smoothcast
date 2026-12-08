@@ -47,8 +47,12 @@ def test_panel_html_wraps_style_and_script_once():
     fragment = Fragment()
     fragment.feed(html)
     fragment.close()
+    # Two intentional brand fragments: the idle poster card and the live
+    # Now Playing watermark each wrap the shared brand scene exactly once;
+    # style and script stay single-source.
+    template_ids = [attrs.get("id") for tag, attrs in fragment.tags if tag == "template"]
     assert fragment.tags[0] == ("template", {"id": "scIdleBrand"})
-    assert [tag for tag, _ in fragment.tags].count("template") == 1
+    assert template_ids == ["scIdleBrand", "scLiveBrand"]
     for tag, asset in (("style", plp.CSS), ("script", plp.SCRIPT)):
         assert [name for name, _ in fragment.tags].count(tag) == 1
         assert fragment.ends.count(tag) == 1

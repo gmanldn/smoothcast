@@ -2193,7 +2193,8 @@ def test_optional_skipped_gtk_and_advisory_sweep_do_not_hide_portable_green(monk
 
 
 @pytest.mark.parametrize("browser_job", ["Browser journeys (advisory evidence)",
-                                        "Browser journeys (release evidence)"])
+                                        "Browser journeys (release evidence)",
+                                        *(f"Browser shard ({i})" for i in range(1, 5))])
 def test_browser_journey_red_does_not_hide_portable_ticket_evidence(monkeypatch, browser_job):
     """Ordinary staging may promote with browser red; strict staging may not."""
     sha = "a" * 40

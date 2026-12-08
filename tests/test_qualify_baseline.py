@@ -467,3 +467,17 @@ def test_new_strict_jobs_do_not_change_pre_release_baseline_staging():
     jobs = dict(GREEN, **{"Strict release qualification verdict": "failure",
                          "Browser journeys (release evidence)": "failure"})
     assert qb.gating_jobs(jobs) == GREEN
+
+
+def test_browser_shards_are_individually_required_for_strict_release():
+    green = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
+    assert qb.BROWSER_SHARD_JOBS == tuple(f"Browser shard ({i})" for i in range(1, 5))
+    for shard in qb.BROWSER_SHARD_JOBS:
+        broken = dict(green, **{shard: "failure"})
+        assert qb.strict_required_failures(broken) == [f"{shard}: failure"]
+        # Pre-2.7 baseline staging still uses the existing aggregate policy.
+        assert qb.gating_jobs(broken) == qb.gating_jobs(green)
+        del broken[shard]
+        assert qb.strict_required_failures(broken) == [f"{shard}: missing/unfinished"]
+    unknown = dict(GREEN, **{"Browser shard (5)": "failure"})
+    assert "Browser shard (5)" in qb.gating_jobs(unknown)

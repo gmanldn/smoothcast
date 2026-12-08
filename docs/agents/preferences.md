@@ -55,6 +55,26 @@ plumbing must remain elegant, fast and largely invisible to the user.
   This is not an additional gate on normal source integration or installed
   develop updates. See [release flow](../RELEASE_FLOW.md).
 
+## Installation directory invariant (8 December 2026, #4582, #4592)
+
+- The default application directory basename is exactly `smoothcast` (all
+  lowercase) on every supported platform: Linux `~/.local/opt/smoothcast`,
+  macOS `~/Applications/smoothcast`, Windows `%LOCALAPPDATA%\Programs\smoothcast`
+  (including the per-user fallback and MSI). Keep installer, bootstrap,
+  repair, update, discovery, recovery commands and documentation aligned.
+- Product display branding remains **SmoothCast**. Branded shortcuts and app
+  bundles are distinct from the actual installation directory; do not rename
+  unrelated configuration or media storage to satisfy this invariant.
+- Preserve explicit custom destinations and valid registered legacy paths;
+  never silently rename or delete an existing installation or its data.
+  A removed former default must not be recreated with uppercase spelling.
+- Regression tests must compare the basename as an exact string, not only as
+  a filesystem path (Windows and some macOS volumes are case-insensitive).
+  Cover fresh install, reinstall after uninstall, repair, upgrade and custom
+  path preservation; native installer qualification must enumerate the parent
+  directory and verify the actual on-disk spelling. Keep unverified native
+  checks explicit and do not treat path existence alone as casing evidence.
+
 ## Media-first presentation
 
 `panel_ui.PanelMixin` builds the window (player beside a tabbed side panel) and
