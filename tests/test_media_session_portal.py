@@ -185,3 +185,21 @@ def test_page_wires_status_updates_the_toggle_and_the_silent_audio_route():
         assert set(data[44:]) == {128}
     finally:
         harness.close()
+
+
+def test_external_lock_screen_actions_respect_receiver_permissions():
+    out = run("""
+shortcutState={state:"PLAYING",title:"External",duration:100,position:20,
+               external_view:true,can_play_pause:false,can_seek:false};
+syncMediaSession(shortcutState);
+handlers.pause();handlers.nexttrack();handlers.previoustrack();
+handlers.seekto({seekTime:25});handlers.seekbackward({});handlers.seekforward({});
+const denied=calls.slice();
+shortcutState={...shortcutState,can_play_pause:true,can_seek:true};
+handlers.pause();handlers.seekto({seekTime:25});handlers.nexttrack();handlers.previoustrack();
+shortcutState={...shortcutState,state:"PAUSED"};
+handlers.play();
+const out={denied,calls};
+""")
+    assert out["denied"] == []
+    assert out["calls"] == [["play_pause", None], ["seek", 25], ["play_pause", None]]
