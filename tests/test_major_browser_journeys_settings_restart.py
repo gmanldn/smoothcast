@@ -260,8 +260,12 @@ def test_sign_everyone_out_stays_in_force_across_a_daemon_restart():
             # The host panel may disappear immediately when its session is
             # revoked. The durable receipt and login transition are the contract,
             # not the lifetime of a transient success message in that panel.
+            # The lock panel concurrently POSTs {op: "status"} to this same
+            # route. Match the actual confirmed sign-out, not its background
+            # status response (which contains "locked" instead of "signed_out").
             with page.expect_event("requestfinished", predicate=lambda req: (
-                    req.method == "POST" and req.url == origin + "/api/room/access"),
+                    req.method == "POST" and req.url == origin + "/api/room/access"
+                    and req.post_data_json == {"op": "sign_out_all", "confirmed": True}),
                     timeout=8000) as finished:
                 page.locator("#roomAccessSignOutAll").click()
             reply = finished.value.response()

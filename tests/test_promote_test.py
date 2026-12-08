@@ -395,7 +395,8 @@ def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_rec
     gate = text.split("\n  strict-release:\n", 1)[1].split("\n  promote:\n", 1)[0]
     promote = text.split("\n  promote:\n", 1)[1].split("\n  mark:\n", 1)[0]
     assert "needs: [plan, regressions, verify, browser-journeys]" in gate
-    assert "jobs = pt.run_jobs(repo, run_id)" in gate
+    assert "jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)" in gate
+    assert gate.count("check_run_identity()") == 3
     assert "strict_required_failures(jobs)" in gate
     assert "None, strict=True)" in gate
     assert 'browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))' in gate
@@ -545,3 +546,19 @@ def test_browser_jobs_checkout_only_the_exact_candidate_but_promotion_keeps_hist
     for name in ("plan", "promote"):
         job = text.split("\n  " + name + ":\n", 1)[1]
         assert "fetch-depth: 0" in job.split("      - name:", 1)[0]
+
+
+
+def test_partial_receipt_scope_does_not_require_green_sibling_lanes(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    args = SimpleNamespace(lane=["regressions=cancelled", "verify=failure"],
+                           partial_receipts=True, run_id=7, evidence_dir=str(tmp_path),
+                           repo="gmanldn/smoothcast")
+    monkeypatch.setattr(pt, "run_jobs", lambda *a: {"lane": "failure"})
+    monkeypatch.setattr(pt, "load_junit", lambda *a: {"lane": frozenset({"tests.test_core::test_x"})})
+    def scope(sha, previous, tickets, ids):
+        assert ids == ["tests.test_core::test_x"]
+        return [4]
+    monkeypatch.setattr(pt, "scope_reported_failures", scope)
+    assert pt.scoped_tickets(args, "a" * 40, "b" * 40, [4, 5])[0] == [4]

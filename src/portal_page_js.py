@@ -1574,6 +1574,7 @@ function paintLiveSnapshot(s){
   const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
   pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
   $("seekHelp").hidden=seekable||!s.active;
+  monitorText("timelineStart",duration>0?"0:00":"—");
   $("elapsed").textContent=clock(position);
   $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
   const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
@@ -1597,6 +1598,14 @@ function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":
 function renderRecoveryStrip(live,why){
   const strip=$("recoveryStrip");if(!strip)return;
   if(live){if(!strip.hidden)strip.hidden=true;return}
+  // The startup splash is hidden after joining. Reuse the same strip and
+  // listeners outside the pane selector, immediately before the dashboard.
+  // During initial connection/rejoin it belongs back inside the splash.
+  const dashboard=$("dashboard"),boot=$("scBoot");
+  if(dashboard&&!dashboard.hidden&&!window.scBootPending?.()){
+    if(dashboard.parentNode&&strip.parentNode!==dashboard.parentNode)
+      dashboard.parentNode.insertBefore(strip,dashboard);
+  }else if(boot&&strip.parentNode!==boot)boot.appendChild(strip);
   const updating=scRecovery.update==="restarting",target=scRecovery.target_version;
   const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Can't reach SmoothCast";
   setText($("recoveryLine"),head+(lastRoomStatusAt?" · last update "+downFor(Date.now()-lastRoomStatusAt)+" ago":"")+". Showing the room as it was.");

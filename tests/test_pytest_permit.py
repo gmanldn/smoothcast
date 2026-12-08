@@ -16,7 +16,8 @@ def test_skip_reasons():
     assert plugin.skip_reason({}) is None
     assert "CI" in plugin.skip_reason({"CI": "true"})
     assert "CI" in plugin.skip_reason({"GITHUB_ACTIONS": "true"})
-    assert "opted out" in plugin.skip_reason({plugin.OPT_OUT: "0"})
+    # The opt-out is conditional on host capacity. CI load is not a fixture.
+    assert "opted out" in plugin.skip_reason({plugin.OPT_OUT: "0"}, load=1.0, mem_mib=4000)
     assert "already holds" in plugin.skip_reason({plugin.HELD: "1"})
     assert plugin.skip_reason({plugin.HELD: "0"}) is None
     assert "worker" in plugin.skip_reason({}, worker=True)

@@ -33,6 +33,18 @@ def _state_shows(guest: Guest, text: str) -> None:
     guest.page.locator("#state").filter(has_text=text).wait_for(timeout=8000)
 
 
+def _open_settings_section(page, anchor: str = "settings-playback") -> None:
+    """Grouped Settings shows one section at a time (#3148), so navigate the real
+    control (narrow-screen selector, else the jump link) before touching a control
+    that would otherwise sit in a hidden section."""
+    page.locator("#settingsJump a[data-settings-jump]").first.wait_for(state="attached")
+    picker = page.locator("#settingsGroupSelect")
+    if picker.is_visible():
+        picker.select_option(anchor)
+    else:
+        page.locator(f'#settingsJump a[href="#{anchor}"]').click()
+
+
 def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
     room = Room(TRACKS[:3])
     try:
@@ -302,6 +314,7 @@ def test_host_setting_saves_to_the_host_and_survives_a_reload():
         with chromium() as browser:
             host = Guest(browser, room, "Host", (1280, 900))
             host.open("advancedPanel")
+            _open_settings_section(host.page)
             box = host.page.locator("#hostSetting-auto_crop")
             box.wait_for(state="attached")
             wait_until(box.is_enabled, "host settings to load")
@@ -497,6 +510,7 @@ def test_audio_signal_meter_panel_shows_levels_then_idles_when_the_feed_stops():
         with mock.patch.object(signal_meter_log, "_SHARED", meter), chromium() as browser:
             host = Guest(browser, room, "Host", (1280, 900))
             host.open("advancedPanel")
+            _open_settings_section(host.page, "hostMaintenance")
             host.page.locator("#hostSignal").wait_for(state="attached")
             host.page.evaluate("document.getElementById('hostSignal').open = true")
             host.page.locator("#hostSignalHint").filter(has_text="becomes active").wait_for(timeout=8000)
@@ -683,15 +697,22 @@ def test_phone_widths_give_every_room_control_a_44px_target_and_nothing_clipped(
                 if p != "findPanel"]
             assert {"homePanel", "queuePanel", "advancedPanel"} <= set(panels), panels
             host.open("advancedPanel")
-            host.page.locator("#hostSettingsControls select").first.wait_for(state="visible")
+            # Grouped Settings shows one section at a time (#3148): walk each section
+            # so the phone probe measures every host control, not just the default one.
+            sections = host.page.evaluate(
+                "[...document.querySelectorAll('#settingsJump a[data-settings-jump]')]"
+                ".map(a => a.getAttribute('href').slice(1))")
             problems = []
             for panel in panels:
                 host.open(panel)
                 host.page.evaluate(f"document.querySelectorAll('#{panel} details').forEach(d => d.open = true)")
-                problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
-                wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
-                if wide > inner:
-                    problems.append(f"{panel}: page is {wide}px wide in {inner}px")
+                for anchor in (sections if panel == "advancedPanel" else [None]):
+                    if anchor is not None:
+                        _open_settings_section(host.page, anchor)
+                    problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
+                    wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+                    if wide > inner:
+                        problems.append(f"{panel}: page is {wide}px wide in {inner}px")
             assert not problems, problems
             host.assert_clean()
     finally:

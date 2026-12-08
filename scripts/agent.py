@@ -37,7 +37,7 @@ import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
-from ci import regression_attribution  # noqa: E402
+from ci import regression_attribution, selective_receipt  # noqa: E402
 from ci import tmp_clean  # noqa: E402
 from ci import pipeline_lag  # noqa: E402
 
@@ -3645,11 +3645,10 @@ def qualification_run(sha: str) -> str | None:
 def snapshot_run(sha: str, run_id: int) -> str | None:
     """This qualify-test run, while it is still running, once its suites produced JUnit (#3766).
 
-    The closure job runs inside the qualification it judges, so the run is not yet
-    ``completed``: require its exact develop identity and every portable regression
-    suite job finished as success or failure (cancelled, skipped or missing proves
-    nothing). Unrelated reds do not matter here; ``closure_evidence.check`` still
-    requires each receipt's own named tests to pass on every platform.
+    The closure job runs inside qualification. Require exact develop identity,
+    no observed acceptance suite still running, and at least one normal suite
+    completion. Missing/cancelled suites prove nothing; each required selector
+    must still have positive evidence in its declared platform report.
     """
     if type(run_id) is not int or run_id <= 0:
         return None
@@ -3665,9 +3664,26 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
         return None
     state = {str(j.get("name")): (j.get("status"), j.get("conclusion")) for j in rows if isinstance(j, dict)}
     suites = [f"Regressions / Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
-    if all(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
+    # Ticket closure can consume one completed platform or the complete browser
+    # aggregate. The evidence reader checks each named selector independently.
+    suites.append(closure_evidence.BROWSER_JOB)
+    if any(state.get(name, (None, None))[0] not in (None, "completed") for name in suites):
+        return None
+    if any(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
         return f"https://github.com/{REPO}/actions/runs/{run_id}"
     return None
+
+
+def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
+    """A run URL survives reruns; recheck the attempt before recording closure."""
+    if type(attempt) is not int or attempt <= 0:
+        return False
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    return (isinstance(run, dict) and run.get("id") == run_id
+            and run.get("head_sha") == sha and run.get("head_branch") == "develop"
+            and str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            and run.get("event") in ("push", "schedule", "workflow_dispatch")
+            and run.get("run_attempt") == attempt)
 
 
 def _gate_run(sha: str) -> str | None:
@@ -3902,7 +3918,9 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                     raise closure_evidence.EvidenceError(report_error)
                 if reports is None:
                     try:
-                        reports = closure_evidence.fetch_reports(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                        reader = (closure_evidence.fetch_snapshot_reports if snapshot_sweep
+                                  else closure_evidence.fetch_reports)
+                        reports = reader(REPO, tested, int(run.rsplit("/", 1)[-1]))
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise
@@ -3914,6 +3932,21 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             print(f"#{number}: JUnit verified — {evidence}")
         if not (a.close or close_tested):
             continue
+        acceptance_marker = ""
+        if snapshot_sweep:
+            request = _AWAIT_TESTS.search(body)
+            if request is None or int(request[1]) != number or request[2] != source:
+                print(f"#{number}: WAIT — missing matching deferred acceptance identity")
+                continue
+            try:
+                receipt = selective_receipt.make(issue=number, source=source, snapshot=tested,
+                                                 acceptance=request[3], run_id=run_id,
+                                                 attempt=getattr(reports, "attempt", None),
+                                                 required=required, reports=reports)
+                acceptance_marker = "\n" + selective_receipt.marker(receipt)
+            except closure_evidence.EvidenceError as exc:
+                print(f"#{number}: WAIT — cannot record acceptance evidence: {exc}")
+                continue
         verification = (a.verification.strip() if a.close else
                         f"Finished ticket; required tests passed in the "
                         f"{'qualification snapshot' if run_id else 'green run'}'s exact-SHA JUnit: {evidence}")
@@ -3926,7 +3959,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             continue
         try:
             git("fetch", "-q", "origin", "develop")
-            if _closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run:
+            if (_closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run
+                    or (snapshot_sweep and not snapshot_attempt_matches(tested, run_id, receipt["attempt"]))):
                 print(f"#{number}: closure evidence changed; retry review")
                 if a.close:
                     return 3
@@ -3935,7 +3969,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
                         f"Verification: {verification}\n"
-                        f"JUnit: {evidence}\nCI: {run}\n{marker}")
+                        f"JUnit: {evidence}\nCI: {run}\n{marker}{acceptance_marker}")
             if not isinstance(posted, dict) or type(posted.get("id")) is not int:
                 raise td.DigestError("GitHub did not confirm closure evidence")
             close_issue(number)

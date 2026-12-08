@@ -330,6 +330,44 @@ def run_jobs(repo: str, run_id: int, get=api) -> dict:
     raise PromoteError("qualification job list truncated")
 
 
+def strict_run_jobs(repo: str, run_id: int, attempt: int, sha: str, get=api) -> dict:
+    """Exact-attempt job metadata for the strict release verdict.
+
+    Unlike the legacy baseline reader, refuse ambiguous names, incomplete
+    pages and stale provenance. An unfinished job cannot supply a pass.
+    """
+    if (type(run_id) is not int or run_id <= 0 or type(attempt) is not int
+            or attempt <= 0):
+        raise PromoteError("invalid strict run identity")
+    _check_sha(sha)
+    jobs: dict = {}
+    total = None
+    for page in range(1, 6):
+        payload = get(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"
+                      f"?per_page=100&page={page}")
+        rows = payload.get("jobs") if isinstance(payload, dict) else None
+        count = payload.get("total_count") if isinstance(payload, dict) else None
+        if (not isinstance(rows, list) or len(rows) > 100 or type(count) is not int
+                or not 0 < count <= 500 or (total is not None and count != total)):
+            raise PromoteError("strict qualification job list unavailable or changing")
+        total = count
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                    or not row["name"] or row["name"] in jobs):
+                raise PromoteError("ambiguous strict qualification job identity")
+            if (row.get("run_id") != run_id
+                    or row.get("run_attempt", attempt) != attempt
+                    or row.get("head_sha", sha) != sha):
+                raise PromoteError("strict qualification job provenance mismatch")
+            jobs[row["name"]] = (row.get("conclusion")
+                                 if row.get("status") == "completed" else None)
+        if len(jobs) == total:
+            return jobs
+        if len(rows) < 100 or len(jobs) > total:
+            raise PromoteError("strict qualification job list truncated")
+    raise PromoteError("strict qualification job list truncated")
+
+
 def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
     """Job name -> failing ids from downloaded artefacts, None when absent or unreadable."""
     junit: dict = {}
@@ -639,10 +677,27 @@ def cmd_plan(args) -> int:
 def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     """Tickets of a red snapshot that no new failing test touches, plus the comment note.
 
-    Lane evidence must still exist (missing, skipped or cancelled lanes block); crash or
-    no-JUnit failures name no test, so they are reported but cannot hold a ticket back.
+    Normal marking still requires the baseline verdict. The advisory
+    partial-receipts mode scopes reported failures only; missing lanes are
+    neither green nor evidence of a failure in a particular ticket. Positive
+    named acceptance evidence is checked separately by reconcile.
     """
     lanes = parse_lanes(args.lane)
+    if getattr(args, "partial_receipts", False):
+        # Only used by the advisory closure sweep, which additionally requires
+        # positive named acceptance evidence. Never used to mark or promote.
+        if not args.run_id or not args.evidence_dir:
+            raise PromoteError("partial receipt scoping requires exact-run evidence")
+        jobs = run_jobs(args.repo, args.run_id)
+        reports = load_junit(jobs, sha, args.evidence_dir)
+        ids = {test for failures in reports.values() if failures for test in failures}
+        browser = Path(args.evidence_dir) / f"browser-journeys-{sha}" / "browser-journeys.xml"
+        if browser.is_file():
+            try:
+                ids.update(qb.junit_failures(browser.read_bytes()))
+            except (OSError, qb.BaselineError) as exc:
+                raise PromoteError("unreadable browser failure scope") from exc
+        return scope_reported_failures(sha, previous, tickets, sorted(ids)), "partial receipt scoping"
     if qualified(lanes):
         return tickets, ""
     test = remote_tip(TEST)
@@ -655,17 +710,22 @@ def scoped_tickets(args, sha: str, previous: str, tickets: list) -> tuple:
     if hard:
         raise PromoteError("scoped marking refused: " + "; ".join(hard))
     ids = sorted({i for found in verdict.new.values() for i in found})
+    clear = scope_reported_failures(sha, previous, tickets, ids)
+    for reason in verdict.soft:
+        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
+    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+
+
+def scope_reported_failures(sha: str, previous: str, tickets: list, ids: list) -> list:
     names = git("ls-tree", "-r", "--name-only", sha, "--", "src", "scripts")
     known = frozenset(Path(n).stem for n in names.splitlines() if n.endswith(".py"))
     hit = scope.implicated(ids, lambda path: read_at(sha, path), known=known)
     raw = git("log", "--no-merges", "--name-only", "--format=%x1e%B%x1f", f"{previous}..{sha}")
     clear, held = scope.split_tickets(scope.parse_log(raw), covered_tickets, hit)
     clear = [n for n in clear if n in set(tickets)]
-    print(f"scoped: {len(ids)} new failing test id(s); held {len(held)} ticket(s): "
+    print(f"scoped: {len(ids)} reported failing test id(s); held {len(held)} ticket(s): "
           + (" ".join(f"#{n}" for n in held) or "none") + f"; clear {len(clear)}")
-    for reason in verdict.soft:
-        print(f"::warning::unattributed red, not scoped to any ticket: {reason}")
-    return clear, f"{len(ids)} new failing test(s) elsewhere keep the snapshot red"
+    return clear
 
 
 def cmd_mark(args) -> int:
@@ -720,8 +780,10 @@ def cmd_mark(args) -> int:
 def cmd_held(args) -> int:
     """Tickets the snapshot's closure sweep must not close: those a new failing test touches.
 
-    Same scoping as ``mark --scoped`` (#3905). Evidence that cannot be scoped (crash,
-    missing lane or JUnit) holds every ticket: ``held=all``. Writes nothing to GitHub.
+    By default use the conservative marking verdict. With partial receipts,
+    scope known failures; require positive acceptance evidence in the subsequent
+    closure sweep. Unidentifiable reported failures still hold all tickets.
+    Writes nothing to GitHub.
     """
     sha, previous = _check_sha(args.sha), _check_sha(args.previous)
     if not is_ancestor(previous, sha):
@@ -914,6 +976,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             command.add_argument("--evidence-dir", required=True, help="gh run download target")
             command.add_argument("--baseline-out", required=True, help="e.g. docs/test-baseline.json")
         if name == "held":
+            command.add_argument("--partial-receipts", action="store_true",
+                                 help="advisory closure only: scope reported failures; require positive named tests")
             command.add_argument("--from", dest="previous", required=True,
                                  help="the test tip before this run promoted")
         if name == "mark":

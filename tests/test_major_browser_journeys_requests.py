@@ -96,10 +96,19 @@ def test_idle_room_stays_inside_its_request_budget_and_is_silent_when_hidden(rol
             ann.open("homePanel")
             page.wait_for_timeout(3000)  # start-up reads are not the idle budget
 
-            visible = _counts(rec.window(page, 40))
-            # Measured on develop: about 10 in 40 s (mesh with backoff, update check, failures).
+            events = rec.window(page, 40)
+            visible = _counts(events)
+            # Owner #4658/#4666: one healthy update GET per 5 s, not 10 s.
+            # Permit the extra boundary observation; preserve the aggregate
+            # budget and every other endpoint's original limit.
+            update = "GET /api/update"
             assert sum(visible.values()) <= 14, f"{role} idle room too chatty: {visible}"
-            assert max(visible.values(), default=0) <= 5, f"{role} one endpoint polls too often: {visible}"
+            assert visible[update] <= 9, f"{role} update endpoint polls too often: {visible}"
+            other = {key: count for key, count in visible.items() if key != update}
+            assert max(other.values(), default=0) <= 5, f"{role} one endpoint polls too often: {other}"
+            times = [at for at, key in events if key == update]
+            assert all(b - a >= 4.5 for a, b in zip(times, times[1:])), (
+                f"{role} update polls too closely spaced: {times}")
 
             page.evaluate(HIDE)
             hidden = _polls(rec.window(page, 30))
