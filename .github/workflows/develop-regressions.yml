@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       class: ${{ steps.classify.outputs.class }}
+      macos_advisory: ${{ steps.classify.outputs.macos_advisory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +96,8 @@ jobs:
           # Use the same cumulative range for the release class. A skipped or
           # failed MINOR/MAJOR cannot become qualified by a later PATCH.
           python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          # Owner #4754: native macOS suite advisory only during 2.7.0 preparation.
+          python3 -c 'from scripts.ci.release_qualification import canonical_version, macos_native_advisory; print("macos_advisory=" + str(macos_native_advisory(canonical_version())).lower())' >> "$GITHUB_OUTPUT"
           # Qualification for test never takes the PATCH free pass (last value wins).
           if [ "$FORCE_FULL" = true ]; then
             echo "class=minor_major" >> "$GITHUB_OUTPUT"
@@ -107,8 +110,10 @@ jobs:
           python3 tests/test_portal_refresh_splash.py
 
   portable:
-    name: Regression suite (${{ matrix.os }})
+    name: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' && 'Native macOS advisory (2.7.0)' || format('Regression suite ({0})', matrix.os) }}
     needs: classify
+    # Retain actual logs, artifacts and exit receipts; do not claim a Mac pass.
+    continue-on-error: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' }}
     if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
@@ -207,6 +212,7 @@ jobs:
           CLASS: ${{ needs.classify.outputs.class }}
           FORCE_FULL: ${{ inputs.full }}
           PORTABLE: ${{ needs.portable.result }}
+          MACOS_ADVISORY: ${{ needs.classify.outputs.macos_advisory }}
           WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -226,7 +232,11 @@ jobs:
             echo "Await the half-hourly full qualification; no deployment approval." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MACOS_ADVISORY" = true ]; then
+            echo "Hosted Linux/Windows required; native macOS advisory, not a qualification claim (#4754)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
           test "$WINDOWS_ARTIFACT" = success
