@@ -560,6 +560,19 @@ def test_strict_native_report_requires_exact_attempt_receipt(tmp_path, receipt, 
     assert pt.load_junit({WIN: "success"}, sha, str(tmp_path))[WIN] == frozenset()
 
 
+def test_strict_native_report_refuses_symlink_receipt(tmp_path, monkeypatch):
+    sha = "a" * 40
+    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory.mkdir()
+    (directory / "regression-results.xml").write_bytes(junit())
+    (directory / "regression-exit.txt").write_text("0\n")
+    receipt = directory / "regression-identity.txt"
+    receipt.write_text(f"{sha} 7 2\n")
+    original = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self == receipt or original(self))
+    assert pt.load_junit({WIN: "success"}, sha, str(tmp_path), native_identity=(7, 2))[WIN] is None
+
+
 def test_strict_workflow_passes_native_attempt_to_junit_reader():
     workflow = (ROOT / ".github/workflows/qualify-test.yml").read_text(encoding="utf-8")
     assert 'native_identity=(run_id, attempt)' in workflow
