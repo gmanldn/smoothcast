@@ -359,11 +359,29 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     queued = [entry["item"] for entry in service.status()["room"]["queue"]["items"]]
     assert len(queued) == 2, queued
     assert not service.calls("LOAD")
-    service.client.action("queue_play", id=first)
+    receipt = service.client.action("queue_play", id=first)
     # A replay of item 1 could also send two LOADs. Require the core to report item 2 (#3238).
-    assert until(lambda: service.status()["room"]["playback"]["item"] == queued[1]
-                 and len(service.calls("LOAD")) >= 2,
-                 2 * LOAD_WAIT + PLAY_PACE), "finish did not advance to item 2"
+    # Retain a bounded transition history so a red run distinguishes a failed LOAD,
+    # a missing finish and a rejected successor without changing the test deadline.
+    transitions = []
+    previous = None
+
+    def advanced():
+        nonlocal previous
+        state = service.status()["room"]["playback"]
+        loads = len(service.calls("LOAD"))
+        observation = (state.get("owner"), state.get("status"), state.get("item"), loads)
+        if observation != previous:
+            previous = observation
+            if len(transitions) < 32:
+                transitions.append(observation)
+        return state["item"] == queued[1] and loads >= 2
+
+    assert until(advanced, 2 * LOAD_WAIT + PLAY_PACE), (
+        f"finish did not advance to item 2; queue={queued!r}; "
+        f"initial action={receipt!r}; transitions (owner, status, item, LOADs)={transitions!r}; "
+        f"last={previous!r}\n{service.failure()}"
+    )
     assert service.client.state()["active"] is True
     assert service.api("stop", timeout=TRANSPORT_WAIT)["result"]["accepted"] is True
     playback = service.status()["room"]["playback"]
