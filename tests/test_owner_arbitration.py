@@ -99,11 +99,16 @@ def test_daemon_runs_when_no_gtk_and_blocks_a_later_gtk(sock, monkeypatch):
     assert seen == [False]
 
 
-def test_socket_path_unchanged_by_the_move():
+def test_socket_path_unchanged_by_the_move(tmp_path):
     assert sc_core_daemon.socket_path is oa.socket_path
-    assert oa.socket_path({"XDG_RUNTIME_DIR": "/run/user/7"}) == Path("/run/user/7/smoothcast/core.sock")
-    long = oa.socket_path({"XDG_RUNTIME_DIR": "/x" * 80})
-    assert str(long).startswith("/tmp/smoothcast-")
+    if sys.platform == "win32":
+        local = tmp_path / "Local"
+        env = {"LOCALAPPDATA": str(local), "XDG_RUNTIME_DIR": "/ignored"}
+        assert oa.socket_path(env) == local / "cast-control" / "runtime" / "core.sock"
+    else:
+        assert oa.socket_path({"XDG_RUNTIME_DIR": "/run/user/7"}) == Path("/run/user/7/smoothcast/core.sock")
+        long = oa.socket_path({"XDG_RUNTIME_DIR": "/x" * 80})
+        assert str(long).startswith("/tmp/smoothcast-")
 
 
 def _gtk_launch(monkeypatch, claimed: bool) -> tuple[int, list[str]]:
@@ -159,7 +164,15 @@ def test_owner_lock_lives_in_the_profile_not_the_runtime_dir(profile, monkeypatc
     assert oa.owner_lock_path(profile) == profile / "owner.lock"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
-    assert oa.owner_lock_path() == tmp_path / "cfg" / "cast-control" / "owner.lock"
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    config = "roaming" if sys.platform == "win32" else "cfg"
+    expected = tmp_path / config / "cast-control" / "owner.lock"
+    assert oa.owner_lock_path() == expected
+    assert oa.socket_path().parent != expected.parent
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "other-run"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "other-local"))
+    assert oa.owner_lock_path() == expected
 
 
 def test_owner_lock_is_exclusive_and_released_on_close(profile):
