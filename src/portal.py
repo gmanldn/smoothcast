@@ -19,6 +19,8 @@ import json
 import math
 import re
 import secrets
+import socket
+import sys
 import threading
 import time
 from typing import Callable
@@ -311,7 +313,15 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
 class _PortalHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
-    allow_reuse_address = True
+    # Winsock SO_REUSEADDR allows a second listener to steal/share a live
+    # port. Room ownership and authentication require exclusive binding.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     request_queue_size = MAX_HTTP_CONNECTIONS
 
     def __init__(self, address, pin: str, dispatch: Callable, *, clock=time.monotonic,
