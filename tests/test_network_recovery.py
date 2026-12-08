@@ -82,7 +82,9 @@ def test_recovery_waits_for_playback_external_cast_transfers_and_reservation(mon
                         lambda _server: flags["transfer"])
     m = recovery.MigrationMonitor(lambda: ({NEW}, NEW))
     stop = Event()
-    check = lambda: recovery.recover_if_idle(m, hosted, owner, stop)
+    def check():
+        return recovery.recover_if_idle(m, hosted, owner, stop)
+
     assert not check()
     assert not check()
     assert not check()
