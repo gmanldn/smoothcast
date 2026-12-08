@@ -16,8 +16,8 @@ from . import closure_evidence as evidence
 
 _SHA = re.compile(r"[0-9a-f]{40}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_MARKER = re.compile(r"(?m)^<!-- sc-acceptance-evidence v1 ([A-Za-z0-9_-]+) -->$")
-_FIELDS = {"issue", "source", "snapshot", "acceptance", "run_id", "required", "reports"}
+_MARKER = re.compile(r"(?m)^<!-- sc-acceptance-evidence v2 ([A-Za-z0-9_-]+) -->$")
+_FIELDS = {"issue", "source", "snapshot", "acceptance", "run_id", "attempt", "required", "reports"}
 _MAX_MARKER = 16384
 
 
@@ -29,6 +29,7 @@ def _validate(record: dict) -> None:
     if (not isinstance(record, dict) or set(record) != _FIELDS
             or type(record["issue"]) is not int or record["issue"] <= 0
             or type(record["run_id"]) is not int or record["run_id"] <= 0
+            or type(record["attempt"]) is not int or record["attempt"] <= 0
             or not all(isinstance(record[key], str) and _SHA.fullmatch(record[key])
                        for key in ("source", "snapshot"))
             or not isinstance(record["acceptance"], str) or not _DIGEST.fullmatch(record["acceptance"])
@@ -42,7 +43,7 @@ def _validate(record: dict) -> None:
 
 
 def make(*, issue: int, source: str, snapshot: str, acceptance: str, run_id: int,
-         required: str, reports: dict) -> dict:
+         attempt: int, required: str, reports: dict) -> dict:
     """Bind the passing selectors to the complete relevant parsed JUnit reports.
 
     Fingerprints include all reported case identities and outcomes, including
@@ -50,6 +51,9 @@ def make(*, issue: int, source: str, snapshot: str, acceptance: str, run_id: int
     This is report-content identity, not a GitHub artifact archive signature.
     The caller must have validated the run and ticket provenance first.
     """
+    if (type(attempt) is not int or attempt <= 0
+            or not isinstance(reports, evidence.SnapshotReports) or reports.attempt != attempt):
+        raise evidence.EvidenceError("missing or mismatched snapshot attempt")
     evidence.check(reports, required)
     lanes = set()
     for platforms, module, _ in evidence.selectors(required):
@@ -60,7 +64,7 @@ def make(*, issue: int, source: str, snapshot: str, acceptance: str, run_id: int
     fingerprints = {lane: hashlib.sha256(_json(sorted(reports[lane]))).hexdigest()
                     for lane in sorted(lanes)}
     result = dict(issue=issue, source=source, snapshot=snapshot, acceptance=acceptance,
-                  run_id=run_id, required=required, reports=fingerprints)
+                  run_id=run_id, attempt=attempt, required=required, reports=fingerprints)
     _validate(result)
     return result
 
@@ -70,7 +74,7 @@ def marker(record: dict) -> str:
     payload = base64.urlsafe_b64encode(_json(record)).decode("ascii").rstrip("=")
     if len(payload) > _MAX_MARKER:
         raise evidence.EvidenceError("acceptance receipt exceeds size budget")
-    return f"<!-- sc-acceptance-evidence v1 {payload} -->"
+    return f"<!-- sc-acceptance-evidence v2 {payload} -->"
 
 
 def read(comment: dict) -> dict:
@@ -87,13 +91,13 @@ def read(comment: dict) -> dict:
         record = json.loads(raw)
     except (ValueError, UnicodeError, binascii.Error) as exc:
         raise evidence.EvidenceError("malformed acceptance receipt") from exc
-    if marker(record) != f"<!-- sc-acceptance-evidence v1 {payload} -->":
+    if marker(record) != f"<!-- sc-acceptance-evidence v2 {payload} -->":
         raise evidence.EvidenceError("non-canonical acceptance receipt")
     return record
 
 
 def revalidate(record: dict, *, issue: int, source: str, snapshot: str, acceptance: str,
-               run_id: int, required: str, reports: dict) -> None:
+               run_id: int, attempt: int, required: str, reports: dict) -> None:
     """Require fresh ticket/run identity and passing original report content.
 
     Callers must separately check owner provenance, source ancestry, current
@@ -101,6 +105,6 @@ def revalidate(record: dict, *, issue: int, source: str, snapshot: str, acceptan
     """
     _validate(record)
     actual = make(issue=issue, source=source, snapshot=snapshot, acceptance=acceptance,
-                  run_id=run_id, required=required, reports=reports)
+                  run_id=run_id, attempt=attempt, required=required, reports=reports)
     if actual != record:
         raise evidence.EvidenceError("stale or mismatched acceptance receipt")
