@@ -2498,6 +2498,7 @@ __SC_PAGE_CSS__
     const hint=node("scBootHint"),retry=node("scBootRetry");
     if(hint){hint.hidden=true;hint.textContent=""}
     if(retry)retry.hidden=true;
+    const reload=node("scBootReload");if(reload)reload.hidden=true;
   }
   window.scBootPending=()=>pending;
   window.scBootShow=()=>{
@@ -2517,6 +2518,7 @@ __SC_PAGE_CSS__
         if(hint){hint.textContent="Still trying to reach your room. You can retry or check the connection below.";hint.hidden=false}
       }
       if(retry)retry.hidden=false;
+      const reload=node("scBootReload");if(reload)reload.hidden=false;
     },30000);
   };
   // #3932: an update restart says so and counts up, so the wait is never an unexplained spinner.
@@ -2537,7 +2539,10 @@ __SC_PAGE_CSS__
     if(!pending)return;
     pending=false;clear();
     // Select the correct pane and restore its scroll before revealing the room.
-    if(!routed){routed=true;if(window.scBootRoute)window.scBootRoute()}
+    if(!routed){
+      routed=true;
+      try{if(window.scBootRoute)window.scBootRoute()}catch(_){/* Optional navigation must never trap the room behind the splash. */}
+    }
     root.classList.remove("sc-boot");
     const splash=node("scBoot");
     if(!splash)return;
@@ -2547,7 +2552,16 @@ __SC_PAGE_CSS__
   };
   window.scBootShow();
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><a id="scBootReload" href="/" style="position:relative;color:inherit;margin:12px auto" hidden>Reload SmoothCast</a><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">(function(){
+  var splash=document.getElementById("scBoot"),retry=document.getElementById("scBootRetry"),reload=document.getElementById("scBootReload");
+  if(window.scBootPending&&window.scBootPending())splash.hidden=false;
+  retry.addEventListener("click",function(){if(typeof window.scRetrySession!=="function")location.reload()});
+  window.addEventListener("error",function(){
+    if(!window.scBootPending||!window.scBootPending())return;
+    splash.hidden=false;
+    reload.hidden=false;
+  });
+})();</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
