@@ -51,7 +51,11 @@ def test_one_shared_definition_serves_the_home_button_and_the_settings_panel():
     page = portal._HTML
     assert page.count("async function scReloadWhenBack(") == 1
     assert "__SC_RELOAD_WHEN_BACK__" not in page and "async function reloadWhenBack" not in page
-    assert "scReloadWhenBack(()=>{busy=false;load()})" in page
+    # The room update button hands one reconcile callback to the shared definition
+    # (rollover fencing, #4804): it clears the busy flag and re-reads the build.
+    assert "scReloadWhenBack(back)" in page
+    back = page[page.index("const back=()=>{"):page.index("scReloadWhenBack(back)")]
+    assert "busy=false" in back and "void load()" in back
     panel = portal_host_maintenance.panel_html()
     assert "scReloadWhenBack(()=>{void loadUpdate()})" in panel
     assert "async function scReloadWhenBack" not in panel and "location.reload(),15000" not in panel
