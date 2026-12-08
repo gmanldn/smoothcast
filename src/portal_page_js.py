@@ -1597,6 +1597,14 @@ function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":
 function renderRecoveryStrip(live,why){
   const strip=$("recoveryStrip");if(!strip)return;
   if(live){if(!strip.hidden)strip.hidden=true;return}
+  // The startup splash is hidden after joining. Reuse the same strip and
+  // listeners outside the pane selector, immediately before the dashboard.
+  // During initial connection/rejoin it belongs back inside the splash.
+  const dashboard=$("dashboard"),boot=$("scBoot");
+  if(dashboard&&!dashboard.hidden&&!window.scBootPending?.()){
+    if(dashboard.parentNode&&strip.parentNode!==dashboard.parentNode)
+      dashboard.parentNode.insertBefore(strip,dashboard);
+  }else if(boot&&strip.parentNode!==boot)boot.appendChild(strip);
   const updating=scRecovery.update==="restarting",target=scRecovery.target_version;
   const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Can't reach SmoothCast";
   setText($("recoveryLine"),head+(lastRoomStatusAt?" · last update "+downFor(Date.now()-lastRoomStatusAt)+" ago":"")+". Showing the room as it was.");
