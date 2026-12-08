@@ -415,6 +415,8 @@ def _main(argv: list[str] | None = None) -> int:
         if label:
             print(f"SmoothCast v{label}")
             return 0
+        print("SmoothCast: installed/running version could not be verified.", file=sys.stderr)
+        return 1
     # A new operator launch must not delegate freshness to a stale installed
     # updater or reactivate the old primary before selecting the remote build.
     # Internal activation/handoff children must never repeat this transaction.
