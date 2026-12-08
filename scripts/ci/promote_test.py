@@ -486,6 +486,11 @@ def qualification_due(repo: str, sha: str, run_id: int, event: str, now: float,
                 isinstance(job, dict) and job.get("conclusion") in ("cancelled", "timed_out")
                 for job in jobs)
             attempts.append((row, incomplete))
+            # One completed deterministic attempt or two incomplete attempts
+            # already prove this exact SHA is not due. Do not spend another
+            # API request per historical no-op tick once the verdict is fixed.
+            if not incomplete or len(attempts) >= 2:
+                return False, "unchanged snapshot already attempted; await new develop or manual retry"
     if not attempts:
         return True, "unattempted snapshot; no cooldown"
     if len(attempts) == 1 and attempts[0][1]:
