@@ -36,7 +36,7 @@ gap:4px;padding:12px;text-align:center;color:#eef3fa;background:linear-gradient(
 #livePoster .lp-card[hidden]{display:none}
 #livePoster .lp-card strong,#livePoster .lp-card span{position:relative;z-index:1}
 #playback .np-description{position:relative;isolation:isolate;min-width:0}
-#playback .np-brand{position:absolute;inset:0;overflow:hidden;z-index:-1;pointer-events:none;opacity:.13;mask-image:linear-gradient(90deg,transparent,#000)}
+#playback .np-brand{position:absolute;inset:0;overflow:hidden;z-index:-1;pointer-events:none;opacity:.13;mask-image:linear-gradient(90deg,transparent,currentColor)}
 #playback .np-brand .sc-cityscape{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #playback .np-brand-mark{position:absolute;right:5%;bottom:12%;width:16%;opacity:.35}
 #playback .np-brand-mark svg{width:100%;height:auto}

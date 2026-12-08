@@ -75,3 +75,11 @@ def test_standalone_pages_use_canonical_marks():
     for scope in ("scScreenJoin", "scScreenStart"):
         assert screen.count(smoothcast_assets.brand_svg(scope)) == 1
     assert "__SC_SCREEN_" not in screen
+
+
+def test_live_brand_instance_has_independent_svg_ids():
+    import portal_live_poster
+
+    assert "scLiveBlue" in smoothcast_assets.brand_svg("scLive")
+    assert 'id="scLiveBrand"' in portal_live_poster.panel_html()
+    assert 'data-sc-scene="live"' in portal_live_poster.panel_html()

@@ -172,5 +172,5 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             return None
         cache._save(target, data)
         return portal_cover.Art(data, mime) if not cancelled() else None
-    except Exception:  # optional metadata must never interrupt playback
+    except Exception:  # noqa: BLE001 - optional metadata must never interrupt playback
         return None
