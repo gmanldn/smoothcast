@@ -16,6 +16,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -79,6 +80,18 @@ def _mentions(value: object) -> bool:
     return False
 
 
+def _reject(reason: str) -> None:
+    """Record a forbidden decoy touch, then refuse it.
+
+    Recording first keeps ``assert_decoy_untouched`` and the post-mortem happy;
+    raising afterwards makes the trap fire on every host. On Windows a zeroed
+    mode is not an access-denial mechanism, so an audit hook that only records
+    lets a decoy touch through unnoticed (#4723).
+    """
+    _TRAP.hits.append(reason)
+    raise PermissionError(f"decoy checkout was touched: {reason}")
+
+
 def _audit(event: str, args: tuple) -> None:
     if not _TRAP.active:
         return
@@ -88,9 +101,9 @@ def _audit(event: str, args: tuple) -> None:
         executable, argv, cwd, env = args
         _TRAP.spawns.append([str(a) for a in argv])
         if _mentions(executable) or _mentions(argv) or _mentions(cwd) or _mentions(env):
-            _TRAP.hits.append(f"spawn {argv!r} cwd={cwd!r}")
+            _reject(f"spawn {argv!r} cwd={cwd!r}")
     elif event in _FS_EVENTS and _mentions(args):
-        _TRAP.hits.append(f"{event} {args[:1]!r}")
+        _reject(f"{event} {args[:1]!r}")
 
 
 sys.addaudithook(_audit)
@@ -388,10 +401,22 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
 
 
 def test_8_trap_is_live(decoy):
-    """Guard the guard: the booby trap must actually fire (otherwise the suite proves nothing)."""
+    """Guard the guard: the trap must fire for list, open and spawn on every host (#4723).
+
+    A zeroed POSIX mode is not access denial on Windows, so the audit hook must
+    itself raise; assert each forbidden channel is refused and recorded.
+    """
     with pytest.raises(PermissionError):
         (decoy / "setup").iterdir().__next__()
     assert any("os.listdir" in h or "os.scandir" in h for h in _TRAP.hits), _TRAP.hits
+    _TRAP.hits.clear()
+    with pytest.raises(PermissionError):
+        (decoy / "setup" / "auto_update.py").read_bytes()
+    assert any(h.startswith("open") for h in _TRAP.hits), _TRAP.hits
+    _TRAP.hits.clear()
+    with pytest.raises(PermissionError):
+        subprocess.Popen([sys.executable, "-c", "pass"], cwd=str(decoy))
+    assert any(h.startswith("spawn") for h in _TRAP.hits), _TRAP.hits
     _TRAP.hits.clear()
 
 
