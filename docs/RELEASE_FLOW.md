@@ -88,10 +88,19 @@ gates, delays or reverts a `develop` push:
 
 - **Half-hour batch cycles.** The default branch is develop. Every develop push
   starts a cheap planning tick (#3766); the cron at minutes 07 and 37 UTC is only
-  the fallback (GitHub fired it 6-8 hours apart). Ticks queue in one concurrency
-  group, so later ticks coalesce to the newest push. One qualification
-  runs at a time and always finishes. A prior actual start within 30 minutes
-  defers admission; already-promoted or already-attempted unchanged snapshots
+  the fallback (GitHub fired it 6-8 hours apart). Ordinary ticks queue in one concurrency group and coalesce to the newest push.
+  Owner-approved adaptive recovery (8 December 2026): one additional fixed
+  recovery slot may admit a newer descendant only after the older run's
+  completed portable/Verify evidence proves a new failing ID outside the
+  approved baseline or an unexcusable mandatory failure. Unknown, missing
+  and potentially baseline-known red never open recovery. Strict candidates
+  reject any failed required job. Both slots preserve running work and
+  exact-SHA JUnit; recovery cannot recurse or repeat an attempted snapshot.
+  A separate FIFO writer serialises promotion and incomplete-red reports;
+  an obsolete red cannot reopen a blocker after a newer promotion. The
+  ordinary slot retains the 30-minute actual-start budget and defers while
+  recovery is active; the proven-red recovery exception bypasses that delay
+  once. A prior ordinary actual start within 30 minutes defers admission; already-promoted or already-attempted unchanged snapshots
   skip the expensive lanes. Manual dispatch permits retry of an unchanged red
   snapshot subject to the same cooldown. New commits do not invalidate a pinned
   ancestor: the entire green snapshot is promoted together. The cheap planning
