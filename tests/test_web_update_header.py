@@ -56,6 +56,12 @@ BLOCK
   assert.equal(btn.textContent,"Check for updates");
   assert.equal(btn.dataset.action,undefined); // not a playback transport action
   assert.equal(btn.dataset.updateAction,"check");
+  const healthyTick=ticks.find(([,ms])=>ms===5000)[0];
+  const initialRequests=paths.length;
+  now+=4999; healthyTick(); await new Promise(setImmediate);
+  assert.equal(paths.length,initialRequests,"healthy cadence must not overpoll");
+  now+=1; healthyTick(); healthyTick(); await new Promise(setImmediate);
+  assert.equal(paths.length,initialRequests+1,"five-second cadence coalesces concurrent ticks");
   await btn.click();
   assert.deepEqual(sent,[["/api/update",{action:"check"}]]);
   payload={ok:true,state:"available",can_start:false,home:{headline:"Update ready",action:null}};
@@ -75,14 +81,17 @@ BLOCK
   assert.equal(btn.dataset.statusDetail,"Reconnecting");
   assert.match(btn.textContent,/Update status unavailable/);
   assert.match(attributes["aria-label"],/retry after reconnecting/);
-  const idleTick=ticks.find(([,ms])=>ms===15000)[0];
+  const idleTick=healthyTick;
   payload={ok:true,state:"available",can_start:true,home:{headline:"Update ready",restarts:true}};
-  now+=15001; idleTick(); await new Promise(setImmediate);
+  const failedRequests=paths.length;
+  now+=19999; idleTick(); await new Promise(setImmediate);
+  assert.equal(paths.length,failedRequests,"failure backoff remains twenty seconds");
+  now+=1; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Update and restart page");
   payload={ok:true,state:"deferred",can_start:true,needs_restart:true,auto_restart:true,casting:true,
     candidate_label:"v2.6.527",home:{headline:"Update prepared"}};
-  now+=15001; idleTick(); await new Promise(setImmediate);
+  now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,true);
   assert.equal(btn.dataset.updateReady,"queued");
@@ -92,7 +101,7 @@ BLOCK
   assert.match(btn.title,/v2.6.527/);
   assert.equal(sent.length,1); // passive indicator never requests a restart
   payload={...payload,casting:false};
-  now+=15001; idleTick(); await new Promise(setImmediate);
+  now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.disabled,true);
@@ -100,12 +109,12 @@ BLOCK
   await btn.click();
   assert.equal(sent.length,1,"automatic restart status remains passive while idle");
   csrf="";config={build:"new"};
-  now+=15001; idleTick(); await new Promise(setImmediate);
+  now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(paths.at(-1),"/api/config");
   assert.deepEqual(builds,["new"]);
   document.hidden=true;
   const before=paths.length;
-  now+=15001; idleTick(); await new Promise(setImmediate);
+  now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(paths.length,before);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("PAYLOAD", json.dumps(payload)).replace("BLOCK", block)
