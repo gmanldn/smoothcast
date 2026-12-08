@@ -49,6 +49,7 @@ jobs:
     outputs:
       qualify: ${{ steps.plan.outputs.qualify }}
       previous_test: ${{ steps.plan.outputs.previous_test }}
+      browser_weights: ${{ steps.browser-history.outputs.weights }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +63,25 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/promote_test.py plan --sha "$GITHUB_SHA" --cadence | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Load bounded historical browser timings (scheduling only)
+        id: browser-history
+        if: steps.plan.outputs.qualify == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          weights='{}'
+          # Public repo artifacts are never executed. One bounded lookup/download,
+          # and any missing or malformed history simply retains round-robin.
+          previous="$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=browser-timing-profile&per_page=10" --jq '[.artifacts[] | select(.expired == false and .size_in_bytes <= 65536 and .workflow_run.head_branch == "develop")] | sort_by(.created_at) | last | .workflow_run.id // empty' || true)"
+          if [[ "$previous" =~ ^[0-9]+$ ]] && [ "$previous" != "$GITHUB_RUN_ID" ]; then
+            if timeout 15s gh run download "$previous" --repo "$GITHUB_REPOSITORY" --name browser-timing-profile --dir "$RUNNER_TEMP/browser-history"; then
+              weights="$(python3 -c 'import pathlib,sys,json; from scripts.ci.major_browser_smoke import timing_weights; p=pathlib.Path(sys.argv[1]); print(json.dumps(timing_weights(p.read_text(encoding="utf-8")) if p.stat().st_size <= 16384 else {},separators=(",",":")))' "$RUNNER_TEMP/browser-history/timings.json" || echo '{}')"
+            fi
+          fi
+          printf 'weights=%s\n' "$weights" >> "$GITHUB_OUTPUT"
+          echo "Browser timing estimates (seconds, scheduling only): $weights" >> "$GITHUB_STEP_SUMMARY"
 
   # Close finished tickets from THIS snapshot's own evidence (#3766), once its suites
   # finished, instead of the last promoted test tip (which may lag thousands of
@@ -154,6 +174,8 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
       - name: Run one complete partition of browser journeys
+        env:
+          SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -194,6 +216,7 @@ jobs:
       - name: Require complete exact-SHA browser evidence
         env:
           SHARDS: ${{ needs.browser-shards.result }}
+          SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
         run: |
           set -euo pipefail
           status=0
@@ -212,6 +235,22 @@ jobs:
           name: browser-journeys-${{ github.sha }}
           path: ${{ runner.temp }}/browser-journeys.xml
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Export timing estimates from existing combined JUnit
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/browser-journeys.xml" ]; then
+            python3 scripts/ci/major_browser_smoke.py --export-timings "$RUNNER_TEMP/browser-journeys.xml" > "$RUNNER_TEMP/timings.json"
+          fi
+      - name: Preserve scheduling history (not test evidence)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-timing-profile
+          path: ${{ runner.temp }}/timings.json
+          if-no-files-found: ignore
+          overwrite: true
           retention-days: 30
 
   # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
