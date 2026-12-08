@@ -382,7 +382,7 @@ class ReceiverDirectory:
             targets = self._targets()
             host = _private_ipv4(targets.device) if not targets.device_uuid else None
             if host is not None:
-                self._attach_saved(cast_address(host, DEFAULT_CAST_PORT))
+                self._attach_saved(cast_address(host, DEFAULT_CAST_PORT), targets)
         # An attached receiver does not imply a populated catalogue.
         self.refresh()
 
@@ -400,12 +400,23 @@ class ReceiverDirectory:
         if len(matches) + len(dlna_matches) != 1:
             return
         if matches:
-            self._attach_saved(cast_address(matches[0].host, matches[0].port))
+            self._attach_saved(cast_address(matches[0].host, matches[0].port), targets)
         else:
-            self._attach_saved(dlna_matches[0].key)
+            self._attach_saved(dlna_matches[0].key, targets)
 
-    def _attach_saved(self, address: str) -> None:
+    def _attach_saved(self, address: str, expected: settings.TargetSettings) -> None:
+        with self._lock:
+            if self._closing:
+                return
         port = self._make_port(address)
-        if not self.owner.attach(port):
-            # Selection or shutdown may have won the ownership race.
+        # Adapter creation can block. Recheck the saved identity and directory
+        # lifetime before publishing it, serialized with explicit selection.
+        with self._selection_lock, self._lock:
+            current = self._targets()
+            attached = (
+                not self._closing
+                and (current.device, current.device_uuid) == (expected.device, expected.device_uuid)
+                and self.owner.attach(port)
+            )
+        if not attached:
             self._retire(port)

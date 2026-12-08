@@ -42,6 +42,8 @@ ADVISORY_JOBS = frozenset({
     # The aggregate browser gate remains authoritative for strict qualification.
     *BROWSER_SHARD_JOBS,
     "Strict release qualification verdict", "Promote test or record red",
+    "Early portable rejection proof", "Dispatch recovery for definitively red candidate",
+    "Record incomplete qualification (no promotion)",
     "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
 })
 

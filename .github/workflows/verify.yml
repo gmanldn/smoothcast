@@ -28,7 +28,7 @@ env:
 
 # Manual diagnostic runs are coalesced by ref; they never gate development.
 concurrency:
-  group: smoothcast-verify-${{ github.workflow }}-${{ github.ref }}
+  group: smoothcast-verify-${{ github.workflow }}-${{ github.ref }}${{ inputs.lane == 'full' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
