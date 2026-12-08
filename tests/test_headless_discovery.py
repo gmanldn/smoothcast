@@ -589,3 +589,37 @@ def test_close_invalidates_pending_discovery_and_queued_refresh(late):
         jobs[0][1]("late failure")
     d.refresh()
     assert len(jobs) == 1 and d.rows() == [] and not published
+
+
+@pytest.mark.parametrize("manual", [True, False])
+@pytest.mark.parametrize("invalidate", ["close", "identity"])
+def test_restore_rechecks_saved_identity_and_lifetime_after_port_creation(manual, invalidate):
+    cfg = {"device": "192.168.1.40" if manual else "Living Room",
+           "device_uuid": "" if manual else "u-1"}
+    d, owner, _, saved, ports = make(devices=((), ()) if manual else ((TV,), ()), cfg=cfg)
+    factory = d._port_factory
+    retired = []
+
+    def make_candidate(address):
+        candidate = factory(address)
+        candidate.close_idle = lambda: retired.append(candidate.name)
+        candidate.close = lambda: pytest.fail("unattached candidate must not send STOP")
+        if invalidate == "close":
+            d.close()
+        else:
+            cfg.update(device="Different receiver", device_uuid="u-other")
+        return candidate
+
+    d._port_factory = make_candidate
+    d.restore()
+    assert len(ports) == 1
+    assert retired == [ports[0].name]
+    assert not owner.has_receiver and not saved
+
+
+def test_restore_after_directory_close_does_not_construct_manual_receiver():
+    d, owner, _, saved, ports = make(
+        devices=((), ()), cfg={"device": "192.168.1.40", "device_uuid": ""})
+    d.close()
+    d.restore()
+    assert not ports and not owner.has_receiver and not saved
