@@ -210,7 +210,7 @@ def test_shards_partition_every_gate_file_exactly_once():
 def test_shard_success_is_not_release_sign_off(monkeypatch, tmp_path, capsys):
     assert _main(monkeypatch, tmp_path, _Run(), ("--shard", "1")) == 0
     out = capsys.readouterr().out
-    assert "SHARD 1/4 OK" in out and "not release sign-off" in out and " PASS " not in out
+    assert f"SHARD 1/{smoke.BROWSER_SHARDS} OK" in out and "not release sign-off" in out and " PASS " not in out
 
 
 def _shard_evidence(tmp_path, monkeypatch):
@@ -291,24 +291,24 @@ def test_weighted_browser_shards_balance_longest_files_first(monkeypatch):
     costs = dict(zip(files, [90, 80, 70, 60, 60, 50, 40, 30]))
     monkeypatch.setattr(smoke, "gate_files", lambda: files)
     monkeypatch.delenv("SMOOTHCAST_BROWSER_WEIGHTS", raising=False)
-    unweighted = [sum(costs[file] for file in smoke.shard_files(i)) for i in range(1, 5)]
+    unweighted = [sum(costs[file] for file in smoke.shard_files(i, count=4)) for i in range(1, 5)]
     monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS",
                        json.dumps({Path(file).stem: value for file, value in costs.items()}))
-    groups = [smoke.shard_files(i) for i in range(1, 5)]
+    groups = [smoke.shard_files(i, count=4) for i in range(1, 5)]
     assert sorted(file for group in groups for file in group) == sorted(files)
     assert max(sum(costs[file] for file in group) for group in groups) < max(unweighted)
-    assert groups == [smoke.shard_files(i) for i in range(1, 5)]
+    assert groups == [smoke.shard_files(i, count=4) for i in range(1, 5)]
 
 
 def test_timing_history_is_optional_and_bounded(monkeypatch):
     monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS", '{"test_missing":100,"test_bad":NaN}')
-    assert smoke.shard_files(1) == smoke.gate_files()[::4]
+    assert smoke.shard_files(1) == smoke.gate_files()[::smoke.BROWSER_SHARDS]
     assert smoke.timing_weights('{"test_a":1.5,"test_b":-1,"test_c":true,"test_d":1e99}') == {"test_a":1.5}
     assert smoke.timing_weights("invalid") == {}
     assert smoke.timing_weights(" " * 16385) == {}
 
 
-def test_timing_export_excludes_red_or_skipped_modules(tmp_path):
+def test_timing_export_includes_red_costs_but_excludes_skipped_modules(tmp_path):
     import json
 
     report = tmp_path / "combined.xml"
@@ -317,4 +317,4 @@ def test_timing_export_excludes_red_or_skipped_modules(tmp_path):
                       '<testcase classname="tests.test_red" name="test_bad" time="0.1"><failure/></testcase>'
                       '<testcase classname="tests.test_skip" name="test_skip" time="0"><skipped/></testcase>'
                       '</testsuite>', encoding="utf-8")
-    assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5}
+    assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5, "test_red": 0.1}
