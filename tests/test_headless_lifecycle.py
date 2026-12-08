@@ -17,11 +17,14 @@ def isolated_shutdown_state(tmp_path, monkeypatch):
     xdg, roaming = tmp_path / "xdg", tmp_path / "roaming"
     monkeypatch.setenv("XDG_STATE_HOME", str(xdg))
     monkeypatch.setenv("APPDATA", str(roaming))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "legacy-cache"))
     expected = (roaming if sys.platform == "win32" else xdg) / paths.APP_DIR
     assert paths.state_dir() == expected
     ledger = shutdown_plan.ShutdownLedger()
     assert ledger.path == expected / "shutdown.json"
     assert not ledger.path.exists()
+    assert ledger._legacy_path == tmp_path / "legacy-cache" / "smoothcast" / "shutdown.json"
+    assert not ledger._legacy_path.exists()
     return ledger
 
 
