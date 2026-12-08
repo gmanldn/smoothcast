@@ -77,9 +77,12 @@ def test_stale_deferrals_are_reported(tmp_path):
     assert bc.stale_deferrals(ledger, max_age=10**12) == []
 
 
-def test_timer_units_run_consume_and_are_bounded():
+def test_timer_units_reconcile_hosted_evidence_and_are_bounded():
     service, tmr = timer.units(Path("/r"), interval_min=30)
-    assert "batch_certify.py consume" in service and "Nice=19" in service
+    command = next(line for line in service.splitlines() if line.startswith("ExecStart="))
+    assert command.endswith("/scripts/ci/batch_certify.py reconcile-hosted")
+    assert " consume" not in command and "pytest" not in command
+    assert "Nice=19" in service and "TimeoutStartSec=900" in service
     assert "OnUnitActiveSec=30min" in tmr and "Persistent=true" in tmr
 
 
