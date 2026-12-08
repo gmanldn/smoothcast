@@ -910,6 +910,43 @@ def cmd_seed(args) -> int:
     return 0
 
 
+def strict_red_report(args, sha: str, incomplete: list[str]) -> qb.Verdict:
+    """Explain a strict refusal, without using diagnostics as acceptance evidence."""
+    from release_qualification import macos_native_advisory
+
+    reasons = ["strict mode: every required lane must pass", *incomplete]
+    try:
+        attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+        if type(args.run_id) is not int or args.run_id <= 0 or attempt <= 0:
+            raise PromoteError("strict rejection run identity unavailable")
+        endpoint = f"repos/{args.repo}/actions/runs/{args.run_id}"
+
+        def check_identity():
+            run = api(endpoint)
+            if (not isinstance(run, dict) or run.get("id") != args.run_id
+                    or run.get("head_sha") != sha or run.get("head_branch") != DEVELOP
+                    or run.get("run_attempt") != attempt):
+                raise PromoteError("strict rejection run identity mismatch")
+
+        check_identity()
+        jobs = strict_run_jobs(args.repo, args.run_id, attempt, sha)
+        source = read_at(sha, "src/version.py")
+        if source is None:
+            raise PromoteError("strict rejection candidate version unavailable")
+        advisory = macos_native_advisory(version_label(source).removeprefix("v"))
+        details = qb.strict_required_failures(jobs, macos_advisory=advisory)
+        required = set(qb.STRICT_RELEASE_JOBS)
+        details.extend(f"{job}: {result}" for job, result in sorted(qb.gating_jobs(jobs).items())
+                       if job not in required and result in ("failure", "cancelled", "timed_out"))
+        check_identity()
+        reasons.extend(details)
+        if advisory:
+            reasons.append("Native macOS qualification deferred under #4754; not a pass")
+    except (KeyError, OSError, TypeError, ValueError, PromoteError):
+        reasons.append("Exact-attempt job diagnostics unavailable or stale; see the linked run")
+    return qb.Verdict(False, reasons)
+
+
 def cmd_red(args) -> int:
     sha, repo = _check_sha(args.sha), args.repo
     lanes = parse_lanes(args.lane)
@@ -925,7 +962,9 @@ def cmd_red(args) -> int:
     incomplete = [f"{name}: {result}; no qualification evidence"
                   for name, result in sorted(lanes.items())
                   if result not in ("success", "failure")]
-    if incomplete:
+    if args.strict:
+        verdict = strict_red_report(args, sha, incomplete)
+    elif incomplete:
         verdict = qb.Verdict(False, incomplete)
     else:
         verdict = judge(args, sha, test, lanes) if args.run_id is not None and args.evidence_dir else None

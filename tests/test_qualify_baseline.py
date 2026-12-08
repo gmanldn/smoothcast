@@ -260,6 +260,68 @@ def test_judge_strict_or_no_evidence_or_non_failure_lane_never_passes(monkeypatc
         pt.judge(_args(), "s", "t", {"regressions": "cancelled", "verify": "success"})
 
 
+@pytest.mark.parametrize("minor,patch,advisory", [(6, 742, True), (7, 0, True), (7, 1, False)])
+def test_strict_red_report_preserves_exact_job_failures(monkeypatch, minor, patch, advisory):
+    sha = "a" * 40
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    identity = {"id": 7, "head_sha": sha, "head_branch": "develop", "run_attempt": 2}
+    calls = []
+
+    def get(endpoint):
+        calls.append(endpoint)
+        return identity
+
+    monkeypatch.setattr(pt, "api", get)
+    jobs = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
+    jobs[WIN] = "failure"
+    jobs[MAC] = "failure"
+    jobs["Verify / Ruff lint"] = "failure"
+    jobs[qb.MACOS_ADVISORY_JOB] = "failure"
+
+    def job_list(repo, run, attempt, candidate):
+        assert (repo, run, attempt, candidate) == ("o/r", 7, 2, sha)
+        return jobs
+
+    monkeypatch.setattr(pt, "strict_run_jobs", job_list)
+    monkeypatch.setattr(pt, "read_at", lambda rev, path: f"MAJOR = 2\nMINOR = {minor}\nPATCH = {patch}\n")
+    result = pt.strict_red_report(_args(strict=True), sha, ["verify: cancelled"])
+    assert not result.ok and not result.new
+    assert f"{WIN}: failure" in result.reasons
+    assert "Verify / Ruff lint: failure" in result.reasons
+    assert (f"{MAC}: failure" in result.reasons) is not advisory
+    assert f"{qb.MACOS_ADVISORY_JOB}: failure" not in result.reasons
+    assert "verify: cancelled" in result.reasons
+    assert calls == ["repos/o/r/actions/runs/7"] * 2
+
+
+@pytest.mark.parametrize("stale_at", [1, 2])
+def test_strict_red_report_does_not_attribute_stale_job_metadata(monkeypatch, stale_at):
+    sha = "a" * 40
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    identity = {"id": 7, "head_sha": sha, "head_branch": "develop", "run_attempt": 2}
+    calls = []
+
+    def get(_endpoint):
+        calls.append(1)
+        return dict(identity, run_attempt=3) if len(calls) == stale_at else identity
+
+    monkeypatch.setattr(pt, "api", get)
+    monkeypatch.setattr(pt, "strict_run_jobs", lambda *args: {WIN: "failure"})
+    monkeypatch.setattr(pt, "read_at", lambda *args: "MAJOR = 2\nMINOR = 7\nPATCH = 0\n")
+    verdict = pt.strict_red_report(_args(strict=True), sha, [])
+    assert not verdict.ok
+    assert any("unavailable or stale" in reason for reason in verdict.reasons)
+    assert f"{WIN}: failure" not in verdict.reasons
+
+
+def test_strict_red_report_without_attempt_remains_red(monkeypatch):
+    monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
+    monkeypatch.setattr(pt, "api", lambda *args: pytest.fail("no identity, no API lookup"))
+    verdict = pt.strict_red_report(_args(strict=True), "a" * 40, [])
+    assert not verdict.ok and not verdict.new
+    assert any("unavailable or stale" in reason for reason in verdict.reasons)
+
+
 def test_issue_body_lists_new_ids_bounded_and_the_reasons():
     new = {LINUX: [f"m::t{i}" for i in range(60)]}
     body = pt.issue_body(sha="1" * 40, test="2" * 40, behind=3, run_url="u", lanes={"verify": "failure"},
