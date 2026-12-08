@@ -32,6 +32,7 @@ class Ticket:
     dependencies: frozenset[int]
     dependencies_reviewed: bool
     receipt: Receipt | None = None
+    affected_tests: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,8 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
 
     The already_staged set must come from a verified base inventory, not a label.
     The caller must account for every integrated source change and must establish
-    dependencies with reviewed provenance. Path overlap is an additional fence,
+    dependencies with reviewed provenance, including transitive affected-test scope.
+    Path and affected-test overlap are additional fences,
     not proof that disjoint changes are independent. Unknown scope blocks all
     later tickets because independence cannot be demonstrated.
     """
@@ -72,17 +74,26 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
     accepted = set(already_staged)
     held: dict[int, str] = {}
     blocked_paths: set[str] = set()
+    blocked_tests: set[str] = set()
     unknown_scope = False
     previous = base
     for item in inventory:
         receipt = item.receipt
-        valid_scope = bool(item.paths) and all(_valid_path(path) for path in item.paths)
+        valid_paths = bool(item.paths) and all(_valid_path(path) for path in item.paths)
+        tests = item.affected_tests
+        valid_tests = tests is not None and all(
+            test.strip() and test != "*" and all(ord(c) >= 32 for c in test)
+            for test in tests
+        )
+        valid_scope = valid_paths and valid_tests
         if (not _SHA.fullmatch(item.source) or item.source == previous
                 or not is_ancestor(previous, item.source) or not is_ancestor(item.source, snapshot)):
             raise ValueError("inventory is not in integrated source order")
         previous = item.source
-        if not valid_scope:
+        if not valid_paths:
             reason = "unknown or invalid changed-path scope"
+        elif not valid_tests:
+            reason = "unknown or invalid affected-test scope"
         elif unknown_scope:
             reason = "earlier change has unknown scope"
         elif item.dependencies_reviewed is not True:
@@ -91,6 +102,8 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
             reason = "dependencies not staged: " + ",".join(map(str, sorted(item.dependencies - accepted)))
         elif item.paths & blocked_paths:
             reason = "overlap with withheld source: " + ",".join(sorted(item.paths & blocked_paths))
+        elif tests is not None and tests & blocked_tests:
+            reason = "overlap with withheld affected tests: " + ",".join(sorted(tests & blocked_tests))
         elif (not _DIGEST.fullmatch(item.acceptance) or receipt is None or receipt.passed is not True
               or type(receipt.run_id) is not int or receipt.run_id <= 0
               or receipt.source != item.source or receipt.snapshot != snapshot
@@ -101,8 +114,9 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
             accepted.add(item.issue)
             continue
         held[item.issue] = reason
-        if valid_scope:
+        if valid_scope and tests is not None:
             blocked_paths.update(item.paths)
+            blocked_tests.update(tests)
         else:
             unknown_scope = True
     return Plan(base, snapshot, tuple(selected), held)
