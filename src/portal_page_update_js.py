@@ -95,19 +95,22 @@ JS = r"""(function(){
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
+    const session=csrf;
     let settle;window.scUpdateInflight=new Promise(done=>{settle=done});
     const controller=new AbortController();
     const deadline=setTimeout(()=>controller.abort(),8000);
     try{
-      if(!csrf){
+      if(!session){
         const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(r.ok){updateFailures=0;reloadForChangedBuild(await r.json())}
+        if(session!==csrf)return;
+        if(r.ok){const d=await r.json();if(session!==csrf)return;updateFailures=0;reloadForChangedBuild(d)}
         else updateFailures=Math.min(updateFailures+1,3);
         return;
       }
       const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
-      updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       const d=await r.json();
+      if(session!==csrf)return;
+      updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
       if(reloadForChangedBuild(d))return;
       show(r.ok?d:null);
@@ -115,10 +118,15 @@ JS = r"""(function(){
         // A restarted host may have invalidated the old session. Check the
         // public build endpoint rather than depending on room traffic.
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(config.ok)reloadForChangedBuild(await config.json());
+        if(config.ok){const data=await config.json();if(session===csrf)reloadForChangedBuild(data)}
       }
-    }catch(_){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}
-    finally{if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
+    }catch(_){if(session===csrf){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}}
+    finally{
+      if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
+      // A refresh can restore a session while the public identity read is
+      // still pending. Immediately reconcile the new session, not its old backoff.
+      if(session!==csrf)window.updateTick();
+    }
   }
   // A response may overlap an older status poll. Wait for that bounded
   // poll, then reconcile with a new GET instead of replaying the command.
@@ -163,9 +171,10 @@ JS = r"""(function(){
     }
   });
   // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
-  let last=-Infinity;
+  let last=-Infinity,lastSession=null;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
+    if(lastSession!==csrf){lastSession=csrf;last=-Infinity;updateFailures=0}
     const n=Date.now();if(n-last<(updateFailures?Math.min(60000,10000*2**updateFailures):5000))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
