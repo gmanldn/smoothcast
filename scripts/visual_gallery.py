@@ -112,6 +112,34 @@ def pixel_review_required(baselines: Path, rules: dict) -> bool:
     return status == "approved" or any(baselines.glob("*.png"))
 
 
+class _StaticUploads:
+    """One in-flight incoming transfer, for the Queue pane screenshot.
+
+    ``portal.py`` projects ``room_transfers`` from the server's uploads manager
+    on every status build, so injecting them through the dispatch override is
+    discarded. Seed the manager instead: a real incoming row then renders and
+    the frozen queue contract (transfer row plus accepted items) is exercised.
+    """
+
+    def __init__(self, row: dict):
+        self._row = row
+
+    def room_transfers(self) -> list[dict]:
+        return [dict(self._row)]
+
+    def room_queue_receipts(self, live_ids) -> dict:
+        return {}
+
+    def sweep_stale(self) -> None:
+        return None
+
+    def revoke_owner_keys(self, keys) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
 def render_web(out: Path) -> None:
     """Use the production room; freeze test data, never contact a real receiver."""
     from playwright.sync_api import sync_playwright
@@ -119,7 +147,10 @@ def render_web(out: Path) -> None:
 
     rules = contract()
     queue = [{"id": hashlib.sha256(t.encode()).hexdigest()[:16], "title": t, "duration": s, "media_kind": k} for t, k, s in QUEUE]
-    rig = PortalRig(queue=queue)
+    uploads = _StaticUploads({"id": "visual-upload", "title": "Incoming clip", "stage": "receiving",
+                              "received": 5000000, "committed": 4000000, "size": 10000000,
+                              "media_kind": "video", "intent": "queue"})
+    rig = PortalRig(queue=queue, uploads=uploads)
     rig.server.pin_required = False
     rig.server.room.set_name("Lounge")
     fallback = rig.server.dispatch
@@ -132,10 +163,7 @@ def render_web(out: Path) -> None:
                 "media_kind": "video", "rate": 1.0, "volume": 42, "queue": queue, "queue_total": len(queue),
                 "queue_revision": 7, "active": True, "busy": False, "can_stop": True, "can_play_pause": True,
                 "can_seek": True, "length_label": "9:56", "session_id": "a" * 32, "revision": 3,
-                "network_activity": [], "library_copies": [],
-                "room_transfers": [{"id": "visual-upload", "title": "Incoming clip", "stage": "receiving",
-                                    "received": 5000000, "committed": 4000000, "size": 10000000,
-                                    "media_kind": "video", "intent": "queue"}]}
+                "network_activity": [], "library_copies": []}
 
     rig.server.dispatch = dispatch
     origin = f"http://{rig.host}"
