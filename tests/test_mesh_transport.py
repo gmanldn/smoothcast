@@ -54,7 +54,15 @@ def serve(monkeypatch):
                 self.end_headers()
                 self.wfile.write(payload)
 
-        server = HTTPServer(("127.0.0.1", 0), Handler)
+        ready = threading.Event()
+
+        class ReadyServer(HTTPServer):
+            def service_actions(self):
+                # The first serve_forever iteration proves that the worker is
+                # actually servicing the listener, not just scheduled to start.
+                ready.set()
+
+        server = ReadyServer(("127.0.0.1", 0), Handler)
         cert, key, *_ = identity
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
@@ -64,6 +72,7 @@ def serve(monkeypatch):
                                   daemon=True)
         worker.start()
         running.append((server, worker))
+        assert ready.wait(3), f"TLS fixture accept loop not ready for {endpoint.address}"
         return requests
 
     yield start
@@ -75,11 +84,12 @@ def serve(monkeypatch):
 
 def test_pin_authenticates_native_peer_after_address_change(serve, identities):
     approved, _ = identities
-    for address in ("192.168.1.10", "192.168.2.10"):
+    for index, address in enumerate(("192.168.1.10", "192.168.2.10"), 1):
         endpoint = PeerEndpoint(address, 8888)
         requests = serve(endpoint, approved)
         conn = NativePeerConnection(endpoint, approved[2], approved[3])
-        assert conn.post_json("pair", {"challenge": "test"}) == {"paired": True}
+        assert conn.post_json("pair", {"challenge": "test"}) == {"paired": True}, address
+        assert len(requests) == index, address
     assert requests == [("/mesh/v1/pair", {"challenge": "test"})] * 2
 
 
