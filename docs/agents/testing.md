@@ -71,12 +71,7 @@ their documented error; add each find as a regression.
 pins the immutable 40-character commit SHA with the upstream major as a comment
 (`# v4`). `tests/test_actions_sha_pinning.py` scans all workflows.
 
-**Fake receivers (#278):** `tests/fake_receivers.py` provides `FakeDlnaRenderer`
-(loopback HTTP/SOAP; `allow_loopback()`) and `FakeCast` (POSIX `catt` stand-in).
-Clock: `advance(seconds)`; script `fail`/`drop`/`go_offline`/`delay`; inspect
-`calls`. Six DLNA profiles and loopback-only `fetch_media()` cover token media.
-SSDP discovery uses loopback; CLI: `python3 tests/fake_receivers.py --help`. See
-the [profile guide](fake_receivers.md); device testing remains required.
+**Fake receivers (#278):** use loopback fakes, never real devices. See [profile guide](fake_receivers.md) and [test harness details](../TESTING.md#fake-receiver-test-harness).
 
 **Minimum FFmpeg (#242):** `ffmpeg_compat.require_supported_ffmpeg` runs a
 bounded, GTK-free `ffmpeg -version` check before a receiver is replaced;
@@ -127,16 +122,7 @@ honest untested conditions.
 
 ## Host test permit (#3271)
 
-Every `pytest` run in this repo takes a host-wide `process_budget` permit (via the root
-`conftest.py` and `scripts/ci/pytest_permit.py`), weight = the xdist worker count, so many
-sessions cannot overload one machine. You will see `waiting for test permit ...` on stderr
-while the pool is busy. If no permit is free within `SMOOTHCAST_PYTEST_PERMIT_WAIT` seconds
-(default 900) the run exits 3 with `UNVERIFIED`; report it as UNVERIFIED, never as a pass.
-
-Opt-out `SMOOTHCAST_PYTEST_PERMIT=0` is for nested runs only and is ignored when load1 > 12 or
-MemAvailable < 1 GiB. Real-daemon files weigh more; identical runs are serialized. Ship checks run
-impact-selected `-x` pytest, capped at 90 s, rest UNVERIFIED and deferred. Micro lane and tuning
-(#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
+All pytest runs take a host-wide permit weighted by worker count. Wait timeout (default 900 s) exits 3 UNVERIFIED. Never bypass for heavy runs; nested opt-out is host-load gated. See [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
 
 ## Never disturb the live node or an active stream
 
@@ -151,22 +137,6 @@ TV/speaker. Development must never stop, restart or starve it.
   Tests keep using private `PortalRig`/ephemeral ports (a foreign HLS server is skipped,
   #2284); the `smoke-hls-port-collision` lesson (#1987) is exactly what that prevents.
 
-**Verified facts — do not re-investigate:**
-
-- The every-30 s self-update only **stages**: its journal says *"boot service owns restart
-  authority; disable it for maintenance. No update applied."* The gate
-  (`setup/auto_update.py:decide_flip`) returns `wait` for a running primary (#1973/#2438) and
-  applies a `restart_scope=="none"` candidate with no process action (#1976), so staging a
-  develop build never drops a live stream.
-- Promotion CI (qualify, regressions, browser journeys) runs on **GitHub-hosted** runners, not
-  here; the self-hosted runner serves the private `gmanldn/smoothcast-runner` repo only.
-
-**Confirm a clean session:** `systemctl --user show smoothcast-core -p NRestarts -p
-ActiveEnterTimestamp` and `journalctl --user -u smoothcast-core --since <start>` — a clean run
-adds no `smoothcast-core` restart.
-
-**Known gap (owner-level):** `earlyoom` here is `--prefer ^(python3|...)$` and the node runs as
-`python3` (`oom_score_adj=200`), so heavy local load under memory pressure can get it killed
-and drop the stream; keep local load minimal until the core is excluded from `earlyoom`.
+See [live-node verification and known host constraints](../TESTING.md#live-node-verification-and-host-constraints) for verified staging policy, restart audit and earlyoom warning.
 
 A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).
