@@ -3939,7 +3939,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                 print(f"#{number}: WAIT — missing matching deferred acceptance identity")
                 continue
             try:
-                receipt = selective_receipt.make(issue=number, source=source, snapshot=tested,
+                receipt = selective_receipt.make(repository=REPO, issue=number, source=source, snapshot=tested,
                                                  acceptance=request[3], run_id=run_id,
                                                  attempt=getattr(reports, "attempt", None),
                                                  required=required, reports=reports)
