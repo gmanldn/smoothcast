@@ -245,6 +245,7 @@ jobs:
           SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
         run: |
           set -euo pipefail
+          rm -f "$RUNNER_TEMP/browser-journeys.xml" "$RUNNER_TEMP/browser-identity.txt"
           status=0
           python3 scripts/ci/major_browser_smoke.py --merge-shards "$RUNNER_TEMP/browser-pieces" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           # merge_shards writes XML only after validating all expected pieces.
