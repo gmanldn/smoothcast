@@ -1,6 +1,6 @@
 """Headless daemon discovers, selects and plays WITHOUT SMOOTHCAST_RECEIVER (#2007, #3239).
 
-``sc.py --core`` runs with ``gi`` blocked and no receiver env. Discovery is the injected
+The directly owned core daemon runs with ``gi`` blocked and no receiver env. Discovery is the injected
 seam (``SMOOTHCAST_DISCOVERY_FIXTURE``, honoured only under the test context), announcing a
 loopback fakecast receiver; the browser-driven flow lists it, selects it, plays, and a
 restarted daemon reconnects to the saved choice. Never touches a real LAN.
@@ -8,6 +8,8 @@ restarted daemon reconnects to the saved choice. Never touches a real LAN.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -30,12 +32,31 @@ def start(sandbox, fixture: Path) -> subprocess.Popen:
     env.pop("SMOOTHCAST_RECEIVER")  # the point: no explicit receiver
     env["SMOOTHCAST_DISCOVERY_FIXTURE"] = str(fixture)
     err = sandbox.root / "service.err"
-    proc = subprocess.Popen([sys.executable, str(ROOT / "sc.py"), "--core"], cwd=sandbox.root,
+    proc = subprocess.Popen([sys.executable, str(ROOT / "src" / "sc_core_daemon.py")], cwd=sandbox.root,
                             env=env, stdout=subprocess.DEVNULL, stderr=err.open("ab"),
                             start_new_session=True)
     proc.err_path = err  # type: ignore[attr-defined]
     assert e2e.wait_for_socket(sandbox, proc), e2e.stop_process(proc)[-1500:]
+    # A ready socket/HTTP response alone may belong to the retiring generation.
+    endpoint = sandbox.socket_path.with_name("core.json")
+    assert wait_for(lambda: endpoint.exists() and json.loads(
+        endpoint.read_text(encoding="utf-8")).get("pid") == proc.pid)
+    assert proc.poll() is None
     return proc
+
+
+def stop_cleanly(sandbox, proc):
+    # Signal the actual daemon, not the sc.py wrapper which can exit before
+    # its child has finished saving state and releasing the endpoint.
+    if os.name == "nt":
+        import daemon_service
+        daemon_service.request_stop(proc.pid, path=sandbox.socket_path.with_name(
+            daemon_service.STOP_REQUEST_NAME))
+    else:
+        proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=35) == 0, proc.err_path.read_text("utf-8", "replace")[-3000:]
+    assert not sandbox.socket_path.exists()
+    assert not sandbox.socket_path.with_name("core.json").exists()
 
 
 def receivers(client) -> list[dict]:
@@ -88,7 +109,7 @@ def test_discover_select_play_and_reconnect_after_restart():
 
         # The tiny clip may already have finished. Stop the daemon directly so
         # reconnection does not depend on winning a race with natural completion.
-        e2e.stop_process(procs[0])
+        stop_cleanly(sandbox, procs[0])
         procs.append(start(sandbox, fixture))
         client = e2e.PortalClient(sandbox.portal_port)
         client.login()
@@ -96,6 +117,7 @@ def test_discover_select_play_and_reconnect_after_restart():
         assert wait_for(lambda: receivers(client))[0]["selected"] is True
     finally:
         for proc in procs:
-            e2e.stop_process(proc)
+            if proc.poll() is None:
+                e2e.stop_process(proc)
         receiver.stop()
         sandbox.close()
