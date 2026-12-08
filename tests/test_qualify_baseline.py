@@ -573,6 +573,40 @@ def test_strict_native_report_refuses_symlink_receipt(tmp_path, monkeypatch):
     assert pt.load_junit({WIN: "success"}, sha, str(tmp_path), native_identity=(7, 2))[WIN] is None
 
 
+@pytest.mark.parametrize("job", [
+    "Verify / Focused behavioural contracts",
+    "Verify / Search performance gates",
+    "Verify / Portable regressions (Python 3.10)",
+    "Verify / Portable regressions (Python 3.13)",
+    "Verify / Setup contract (ubuntu-24.04)",
+    "Verify / Setup contract (macos-15)",
+    "Verify / Setup contract (windows-2025)",
+])
+def test_strict_verify_report_requires_current_attempt(tmp_path, job):
+    sha = "a" * 40
+    directory = tmp_path / qb.artifact_name(job, sha)
+    directory.mkdir()
+    (directory / "results.xml").write_bytes(junit())
+    (directory / "regression-exit.txt").write_text("0\n")
+    identity = directory / "verify-identity.txt"
+    assert pt.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 2))[job] is None
+    identity.write_text(f"{sha} 7 1\n")
+    assert pt.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 2))[job] is None
+    identity.write_text(f"{sha} 7 2\n")
+    assert pt.load_junit({job: "success"}, sha, str(tmp_path), native_identity=(7, 2))[job] == frozenset()
+
+
+def test_verify_artifacts_publish_attempt_receipts_and_overwrite():
+    workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+    for artifact in ("focused-contracts", "search-performance", "py${{ matrix.python-version }}",
+                     "setup-${{ matrix.os }}"):
+        marker = "name: verify-${{ github.sha }}-" + artifact
+        upload = workflow.split(marker, 1)[1].split("retention-days:", 1)[0]
+        assert "verify-identity.txt" in upload
+        assert "overwrite: true" in upload
+    assert workflow.count("Bind successful Verify JUnit to this run attempt") == 4
+
+
 def test_strict_workflow_passes_native_attempt_to_junit_reader():
     workflow = (ROOT / ".github/workflows/qualify-test.yml").read_text(encoding="utf-8")
     assert 'native_identity=(run_id, attempt)' in workflow
