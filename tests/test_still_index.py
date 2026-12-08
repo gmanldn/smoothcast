@@ -108,7 +108,7 @@ def test_scrub_preview_answers_from_index_without_decoding(tmp_path):
     started, decoded = [], []
     preview = ScrubPreview(started.append, decoder=lambda s, t: decoded.append(t) or JPEG,
                            still_lookup=store.lookup)
-    preview.set_source(Source("sid", Path("/m.mkv"), 100.0, 0, key="k"))
+    preview.set_source(Source("sid", tmp_path / "m.mkv", 100.0, 0, key="k"))
     frame = preview.request("sid", 12.0)
     assert frame is not None and frame.position == 10.0 and frame.jpeg == JPEG
     assert started == [] and decoded == []                    # instant, no decode scheduled
@@ -126,11 +126,11 @@ def test_scrub_preview_without_key_or_with_failing_lookup_is_unchanged(tmp_path)
 
     started = []
     preview = ScrubPreview(started.append, still_lookup=boom)
-    preview.set_source(Source("sid", Path("/m.mkv"), 100.0, 0))
+    preview.set_source(Source("sid", tmp_path / "m.mkv", 100.0, 0))
     assert preview.request("sid", 3.0) is None and len(started) == 1
     started.clear()
     preview = ScrubPreview(started.append, still_lookup=boom)
-    preview.set_source(Source("sid2", Path("/m.mkv"), 100.0, 0, key="k"))
+    preview.set_source(Source("sid2", tmp_path / "m.mkv", 100.0, 0, key="k"))
     assert preview.request("sid2", 3.0) is None and len(started) == 1
 
 
