@@ -7,14 +7,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ci import closure_evidence as E, selective_receipt as R  # noqa: E402
 
 
-IDENTITY = dict(issue=42, source="a" * 40, snapshot="b" * 40, acceptance="c" * 64,
+IDENTITY = dict(repository="gmanldn/smoothcast", issue=42, source="a" * 40, snapshot="b" * 40, acceptance="c" * 64,
                 run_id=123, attempt=2, required="linux:tests/test_core.py::test_one")
 PASS = ("tests.test_core", "test_one", "passed")
 OTHER = ("tests.test_other", "test_other", "failure")
 
 
-def snapshot(values, attempt=2):
-    result = E.SnapshotReports(attempt)
+def snapshot(values, attempt=2, *, repository=IDENTITY["repository"],
+             sha=IDENTITY["snapshot"], run_id=IDENTITY["run_id"]):
+    result = E.SnapshotReports(attempt, repository=repository, sha=sha, run_id=run_id)
     result.update(values)
     return result
 
@@ -89,3 +90,14 @@ def test_untyped_report_and_legacy_marker_are_not_selective_authority():
     current = R.marker(R.make(**IDENTITY, reports=snapshot({"linux": [PASS]})))
     with pytest.raises(E.EvidenceError):
         R.read({"author_association": "OWNER", "body": current.replace("v2 ", "v1 ")})
+
+
+@pytest.mark.parametrize("foreign", [{"repository": "other/project"}, {"sha": "e" * 40},
+                                     {"run_id": 124}])
+def test_same_attempt_foreign_reports_cannot_mint_receipt(foreign):
+    reports = snapshot({"linux": [PASS]}, **foreign)
+    with pytest.raises(E.EvidenceError, match="mismatched snapshot report identity"):
+        R.make(**IDENTITY, reports=reports)
+    good = R.make(**IDENTITY, reports=snapshot({"linux": [PASS]}))
+    with pytest.raises(E.EvidenceError, match="mismatched snapshot report identity"):
+        R.revalidate(good, **IDENTITY, reports=reports)
