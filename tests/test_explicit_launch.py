@@ -108,6 +108,7 @@ def test_stop_child_imports_the_stage_through_pythonpath_not_sys_path_edits(tmp_
     (stage / "src" / "stage_marker.py").write_text("", encoding="utf-8")  # src is importable too
     (stage / "src" / "owner_arbitration.py").write_text(
         "def core_owns(): return False\ndef gtk_owns(): return False\n", encoding="utf-8")
+    (stage / "src" / "startup_cleanup.py").touch()
     monkeypatch.setitem(sys.modules, "fresh_start", SimpleNamespace(psutil=object()))
     assert explicit_launch._stop(installed, stage) is True
     (stage / "setup" / "launch.py").write_text(

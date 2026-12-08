@@ -218,7 +218,7 @@ def test_clean_after_uninstall_stops_known_old_root_and_rebuilds(world, monkeypa
     monkeypatch.setattr(install_location, "saved_directory", lambda _: old)
     monkeypatch.setattr(install_location, "previous_directory", lambda _: None)
     monkeypatch.setattr(install_location, "select_directory", lambda *a, **kw: new)
-    monkeypatch.setattr(explicit_launch, "cleanup_python", lambda *a: Path(sys.executable) if available else None)
+    monkeypatch.setattr(explicit_launch, "cleanup_python", lambda *a, **kw: Path(sys.executable) if available else None)
     monkeypatch.setattr(explicit_launch, "_stop", lambda *a: world.events.append(("stop", a)) or True)
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
     stop = ("stop", (new, world.stage, old))

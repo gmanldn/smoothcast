@@ -130,7 +130,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         # needs the verified runtime first; it may never launch before cleanup.
         existing = root.exists() and any(root.iterdir())
         with install_location.update_lock(root):
-            stop_first = existing or explicit_launch.cleanup_python(root, *extra_roots) is not None
+            stop_first = existing or explicit_launch.cleanup_python(root, *extra_roots, stage=stage) is not None
             if stop_first and not explicit_launch._stop(root, stage, *extra_roots):
                 raise RuntimeError("Could not safely stop prior SmoothCast processes; installation unchanged.")
             explicit_launch._install(root, stage, target, tip, clean_runtime=clean)

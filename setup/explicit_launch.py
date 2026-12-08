@@ -57,18 +57,35 @@ def prune_runtime_backups(installed: Path) -> list[Path]:
     return removed
 
 
-def cleanup_python(installed: Path, *previous_roots: Path) -> Path | None:
-    """Find an interpreter for cleanup, including a still-present prior runtime."""
+def cleanup_python(installed: Path, *previous_roots: Path, stage: Path | None = None) -> Path | None:
+    """Prefer the installed runtime and prove it can import the staged cleanup code."""
     import fresh_start
-    candidates = [Path(sys.executable)] if fresh_start.psutil is not None else []
-    candidates += [root / ".venv" / p for root in (installed, *previous_roots)
-                   for p in ("bin/python", "bin/python3", "Scripts/python.exe")]
-    return next((p for p in candidates if p.is_file()), None)
+    candidates = [root / ".venv" / p for root in (installed, *previous_roots)
+                  for p in ("bin/python", "bin/python3", "Scripts/python.exe")]
+    if fresh_start.psutil is not None:
+        candidates.append(Path(sys.executable))
+    for python in candidates:
+        if not python.is_file():
+            continue
+        if stage is None:
+            return python
+        try:
+            env = dict(_env(), PYTHONPATH=os.pathsep.join((str(stage / "setup"), str(stage / "src"))))
+            probe = subprocess.run([str(python), "-c",
+                                    "import fresh_start, launch, owner_arbitration, startup_cleanup; "
+                                    "raise SystemExit(0 if fresh_start.psutil is not None else 1)"],
+                                   env=env, cwd=stage, timeout=15, check=False,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if probe.returncode == 0:
+                return python
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
 
 
 def _stop(installed: Path, stage: Path, *previous_roots: Path) -> bool:
     """Stop verified same-user primaries and helpers; refuse surviving ownership."""
-    python = cleanup_python(installed, *previous_roots)
+    python = cleanup_python(installed, *previous_roots, stage=stage)
     if python is None:
         _say("cannot safely enumerate old processes: runtime unavailable")
         return False
