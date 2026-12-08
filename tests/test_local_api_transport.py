@@ -111,24 +111,40 @@ def test_unencodable_result_gets_internal_error_reply(short_ipc_path):
         srv.close()
 
 
-def test_transient_accept_error_does_not_end_serving(server, monkeypatch):
-    srv, _ = server
-    real = srv._sock
-    failures = [OSError(24, "Too many open files")]
+def test_transient_accept_error_does_not_end_serving(short_ipc_path, monkeypatch):
+    import errno
+    import threading
+
+    injected = threading.Event()
+    bind = transport.LocalApiServer._bind_unix
 
     class Flaky:
+        def __init__(self, real):
+            self.real = real
+
         def accept(self):
-            if failures:
-                raise failures.pop()
-            return real.accept()
+            if not injected.is_set():
+                injected.set()
+                raise OSError(errno.EMFILE, "Too many open files")
+            return self.real.accept()
 
         def __getattr__(self, name):
-            return getattr(real, name)
+            return getattr(self.real, name)
 
-    srv._sock = Flaky()
-    assert transport.request(srv.path, "status")["ok"] is True
-    assert not failures
-    srv._sock = real
+    # Install the wrapper before start() spawns the listener. Swapping
+    # srv._sock afterwards races an already-blocked real accept().
+    monkeypatch.setattr(transport.LocalApiServer, "_bind_unix",
+                        lambda self: Flaky(bind(self)))
+    path = short_ipc_path / "run" / "core.sock"
+    srv = transport.LocalApiServer(path, lambda c, a: {"echo": c}).start()
+    try:
+        assert injected.wait(2), "listener never exercised the injected accept error"
+        for request_id in (1, 2):
+            assert transport.request(path, "status", request_id=request_id) == {
+                "v": 1, "id": request_id, "ok": True, "result": {"echo": "status"}}
+    finally:
+        srv.close()
+    assert not path.exists()
 
 
 def test_second_server_on_live_socket_is_refused_and_leaves_owner_serving(server):
