@@ -31,7 +31,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(install_location, "previous_directory", lambda _: root)
     monkeypatch.setattr(install_location, "saved_directory", lambda _: root)
     monkeypatch.setattr(install_location, "select_directory", lambda *a, **k: root)
-    monkeypatch.setattr(portable_cache, "resolve", lambda *a: portable_cache.Choice(stage, "fresh", TIP))
+    monkeypatch.setattr(portable_cache, "resolve_install", lambda *a: portable_cache.Choice(stage, "fresh", TIP))
     monkeypatch.setattr(managed_fetch, "verify_stage", lambda *_: events.append("verify"))
     monkeypatch.setattr(auto_update, "selected_revision", lambda *_: TIP)
     monkeypatch.setattr(auto_update, "await_live_build", lambda *_: True)
@@ -60,9 +60,19 @@ def test_existing_install_verified_before_cleanup_and_launch(world, target):
     assert world.events[-1] == "summary"
 
 
-def test_offline_refuses_before_stop(world, monkeypatch):
-    monkeypatch.setattr(portable_cache, "resolve", lambda *a: portable_cache.Choice(world.stage, "cached", TIP))
-    assert operator_install.run("linux", world.source, yes=True) == 1
+def test_offline_refuses_before_stop(world, monkeypatch, capsys):
+    def fail(*args):
+        raise managed_fetch.FetchError("HTTP 403 fetching api.github.com")
+    monkeypatch.setattr(portable_cache, "resolve_install", fail)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
+    assert not world.events
+    assert "HTTP 403 fetching api.github.com" in capsys.readouterr().err
+
+
+def test_installer_never_accepts_a_cached_fallback(world, monkeypatch):
+    monkeypatch.setattr(portable_cache, "resolve_install",
+                        lambda *a: portable_cache.Choice(world.stage, "cached", TIP))
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
     assert not world.events
 
 
