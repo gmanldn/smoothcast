@@ -383,13 +383,16 @@ def test_external_state_without_block_is_named_and_read_only(external_page):
 
 
 def test_unreachable_room_shows_compact_recovery_strip_and_retry_recovers(external_page):
-    """#3932: one line plus a disclosure on the reconnect splash; unsent controls never flip the card."""
+    """#3932: one line plus a disclosure on the retained workspace; unsent controls never flip the card."""
     page = external_page.page
     page.wait_for_function("() => document.getElementById('title').textContent === 'Big Buck Bunny'")
     page.route("**/api/status", lambda r: r.abort())
     page.route("**/api/events*", lambda r: r.abort())
     page.evaluate("roomEvents.stop(); refresh()")
     page.wait_for_function("() => !document.getElementById('recoveryStrip').hidden")
+    assert page.locator("#dashboard").is_visible()
+    assert page.locator("#recoveryStrip").is_visible()
+    assert page.locator("#recoveryRetry").is_visible()
     strip = page.evaluate("""() => { const s = document.getElementById('recoveryStrip');
       const shown = el => !el.hidden && el.offsetParent !== null;
       return {line: document.getElementById('recoveryLine').textContent,
