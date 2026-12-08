@@ -393,6 +393,11 @@ def test_unreachable_room_shows_compact_recovery_strip_and_retry_recovers(extern
     assert page.locator("#dashboard").is_visible()
     assert page.locator("#recoveryStrip").is_visible()
     assert page.locator("#recoveryRetry").is_visible()
+    assert page.locator("#recoveryStrip").count() == 1
+    assert page.evaluate("""() => {
+      const strip=document.getElementById('recoveryStrip'),dashboard=document.getElementById('dashboard');
+      return strip.parentNode===dashboard.parentNode && !document.getElementById('scBoot').contains(strip);
+    }"""), "retained recovery must not live inside the hidden startup splash"
     strip = page.evaluate("""() => { const s = document.getElementById('recoveryStrip');
       const shown = el => !el.hidden && el.offsetParent !== null;
       return {line: document.getElementById('recoveryLine').textContent,

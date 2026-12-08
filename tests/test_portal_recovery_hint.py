@@ -22,7 +22,8 @@ def test_strip_markup_is_one_line_plus_a_disclosure_with_both_recovery_actions()
     assert 'id="recoveryRetry"' in strip and "Try again now" in strip
     assert 'id="recoveryDirect"' in strip and "Open direct address" in strip
     assert strip.count("<details") == 1
-    # It sits on the reconnect splash, which covers every pane while the room is unreachable.
+    # Initial connection owns the splash; a joined room reuses this same element
+    # outside the dashboard's mutually exclusive pane selectors.
     splash = HTML[HTML.index('<div id="scBoot"'):HTML.index("</div>", HTML.index('id="recoveryStrip"'))]
     assert 'id="recoveryStrip"' in splash
 
@@ -34,6 +35,10 @@ Date.now=()=>now;
 const setTimeout=(fn,ms)=>{timers.push([now+ms,fn]);return timers.length},clearTimeout=()=>{};
 const localStorage={setItem:(k,v)=>{store[k]=v}};
 const nodes={};const $=id=>nodes[id]||(nodes[id]={id,hidden:true,textContent:"",attrs:{},addEventListener(){},getAttribute(k){return this.attrs[k]},setAttribute(k,v){this.attrs[k]=v}});
+const main={insertBefore(n,b){assert.equal(b,$("dashboard"));n.parentNode=this}};
+$("dashboard").parentNode=main;
+$("scBoot").appendChild=function(n){n.parentNode=this};
+$("recoveryStrip").parentNode=$("scBoot");
 function setText(n,t){n.textContent=t}
 const location={origin:"http://smoothcast.local:8080"};const window={};
 let lastRoomStatusAt=now-125000,csrf="paired";
@@ -57,6 +62,13 @@ noteRecovery({direct_url:"javascript:alert(1)"});assert.equal(scRecovery.direct_
 scRecovery.direct_url="http://192.168.0.200:8080/";
 renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,false);
+assert.equal($("recoveryStrip").parentNode,$("scBoot"));
+$("dashboard").hidden=false;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").parentNode,main);
+window.scBootPending=()=>true;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").parentNode,$("scBoot"));
+window.scBootPending=()=>false;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").parentNode,main);
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351 · last update \d+ min ago\. Showing the room as it was\.$/);
 assert.equal($("recoveryDirect").hidden,false);assert.equal($("recoveryDirect").attrs.href,"http://192.168.0.200:8080/");
 scRecovery.update=null;renderRecoveryStrip(false,"");
