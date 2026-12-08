@@ -50,6 +50,10 @@ class Refused(RuntimeError):
     pass
 
 
+class HandoffRefused(Refused):
+    """An inadmissible initial PR observation, not a delivery attempt."""
+
+
 class StaleBase(Refused):
     """A confirmed develop advance: safe to re-fetch and allocate again."""
 
@@ -298,14 +302,24 @@ def inspect(number):
     names = {label["name"] for label in labels if isinstance(label, dict)
              and isinstance(label.get("name"), str)} if isinstance(labels, list) else set()
     branch = row.get("headRefName")
-    if (type(row.get("number")) is not int or row["number"] != number
-            or row.get("state") != "OPEN"
-            or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
-            or row.get("isDraft") is not False or "autoMergeRequest" not in row
-            or row["autoMergeRequest"] is not None
-            or LABEL not in names
-            or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
-        raise Refused("PR is not explicitly handed off, or still has independent auto-merge enabled")
+    if type(row.get("number")) is not int or row["number"] != number:
+        raise Refused("PR identity does not match queue number")
+    if row.get("state") != "OPEN":
+        raise Refused("PR is not open")
+    if row.get("baseRefName") != "develop":
+        raise Refused("PR must target develop")
+    if row.get("isCrossRepository") is not False:
+        raise Refused("same-repository PR required")
+    if row.get("isDraft") is not False:
+        raise Refused("PR must be ready for review")
+    if "autoMergeRequest" not in row:
+        raise Refused("independent auto-merge state is unavailable")
+    if row["autoMergeRequest"] is not None:
+        raise Refused("disable independent auto-merge before handoff")
+    if LABEL not in names:
+        raise Refused(f"missing {LABEL} handoff label")
+    if not isinstance(branch, str) or not BRANCH.fullmatch(branch):
+        raise Refused("invalid ticket branch; expected sc/issue-<number>-<slug>")
     identity(row.get("headRefOid"))
     return row
 
@@ -514,7 +528,12 @@ def exact_merge_readback(base, candidate, current):
 def integrate(number, apply, holder=None):
     if apply:
         require_lease(holder)
-    row = inspect(number)
+    try:
+        row = inspect(number)
+    except Refused as exc:
+        # Only initial admission failures are idle work. Any refusal during
+        # later publication/readback retains its existing handling.
+        raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
     if remembered_conflict(number, head):
         if apply:
@@ -767,6 +786,11 @@ def sweep(apply, limit, holder=None, rows=None):
         except MutationUncertain as exc:
             print(f"PR #{number}: {exc}; pausing integration sweep", flush=True)
             return True
+        except HandoffRefused as exc:
+            # Still reobserve next sweep. A bad handoff is not busy work and
+            # must not hold an otherwise idle coordinator at the fast cadence.
+            print(f"PR #{number}: preserved; {exc}", flush=True)
+            continue
         except Unchanged:
             # Memoised conflicts are not delivery attempts. A blocked prefix
             # must not starve younger ready tickets or keep an idle queue hot.
