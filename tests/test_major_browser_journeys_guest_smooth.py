@@ -38,6 +38,28 @@ LOAD_BUDGET_SECONDS = 90.0  # the first LOAD runs ffprobe and an HLS transcode
 EXPECTED_HTTP = {"GET /api/session -> 401", "GET /api/mesh -> 503"}
 TRACKS = ("Alpha Song", "Beta Tune")
 
+# Observe the real application's single body read. Chromium's debugging
+# protocol does not guarantee retention of finished response bodies.
+COVER_BODY_OBSERVER = r"""
+(() => {
+    const original = Response.prototype.json;
+    window.__scCoverBodies = [];
+    Response.prototype.json = function(...args) {
+        const result = original.apply(this, args);
+        if (this.status !== 404 || !this.url ||
+            new URL(this.url).origin !== location.origin ||
+            new URL(this.url).pathname !== "/api/cover") return result;
+        return result.then(body => {
+            window.__scCoverBodies.push({body});
+            return body;
+        }, error => {
+            window.__scCoverBodies.push({error:String(error)});
+            throw error;
+        });
+    };
+})();
+"""
+
 
 class Steps:
     """Per-step latency from the guest's action to the state it can see."""
@@ -105,6 +127,7 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
             try:
                 context = browser.new_context(viewport={"width": 420, "height": 860}, service_workers="block")
                 page = context.new_page()
+                page.add_init_script(COVER_BODY_OBSERVER)
                 page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
                 cover_pending = {}
@@ -131,23 +154,22 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                         problems.append(f"POST /api/cover -> 404 body failed: {request.failure}")
 
                 def check_cover_misses():
-                    # Pump the event loop with a hard deadline, rather than
-                    # blocking on Response.json() for a headers-only response.
+                    # Require both network completion and actual application
+                    # JSON consumption; never read a retired CDP response body.
                     deadline = time.monotonic() + HARD_BUDGET_SECONDS
-                    while cover_pending and time.monotonic() < deadline:
+                    while True:
+                        bodies = page.evaluate("window.__scCoverBodies")
+                        if not cover_pending and len(bodies) == len(cover_finished):
+                            break
+                        assert time.monotonic() < deadline, (
+                            f"cover 404 evidence incomplete: {len(cover_pending)} pending, "
+                            f"{len(cover_finished)} finished, {len(bodies)} consumed")
                         page.wait_for_timeout(50)
-                    assert not cover_pending, (
-                        f"{len(cover_pending)} cover 404 response(s) did not finish "
-                        f"within {HARD_BUDGET_SECONDS}s")
-                    while cover_finished:
-                        reply = cover_finished.pop(0)
-                        try:
-                            body = reply.json()
-                        except Exception as exc:  # noqa: BLE001 - unreadable body is a failure
-                            problems.append(f"POST /api/cover -> 404 unreadable: {exc}")
-                            continue
-                        if body != {"ok": False, "error": "No cover art"}:
-                            problems.append(f"POST /api/cover -> 404 unexpected body: {body!r}")
+                    for record in bodies:
+                        if record != {"body": {"ok": False, "error": "No cover art"}}:
+                            problems.append(f"POST /api/cover -> 404 unexpected body: {record!r}")
+                    page.evaluate("(n) => window.__scCoverBodies.splice(0,n)", len(bodies))
+                    del cover_finished[:len(bodies)]
 
                 page.on("response", response)
                 page.on("requestfinished", request_finished)
@@ -290,3 +312,45 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
         receiver.stop()
         sandbox.close()
     assert not problems, problems
+
+
+def test_cover_body_observer_preserves_native_json_result_and_rejection():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.add_init_script(COVER_BODY_OBSERVER)
+
+            def fixture(route):
+                if route.request.url.endswith("/api/cover"):
+                    route.fulfill(status=404, content_type="application/json",
+                                  body=route.request.post_data or "")
+                elif route.request.url == "http://127.0.0.1:8765/":
+                    route.fulfill(status=200, content_type="text/html", body="<html></html>")
+                else:
+                    route.abort()
+
+            page.route("**/*", fixture)
+            page.goto("http://127.0.0.1:8765/")
+            observed = page.evaluate("""async () => {
+                const read = async body => {
+                    const r = await fetch("/api/cover", {method:"POST", body});
+                    try { return {value:await r.json(), used:r.bodyUsed}; }
+                    catch(e) { return {rejected:true, used:r.bodyUsed}; }
+                };
+                const valid = await read('{"ok":false,"error":"No cover art"}');
+                const wrong = await read('{"ok":true}');
+                const invalid = await read('not JSON');
+                return {valid,wrong,invalid,records:window.__scCoverBodies};
+            }""")
+            assert observed["valid"] == {"value": {"ok": False, "error": "No cover art"}, "used": True}
+            assert observed["wrong"] == {"value": {"ok": True}, "used": True}
+            assert observed["invalid"] == {"rejected": True, "used": True}
+            assert observed["records"][:2] == [
+                {"body": {"ok": False, "error": "No cover art"}}, {"body": {"ok": True}}]
+            assert observed["records"][2]["error"]
+            assert len(observed["records"]) == 3
+        finally:
+            browser.close()
