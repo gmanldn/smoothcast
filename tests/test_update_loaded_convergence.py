@@ -75,3 +75,54 @@ def test_loaded_identity_recovery_waits_for_idle_then_requests_one_restart(selec
     runner.check()
     assert quits == [TIP]
     assert runner.snapshot()["state"] == "restarting"
+
+@pytest.mark.parametrize("proof", [True, False, None])
+def test_advisory_none_cannot_veto_live_proof_or_authorise_unproved_restart(monkeypatch, proof):
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    busy = [True]
+    quits, claims, proofs = [], [], []
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "none"})
+
+    def restart_required(tip):
+        proofs.append(tip)
+        return proof
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: busy[0],
+        baseline=lambda: TIP, settle=lambda _: False,
+        restart_required=restart_required, prepare=lambda _: True,
+        bounce=lambda tip: claims.append(tip) or True,
+        quit_app=lambda: quits.append(TIP))
+    runner.check()
+    assert proofs == [TIP]
+    assert runner.snapshot()["needs_restart"] is (proof is True)
+    result = runner.apply()
+    assert result["restarted"] is False and result["armed"] is (proof is True)
+    assert not quits and not claims
+    busy[0] = False
+    runner.check()
+    assert quits == ([TIP] if proof is True else [])
+    assert claims == ([TIP] if proof is True else [])
+    if proof is not True:
+        assert runner.snapshot()["bounce_blocked"] == "settlement_pending"
+
+
+def test_live_proof_cannot_be_reused_after_candidate_changes(monkeypatch):
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "none"})
+
+    def proof(tip):
+        inner.tip = OLD
+        return True
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: False,
+        settle=lambda _: False, restart_required=proof,
+        bounce=lambda _: pytest.fail("stale proof cannot bounce"),
+        quit_app=lambda: pytest.fail("stale proof cannot quit"))
+    runner.check()
+    assert runner.snapshot()["bounce_blocked"] == "candidate_changed"
+    assert runner.snapshot()["needs_restart"] is False
