@@ -68,7 +68,11 @@ def test_user_identity_and_paths_need_no_getuid(windows):
 
 
 def test_posix_default_path_is_unchanged(monkeypatch):
+    from pathlib import PurePosixPath
     monkeypatch.setattr(ipc_platform, "is_windows", lambda: False)
+    # The pure path constructor models the selected POSIX branch even when
+    # Python itself is running on a Windows qualification host.
+    monkeypatch.setattr(ipc_platform, "Path", PurePosixPath)
     got = ipc_platform.default_endpoint_path({"XDG_RUNTIME_DIR": "/run/user/7"})
     assert str(got) == "/run/user/7/smoothcast/core.sock"
     long = ipc_platform.default_endpoint_path({"XDG_RUNTIME_DIR": "/x" * 80})
