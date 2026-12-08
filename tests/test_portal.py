@@ -153,6 +153,8 @@ def test_up_next_render_preserves_focus_and_labels_queue_actions():
     source = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     script = source[source.index("let queueRenderKey=null,queuePressed="):source.index("let statusRequest=null")]
     script += source[source.index("function queueTransferFacts("):source.index("function paintIncoming(){")]
+    script += source[source.index("function fileUnits("):source.index("function transferView(")]
+    script += source[source.index("function clock(s)"):source.index("// Format only recognisable dot-separated")]
     harness = r"""
 const assert = require("node:assert/strict");
 let textWrites=0,attributeWrites=0,replacements=0;
@@ -236,6 +238,16 @@ assert.deepEqual(queue.children,retained);
 assert.equal(queue.children[100],showMore,"pagination control identity is stable");
 assert.equal(document.activeElement,focusedButton);
 assert.match(queue.children[42].children[0].children[1].textContent,/1 vote/);
+// The real production byte formatter must run for a durable completed upload.
+renderQueue([{id:"receipt",title:"Uploaded film",duration:90,media_kind:"video",
+  transfer_receipt:{stage:"ready",size:2048,received:2048,committed:2048,source:"Upload → room"}}]);
+const facts=Object.fromEntries(queue.children[0].children[2].children[0].children.map(
+  cell=>[cell.children[0].textContent,cell.children[1].textContent]));
+assert.equal(facts.Length,"1:30");
+assert.equal(facts.Size,"2.0 KiB");
+assert.equal(facts.Progress,"100% · 2.0 KiB");
+assert.equal(facts["Durable bytes"],"2.0 KiB");
+assert.equal(facts.Status,"Accepted by queue");
 serverQueue=[{id:"one",title:"First"},{id:"two",title:"Second"}];serverRevision=0;
 renderQueue(serverQueue,serverRevision);
 for(const row of queue.children){
