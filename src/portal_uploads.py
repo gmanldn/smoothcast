@@ -28,6 +28,7 @@ import media_catalogue
 from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state  # noqa: F401
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
+from queue_metadata import portal_queue_id
 import store
 import task_runtime
 import update_admission
@@ -1272,8 +1273,6 @@ class UploadManager:
         """
         if not queue_ids:
             return {}
-        from cast_portal_queue import portal_queue_id
-
         receipts = {}
         with self._lock:
             for upload in self._uploads.values():
