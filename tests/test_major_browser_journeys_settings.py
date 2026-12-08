@@ -75,9 +75,69 @@ def _settled_host(browser, room, viewport):
     page = host.page
     page.wait_for_function("() => { const c = document.getElementById('hostSettingsControls');"
                            " return c && !c.hidden && !c.querySelector('[id^=hostSetting-]:disabled'); }")
-    for panel in PANELS:  # the access, lock and receiver panels load on their own reads
-        page.locator(panel.lstrip("@")).first.wait_for(state="visible")
     return host
+
+
+def _select_group(page, anchor):
+    """Navigate as an operator: desktop links or the narrow-screen selector."""
+    link = page.locator(f'#settingsJump a[href="#{anchor}"]')
+    link.wait_for(state="attached")
+    page.wait_for_function("anchor => !Array.from(document.querySelectorAll('#settingsJump a')).find(a => a.hash === '#' + anchor).hidden",
+                           arg=anchor, timeout=20000)
+    picker = page.locator("#settingsGroupSelect")
+    if picker.is_visible():
+        picker.select_option(anchor)
+    else:
+        link.click()
+
+
+def _show_control(page, control):
+    group = control.evaluate("el => el.closest('[data-settings-group]').dataset.settingsGroup.split(' ')[0]")
+    anchor = page.locator("#settingsJump a[data-settings-jump]").nth(int(group)).get_attribute("href")[1:]
+    _select_group(page, anchor)
+    control.wait_for(state="visible", timeout=20000)
+
+
+def _host_inventory(page, width):
+    """Audit each subsection separately, including all host controls reached by Tab."""
+    covered = set()
+    links = page.locator("#settingsJump a[data-settings-jump]")
+    # All host groups are known by the time their data has loaded. The
+    # independent panels may still be fetching; wait for their host gates.
+    for panel in PANELS:
+        page.wait_for_function("sel => { const el = document.querySelector(sel);"
+                               " return el && !el.closest('[hidden]'); }", arg=panel.lstrip("@"))
+    for link in links.all():
+        if link.evaluate("el => el.hidden"):
+            continue
+        _select_group(page, link.get_attribute("href")[1:])
+        closed = page.locator("#hostMaintenance details:not([open]) > summary:visible")
+        for _ in range(closed.count()):
+            closed.first.focus()
+            page.keyboard.press("Enter")
+        page.evaluate("() => document.querySelectorAll('[data-sc-probe]').forEach(el => delete el.dataset.scProbe)")
+        seen = page.evaluate(_INVENTORY, list(PANELS))
+        visible = {pid: label for pid, label in seen["panels"].items() if label is not None}
+        covered.update(visible)
+        assert all(visible.values()), f"host panels without an accessible name: {visible}"
+        assert not seen["unnamed"], f"controls without an accessible name: {seen['unnamed']}"
+        assert not seen["overflow"], f"at {width} px: {seen['overflow']}"
+        wanted = set(seen["controls"])
+        page.locator("#roomSettingsHeading").evaluate("el => { el.tabIndex = -1; el.focus(); }")
+        reached = set()
+        for _ in range(len(wanted) * 3 + 200):
+            if reached >= wanted:
+                break
+            page.keyboard.press("Tab")
+            mark = page.evaluate("() => document.activeElement?.dataset?.scProbe || ''")
+            if mark:
+                reached.add(mark)
+        missing = sorted(wanted - reached, key=lambda m: int(m[1:]))
+        described = page.evaluate(
+            "marks => marks.map(m => document.querySelector(`[data-sc-probe=${m}]`).outerHTML.slice(0, 120))",
+            missing)
+        assert not missing, f"not reachable by Tab at {width} px: {described}"
+    assert covered == set(PANELS), f"host panels not shown to the host: {set(PANELS) - covered}"
 
 
 @pytest.mark.parametrize("width", [320, 1280])
@@ -87,34 +147,7 @@ def test_host_settings_panels_are_named_and_every_control_is_reached_by_tab(widt
         with chromium() as browser:
             host = _settled_host(browser, room, (width, 900))
             page = host.page
-            # Collapsed Maintenance details open by keyboard; their controls are then audited too.
-            closed = page.locator("#hostMaintenance details:not([open]) > summary")
-            for _ in range(closed.count()):
-                closed.first.focus()
-                page.keyboard.press("Enter")
-            seen = page.evaluate(_INVENTORY, list(PANELS))
-            hidden = [pid for pid, label in seen["panels"].items() if label is None]
-            assert not hidden, f"host panels not shown to the host: {hidden}"
-            unnamed_panels = [pid for pid, label in seen["panels"].items() if not label]
-            assert not unnamed_panels, f"host panels without an accessible name: {unnamed_panels}"
-            assert not seen["unnamed"], f"controls without an accessible name: {seen['unnamed']}"
-            assert not seen["overflow"], f"at {width} px: {seen['overflow']}"
-
-            wanted = set(seen["controls"])
-            page.locator("#roomSettingsHeading").evaluate("el => { el.tabIndex = -1; el.focus(); }")
-            reached: set[str] = set()
-            for _ in range(len(wanted) * 3 + 200):
-                page.keyboard.press("Tab")
-                mark = page.evaluate("() => document.activeElement?.dataset?.scProbe || ''")
-                if mark:
-                    reached.add(mark)
-                if reached >= wanted:
-                    break
-            missing = sorted(wanted - reached, key=lambda m: int(m[1:]))
-            described = page.evaluate(
-                "marks => marks.map(m => document.querySelector(`[data-sc-probe=${m}]`).outerHTML.slice(0, 120))",
-                missing)
-            assert not missing, f"not reachable by Tab at {width} px: {described}"
+            _host_inventory(page, width)
             host.assert_clean()
     finally:
         room.close()
@@ -160,10 +193,14 @@ def test_guest_never_sees_host_settings_and_every_host_route_refuses_them():
             guest.open("advancedPanel")
             page = guest.page
             page.wait_for_timeout(1500)  # give any late host-panel loader its chance to misfire
-            seen = page.evaluate(_INVENTORY, list(PANELS[1:]))  # Shared room is everyone's; its rename form is not
-            shown = {pid: label for pid, label in seen["panels"].items() if label is not None}
-            assert not shown, f"guest sees host panels: {shown}"
-            assert not page.locator("#roomNameForm").is_visible(), "guest sees the room rename form"
+            for link in page.locator("#settingsJump a[data-settings-jump]").all():
+                if link.evaluate("el => el.hidden"):
+                    continue
+                _select_group(page, link.get_attribute("href")[1:])
+                seen = page.evaluate(_INVENTORY, list(PANELS[1:]))
+                shown = {pid: label for pid, label in seen["panels"].items() if label is not None}
+                assert not shown, f"guest sees host panels: {shown}"
+                assert not page.locator("#roomNameForm").is_visible(), "guest sees the room rename form"
             token = page.evaluate("() => csrf")
             assert token
             leaks = []
@@ -192,10 +229,12 @@ def test_every_settings_write_is_a_csrf_checked_route_and_the_page_always_sends_
             writes = []
             page.on("request", lambda req: writes.append(req) if req.method != "GET" else None)
             box = page.locator("[id^=hostSetting-][type=checkbox]").first
+            _show_control(page, box)
             box.check() if not box.is_checked() else box.uncheck()
             page.wait_for_function("() => /Saved on this computer/.test(document.getElementById('hostSettingsStatus').textContent)")
             # The journey host does not model a rename (the daemon journey proves it saves); the
             # request the page sends is what is checked here.
+            _select_group(page, "settingsYou")
             page.locator("#roomNameInput").fill("Den")
             with page.expect_request(lambda req: req.url.endswith("/api/room/rename")):
                 page.locator("#saveRoomName").click()
@@ -275,6 +314,8 @@ def test_every_host_panel_shows_its_failed_write(panel):
         with chromium() as browser:
             host = _settled_host(browser, room, (1280, 900))
             page = host.page
+            _select_group(page, {"folders": "hostFolders", "maintenance": "hostMaintenance",
+                                 "transfer": "hostMaintenance"}.get(panel, "roomAccessPanel"))
             if panel == "room-lock":  # the toggle is usable only once the lock state is known
                 page.locator("#roomLockToggle:enabled").wait_for(timeout=8000)
             _confirm(page)
@@ -309,6 +350,8 @@ def test_host_panels_that_cannot_load_say_so(panel):
             page.locator("#loginForm button").click()
             page.locator("#playbackHeading").wait_for(state="attached")
             page.locator('nav a[href="#advancedPanel"]').first.click()
+            _select_group(page, {"folders": "hostFolders", "maintenance": "hostMaintenance",
+                                 "room-lock": "roomAccessPanel"}[panel])
             page.wait_for_function("sel => /Unavailable here \\(test\\)/.test(document.querySelector(sel).textContent)",
                                    arg=status, timeout=8000)
             if panel == "room-lock":
@@ -331,6 +374,7 @@ def test_a_failed_settings_save_is_shown_and_the_control_stays_usable():
             page = host.page
             _fail(page, "/api/settings", "POST", 500, "Settings disk is full (test)")
             box = page.locator("[id^=hostSetting-][type=checkbox]").first
+            _show_control(page, box)
             box.check() if not box.is_checked() else box.uncheck()
             page.wait_for_function("() => /disk is full/.test(document.getElementById('hostSettingsStatus').textContent)")
             assert box.is_enabled()
@@ -356,6 +400,7 @@ def test_host_settings_that_cannot_load_say_so_instead_of_vanishing(path, status
             page.locator("#playbackHeading").wait_for(state="attached")
             page.locator('nav a[href="#advancedPanel"]').first.click()
             status = page.locator(f"#{status_id}")
+            _select_group(page, "settings-playback" if save_id is None else "roomAccessPanel")
             status.wait_for(state="visible", timeout=8000)
             page.wait_for_function("id => /Unavailable here \\(test\\)/.test(document.getElementById(id).textContent)",
                                    arg=status_id, timeout=8000)
