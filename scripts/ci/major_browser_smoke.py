@@ -44,7 +44,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_full_width.py",
     "tests/test_portal_pane_ownership.py",
 )
-BROWSER_SHARDS = 4
+BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
 
@@ -157,14 +157,14 @@ def shard_files(index: int, count: int = BROWSER_SHARDS) -> list[str]:
 
 
 def export_timings(report: Path) -> str:
-    """Only wholly passing modules from a complete merged report teach scheduling."""
+    """Use observed module costs including failures; timing is not a verdict."""
     try:
         from scripts.ci.junit_profile import profile
     except ImportError:
         from junit_profile import profile
     return json.dumps({module: round(seconds, 3)
-                       for module, seconds, _count, red, skipped in profile(report)
-                       if not red and not skipped and seconds > 0}, sort_keys=True,
+                       for module, seconds, _count, _red, skipped in profile(report)
+                       if not skipped and 0 < seconds <= 86400}, sort_keys=True,
                       separators=(",", ":"))
 
 

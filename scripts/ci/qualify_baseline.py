@@ -33,7 +33,7 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
-BROWSER_SHARD_JOBS = tuple(f"Browser shard ({index})" for index in range(1, 5))
+BROWSER_SHARD_JOBS = tuple(f"Browser shard ({index})" for index in range(1, 9))
 # These jobs are orchestration or nonblocking for baseline-relative staging.
 # Browser/strict jobs are checked separately by the strict release verdict.
 ADVISORY_JOBS = frozenset({

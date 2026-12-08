@@ -149,11 +149,12 @@ jobs:
     if: needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     # Separate hosted machines, isolated profiles; retain evidence from every sibling.
-    timeout-minutes: 60
+    # A stuck test must fail with diagnostics before the job's outer watchdog.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,7 +168,7 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install the application, test dependencies and headless Chromium
         run: |
-          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' -e '.[dev]'
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' 'pytest-timeout>=2.3,<3' -e '.[dev]'
           python -m playwright install --with-deps chromium
       - name: Install FFmpeg with bounded signed-mirror failover
         # Guest upload journeys probe the uploaded file with the real ffprobe;
@@ -178,7 +179,11 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
       - name: Run one complete partition of browser journeys
+        timeout-minutes: 40
         env:
+          # Signal interrupts stuck individual cases on Linux and records failure;
+          # the outer step deadline also catches a stuck teardown/native process.
+          PYTEST_ADDOPTS: '--timeout=300 --timeout-method=signal'
           SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
           SMOOTHCAST_VISUAL_OUT: ${{ runner.temp }}/visual-gallery
         run: |
