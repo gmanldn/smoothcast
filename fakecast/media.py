@@ -120,6 +120,11 @@ class HlsFetcher:
                 detail = getattr(exc, "code", None)
                 if detail is None and attempt == 0 and _transient_transport_error(exc):
                     attempt = 1
+                    # A daemon media server can still be binding when the LOAD
+                    # arrives; give the single idempotent retry a short bounded
+                    # pause so a refusal in that bind window is not mistaken for
+                    # real breakage. A second failure still surfaces.
+                    time.sleep(min(self.timeout, 0.25))
                     continue
                 if detail is None:
                     # URLError wraps the actual socket exception. Keep its type and
