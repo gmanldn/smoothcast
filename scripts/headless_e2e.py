@@ -282,8 +282,19 @@ def describe_failure(sandbox: Sandbox, proc: subprocess.Popen, receiver) -> str:
     if err and Path(err).exists():
         parts.append("--- daemon stderr (tail) ---\n"
                      + Path(err).read_text("utf-8", "replace")[-3000:])
-    for log in sorted(sandbox.root.glob("cache/**/server.log"))[:3]:
-        parts.append(f"--- {log.name} (tail) ---\n" + log.read_text("utf-8", "replace")[-1500:])
+    # Windows' HLS cache can live under the isolated home instead of XDG_CACHE_HOME.
+    # The backend traceback is written to errors.log rather than stderr.
+    logs = [sandbox.root / "config" / "cast-control" / "errors.log"]
+    logs.extend(sorted(sandbox.root.rglob("server.log"))[:3])
+    for log in logs:
+        try:
+            with log.open("rb") as handle:
+                size = handle.seek(0, 2)
+                handle.seek(max(0, size - 6000))
+                tail = handle.read(6000).decode("utf-8", "replace")
+            parts.append(f"--- {log.relative_to(sandbox.root)} (tail) ---\n{tail}")
+        except OSError:
+            continue
     calls = [(ns, payload.get("type"), (payload.get("media") or {}).get("contentId"))
              for ns, payload in getattr(receiver, "calls", [])]
     parts.append(f"--- fakecast calls ---\n{calls}")
