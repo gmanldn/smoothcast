@@ -243,6 +243,51 @@ def test_snapshot_keeps_completed_lane_and_rejects_interrupted_or_partial_receip
     assert result[E.BROWSER] is None
 
 
+@pytest.mark.parametrize("conclusion,exit_code,outcome,extra_native,attempt,accepted", [
+    ("success", "0", "", False, 2, True),
+    ("success", "1", "<failure/>", False, 2, False),
+    ("success", "0", "<failure/>", False, 2, False),
+    ("success", "0", "<error/>", False, 2, False),
+    ("success", "0", "", False, 1, False),
+    ("success", "0", "", True, 2, False),
+    ("cancelled", "0", "", False, 2, False),
+    ("failure", "0", "", False, 2, False),
+    ("timed_out", "0", "", False, 2, False),
+])
+def test_snapshot_macos_advisory_requires_actual_positive_evidence(
+        conclusion, exit_code, outcome, extra_native, attempt, accepted):
+    sha = "a" * 40
+    rows = [{"name": "Regressions / Native macOS advisory (2.7.0)",
+             "status": "completed", "conclusion": conclusion}]
+    if extra_native:
+        rows.append({"name": "Regressions / Regression suite (macos-15)",
+                     "status": "completed", "conclusion": "success"})
+    meta = {"id": 10, "head_sha": sha, "head_branch": "develop",
+            "path": ".github/workflows/qualify-test.yml", "event": "push",
+            "run_attempt": 2}
+
+    def run(args, **kwargs):
+        if args[1] == "api":
+            obj = {"jobs": rows, "total_count": len(rows)} if "/jobs?" in args[2] else meta
+            return SimpleNamespace(returncode=0, stdout=json.dumps(obj))
+        dest = Path(args[args.index("--dir") + 1])
+        assert dest.name == "macos"
+        (dest / "regression-exit.txt").write_text(exit_code)
+        (dest / "regression-identity.txt").write_text(f"{sha} 10 {attempt}")
+        (dest / "regression-results.xml").write_text(
+            '<testsuite><testcase classname="tests.test_core" name="test_example">'
+            + outcome + '</testcase><testcase classname="tests.test_core" name="test_skip">'
+            '<skipped/></testcase></testsuite>')
+        return SimpleNamespace(returncode=0)
+
+    result = E.fetch_snapshot_reports("gmanldn/smoothcast", sha, 10, run=run)
+    assert ("macos" in result) == accepted
+    if accepted:
+        assert E.check(result, "macos:tests/test_core.py::test_example") == "macos: 1 required cases passed"
+        with pytest.raises(E.EvidenceError, match="skipped"):
+            E.check(result, "macos:tests/test_core.py::test_skip")
+
+
 @pytest.mark.parametrize("provenance", [None, "{sha} 10 1", "{sha} 11 2", "bad 10 2", "garbage"])
 def test_snapshot_rejects_missing_or_stale_attempt_artifact(provenance):
     import json

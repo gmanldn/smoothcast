@@ -481,6 +481,16 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
     with tempfile.TemporaryDirectory(prefix="sc-snapshot-") as scratch:
         for platform, runner in PLATFORMS.items():
             state = by_name.get(f"Regressions / Regression suite ({runner})")
+            if platform == "macos":
+                advisory = by_name.get("Regressions / Native macOS advisory (2.7.0)")
+                if advisory is not None:
+                    # Only independent positive ticket evidence, never a
+                    # required native release verdict. A continued-on-error
+                    # success alone proves nothing: the receipt and XML below
+                    # must establish an actual successful suite.
+                    if state is not None or advisory != ("completed", "success"):
+                        continue
+                    state = advisory
             if state not in complete:
                 continue
             expected = "0" if state[1] == "success" else "1"
