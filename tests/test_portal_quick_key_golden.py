@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import random
 import shutil
 import subprocess
@@ -10,16 +9,16 @@ import subprocess
 import pytest
 
 import fingerprint
+import portal_page_js
 
-SRC = Path(__file__).resolve().parents[1] / "src"
-SOURCE = (SRC / "portal_page_js.py").read_text("utf-8")
+SOURCE = portal_page_js.JS
 MIB = 1024 * 1024
 BLOCK = random.Random(1244).randbytes(65521)
 
 
 def _js() -> str:
     start = SOURCE.index("function scSha256(){")
-    return SOURCE[start:SOURCE.index("const UPLOAD_FINGERPRINT_BYTES=", start)]
+    return SOURCE[start:SOURCE.index("const SC_PROBE_BUDGET_MS=", start)]
 
 
 def _case(tmp_path, name, size, sparse):
@@ -81,9 +80,64 @@ function makeFile(c){
     assert result.stdout.strip() == f"ok {len(cases)}"
 
 
-def test_hash_runs_in_a_blob_worker_with_safe_fallback_and_csp_allows_it():
-    js = _js()
-    assert "new Worker(url)" in js and "type:\"text/javascript\"" in js
-    assert "worker.onerror" in js and "inline()" in js
-    assert "setTimeout(r,0)" in js                       # fallback yields between 1 MiB steps
-    assert "worker-src 'self' blob:" in (SRC / "portal.py").read_text("utf-8")
+def test_hash_worker_success_and_error_fallback_release_resources(tmp_path):
+    if shutil.which("node") is None:
+        pytest.skip("Node.js unavailable")
+    path = tmp_path / "worker.bin"
+    path.write_bytes(b"abc")
+    expected = fingerprint.quick_hash(path)
+    harness = r"""
+const assert=require("node:assert/strict");
+const expected=%s, events=[];
+let workerCode="",fail=false,yields=0;
+const nativeTimeout=setTimeout;
+global.setTimeout=(fn,ms,...args)=>{
+  if(ms===0)yields++;
+  return nativeTimeout(fn,ms,...args);
+};
+global.Blob=class {
+  constructor(parts,options){assert.equal(options.type,"text/javascript");workerCode=parts.join("");}
+};
+global.URL={createObjectURL(){events.push("create");return "blob:test"},
+  revokeObjectURL(url){assert.equal(url,"blob:test");events.push("revoke")}};
+global.Worker=class {
+  constructor(url){assert.equal(url,"blob:test");events.push("worker")}
+  terminate(){events.push("terminate")}
+  postMessage(data){
+    if(fail){this.onerror();return}
+    const self={postMessage:m=>this.onmessage({data:m})};
+    new Function("self",workerCode)(self);
+    void self.onmessage({data});
+  }
+};
+const bytes=new Uint8Array([97,98,99]);
+const file={size:bytes.length,slice:(a,b)=>({arrayBuffer:async()=>bytes.slice(a,b).buffer})};
+(async()=>{
+  assert.equal(await scQuickKey(file),expected);
+  assert.deepEqual(events,["create","worker","terminate","revoke"]);
+  events.length=0;fail=true;
+  assert.equal(await scQuickKey(file),expected);
+  assert.deepEqual(events,["create","worker","terminate","revoke"]);
+  assert.ok(yields>0,"inline fallback must yield");
+  console.log("ok");
+})().catch(e=>{console.error(e);process.exitCode=1});
+""" % json.dumps(expected)
+    result = subprocess.run(["node", "-e", _js() + harness], capture_output=True,
+                            text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+def test_served_csp_allows_blob_worker_without_external_origins():
+    from test_portal import PortalRig
+
+    room = PortalRig()
+    try:
+        status, _, headers = room.request("GET", "/")
+        assert status == 200
+        directives = {part.strip().split()[0]: part.strip().split()[1:]
+                      for part in headers["Content-Security-Policy"].split(";") if part.strip()}
+        assert directives["worker-src"] == ["'self'", "blob:"]
+        assert directives["connect-src"] == ["'self'"]
+    finally:
+        room.close()
