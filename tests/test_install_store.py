@@ -663,3 +663,15 @@ def test_explicit_path_ignores_the_privileged_owner(tmp_path, monkeypatch):
     monkeypatch.setattr(install_store, "_privileged_owner", lambda: "SYSTEM")
     assert install_store.initialize(tmp_path / "install.sqlite3")["install_id"]
 
+def test_activity_rollover_keeps_newest_time_and_id_despite_clock_rollback(tmp_path, monkeypatch):
+    target = tmp_path / "install.sqlite3"
+    monkeypatch.setattr(install_store, "ACTIVITY_LIMIT", 3)
+    now = [1000.0]
+    monkeypatch.setattr(install_store.time, "time", lambda: now[0])
+    install_store.initialize(target, record_start=False)
+    for i, stamp in enumerate([1000.0, 1002.0, 1002.0, 999.0, 1002.0, 1001.0]):
+        now[0] = stamp
+        install_store.append_activity("cast_start", {"duration_ms": i}, path=target)
+    rows = install_store.recent_activity(path=target, limit=3)
+    assert [row["details"]["duration_ms"] for row in rows] == [4, 2, 1]
+    assert install_store.activity_summary(path=target)["total"] == 3
