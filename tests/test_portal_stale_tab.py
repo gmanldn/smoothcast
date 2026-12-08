@@ -78,7 +78,11 @@ def test_acknowledged_settings_and_cleared_link_do_not_block_rollover():
     import portal_page_update_js
 
     script = portal_page_update_js.JS.split("// Session-local restoration", 1)[1]
-    script = script[script.index("(()=>{"):]
+    # This module is not the assembled page script: extract its own IIFE,
+    # rather than letting the page-slice guard resolve a generic marker there.
+    _, marker, body = script.partition("(()=>{")
+    assert marker, "missing draft restoration IIFE"
+    script = marker + body
     source = portal_page_js.JS
     save = source[source.index("async function saveHostSetting("):
                   source.index("// Settings sub-navigation")]
