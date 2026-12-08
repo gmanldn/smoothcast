@@ -124,7 +124,12 @@ jobs:
     needs: plan
     if: needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The exact-SHA gate now drives ~135 real-Chromium cases (13 journey files
+    # plus the existing suites, including the #2423 pane regressions). Observed
+    # cost: install ~1.5 min then pytest alone ran 43:45 before the old 45-min
+    # cap killed it, so no JUnit was ever uploaded and strict-release/promote
+    # were skipped. Give the lane headroom to finish and produce its artifact.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
