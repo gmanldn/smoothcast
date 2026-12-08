@@ -519,8 +519,12 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
     A caller that already holds a *permit* (a batch running several commands) passes it in:
     it is used, never re-queued for, and left held for the caller to release.
     With *rss_cap_mib* the process tree is sampled and killed above the cap (status
-    ``memory-cap``, never a pass or a test failure).
+    ``memory-cap``, never a pass or a test failure). If the Linux sampler is
+    unavailable, do not launch a child under an unenforceable cap; the caller
+    may retry under an ordinary heavy permit.
     """
+    if rss_cap_mib is not None and not os.path.isdir("/proc/self"):
+        return Result("memory-cap", None, "RSS accounting unavailable; capped worker not started\n")
     if permit is None:
         try:
             permit = acquire(slots, wait, root, weight=weight)

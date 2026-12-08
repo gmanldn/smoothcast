@@ -428,6 +428,31 @@ def test_no_micro_capacity_falls_back_to_the_heavy_permit_not_to_no_permit(tmp_p
     assert pb.run_micro(cmd, timeout=30, wait=5, root=tmp_path, slots=1).status == "ok"
 
 
+def test_unavailable_rss_accounting_refuses_capped_child_before_spawn(tmp_path, monkeypatch):
+    _with_proc(monkeypatch, False)
+
+    def unexpected_spawn(*args, **kwargs):
+        pytest.fail("capped child must not launch without RSS accounting")
+
+    monkeypatch.setattr(pb.subprocess, "Popen", unexpected_spawn)
+    with pb.acquire(1, 0, tmp_path) as permit:
+        result = pb.run_bounded([sys.executable, "-c", "pass"], timeout=1,
+                                permit=permit, rss_cap_mib=pb.MICRO_MIB)
+        assert result.status == "memory-cap" and result.returncode is None
+        assert "not started" in result.output
+
+
+def test_stale_small_lane_capacity_falls_back_to_heavy_permit(tmp_path, monkeypatch):
+    _with_proc(monkeypatch, False)
+    monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 1)
+    monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
+    cmd = [sys.executable, "-m", "compileall", "-q", str(tmp_path)]
+    with pb.acquire(1, 0, tmp_path):
+        result = pb.run_micro(cmd, timeout=10, wait=0.1, root=tmp_path, slots=1)
+        assert result.status == "budget-wait"
+    assert pb.run_micro(cmd, timeout=10, wait=1, root=tmp_path, slots=1).status == "ok"
+
+
 def test_busy_micro_lane_tries_a_free_heavy_slot_once(tmp_path, monkeypatch):
     monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 0)  # exercise the micro path itself
     monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)
