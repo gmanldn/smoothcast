@@ -74,7 +74,17 @@ async function lpFetchCover(){
   try{
     const r=await lpPost("/api/cover",{cover_id:tk},controller);
     if(!current())return;
-    if(r.status===202){again=++coverTries<MAX_TRIES;if(!again)lpMissingCover();return}
+    // Pending and missing artwork are ordinary JSON responses. Finish their
+    // bodies before releasing the request, with the same AbortController
+    // deadline as image data. Headers alone are not a completed fetch.
+    if(r.status===202||r.status===404){
+      const result=await r.json();
+      if(!current())return;
+      if(r.status===202&&result?.pending===true){
+        again=++coverTries<MAX_TRIES;if(!again)lpMissingCover();
+      }else lpMissingCover();
+      return;
+    }
     const type=r.headers.get("Content-Type");
     if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png")){lpMissingCover();return} // keep the placeholder
     const blob=await r.blob();
