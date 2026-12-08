@@ -436,16 +436,17 @@ def test_pinned_bootstrap_cannot_excuse_mypy_or_missing_receipt(monkeypatch):
     ("success", b"1\n", False),
     ("failure", b"\xff", False),
 ])
-def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusion, receipt, accepted):
+@pytest.mark.parametrize("job", [WIN, "Verify / Focused behavioural contracts"])
+def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusion, receipt, accepted, job):
     sha = "f" * 40
-    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory = tmp_path / qb.artifact_name(job, sha)
     directory.mkdir()
     ids = {"m::t"} if conclusion == "failure" else set()
     (directory / "regression-results.xml").write_bytes(junit(*ids))
     if receipt is not None:
         (directory / "regression-exit.txt").write_bytes(receipt)
-    result = pt.load_junit({WIN: conclusion}, sha, str(tmp_path))
-    assert result[WIN] == (frozenset(ids) if accepted else None)
+    result = pt.load_junit({job: conclusion}, sha, str(tmp_path))
+    assert result[job] == (frozenset(ids) if accepted else None)
 
 
 def test_strict_release_verdict_requires_each_named_job():
@@ -481,3 +482,18 @@ def test_browser_shards_are_individually_required_for_strict_release():
         assert qb.strict_required_failures(broken) == [f"{shard}: missing/unfinished"]
     unknown = dict(GREEN, **{"Browser shard (5)": "failure"})
     assert "Browser shard (5)" in qb.gating_jobs(unknown)
+
+
+def test_focused_contracts_run_one_exhaustive_session_and_preserve_exit():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+    focused = workflow.split("  focused-contracts:", 1)[1].split("  mesh-protocol-contract:", 1)[0]
+    assert focused.count("python -m pytest") == 1
+    assert "--maxfail=0" in focused and "--junitxml=verify-focused.xml" in focused
+    assert "tests/test_dlna_discovery_failures.py" in focused
+    assert "tests/test_jank_watchdog.py" in focused
+    assert "tests/test_portal_upload_faults.py" in focused
+    assert "tests/test_demo_cli_guard.py || code=$?" in focused
+    assert 'printf \'%s\\n\' "$code" > regression-exit.txt' in focused
+    assert 'exit "$code"' in focused
+    assert "if: always()" in focused and "if-no-files-found: error" in focused
+    assert "verify-focused.xml\n            regression-exit.txt" in focused
