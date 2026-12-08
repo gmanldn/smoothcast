@@ -251,14 +251,32 @@ def test_sign_everyone_out_stays_in_force_across_a_daemon_restart():
             context, page = _host_page(browser, origin)
             page.on("dialog", lambda dialog: dialog.accept())
             _select_group(page, "roomAccessPanel")
-            page.locator("#roomAccessSignOutAll").click()
-            page.locator("#roomAccessStatus").filter(has_text="Everyone was signed out").wait_for(timeout=8000)
+            # Preserve the original host cookie independently of browser reload
+            # or expiry; otherwise a missing cookie could masquerade as revocation.
+            host = e2e.PortalClient(sandbox.portal_port)
+            host.cookie = "; ".join(f"{c['name']}={c['value']}" for c in context.cookies(origin))
+            assert host.cookie and host.request("GET", "/api/status")[0] == 200
+            assert ann.request("GET", "/api/status")[0] == 200
+            # The host panel may disappear immediately when its session is
+            # revoked. The durable receipt and login transition are the contract,
+            # not the lifetime of a transient success message in that panel.
+            with page.expect_event("requestfinished", predicate=lambda req: (
+                    req.method == "POST" and req.url == origin + "/api/room/access"),
+                    timeout=8000) as finished:
+                page.locator("#roomAccessSignOutAll").click()
+            reply = finished.value.response()
+            assert reply is not None and reply.status == 200
+            assert reply.json() == {"ok": True, "signed_out": True}
+            page.locator("#login").wait_for(state="visible", timeout=8000)
+            page.locator("#dashboard").wait_for(state="hidden", timeout=8000)
             context.close()
-        assert ann.request("GET", "/api/status")[0] == 401
+        for name, client in (("host", host), ("guest", ann)):
+            assert client.request("GET", "/api/status")[0] == 401, f"{name} session was not revoked"
         assert "Incorrect PIN" in _refused_login(_GuestClient(sandbox.portal_port), "Bob"), \
             "the old House PIN still works after Sign everyone out"
         proc = _restart(sandbox, receiver, proc)
-        assert ann.request("GET", "/api/status")[0] == 401, "a signed-out session is back after restart"
+        for name, client in (("host", host), ("guest", ann)):
+            assert client.request("GET", "/api/status")[0] == 401, f"{name} session returned after restart"
     finally:
         e2e.stop_process(proc)
         receiver.stop()
