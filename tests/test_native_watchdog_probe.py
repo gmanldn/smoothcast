@@ -5,6 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import native_watchdog_probe as probe  # noqa: E402
 from native_watchdog_probe import verify  # noqa: E402
 
 HUNG = '<testcase classname="test_watchdog" name="test_a_hang"><failure/></testcase>'
@@ -53,3 +54,32 @@ def test_watchdog_refuses_missing_or_corrupt_report(tmp_path):
     path.write_text("<testsuite>", encoding="utf-8")
     with pytest.raises(RuntimeError, match="missing or malformed"):
         verify(path, 1)
+
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinked temporary directory")
+def test_watchdog_uses_one_physical_root_for_all_pytest_paths(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    physical = tmp_path / "physical"
+    physical.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(physical, target_is_directory=True)
+    monkeypatch.setattr(probe.tempfile, "TemporaryDirectory", lambda **kw: nullcontext(str(alias)))
+
+    def run(command, **kwargs):
+        root = physical.resolve()
+        assert kwargs["cwd"] == root
+        assert command[command.index("-c") + 1] == str(root / "pytest.ini")
+        assert f"--rootdir={root}" in command
+        assert command[-1] == str(root / "test_watchdog.py")
+        assert f"--junitxml={root / 'watchdog.xml'}" in command
+        assert "--timeout-method=thread" in command
+        (root / "watchdog.xml").write_text(
+            "<testsuites><testsuite>" + HUNG + PASS + "</testsuite></testsuites>",
+            encoding="utf-8")
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(probe.subprocess, "run", run)
+    probe.main()

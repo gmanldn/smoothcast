@@ -32,7 +32,9 @@ def verify(report: Path, exit_code: int) -> None:
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="sc-native-watchdog-") as scratch:
-        root = Path(scratch)
+        # On macOS TMPDIR may be under /var while the physical cwd is
+        # /private/var. xdist and pytest must agree on the test's nodeid.
+        root = Path(scratch).resolve(strict=True)
         (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
         (root / "test_watchdog.py").write_text(
             "import time\n\ndef test_a_hang():\n    time.sleep(60)\n"
@@ -44,8 +46,8 @@ def main() -> None:
         # xdist must report that test as failed and finish the surviving case.
         result = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-c", str(root / "pytest.ini"),
-             "-n", "1", "--max-worker-restart=2", "--timeout=2",
-             "--timeout-method=thread", f"--junitxml={report}", "test_watchdog.py"],
+             f"--rootdir={root}", "-n", "1", "--max-worker-restart=2", "--timeout=2",
+             "--timeout-method=thread", f"--junitxml={report}", str(root / "test_watchdog.py")],
             cwd=root, env=env, timeout=45, check=False,
         )
         verify(report, result.returncode)
