@@ -2093,10 +2093,22 @@ def _sweep(monkeypatch, *, head, promoted, ready_for):
 
     monkeypatch.setattr(agent.closure_evidence, "fetch_reports", receipt_reports)
     monkeypatch.setattr(agent.closure_evidence, "fetch_snapshot_reports", receipt_reports)
-    monkeypatch.setattr(agent, "_closure_ready", lambda n, tested, **kw:
-                        ready_for.get(n) if tested == promoted else None)
+    def closure_ready(n, tested, **kw):
+        ready = ready_for.get(n) if tested == promoted else None
+        if ready is None:
+            return None
+        source, body = ready
+        return source, body + f"\n<!-- sc-await-tests v1 issue={n} sha={source} acceptance={'f' * 64} -->"
+
+    monkeypatch.setattr(agent, "_closure_ready", closure_ready)
     monkeypatch.setattr(agent, "cmd_claim", lambda a: calls.append(("claim", a.number)) or 0)
-    monkeypatch.setattr(agent, "gh", lambda *a: calls.append(("record",)) or {"id": 10})
+    def post_receipt(*args):
+        calls.append(("record",))
+        if args and str(args[-1]).startswith("body="):
+            calls.append(("receipt-body", args[-1][5:]))
+        return {"id": 10}
+
+    monkeypatch.setattr(agent, "gh", post_receipt)
     monkeypatch.setattr(agent, "close_issue", lambda n: calls.append(("close", n)))
     monkeypatch.setattr(agent, "release", lambda n, *a: calls.append(("release", n)))
     # A green run on develop's newer head can be absent: regression_run(head) is None.
@@ -2324,6 +2336,11 @@ def test_snapshot_closure_closes_on_own_tests_and_honours_holds(monkeypatch, cap
     out = capsys.readouterr().out
     assert ("reports", tested, 91) in calls and ("close", 584) in calls
     assert ("close", 600) not in calls and "#600: HOLD" in out
+    records = [c[1] for c in calls if c[0] == "receipt-body"]
+    assert len(records) == 1
+    receipt = agent.selective_receipt.read({"author_association": "OWNER", "body": records[0]})
+    assert receipt["issue"] == 584 and receipt["snapshot"] == tested and receipt["run_id"] == 91
+    assert receipt["source"] == source and receipt["acceptance"] == "f" * 64
 
 
 def test_snapshot_closure_refuses_without_scoping_or_identity(monkeypatch, capsys):
