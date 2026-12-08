@@ -16,8 +16,10 @@ KNOWN_MIMES_JS = (
 )
 
 
-def screen_page() -> bytes:
+def screen_page(*, pin_required: bool = True) -> bytes:
     return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
+            .replace("__SCREEN_PIN_INPUT_ATTRS__", " required" if pin_required else " hidden disabled")
             .replace("__SC_VERSION__", version.identity_label())
             .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
@@ -107,7 +109,7 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 <div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_JOIN_BRAND__</div><h1>Make this a SmoothCast screen</h1></div>
 <p>Play movies and music from the room on this device. Nothing to install.</p>
 <label for="name">Name this screen</label><input id="name" maxlength="32" placeholder="Living room TV" required>
-<label for="pin">House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+<label for="pin"__SCREEN_PIN_LABEL_ATTRS__>House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"__SCREEN_PIN_INPUT_ATTRS__>
 <p class="err" id="loginError" role="alert"></p><button id="loginSubmit" type="submit">Join the room</button></form></div>
 
 <div class="stage" id="startView" hidden><div class="card">
@@ -171,7 +173,7 @@ async function api(method,path,body,timeout=REQUEST_TIMEOUT){
 async function login(e){
   e.preventDefault();if(joining)return;joining=true;
   const button=$("loginSubmit");button.disabled=true;button.textContent="Joining…";
-  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").value.trim();
+  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").disabled?"":$("pin").value.trim();
   try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,name})});
     if(!d.csrf)throw Error("Invalid room response. Please try again.");csrf=d.csrf;store.set("sc_screen_name",name);$("pin").value="";await enter(name)}
   catch(err){$("loginError").textContent=err.message||"Could not join. Please try again."}
@@ -194,7 +196,7 @@ async function begin(){
     return}
   finally{starting=false;button.disabled=false;button.textContent="Start screen"}
   started=true;stopped=false;show("slate");setSlate(READY,"ok");keepAwake();loop();heartbeat()}
-function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Enter the room PIN again."}
+function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
 function slateLayout(queueEmpty){$("slate").classList.toggle("corner",queueEmpty===false);$("slate").classList.toggle("empty",queueEmpty===true)}
 function setSlate(text,tone){$("slateText").textContent=text;$("dot").className="dot"+(tone==="bad"?" bad":tone==="warn"?" warn":"")}
 const DIM_HINT="Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.";

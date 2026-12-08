@@ -227,6 +227,18 @@ def _report_start_failure(path, tip, before, started):
     return phase
 
 
+class PreflightRefused(RuntimeError):
+    """A fixed, safe explanation from the installed candidate verifier."""
+
+    MESSAGES = {
+        "revision": "Candidate integrity or forward ancestry could not be verified.",
+        "health": "Candidate runtime health check failed.",
+    }
+
+    def __init__(self, reason: str):
+        super().__init__(self.MESSAGES[reason])
+
+
 class InstalledRunner:
     def __init__(self, root, *, stage_root, installed_rev, latest, stage, spawn_apply, busy=lambda: False,
                  preserve=lambda: False, intent=None, quit_app=lambda: None, channel: str = "develop",
@@ -315,6 +327,7 @@ class InstalledRunner:
                 self.running_revision = self.latest_revision = self.candidate_label = None
                 return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
+            self._last_attempt = None
             self.target_version = self.candidate_label = None
             self.running_revision = self.latest_revision = None
         try:
@@ -335,10 +348,13 @@ class InstalledRunner:
                 return self.snapshot()
             with self._lock:
                 self.running_revision = running
-            attempt = (manual_attempt_message(self._outcome_path, running, self._activation())
-                       if self._outcome_path is not None else None)
+            report = (manual_attempt_report(self._outcome_path, running, self._activation())
+                      if self._outcome_path is not None else None)
             with self._lock:
-                self._last_attempt = attempt
+                # A successful older manual restart is history, not a reason
+                # why the current candidate is refusing verification.
+                self._last_attempt = (report["message"] if report and report["phase"] != "confirmed"
+                                      else None)
             tip = self._latest()
         except Exception:  # noqa: BLE001 - allow retry after discovery failure
             self._set("failed", "Could not check for updates. Try again.", 0)
@@ -388,6 +404,10 @@ class InstalledRunner:
         # Apply and the detached helper still recheck against later changes.
         try:
             ready = bool(self._preflight(tip))
+        except PreflightRefused as exc:
+            self._set("failed", f"Build g{tip[:12]} failed local verification: {exc} Check again.",
+                      1, tip, target_version, candidate_label)
+            return self.snapshot()
         except Exception:  # noqa: BLE001 - an unverifiable candidate is not ready
             ready = False
         if not ready:
@@ -463,6 +483,9 @@ class InstalledRunner:
             return {"ok": False, "message": self.message}
         try:
             ready = bool(self._preflight(tip))
+        except PreflightRefused as exc:
+            self._set("failed", f"Build g{tip[:12]} failed local verification: {exc} Check again.", 0)
+            return {"ok": False, "message": self.message}
         except Exception:  # noqa: BLE001 - never quit for an unverifiable stage
             ready = False
         if not ready:
@@ -537,7 +560,7 @@ class InstalledRunner:
                        "Could not restart SmoothCast or finish update cleanup. Check again before restarting.")
             self._set("failed", message, 0)
             return {"ok": False, "message": message}
-        return {"ok": True, "message": self.message}
+        return {"ok": True, "restarted": True, "message": self.message}
 
 
 def _cancel_apply(handle) -> bool:

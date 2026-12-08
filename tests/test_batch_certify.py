@@ -499,3 +499,32 @@ def test_fetch_skips_plan_only_ticks_once_and_reports_no_evidence(tmp_path, monk
     bc.record_deferral("a" * 40, ["tests/test_a.py"], tmp_path / "l.json")
     monkeypatch.setattr(bc.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})())
     assert bc.main(["reconcile-hosted"]) == 1
+
+
+def test_cache_reuses_unaffected_pass_but_invalidates_fixture_helper(tmp_path):
+    repo = _repo(tmp_path, {**FILES, "tests/conftest.py": "import helper\n",
+                            "tests/helper.py": "import shared\n",
+                            "src/shared.py": "VALUE = 1\n",
+                            "src/unrelated.py": "VALUE = 1\n"})
+    cache = rc.ResultCache(None)
+    test = "tests/test_a.py"
+    cache.record(test, imp.build_index(repo), True)
+    assert cache.hit(test, imp.build_index(repo))
+    (repo / "src/unrelated.py").write_text("VALUE = 2\n")
+    assert cache.hit(test, imp.build_index(repo))
+    (repo / "src/shared.py").write_text("VALUE = 2\n")
+    assert not cache.hit(test, imp.build_index(repo))
+
+
+def test_cache_broken_graph_is_never_a_hit(tmp_path):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(None)
+    test = "tests/test_a.py"
+    cache.record(test, imp.build_index(repo), True)
+    (repo / "src/broken.py").write_text("def invalid(\n")
+    idx = imp.build_index(repo)
+    assert idx.broken
+    assert not cache.hit(test, idx)
+    assert rc.key_for("tests/missing.py", idx) is None
+    cache.record(test, idx, True)
+    assert not cache.passed

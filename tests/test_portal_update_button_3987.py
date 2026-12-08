@@ -555,3 +555,81 @@ async function tick(ms){now+=ms;window.updateTick();await new Promise(setImmedia
     result = subprocess.run(["node", "-e", prefix + _block() + check],
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_ambiguous_update_response_and_unverified_rollover_are_not_success():
+    """A successful HTTP request is not evidence that a new build started (#4804)."""
+    prefix = HARNESS.split("BLOCK", 1)[0].replace(
+        "async function scReloadWhenBack(){waits++}",
+        "let recover;async function scReloadWhenBack(callback){waits++;recover=callback}")
+    script = r"""
+const base={ok:true,can_start:true,home:{state:"available",headline:"Update ready"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  for(const reply of [{ok:true},{ok:true,restarted:false},{ok:true,restarted:"true"},{ok:false,restarted:true}]){
+    await tick({state:"available",can_update:true});
+    applied=reply;
+    await btn.click();
+    assert.equal(waits,0);
+    assert.deepEqual(events,[]);
+    assert.equal(btn.disabled,false);
+  }
+  await tick({state:"available",can_update:true});
+  applied={ok:true,restarted:true};
+  await btn.click();
+  assert.equal(waits,1);
+  assert.deepEqual(events,["drafts","splash"]);
+  payload={...base,state:"restarting",home:{state:"restarting",headline:"Restarting",busy:true}};
+  recover();
+  await new Promise(setImmediate);
+  assert.equal(btn.textContent,"Restart not verified");
+  await tick({state:"restarting",home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.equal(waits,1,"same unverified restart must not replay the splash");
+  assert.deepEqual(events,["drafts","splash","ready"]);
+  await tick({state:"available",can_update:true});
+  assert.equal(btn.disabled,false);
+  await btn.click();
+  assert.equal(waits,2,"a newly admitted attempt can roll over");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed for the update client contract")
+def test_refresh_reconciles_new_session_without_click_or_public_poll_delay():
+    prefix = HARNESS.split("BLOCK", 1)[0].replace(
+        'let csrf="paired",stalePage=false;', 'let csrf=null,stalePage=false;').replace(
+        "const fetch=async()=>({ok:true,json:async()=>payload});",
+        """const reads=[];let finishPublic;
+const fetch=async path=>{
+  reads.push(path);
+  if(path==="/api/config")return new Promise(resolve=>{finishPublic=resolve});
+  return {ok:true,json:async()=>payload};
+};""")
+    script = r"""
+(async()=>{
+  payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check"}};
+  window.updateTick();
+  assert.deepEqual(reads,["/api/config"]);
+  csrf="paired";
+  window.updateTick();
+  assert.deepEqual(reads,["/api/config"],"single-flight preserved");
+  finishPublic({ok:false});
+  await new Promise(setImmediate);
+  assert.deepEqual(reads,["/api/config","/api/update"]);
+  assert.equal(btn.dataset.updateState,"current");
+  assert.deepEqual(sent,[],"refresh must not POST an update command");
+  now+=4999;window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,2);
+  now++;window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,3);
+  csrf="new-session";window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,4,"new session bypasses old cadence");
+  assert.deepEqual(sent,[]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr

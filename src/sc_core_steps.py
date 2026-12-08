@@ -192,6 +192,34 @@ def start_install_store() -> None:
     runtime.submit("disk", runtime.scope(deadline=300.0), initialize_install_store)
 
 
+def wait_for_stop(stop, hosted, owner, owns_profile: bool, env) -> None:
+    """Poll stop requests and service maintenance without growing the daemon entry."""
+    import time
+
+    import daemon_service
+    import network_recovery
+
+    next_service_check = 0.0
+    next_network_check = 0.0
+    migration = (network_recovery.MigrationMonitor()
+                 if owns_profile and hosted and network_recovery.enabled(env)
+                 else None)
+    while not stop.wait(1.0):  # timed: an untimed wait is not interrupted by signals on Windows
+        if daemon_service.consume_stop_request():  # graceful stop where no signal can arrive
+            stop.set()
+            continue
+        now = time.monotonic()
+        if migration is not None and now >= next_network_check:
+            next_network_check = now + network_recovery.POLL_SECONDS
+            if network_recovery.recover_if_idle(migration, hosted[0], owner, stop):
+                continue
+        if hosted and now >= next_service_check:
+            next_service_check = now + 10.0
+            runner = getattr(hosted[0].server, "update_runner", None)
+            if getattr(runner, "service_owned", False):
+                import portal_update_status
+                portal_update_status.start_first_check(runner, runner.snapshot())
+
 def shutdown(owner, hosted, server, core, checkpoint) -> None:
     """Signal exit: stop a live cast and save the queue, then drop the endpoint and stop
     MPRIS, portals, receiver, API and core."""

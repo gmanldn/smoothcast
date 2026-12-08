@@ -397,7 +397,9 @@ upApply.addEventListener("click",async()=>{
   try{
     let d=await post("/api/update",{});
     if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return}d=await post("/api/update",{confirmed:true})}
-    upStatus.textContent=d.message||"Restarting SmoothCast…";void scReloadWhenBack(()=>{void loadUpdate()});
+    upStatus.textContent=d?.message||"Checking update status…";
+    if(d?.ok===true&&d.restarted===true)void scReloadWhenBack(()=>{void loadUpdate()});
+    else await loadUpdate();
   }catch(error){upStatus.textContent=error.message||"Could not update."}
   finally{upApply.disabled=false}
 });

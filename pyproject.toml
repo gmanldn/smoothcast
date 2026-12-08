@@ -344,6 +344,7 @@ py-modules = [
     "music_import",
     "network_activity",
     "network_conditions",
+    "network_recovery",
     "network_route_ui",
     "network_routes",
     "network_scoring",

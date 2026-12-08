@@ -4,11 +4,12 @@ JS = r"""(function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,updateFailures=0;
   // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
-  let rolling=false;
+  let rolling=false,rolloverAttempted=false;
   function rollOver(){
-    if(rolling)return;rolling=true;
+    if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
     window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
-    const back=()=>{rolling=false;busy=false;window.scBootReady?.();load()};
+    const back=()=>{rolling=false;busy=false;window.scBootReady?.();
+      showError("errorDash","Update restart was not verified. Checking the running build again.");void load()};
     if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
   }
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
@@ -21,6 +22,7 @@ JS = r"""(function(){
       if(line)line.hidden=true;
       return;
     }
+    if(d.state!=="restarting"&&!rolling)rolloverAttempted=false;
     const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
     {const id=d.display_identity||{},ver=typeof id.version==="string"&&id.version?id.version:null,rev=typeof id.revision==="string"&&/^[0-9a-f]{7,40}$/i.test(id.revision)?id.revision.slice(0,7):null;
       window.scNoteRecovery?.({version:ver?(ver.startsWith("v")?ver:"v"+ver):null,build:rev,update:d.state==="restarting"?"restarting":null,
@@ -56,7 +58,7 @@ JS = r"""(function(){
     }
     else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
     else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(d.needs_restart===false?"Applying update":"Update ready",d.message||"Applies automatically when the room is ready")}
-    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":rolloverAttempted&&!rolling?"Restart not verified":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
     else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
     else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
     else if(d.can_start&&d.state==="checking"){
@@ -93,19 +95,22 @@ JS = r"""(function(){
   async function load(){
     if(document.hidden||stalePage||loading)return;
     loading=true;
+    const session=csrf;
     let settle;window.scUpdateInflight=new Promise(done=>{settle=done});
     const controller=new AbortController();
     const deadline=setTimeout(()=>controller.abort(),8000);
     try{
-      if(!csrf){
+      if(!session){
         const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(r.ok){updateFailures=0;reloadForChangedBuild(await r.json())}
+        if(session!==csrf)return;
+        if(r.ok){const d=await r.json();if(session!==csrf)return;updateFailures=0;reloadForChangedBuild(d)}
         else updateFailures=Math.min(updateFailures+1,3);
         return;
       }
       const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
-      updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       const d=await r.json();
+      if(session!==csrf)return;
+      updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
       if(reloadForChangedBuild(d))return;
       show(r.ok?d:null);
@@ -113,10 +118,17 @@ JS = r"""(function(){
         // A restarted host may have invalidated the old session. Check the
         // public build endpoint rather than depending on room traffic.
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-        if(config.ok)reloadForChangedBuild(await config.json());
+        if(config.ok){const data=await config.json();if(session===csrf)reloadForChangedBuild(data)}
       }
-    }catch(_){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}
-    finally{if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle()}
+    }catch(_){if(session===csrf){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}}
+    finally{
+      if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
+      // A refresh can restore a session while the public identity read is
+      // still pending. Immediately reconcile the new session, not its old backoff.
+      // A session that was lost (logout) must not re-arm the poll: the page has
+      // already torn its timers down, so only a restored session reconciles here.
+      if(session!==csrf&&csrf)window.updateTick();
+    }
   }
   // A response may overlap an older status poll. Wait for that bounded
   // poll, then reconcile with a new GET instead of replaying the command.
@@ -140,13 +152,14 @@ JS = r"""(function(){
         const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
         if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand()}
         const s=await post("/api/update",{action:"stash_update",confirmed:true});
+        if(s?.ok!==true||s.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
         btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
-        void scReloadWhenBack(()=>{busy=false;load()});return;
+        rollOver();return;
       }
       let d=await post("/api/update",{});
       if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return refreshAfterCommand()}d=await post("/api/update",{confirmed:true})}
       if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
-      if(d.restarted===false){return refreshAfterCommand()}
+      if(d?.ok!==true||d.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
       btn.textContent="Restarting…";
       showError("errorDash",d.message||"Restarting SmoothCast…");
       rollOver();
@@ -160,9 +173,10 @@ JS = r"""(function(){
     }
   });
   // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
-  let last=-Infinity;
+  let last=-Infinity,lastSession=null;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
+    if(lastSession!==csrf){lastSession=csrf;last=-Infinity;updateFailures=0}
     const n=Date.now();if(n-last<(updateFailures?Math.min(60000,10000*2**updateFailures):5000))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
@@ -201,7 +215,7 @@ JS = r"""(function(){
     }catch(_){}
   };
   window.scRestoreScroll=()=>{
-    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"instant"});
+    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
     restored=null;
   };
 })();

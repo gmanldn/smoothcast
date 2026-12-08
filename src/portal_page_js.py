@@ -4187,8 +4187,8 @@ function syncMediaSession(s){
     }
     if(navigate&&!dash.hidden&&lastNavigatedHash!==location.hash){
       lastNavigatedHash=location.hash;
-      if(!blade||target===blade)window.scrollTo({top:0,behavior:"instant"});
-      else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"instant"});
+      if(!blade||target===blade)window.scrollTo({top:0,behavior:"auto"});
+      else if(target.getClientRects().length)target.scrollIntoView({block:"start",behavior:"auto"});
     }
     if(navigate&&!dash.hidden&&blade&&target){
       if((blade===target||["uploadCard","queuePanel","playback"].includes(target.id))&&!target.contains(document.activeElement)){
@@ -4208,7 +4208,7 @@ function syncMediaSession(s){
     if(location.hash)history.replaceState(null,"",location.pathname+location.search);
     syncRoomBlade();
     lastNavigatedHash=location.hash;
-    window.scrollTo({top:0,behavior:"instant"});
+    window.scrollTo({top:0,behavior:"auto"});
     top.focus({preventScroll:true});
   };
   home.addEventListener("click",goHome);

@@ -85,7 +85,9 @@ def test_sigkilled_supervisor_does_not_orphan_its_child(tmp_path):
         while time.monotonic() < deadline:
             try:
                 state = open(f"/proc/{child}/stat").read().rsplit(")", 1)[1].split()[0]
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
+                # A reaped PID can surface ESRCH (ProcessLookupError) from
+                # /proc/<pid>/stat instead of ENOENT; either way the child is gone.
                 state = "gone"
             if state in ("gone", "Z"):
                 break

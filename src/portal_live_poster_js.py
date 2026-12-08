@@ -52,9 +52,10 @@ function lpPaint(bitmap,maxWidth){
   back.getContext("2d").drawImage(bitmap,0,0,back.width,back.height);
   back.classList.add("on");layers[front].classList.remove("on");front=1-front;
 }
-function lpAbort(){
+function lpAbort(keepCover=false){
   clearTimeout(coverRetry);clearTimeout(frameRetry);clearTimeout(settleTimer);coverRetry=frameRetry=settleTimer=null;wanted=null;
-  if(coverFlight)coverFlight.abort();if(frameFlight)frameFlight.abort();coverFlight=frameFlight=null;coverTries=0;
+  if(!keepCover){if(coverFlight)coverFlight.abort();coverFlight=null;coverTries=0}
+  if(frameFlight)frameFlight.abort();frameFlight=null;
 }
 function lpPost(url,body,controller){
   return fetch(url,{method:"POST",credentials:"same-origin",signal:controller.signal,
@@ -136,8 +137,8 @@ async function lpFetchFrame(){
     if(wanted&&current()){frameRetry=setTimeout(()=>{frameRetry=null;if(current())lpPump()},wanted.tries?RETRY:0)}
   }
 }
-function lpReset(s){
-  lpAbort();
+function lpReset(s,keepCover=false){
+  lpAbort(keepCover);
   layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
   cardTitle.textContent=fig.dataset.title=String((s&&(s.cover_title||s.title))||"Media title unavailable");
   cardNote.textContent=s&&s.cover_year?String(s.cover_year):"";
@@ -157,8 +158,11 @@ window.scLivePoster={
     // A cached pre-auth paint or a renewed session must not strand a cover.
     // Session changes also revoke all in-flight work from the previous session.
     if(next===key&&!sessionChanged)return; // status-only changes never repaint
+    // Metadata enrichment does not revoke the same authenticated cover ID.
+    // Let its bounded body finish instead of aborting and reissuing the lookup.
+    const keepCover=!!(nextCover&&nextCover===coverToken&&!sessionChanged&&coverFlight&&!coverFlight.signal.aborted);
     key=next;coverToken=nextCover;fig.dataset.external=String(external);
-    fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s);
+    fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s,keepCover);
     if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
     else if(external){
       cardTitle.textContent=fig.dataset.title||"External media";

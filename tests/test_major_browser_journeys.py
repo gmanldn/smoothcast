@@ -73,7 +73,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ann.open("queuePanel")
             ann.page.get_by_role("button", name=f"Play {shown(TRACKS[1])} now").click()
-            wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1")
+            wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1", pump=ann.page)
             ann.open("homePanel")
             ann.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)
             _state_shows(ann, "Playing")
@@ -81,26 +81,26 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             toggle = ann.page.locator('#playback [data-action="play_pause"]')
             toggle.filter(has_text="Pause").wait_for(timeout=8000)
             toggle.click()
-            wait_until(lambda: room.app.state == "PAUSED", "the host to pause")
+            wait_until(lambda: room.app.state == "PAUSED", "the host to pause", pump=ann.page)
             _state_shows(ann, "Paused")
             toggle.filter(has_text="Resume").wait_for(timeout=8000)
 
             ann.page.locator("#npFine > summary").click()
             forward = ann.page.locator("#seekForwardTen")
             forward.wait_for(state="visible")
-            wait_until(forward.is_enabled, "+10 s to enable for a seekable session")
+            wait_until(forward.is_enabled, "+10 s to enable for a seekable session", pump=ann.page)
             forward.click()
-            wait_until(lambda: room.app.position == 10.0, "a +10 s seek on the host")
+            wait_until(lambda: room.app.position == 10.0, "a +10 s seek on the host", pump=ann.page)
 
             seek = ann.page.locator("#seek")
             seek.wait_for(state="visible")
             seek.evaluate("(el) => { el.value = '300'; el.dispatchEvent(new Event('input', {bubbles: true}));"
                           " el.dispatchEvent(new Event('change', {bubbles: true})); }")
-            wait_until(lambda: abs(room.app.position - 300.0) < 1.0, "a slider seek to 5:00")
+            wait_until(lambda: abs(room.app.position - 300.0) < 1.0, "a slider seek to 5:00", pump=ann.page)
 
             ann.page.get_by_role("button", name="Stop", exact=True).click()
             wait_until(lambda: room.app.state == "STOPPED" and room.app.now_playing is None,
-                       "the host to stop")
+                       "the host to stop", pump=ann.page)
             ann.page.locator("#title").filter(has_text="Nothing playing").wait_for(timeout=8000)
             assert room.app.queue == TRACKS[:3], "transport must not edit Up Next"
             ann.assert_clean()

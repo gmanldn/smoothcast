@@ -480,6 +480,29 @@ def test_promotion_red_receipt_is_only_written_after_successful_reporting():
     assert "set -euo pipefail" in promote
 
 
+def test_refused_promotion_names_the_missing_pull_request_permission(monkeypatch, capsys):
+    """#4833: a contents-only token pins the branch but cannot open the promotion record."""
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: test if branch == pt.TEST else sha)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: (old, new) != (sha, test))
+
+    def git(*args):
+        if args[0] == "show":
+            return "MAJOR = 2\nMINOR = 6\nPATCH = 775\n"
+        return "1" if args[0] == "rev-list" else "user (Refs #1)"
+    monkeypatch.setattr(pt, "git", git)
+
+    def api(path, method="GET", payload=None, ok_missing=False):
+        if method == "POST" and path.endswith("/pulls"):
+            raise pt.PromoteError("gh api POST repos/owner/repo/pulls failed: "
+                                  "gh: Resource not accessible by personal access token (HTTP 403)")
+        return {} if method == "POST" else []
+    monkeypatch.setattr(pt, "api", api)
+    assert pt.main(["promote", "--sha", sha, "--run-url", "u", "--lane", "verify=success"]) == 1
+    message = capsys.readouterr().err
+    assert "Pull requests: read and write" in message and "test is unchanged" in message
+
+
 def test_early_rejection_never_guesses_from_known_red_or_missing_receipt():
     job = pt.qb.REQUIRED_JOBS[0]
     jobs = {job: "failure", "Browser journeys (release evidence)": None}
@@ -550,6 +573,34 @@ def test_incomplete_exact_sha_retry_is_bounded(attempts, age, conclusion, expect
         return {"workflow_runs": [{"id": i + 1, "updated_at": stamp, "conclusion": conclusion}
                                   for i in range(attempts)]}
     assert pt.qualification_due("owner/repo", "a" * 40, 43, "push", now, get)[0] is expected
+
+
+@pytest.mark.parametrize("attempts,age,expected", [
+    (1, 600, True),    # one refusal that wrote no receipt: the bounded retry stands
+    (1, 299, False),   # still inside the retry backoff
+    (2, 600, False),   # one retry, never a loop
+])
+def test_promotion_refused_before_any_receipt_keeps_the_bounded_retry(attempts, age, expected):
+    """#4833: an API/token refusal wrote no verdict, so it cannot be a deterministic red."""
+    from datetime import datetime, timezone
+    now = 2_000_000_000
+    stamp = datetime.fromtimestamp(now - age, timezone.utc).isoformat()
+    def get(path):
+        if "/jobs?" in path:
+            return {"jobs": [{"name": "Verify / Test lane", "started_at": stamp, "conclusion": "success"},
+                             {"name": pt.qb.INCOMPLETE_JOB, "started_at": stamp,
+                              "conclusion": "failure"}]}
+        assert "head_sha=" in path
+        return {"workflow_runs": [{"id": i + 1, "updated_at": stamp, "conclusion": "failure"}
+                                  for i in range(attempts)]}
+    due, reason = pt.qualification_due("owner/repo", "a" * 40, 43, "push", now, get)
+    assert due is expected
+    if expected:
+        assert reason == "one bounded retry of incomplete qualification"
+
+
+def test_incomplete_marker_job_name_matches_the_workflow_contract():
+    assert f"  report-incomplete:\n    name: {pt.qb.INCOMPLETE_JOB}\n" in workflow("qualify-test.yml")
 
 
 def test_browser_partition_and_strict_verdict_agree_and_have_bounded_watchdogs():

@@ -68,6 +68,41 @@ assert(!nodes.scBoot.hidden);assert(!fade.has("sc-boot-fade"));assert(window.scB
 """)
 
 
+def test_optional_mobile_route_failure_cannot_leave_room_hidden():
+    _run(r"""
+window.scBootRoute=()=>{throw new TypeError("Unsupported scroll behavior")};
+window.scBootReady();
+assert(!classes.has("sc-boot"));
+assert(!window.scBootPending());
+tick(150);assert(nodes.scBoot.hidden);
+assert.equal(timers.size,0);
+window.scBootShow();assert(window.scBootPending());assert(!nodes.scBoot.hidden);
+""")
+
+
+def test_boot_recovery_link_and_retry_survive_main_script_failure():
+    source = HTML.split('<script id="scBootPaint">', 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let reloads=0,pending=true,errors;
+const nodes={scBoot:{hidden:true},scBootReload:{hidden:true},scBootRetry:{addEventListener(k,fn){this.click=fn}}};
+const document={getElementById:id=>nodes[id]};
+const location={reload(){reloads++}};
+const window={scBootPending:()=>pending,addEventListener(k,fn){if(k==="error")errors=fn}};
+"""
+    checks = r"""
+assert(!nodes.scBoot.hidden);
+errors();assert(!nodes.scBootReload.hidden);
+nodes.scBootRetry.click();assert.equal(reloads,1);
+window.scRetrySession=()=>{};
+nodes.scBootRetry.click();assert.equal(reloads,1);
+pending=false;nodes.scBootReload.hidden=true;errors();
+assert(nodes.scBootReload.hidden);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=10)
+
+
 def test_status_failure_does_not_claim_joined_or_reveal_splash():
     refresh = JS.split("async function refresh(){", 1)[1].split("function initials", 1)[0]
     assert "showJoinedRoom()" not in refresh
@@ -205,17 +240,22 @@ const badge={textContent:"",setAttribute(){}};
 const document={getElementById:id=>id==="scVersion"?badge:null};
 const window={};
 let busy=false,stashFiles=[],timer=0,checkUntil=0;
+let rolling=false,rolloverAttempted=true;
 function rollOver(){}
 """
     checks = r"""
 show({ok:true,state:"current",can_start:true,home:{state:"current",action:"check",action_label:"Check for updates",headline:"Up to date",tone:"ok"}});
 assert.equal(btn.textContent,"Check for updates");assert.equal(btn.dataset.statusDetail,"Up to date");
 assert.equal(btn.dataset.updateAction,"check");assert.equal(line.hidden,true);
+assert.equal(rolloverAttempted,false);
+rolling=true;rolloverAttempted=true;
 show({ok:true,state:"deferred",needs_restart:true,auto_restart:true,message:"Restart automatically when safe",target_version:"2.6.553",home:{state:"deferred",headline:"Update ready",tone:"warn"}});
 assert.equal(btn.textContent,"Update ready");assert.equal(btn.disabled,true);assert.equal(btn.dataset.statusDetail,"2.6.553");
 assert.equal(line.hidden,true);assert.match(btn.title,/automatically when safe/);
+assert.equal(rolloverAttempted,true);rolling=false;
 show(null);assert.equal(btn.hidden,false);assert.equal(btn.disabled,true);assert.equal(line.hidden,true);
 assert.equal(btn.dataset.statusDetail,"Reconnecting");assert.equal(btn.dataset.updateReady,undefined);
+assert.equal(rolloverAttempted,true);
 """
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
 

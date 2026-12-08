@@ -694,6 +694,33 @@ def test_check_requires_local_preflight_before_advertising_ready():
     assert r.check()["can_update"]
 
 
+@pytest.mark.parametrize("reason", ["revision", "health"])
+def test_specific_preflight_refusal_is_retryable_and_never_quits(reason, tmp_path):
+    r, ev = make()
+    path = tmp_path / "last-manual-update.json"
+    _outcome(path, "confirmed", target="c" * 40)
+    r._outcome_path = path
+    r._activation = lambda: None
+
+    def refuse(_tip):
+        raise U.PreflightRefused(reason)
+
+    r._preflight = refuse
+    snap = r.check()
+    assert snap["state"] == "failed" and not snap["can_update"]
+    assert U.PreflightRefused.MESSAGES[reason] in snap["message"]
+    assert "Last manual update" not in snap["message"]
+    assert "g" + TIP[:12] in snap["message"]
+    assert not r.apply()["ok"]
+    r._preflight = lambda _: True
+    assert r.check()["can_update"]
+    r._preflight = refuse
+    result = r.apply()
+    assert not result["ok"]
+    assert U.PreflightRefused.MESSAGES[reason] in result["message"]
+    assert ev == [("stage", TIP), ("stage", TIP)]
+
+
 def test_check_handles_preflight_exception_and_skips_unqualified_probe():
     r, _ = make(qualified=False)
     checked = []
@@ -963,15 +990,24 @@ def test_equivalent_candidate_uses_settlement_even_during_playback():
     inner._classify_scope = lambda tip: {
         "scope_for": tip, "scope_against": "b" * 40,
         "scope": "none", "reason": "non_loaded_only"}
-    settled = []
+    settled, proofs = [], []
+
+    def restart_required(tip):
+        # #4817: the advisory "none" scope is not trusted on its own; the fresh
+        # loaded-code proof is always consulted. An equivalent candidate simply
+        # proves that no restart is due.
+        proofs.append(tip)
+        return False
+
     wrapper = PersistentStageRunner(
         inner, lambda: True, busy=lambda: True,
         settle=lambda tip: settled.append(tip) or False,
-        restart_required=lambda _: pytest.fail("equivalent update must not request restart"),
+        restart_required=restart_required,
         bounce=lambda _: pytest.fail("must not bounce"),
         quit_app=lambda: pytest.fail("must not quit"))
     snap = wrapper.check()
     assert settled == [TIP]
+    assert proofs == [TIP], "the fresh loaded-code proof is consulted before settling"
     assert snap["state"] == "deferred" and snap["needs_restart"] is False
     assert snap["bounce_blocked"] == "settlement_pending"
     inner._applied_revision = lambda: TIP
