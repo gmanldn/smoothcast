@@ -341,7 +341,7 @@ def load_junit(jobs: dict, sha: str, evidence_dir: str) -> dict:
         found = [f for f in sorted(directory.glob("*.xml"))
                  if f.is_file() and not f.is_symlink()]
         try:
-            if job in qb.REQUIRED_JOBS:
+            if job in qb.REQUIRED_JOBS or job == "Verify / Focused behavioural contracts":
                 # Pytest can emit a partial XML report after interruption.
                 # Only an ordinary completed suite exit can excuse known reds.
                 receipt = directory / "regression-exit.txt"

@@ -107,26 +107,40 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page = context.new_page()
                 page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
-                cover_misses = []
+                cover_pending = {}
+                cover_finished = []
 
                 def response(reply):
                     line = f"{reply.request.method} {reply.url[len(origin):].split('?')[0]} -> {reply.status}"
                     if line == "POST /api/cover -> 404":
-                        # Read the completed response after the journey, not in
-                        # the response event (headers may precede the body).
-                        cover_misses.append(reply)
+                        # Response events mean headers, not a completed body.
+                        # Never call response.json()/text() from this event.
+                        cover_pending[reply.request] = reply
                         return
                     if reply.status >= 400 and line not in EXPECTED_HTTP:
-                        try:
-                            line += f" body={reply.text()[:500]!r} sent={(reply.request.post_data or '')[:200]!r} at +{time.monotonic() - t0:.1f}s"
-                        except Exception:  # noqa: BLE001 - diagnostics only
-                            pass
-                        problems.append(line)
+                        problems.append(f"{line} sent={(reply.request.post_data or '')[:200]!r}"
+                                        f" at +{time.monotonic() - t0:.1f}s")
+
+                def request_finished(request):
+                    reply = cover_pending.pop(request, None)
+                    if reply is not None:
+                        cover_finished.append(reply)
+
+                def request_failed(request):
+                    if cover_pending.pop(request, None) is not None:
+                        problems.append(f"POST /api/cover -> 404 body failed: {request.failure}")
+
                 def check_cover_misses():
-                    # Only the documented miss is normal. A missing route or
-                    # any other 404 body remains a failure.
-                    while cover_misses:
-                        reply = cover_misses.pop(0)
+                    # Pump the event loop with a hard deadline, rather than
+                    # blocking on Response.json() for a headers-only response.
+                    deadline = time.monotonic() + HARD_BUDGET_SECONDS
+                    while cover_pending and time.monotonic() < deadline:
+                        page.wait_for_timeout(50)
+                    assert not cover_pending, (
+                        f"{len(cover_pending)} cover 404 response(s) did not finish "
+                        f"within {HARD_BUDGET_SECONDS}s")
+                    while cover_finished:
+                        reply = cover_finished.pop(0)
                         try:
                             body = reply.json()
                         except Exception as exc:  # noqa: BLE001 - unreadable body is a failure
@@ -136,6 +150,8 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                             problems.append(f"POST /api/cover -> 404 unexpected body: {body!r}")
 
                 page.on("response", response)
+                page.on("requestfinished", request_finished)
+                page.on("requestfailed", request_failed)
                 seek_posts: list[int] = []
                 page.on("response", lambda r: seek_posts.append(r.status) if (
                     r.url.endswith("/api/action") and '"seek' in (r.request.post_data or "")) else None)
