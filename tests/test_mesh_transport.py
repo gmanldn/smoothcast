@@ -2,10 +2,9 @@
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
-import shutil
+from pathlib import Path
 import socket
 import ssl
-import subprocess
 import threading
 
 import pytest
@@ -14,19 +13,19 @@ from mesh_transport import NativePeerConnection, PeerEndpoint, PeerProtocolError
 
 
 @pytest.fixture
-def identities(tmp_path):
-    openssl = shutil.which("openssl")
-    if openssl is None:
-        pytest.skip("openssl is required to generate temporary TLS identities")
+def identities():
+    # Public synthetic identities, valid 2020–2045; never production credentials.
+    # Static fixtures remove external key generation and missing-tool skips.
+    directory = Path(__file__).resolve().parent / "fixtures" / "mesh_tls"
     result = []
     for name in ("approved", "replacement"):
-        cert, key = tmp_path / f"{name}.pem", tmp_path / f"{name}.key"
-        subprocess.run([
-            openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-subj", "/CN=SmoothCast loopback test", "-keyout", str(key), "-out", str(cert),
-        ], check=True, capture_output=True, timeout=10)
-        pem = cert.read_text(encoding="ascii")
-        result.append((cert, key, pem, sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()))
+        combined = directory / f"{name}.pem"
+        certificate, marker, _ = combined.read_text(encoding="ascii").partition(
+            "-----END CERTIFICATE-----")
+        assert marker, f"Missing certificate in {combined}"
+        pem = certificate + marker + "\n"
+        result.append((combined, combined, pem, sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()))
+    assert result[0][3] != result[1][3]
     return result
 
 

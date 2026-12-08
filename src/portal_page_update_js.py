@@ -148,15 +148,15 @@ JS = r"""(function(){
       busy=false;btn.disabled=false;
     }
   });
-  // Visible healthy status every 10 s; failed responses back off 20/40/60 s.
+  // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
   let last=-Infinity;
   window.updateTick=function(){
     if(document.hidden||stalePage||loading)return;
-    const n=Date.now();if(n-last<Math.min(60000,10000*2**updateFailures))return;last=n;void load();
+    const n=Date.now();if(n-last<(updateFailures?Math.min(60000,10000*2**updateFailures):5000))return;last=n;void load();
   };
   // Independent of SSE traffic: an idle room and an unjoined tab both
   // discover changes, including after losing a session during restart.
-  setInterval(window.updateTick,10000);
+  setInterval(window.updateTick,5000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden){last=-Infinity;window.updateTick()}});
   window.addEventListener("online",()=>{last=-Infinity;window.updateTick()});
 })();
