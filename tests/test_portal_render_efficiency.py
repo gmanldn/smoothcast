@@ -48,8 +48,42 @@ assert.equal(timers.size,0);
                    text=True, check=True, timeout=30)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_snapshot_renderers_guard_unchanged_content():
     html = portal._HTML
-    assert "if(signature===networkActivityKey)return;" in html
-    assert "if(signature!==participantRenderKey)" in html
-    assert "requestAnimationFrame(playheadFrame)" not in html
+    network = html[html.index("function renderNetworkActivity("):html.index("function renderSharedQueue(")]
+    people = html[html.index("let homePeopleKey=null;"):html.index("// Recovery hint for the standalone offline page")]
+    initials = html[html.index("function initials("):html.index("const activityLines=")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,replacements=0,networkActivityKey=null;
+class Node {
+  constructor(){this.children=[];this.style={};this.value=""}
+  get textContent(){return this.value}
+  set textContent(v){writes++;this.value=v}
+  append(...items){this.children.push(...items)}
+  replaceChildren(...items){replacements++;this.children=items}
+}
+const fields={homePeople:new Node(),networkActivityRows:new Node(),networkActivitySummary:new Node()};
+const $=id=>fields[id],document={createElement:()=>new Node()};
+const clock=s=>String(Math.floor(s));
+"""
+    checks = r"""
+const room={me:{id:"1"},participants:[{id:"1",name:"Alex",color:"blue",online:true}]};
+const stream={title:"Film",receiver:"TV",protocol:"Cast",state:"PLAYING",position:1.1,duration:60};
+renderHomePeople(room);renderNetworkActivity([stream]);
+const person=fields.homePeople.children[0],row=fields.networkActivityRows.children[0];
+writes=replacements=0;
+renderHomePeople(JSON.parse(JSON.stringify(room)));
+renderNetworkActivity([{...stream,position:1.9}]);
+assert.equal(writes,0);assert.equal(replacements,0);
+assert.equal(fields.homePeople.children[0],person);
+assert.equal(fields.networkActivityRows.children[0],row);
+renderNetworkActivity([{...stream,position:2.1}]);
+assert.equal(writes,1);assert.equal(replacements,0);
+assert.equal(fields.networkActivityRows.children[0],row);
+renderHomePeople({...room,participants:[{...room.participants[0],online:false}]});
+assert.equal(replacements,1);assert.match(fields.homePeople.children[0].className,/offline/);
+"""
+    subprocess.run(["node", "-"], input=harness + initials + network + people + checks,
+                   text=True, check=True, timeout=30)
