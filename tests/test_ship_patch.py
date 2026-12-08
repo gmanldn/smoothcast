@@ -238,6 +238,18 @@ class PatchShipTests(unittest.TestCase):
         self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
         self.assertTrue(integration_queue.ancestor(source, candidate))
         self.assertEqual(self.git(worker, "rev-parse", "HEAD"), source)
+        from check_pr_identity import validate
+        from check_version_history import VersionHistoryError, check_integrated_tip
+        stale = ship_patch.shipment_source(version.read_text(), source)
+        version.write_text(stale, encoding="utf-8")
+        self.git(worker, "commit", "-am", integration_queue.SUBJECT)
+        ordinary = self.git(worker, "rev-parse", "HEAD")
+        with self.assertRaises(VersionHistoryError):
+            validate(base, ordinary, branch)
+        merged = integration_queue.commit_tree(
+            self.git(worker, "rev-parse", candidate + "^{tree}"),
+            [base, candidate], "integrated recovery")
+        check_integrated_tip(merged)
 
     def test_serial_queue_reallocates_stale_tail_without_rewriting_source(self):
         self.pending_code(self.worker1, "first")
