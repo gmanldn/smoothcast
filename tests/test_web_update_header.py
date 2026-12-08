@@ -75,7 +75,7 @@ BLOCK
   assert.equal(btn.dataset.statusDetail,"Reconnecting");
   assert.match(btn.textContent,/Update status unavailable/);
   assert.match(attributes["aria-label"],/retry after reconnecting/);
-  const idleTick=ticks.find(([,ms])=>ms===15000)[0];
+  const idleTick=ticks.find(([,ms])=>ms===10000)[0];
   payload={ok:true,state:"available",can_start:true,home:{headline:"Update ready",restarts:true}};
   now+=15001; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
