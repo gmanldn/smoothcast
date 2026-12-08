@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import pytest
+import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -136,6 +137,22 @@ class Service:
         path = getattr(self.proc, "err_path", None)
         return Path(path).read_text("utf-8", "replace")[-1500:] if path else ""
 
+    def request_exit(self, signum: int) -> None:
+        """Use the production graceful-stop contract on each platform."""
+        assert self.proc is not None and self.proc.poll() is None
+        if sys.platform == "win32":
+            # Windows os.kill(pid, SIGTERM/SIGINT) is a hard process kill,
+            # not delivery to the daemon's Python signal handlers.
+            import daemon_service
+            daemon_service.request_stop(
+                self.proc.pid, path=self.socket.with_name(daemon_service.STOP_REQUEST_NAME))
+        else:
+            os.kill(self.proc.pid, signum)
+
+    def failure(self) -> str:
+        assert self.proc is not None
+        return e2e.describe_failure(self.sandbox, self.proc, self.receiver)
+
     def stop(self) -> None:
         if self.proc is not None and self.proc.poll() is None:
             e2e.stop_process(self.proc)
@@ -147,15 +164,17 @@ class Service:
 
 
 def own_processes(root: Path, name: str) -> list[str]:
-    """Live processes named *name* whose command line mentions *root* (leak probe)."""
+    """Inspect real sandbox encoder processes on Linux, macOS and Windows."""
     found = []
-    for entry in Path("/proc").glob("[0-9]*/cmdline"):
+    marker = os.path.normcase(str(root))
+    for process in psutil.process_iter(["cmdline"]):
         try:
-            argv = entry.read_bytes().decode("utf-8", "replace").split("\0")
-        except OSError:
+            argv = process.info["cmdline"] or []
+            if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == name.casefold()
+                    and any(marker in os.path.normcase(arg) for arg in argv)):
+                found.append(" ".join(argv))
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-        if argv and Path(argv[0]).name == name and any(str(root) in arg for arg in argv):
-            found.append(" ".join(argv))
     return found
 
 
@@ -235,7 +254,7 @@ def test_scenario1_gi_is_blocked_and_commands_refuse_without_an_owner(fleet):
 def test_scenario2_select_queue_play_reaches_the_fake_and_media_is_fetched(main):
     main.api("queue.add", {"media": str(main.media[0])})
     assert main.play(main.media[0])["accepted"] is True
-    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), "fake never received LOAD"
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()
     assert main.calls("CONNECT") and main.calls("LAUNCH")
     assert until(lambda: main.receiver.media_fetch_results or main.receiver.media_fetch_errors, LOAD_WAIT)
     assert not main.receiver.media_fetch_errors
@@ -416,7 +435,7 @@ def test_scenario7_second_process_with_same_profile_yields_exactly_one_owner(mai
 
 def test_scenario8_sigterm_while_idle_exits_cleanly_and_removes_the_socket(fleet):
     service = running(fleet["idle"])
-    os.kill(service.proc.pid, signal.SIGTERM)
+    service.request_exit(signal.SIGTERM)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
 
@@ -431,7 +450,7 @@ def running(service) -> "Service":
 
 def test_scenario8_sigint_exits_cleanly_removes_the_socket_and_leaves_no_children(fleet):
     service = running(fleet["idle"])
-    os.kill(service.proc.pid, signal.SIGINT)
+    service.request_exit(signal.SIGINT)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
     assert not own_processes(service.sandbox.root, "ffmpeg")
@@ -441,7 +460,7 @@ def test_scenario8_queue_is_restored_after_a_sigterm_restart(fleet):
     service = running(fleet["idle"])
     assert service.api("queue.add", {"media": str(service.media[0])})["result"]["accepted"] is True
     assert service.status()["room"]["queue"]["items"]
-    os.kill(service.proc.pid, signal.SIGTERM)
+    service.request_exit(signal.SIGTERM)
     assert service.proc.wait(10) == 0, service.stderr()
     assert not service.socket.exists()
     service.spawn()
@@ -454,8 +473,8 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     term = fleet["term"]
     term.api("queue.add", {"media": str(term.media[1])})
     assert term.play(term.media[0])["accepted"] is True
-    assert until(lambda: term.calls("LOAD"), LOAD_WAIT)
-    os.kill(term.proc.pid, signal.SIGTERM)
+    assert until(lambda: term.calls("LOAD"), LOAD_WAIT), term.failure()
+    term.request_exit(signal.SIGTERM)
     assert term.proc.wait(SHUTDOWN_WAIT) == 0, term.stderr()
     assert term.calls("STOP"), "the receiver was left playing after SIGTERM"
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
