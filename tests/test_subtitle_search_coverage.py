@@ -72,7 +72,6 @@ def test_scan_skips_hidden_dirs_unsupported_ext_and_non_files(tmp_path, monkeypa
     else:
         # Windows has no mkfifo; retain the nonregular-entry exclusion check
         # at the scandir seam without requiring privileged symlink creation.
-        from contextlib import contextmanager
         real_scan = os.scandir
 
         class Nonregular:
@@ -90,13 +89,31 @@ def test_scan_skips_hidden_dirs_unsupported_ext_and_non_files(tmp_path, monkeypa
                 assert not follow_symlinks
                 return False
 
-        @contextmanager
+        class Scan:
+            """Like os.scandir: the context manager is itself the iterator."""
+
+            def __init__(self, entries):
+                self.entries = entries
+                self.items = iter([Nonregular(), *entries])
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self.items)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                self.close()
+
+            def close(self):
+                self.entries.close()
+
         def scan(directory):
-            with real_scan(directory) as entries:
-                if Path(directory) == tmp_path:
-                    yield iter([Nonregular(), *entries])
-                else:
-                    yield entries
+            entries = real_scan(directory)
+            return Scan(entries) if Path(directory) == tmp_path else entries
 
         monkeypatch.setattr(ss.os, "scandir", scan)
     assert list(ss._scan(str(tmp_path), "film")) == [ok]
