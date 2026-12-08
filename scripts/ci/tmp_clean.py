@@ -87,8 +87,16 @@ def open_paths(proc: str = "/proc") -> set[str] | None:
 
 
 def in_use(path: Path, held: set[str]) -> bool:
-    prefix = str(path).rstrip("/") + "/"
-    return any(h == str(path) or h.startswith(prefix) for h in held)
+    """Compare native path components, including Windows case and separators."""
+    target = os.path.normcase(os.path.abspath(path))
+    for handle in held:
+        try:
+            candidate = os.path.normcase(os.path.abspath(handle))
+            if os.path.commonpath((target, candidate)) == target:
+                return True
+        except ValueError:  # different drives cannot share a directory
+            continue
+    return False
 
 
 def _owned_old_dir(path: Path, cutoff: float, uid: int | None) -> os.stat_result | None:
