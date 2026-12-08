@@ -205,6 +205,9 @@ jobs:
             tests/test_demo_cli_guard.py || code=$?
           printf '%s\n' "$code" > regression-exit.txt
           exit "$code"
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
       - name: Preserve complete focused evidence, including ordinary red runs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -213,6 +216,8 @@ jobs:
           path: |
             verify-focused.xml
             regression-exit.txt
+            verify-identity.txt
+          overwrite: true
           if-no-files-found: error
           retention-days: 30
 
@@ -309,12 +314,18 @@ jobs:
           SMOOTHCAST_PERF: '1'
           SMOOTHCAST_PERF_SLACK: '3'
         run: python -m pytest -q tests/perf -s -p no:cacheprovider --junitxml=search-performance.xml
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
       - name: Preserve JUnit evidence for baseline-relative qualification
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-${{ github.sha }}-search-performance
-          path: search-performance.xml
+          path: |
+            search-performance.xml
+            verify-identity.txt
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 30
 
@@ -465,12 +476,18 @@ jobs:
           python scripts/ci/junit_profile.py verify-results.xml >> "$GITHUB_STEP_SUMMARY" ||
             echo "::warning::Portable regression cost profile unavailable"
 
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
       - name: Preserve JUnit evidence for baseline-relative qualification
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-${{ github.sha }}-py${{ matrix.python-version }}
-          path: verify-results.xml
+          path: |
+            verify-results.xml
+            verify-identity.txt
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 30
 
@@ -589,12 +606,18 @@ jobs:
       - name: Verify pinned Homebrew installer rejection and execution gating
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: python -m pytest -q tests/test_homebrew_verify.py --junitxml=setup-junit/homebrew.xml
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > setup-junit/verify-identity.txt
       - name: Preserve JUnit evidence for baseline-relative qualification
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-${{ github.sha }}-setup-${{ matrix.os }}
-          path: setup-junit/*.xml
+          path: |
+            setup-junit/*.xml
+            setup-junit/verify-identity.txt
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 30
 
