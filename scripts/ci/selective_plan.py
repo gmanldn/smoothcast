@@ -49,6 +49,11 @@ def _valid_path(path: str) -> bool:
             and all(ord(c) >= 32 for c in path))
 
 
+def _parents(path: str) -> set[str]:
+    parts = path.split("/")
+    return {"/".join(parts[:i]) for i in range(1, len(parts))}
+
+
 def plan(base: str, snapshot: str, inventory: list[Ticket], *,
          already_staged: frozenset[int], is_ancestor: Callable[[str, str], bool]) -> Plan:
     """Select in supplied integration order, never using issue number as chronology.
@@ -74,6 +79,7 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
     accepted = set(already_staged)
     held: dict[int, str] = {}
     blocked_paths: set[str] = set()
+    blocked_parents: set[str] = set()
     blocked_tests: set[str] = set()
     unknown_scope = False
     previous = base
@@ -86,6 +92,9 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
             for test in tests
         )
         valid_scope = valid_paths and valid_tests
+        overlap = ({path for path in item.paths
+                    if path in blocked_paths or path in blocked_parents
+                    or _parents(path) & blocked_paths} if valid_paths else set())
         if (not _SHA.fullmatch(item.source) or item.source == previous
                 or not is_ancestor(previous, item.source) or not is_ancestor(item.source, snapshot)):
             raise ValueError("inventory is not in integrated source order")
@@ -100,8 +109,8 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
             reason = "dependency review missing"
         elif item.dependencies - accepted:
             reason = "dependencies not staged: " + ",".join(map(str, sorted(item.dependencies - accepted)))
-        elif item.paths & blocked_paths:
-            reason = "overlap with withheld source: " + ",".join(sorted(item.paths & blocked_paths))
+        elif overlap:
+            reason = "overlap with withheld source: " + ",".join(sorted(overlap))
         elif tests is not None and tests & blocked_tests:
             reason = "overlap with withheld affected tests: " + ",".join(sorted(tests & blocked_tests))
         elif (not _DIGEST.fullmatch(item.acceptance) or receipt is None or receipt.passed is not True
@@ -116,6 +125,8 @@ def plan(base: str, snapshot: str, inventory: list[Ticket], *,
         held[item.issue] = reason
         if valid_scope and tests is not None:
             blocked_paths.update(item.paths)
+            for path in item.paths:
+                blocked_parents.update(_parents(path))
             blocked_tests.update(tests)
         else:
             unknown_scope = True
