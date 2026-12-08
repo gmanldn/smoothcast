@@ -82,7 +82,7 @@ def _select_group(page, anchor):
     """Navigate as an operator: desktop links or the narrow-screen selector."""
     link = page.locator(f'#settingsJump a[href="#{anchor}"]')
     link.wait_for(state="attached")
-    page.wait_for_function("anchor => !document.querySelector('#settingsJump a[href=\\"#' + anchor + '\\"]').hidden",
+    page.wait_for_function("anchor => !Array.from(document.querySelectorAll('#settingsJump a')).find(a => a.hash === '#' + anchor).hidden",
                            arg=anchor, timeout=20000)
     picker = page.locator("#settingsGroupSelect")
     if picker.is_visible():
