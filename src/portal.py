@@ -1542,9 +1542,16 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, page, content_type="text/html; charset=utf-8")
 
     def _public_config(self) -> None:
-        return self._send(200, {"pin_required": self.server.pin_required,
-                                "name": self.server.hostname_label,
-                                "build": page_build(), "client_schema": CLIENT_SCHEMA})
+        payload = {"pin_required": self.server.pin_required,
+                   "name": self.server.hostname_label,
+                   "build": page_build(), "client_schema": CLIENT_SCHEMA}
+        token = self.headers.get("X-SmoothCast-Launch-Tab", "")
+        if token and self.server.is_host_client(self.client_address[0]):
+            from browser_single_open import heartbeat
+            request = heartbeat(token)
+            if request is not None:
+                payload["launch_refresh"] = request
+        return self._send(200, payload)
 
     _PUBLIC_GET = {
         "page": _public_page,
