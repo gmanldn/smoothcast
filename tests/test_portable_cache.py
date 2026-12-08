@@ -11,6 +11,8 @@ import tarfile
 import time
 import urllib.error
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
 import managed_fetch as mf  # noqa: E402
 import portable_cache as pc  # noqa: E402
@@ -219,3 +221,45 @@ def test_launcher_falls_through_to_this_tree_on_checkout_choice_or_error(tmp_pat
     assert sc._run_portable_cache("linux", []) is None
     monkeypatch.setenv(pc.IN_CACHE_ENV, "1")
     assert sc._run_portable_cache("linux", []) is None      # the child never re-resolves
+
+
+def test_strict_install_has_independent_budget_and_no_portable_state_mutation(tmp_path, monkeypatch):
+    monkeypatch.setenv(pc.BUDGET_ENV, "0.001")
+    root = tmp_path / "cache"
+    root.mkdir()
+    state = root / pc.STATE_NAME
+    state.write_text(json.dumps({"sha": NEWER, "date": "2099-01-01 000000"}))
+    before = state.read_bytes()
+    monkeypatch.setattr(pc, "_record_run", lambda *a, **k: pytest.fail("portable bookkeeping"))
+    net = Net(delay=0.02)
+    choice = pc.resolve_install(root, opener=net)
+    assert choice.source == "fresh" and choice.sha == TIP
+    assert state.read_bytes() == before
+    assert not (root / pc.RUNNING_NAME).exists()
+    assert not any("&page=" in url for url in net.urls)
+
+
+def test_strict_install_never_falls_back_even_with_verified_cache(tmp_path):
+    root = tmp_path / "cache"
+    pc.resolve_install(root, opener=Net())
+    with pytest.raises(mf.FetchError, match="URLError"):
+        pc.resolve_install(root, opener=offline, budget_s=2)
+
+
+def test_strict_install_timeout_reports_reason_and_never_returns_old_tree(tmp_path):
+    root = tmp_path / "cache"
+    pc.resolve_install(root, opener=Net())
+    with pytest.raises(mf.FetchError, match="exceeded"):
+        pc.resolve_install(root, opener=Net(delay=0.3), budget_s=0.01)
+
+
+def test_strict_install_retries_transient_transport_once(tmp_path):
+    net = Net()
+    attempts = []
+    def flaky(request, timeout=0):
+        if not attempts:
+            attempts.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, None)
+        return net(request, timeout)
+    assert pc.resolve_install(tmp_path / "cache", opener=flaky, budget_s=2).sha == TIP
+    assert len(attempts) == 1
