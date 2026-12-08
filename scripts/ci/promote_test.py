@@ -143,7 +143,12 @@ def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
             subjects: list[str], total: int, run_url: str, lanes: dict[str, str],
             known_red: int = 0) -> str:
     """Promotion record: what moved, what proved it. Pure."""
+    from release_qualification import macos_native_advisory
+    advisory = macos_native_advisory(version.removeprefix("v"))
     lines = [
+        "Automatic promotion of a `develop` commit to `test` under owner #4754: "
+        "required gates passed; native macOS qualification deferred (not a pass)."
+        if advisory and not known_red else
         "Automatic promotion of a fully qualified `develop` commit to `test`."
         if not known_red else
         "Automatic promotion of a `develop` commit to `test`: no new failures against the "
@@ -154,7 +159,8 @@ def pr_body(*, sha: str, previous: str, version: str, previous_version: str,
         f"- Integrated changes: {total}",
         f"- Evidence: {run_url}",
         "",
-        "## Qualification (exact commit, every lane ran)",
+        ("## Qualification (exact commit, required lanes only; native macOS advisory)"
+         if advisory else "## Qualification (exact commit, every lane ran)"),
     ]
     lines += [f"- {name}: **{result}**" for name, result in sorted(lanes.items())]
     lines += ["", "## Changes since the previous test"]
@@ -227,7 +233,10 @@ def tested_comment(*, issue: int, sha: str, previous: str, version: str, run_url
     Never starts with "claim" or mentions a claim release: agent.py's lease
     parser must ignore it. It records CI evidence only, never acceptance.
     """
-    verdict = ("passed every qualification lane" if not known_red else
+    from release_qualification import macos_native_advisory
+    advisory = macos_native_advisory(version.removeprefix("v"))
+    verdict = (("passed required qualification gates (native macOS deferred, #4754)"
+                if advisory else "passed every qualification lane") if not known_red else
                f"had no new failures against the baseline ({known_red} known-red test id(s) remain)")
     if scoped:
         head = (f"Tested (scoped): develop `{sha[:12]}` ({version}) was NOT promoted to `test`; "
