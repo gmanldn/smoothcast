@@ -1793,7 +1793,7 @@ async function saveHostSetting(key,input){
     show(links.indexOf(link));
     const heading=$("roomSettingsHeading");if(heading?.scrollIntoView)heading.scrollIntoView({block:"start"});
   });
-  if(pick)pick.addEventListener("change",()=>{box.value="";applyFilter();openFor(pick.value)});
+  if(pick)pick.addEventListener("change",()=>{const chosen=pick.value;box.value="";applyFilter();openFor(chosen)});
   box.addEventListener("input",applyFilter);
   window.addEventListener("hashchange",()=>openFor(location.hash.slice(1)));
   if(typeof MutationObserver==="function")new MutationObserver(()=>show(current)).observe(panel,{subtree:true,attributes:true,attributeFilter:["hidden"]});
