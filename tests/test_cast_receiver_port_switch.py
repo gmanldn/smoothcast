@@ -126,3 +126,25 @@ def test_cancel_passed_to_encoder_and_uncertain_stop_never_sends_blind_command(m
     assert log == [("stop", "candidate", False)]
     assert port.wait_loaded(0) and port._session is None
     assert not port.stop() and not sent
+
+
+def test_failed_initial_probe_never_connects_or_launches(monkeypatch):
+    port, log = port_with(monkeypatch, [])
+    def refuse(path):
+        raise OSError("invalid media")
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", refuse)
+    monkeypatch.setattr(port, "_connect", lambda: log.append("connect"))
+    assert not port.load("invalid.txt")
+    assert log == []
+
+
+def test_cancelled_initial_probe_never_connects(monkeypatch):
+    port, log = port_with(monkeypatch, [])
+    def probe(path, *, cancel):
+        port.cancel_load()
+        return object()
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", probe)
+    monkeypatch.setattr(port, "_connect", lambda: log.append("connect"))
+    port.begin_load()
+    assert not port.load("a.wav")
+    assert log == []
