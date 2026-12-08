@@ -990,15 +990,24 @@ def test_equivalent_candidate_uses_settlement_even_during_playback():
     inner._classify_scope = lambda tip: {
         "scope_for": tip, "scope_against": "b" * 40,
         "scope": "none", "reason": "non_loaded_only"}
-    settled = []
+    settled, proofs = [], []
+
+    def restart_required(tip):
+        # #4817: the advisory "none" scope is not trusted on its own; the fresh
+        # loaded-code proof is always consulted. An equivalent candidate simply
+        # proves that no restart is due.
+        proofs.append(tip)
+        return False
+
     wrapper = PersistentStageRunner(
         inner, lambda: True, busy=lambda: True,
         settle=lambda tip: settled.append(tip) or False,
-        restart_required=lambda _: pytest.fail("equivalent update must not request restart"),
+        restart_required=restart_required,
         bounce=lambda _: pytest.fail("must not bounce"),
         quit_app=lambda: pytest.fail("must not quit"))
     snap = wrapper.check()
     assert settled == [TIP]
+    assert proofs == [TIP], "the fresh loaded-code proof is consulted before settling"
     assert snap["state"] == "deferred" and snap["needs_restart"] is False
     assert snap["bounce_blocked"] == "settlement_pending"
     inner._applied_revision = lambda: TIP
