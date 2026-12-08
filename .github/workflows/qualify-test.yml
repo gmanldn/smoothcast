@@ -341,6 +341,18 @@ jobs:
           print(f"Strict release PASS sha={sha}")
           PY
 
+      - name: Profile completed qualification jobs without rerunning tests
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if timeout 10s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/qualification-jobs.json"; then
+            python3 scripts/ci/junit_profile.py --jobs "$RUNNER_TEMP/qualification-jobs.json" >> "$GITHUB_STEP_SUMMARY" ||
+              echo "::warning::Qualification cost profile unavailable"
+          else
+            echo "::warning::Qualification cost history unavailable"
+          fi
+
   promote:
     name: Promote test or record red
     needs: [plan, regressions, verify, browser-journeys, strict-release]
