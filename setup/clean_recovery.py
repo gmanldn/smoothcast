@@ -31,7 +31,8 @@ def writer_scripts(roots: tuple[Path, ...]) -> tuple[Path, ...]:
 
 def _ctl(*args: str):
     return subprocess.run(["systemctl", "--user", *args], capture_output=True,
-                          text=True, timeout=10, check=False)
+                          text=True, encoding="utf-8", errors="replace",
+                          timeout=10, check=False)
 
 
 def _stop_unit(name: str, *, ctl=_ctl, clock=time.monotonic, sleep=time.sleep) -> None:

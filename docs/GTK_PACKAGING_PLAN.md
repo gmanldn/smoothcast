@@ -83,6 +83,7 @@ environments, which cannot be verified here.
 | `setup/auto_update.py` | `org.gtk.Actions.Activate`, `A GTK primary is addressed over D-Bus` | `request_primary_quit` keeps `gdbus` only for a GTK pid | address the daemon by verified-pid SIGTERM (macOS and Linux) and `pid_alive`-guarded termination on Windows (#3354's `ipc_platform`) |
 | `setup/restart_scope.py` | `GTK-free, network-free` | comment | unchanged |
 | `setup/daemon_default.py` | `GTK-free and import-light` | comment; `DEFAULT_MODE` flips to `daemon` in the cutover PR | frozen command, see section 1 |
+| `setup/explicit_launch.py` | `owner_arbitration.gtk_owns()` | Explicit restart refuses a surviving legacy GTK owner; retain during migration | Remove only after legacy ownership retirement is proven |
 | `setup/web_first.py` | `instead of a GTK window` | comment | unchanged |
 | `setup/managed_activation.py` | `Python/GTK installation` | comment | reword |
 | `setup/managed_archive.py` | `subprocess, GTK, pip` | comment | reword |

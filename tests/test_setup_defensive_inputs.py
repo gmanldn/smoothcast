@@ -59,7 +59,8 @@ def test_ps_literal_escapes_quotes():
 
 
 @pytest.mark.parametrize("stdout", ["", "\n", "not json", "[]", "{}", '{"stopped": 3, "files_removed": 1}',
-                                    '{"stopped": [], "files_removed": "x"}', "null"])
+                                    '{"stopped": [], "files_removed": "x"}',
+                                    '{"stopped": [], "files_removed": 2}', "null"])
 def test_reap_helpers_unreadable_report_is_runtime_error(tmp_path, stdout):
     with mock.patch.object(fresh_start.subprocess, "run", return_value=mock.Mock(stdout=stdout)):
         with pytest.raises(RuntimeError):
@@ -67,7 +68,8 @@ def test_reap_helpers_unreadable_report_is_runtime_error(tmp_path, stdout):
 
 
 def test_reap_helpers_tolerates_noise_before_report(tmp_path):
-    out = 'warning\n{"stopped": [], "files_removed": 2}\n'
+    out = ('warning\n{"stopped": [], "files_removed": 2, '
+           '"unresolved": [], "errors": [], "remaining": []}\n')
     with mock.patch.object(fresh_start.subprocess, "run", return_value=mock.Mock(stdout=out)):
         assert fresh_start.reap_helpers(tmp_path, keep_streaming=False).files_removed == 2
 
