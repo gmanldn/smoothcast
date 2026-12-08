@@ -1,7 +1,42 @@
-"""Canonical London-at-dusk brand artwork, local, scalable and deterministic."""
+"""Canonical SmoothCast brand artwork, local, scalable and deterministic."""
 from __future__ import annotations
 
 import random
+
+
+def _live_svg(p: str) -> str:
+    """A quiet, cinematic night-time rail concourse in the same brand palette."""
+    return f'''<svg class="sc-cityscape" data-sc-scene="live" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+<defs>
+ <linearGradient id="{p}-night" x2="0%" y2="100%"><stop stop-color="#101A27"/><stop offset=".55" stop-color="#2B4053"/><stop offset="1" stop-color="#101C27"/></linearGradient>
+ <radialGradient id="{p}-glow" cx="78%" cy="43%" r="60%"><stop stop-color="#77A9B4" stop-opacity=".75"/><stop offset="1" stop-color="#2B4053" stop-opacity="0"/></radialGradient>
+ <linearGradient id="{p}-floor" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#344453"/><stop offset="1" stop-color="#101A27"/></linearGradient>
+</defs>
+<rect width="960" height="540" fill="url(#{p}-night)"/>
+<rect width="960" height="540" fill="url(#{p}-glow)"/>
+<!-- Original architectural perspective: a glass roof and illuminated platforms. -->
+<path d="M0 0H960V90L720 220 0 120Z" fill="#182936"/>
+<g fill="none" stroke="#8FA5AE" stroke-width="3" opacity=".67">
+ <path d="M90 0L720 220 280 0M480 0L720 220 690 0M920 0L720 220 960 80"/>
+ <path d="M0 50L960 108M0 96L960 153M0 150L960 195" stroke-width="1.5"/>
+</g>
+<path d="M0 318L720 220 960 294V540H0Z" fill="url(#{p}-floor)"/>
+<g fill="#20303C" stroke="#5F8796" stroke-width="2">
+ <path d="M370 105L398 111V354L370 365Z"/>
+ <path d="M545 154L563 158V295L545 302Z"/>
+ <path d="M640 187L651 190V260L640 265Z"/>
+ <path d="M872 115L904 99V382L872 360Z"/>
+ <path d="M790 173L805 165V290L790 280Z"/>
+</g>
+<g fill="none" stroke-linecap="round">
+ <path d="M0 522L720 220 960 480M190 540L720 220 900 540" stroke="#77A9B4" stroke-width="3" opacity=".65"/>
+ <path d="M0 414L720 220 960 366M0 460L720 220 960 415" stroke="#D5B18B" stroke-width="2" opacity=".55"/>
+ <path d="M0 353L720 220 960 321M0 380L720 220 960 343" stroke="#8FA5AE" stroke-width="1.5" opacity=".45"/>
+ <path d="M420 400H950M525 350H921M607 305H851M660 270H799" stroke="#5F8796" opacity=".42"/>
+ <path d="M420 137L540 169M581 179L645 197M801 188L866 153M905 131L960 100" stroke="#C3A591" stroke-width="4" opacity=".8"/>
+</g>
+<path d="M0 0H960V540H0Z" fill="#101A27" opacity=".12"/>
+</svg>'''
 
 
 def city_svg(scope: str) -> str:
@@ -9,6 +44,8 @@ def city_svg(scope: str) -> str:
     if scope not in {"boot", "idle", "header", "live", "manual-cover", "manual-back"}:
         raise ValueError("unknown brand scene")
     p = "sc-city-" + scope
+    if scope == "live":
+        return _live_svg(p)
     rng = random.Random(2026)
     layers = []
     for depth, base, count, palette in (
