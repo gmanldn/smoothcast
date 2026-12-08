@@ -29,6 +29,7 @@ class PersistentStageRunner:
         self._prepare, self._prepared, self._baseline = prepare, None, baseline
         self._settle, self._advance_lock = settle, threading.Lock()
         self._restart_required = restart_required
+        self._restart_proven_tip = None
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
@@ -43,11 +44,18 @@ class PersistentStageRunner:
         except Exception:  # noqa: BLE001 - never report idle when unsure
             return True
 
+    def _needs_restart(self, snapshot):
+        # A positive live-code proof overrides an advisory scope for this
+        # candidate only. Display this evidence without doing I/O in GET.
+        return (snapshot.get("restart_scope") != "none"
+                or (self._restart_proven_tip is not None
+                    and self._restart_proven_tip == getattr(self.runner, "tip", None)))
+
     def snapshot(self):
         result = dict(self.runner.snapshot())
         # The supervisor activates a stage only across a service bounce, so
         # only an explicit "none" scope means it can apply without one (#3987).
-        needs_restart = result.get("restart_scope") != "none"
+        needs_restart = self._needs_restart(result)
         if self._restarting:
             result.update(state="restarting", message="Restarting for the verified update.", can_update=False,
                           needs_restart=True, casting=False)
@@ -110,6 +118,7 @@ class PersistentStageRunner:
 
     def _advance(self) -> bool:
         """With the operation lock held, settle or bounce the same candidate."""
+        self._restart_proven_tip = None
         tip = getattr(self.runner, "tip", None)
         if not tip and self.runner.snapshot().get("state") == "available":
             return self._refuse("no_candidate")
@@ -120,11 +129,20 @@ class PersistentStageRunner:
                 return True
             if not self._ready_tip(tip):
                 return self._refuse("candidate_changed")
-            if self.runner.snapshot().get("restart_scope") == "none":
-                return self._refuse("settlement_pending")
+            advisory_none = self.runner.snapshot().get("restart_scope") == "none"
             proof_key = update_admission.prepared_key(tip, self._baseline)
-            if self._restart_required is not None and self._restart_required(tip) is not True:
-                return self._refuse("restart_unproven")
+            # Advisory classification must not veto fresh proof against the
+            # actual live generation. No positive proof: preserve the fence.
+            if self._restart_required is None:
+                if advisory_none:
+                    return self._refuse("settlement_pending")
+            elif self._restart_required(tip) is not True:
+                return self._refuse("settlement_pending" if advisory_none else "restart_unproven")
+            elif (not self._ready_tip(tip)
+                  or proof_key != update_admission.prepared_key(tip, self._baseline)):
+                return self._refuse("candidate_changed")
+            else:
+                self._restart_proven_tip = tip
         except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
             update_admission.log_failure("update_settle", exc)
             return self._refuse("restart_unproven")
@@ -193,7 +211,7 @@ class PersistentStageRunner:
             # daemon: it arms the restart, which the next idle check performs.
             if not ready:
                 return {"ok": False, "restarted": False, "message": "No prepared update is waiting for a restart."}
-            needs_restart = self.runner.snapshot().get("restart_scope") != "none"
+            needs_restart = self._needs_restart(self.runner.snapshot())
             self._armed = needs_restart
             return {"ok": True, "restarted": False, "armed": self._armed,
                     "message": self._deferred_message(self._casting(), needs_restart)}
