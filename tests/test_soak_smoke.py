@@ -76,18 +76,82 @@ def test_too_few_samples_is_a_failure_not_a_silent_pass():
 
 
 # --- the real thing -----------------------------------------------------------
+def _shutdown_smoke_runtime(runtime, threads_before, *, budget=2.0):
+    """Release child-owned pools, then prove that their threads actually exited."""
+    deadline = time.monotonic() + budget
+    if not runtime.shutdown(budget=max(0.0, deadline - time.monotonic())):
+        raise RuntimeError(f"soak runtime shutdown overdue: {runtime.last_shutdown_overdue}")
+    # Runtime.shutdown uses non-blocking executor shutdown after draining work.
+    # A finished future is not evidence that its worker has exited yet.
+    # Join every new thread, not just named pool workers; unknown survivors fail.
+    while True:
+        remaining = set(threading.enumerate()) - threads_before
+        if not remaining:
+            return
+        for thread in remaining:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        remaining = set(threading.enumerate()) - threads_before
+        if not remaining:
+            return
+        if time.monotonic() >= deadline:
+            names = sorted(thread.name for thread in remaining)
+            raise RuntimeError(f"the soak left threads running: {names}")
+
+
 def _run_smoke_child(report_path):
     # The whole process is the measurement boundary: unrelated pytest workers'
     # background tasks cannot enter the soak's resource accounting.
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
         raise RuntimeError("soak smoke child requires the headless test sandbox")
-    threads_before = threading.active_count()
-    result = soak.run(150, report_path=report_path, quiet=True)
-    if result["verdict"] != "pass":
-        raise RuntimeError(f"soak failed: {result['failures']}")
-    if threading.active_count() > threads_before:
-        names = [thread.name for thread in threading.enumerate()]
-        raise RuntimeError(f"the soak left threads running: {names}")
+    import task_runtime
+
+    threads_before = set(threading.enumerate())
+    # This child owns the process runtime, unlike an individual room or the
+    # pytest parent. Shut it down even if the soak itself raises.
+    runtime = task_runtime.shared()
+    try:
+        result = soak.run(150, report_path=report_path, quiet=True)
+        if result["verdict"] != "pass":
+            raise RuntimeError(f"soak failed: {result['failures']}")
+    finally:
+        _shutdown_smoke_runtime(runtime, threads_before)
+
+
+def _exercise_runtime_teardown(mode):
+    import task_runtime
+
+    before = set(threading.enumerate())
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    release = threading.Event()
+    worker = None
+    try:
+        if mode == "idle":
+            worker = runtime.submit("disk", runtime.scope(), lambda _scope: threading.current_thread()).result(2)
+            assert worker.is_alive() and worker not in before
+            _shutdown_smoke_runtime(runtime, before)
+            assert not worker.is_alive()
+        elif mode == "survivor":
+            worker = threading.Thread(target=release.wait, name="injected-survivor", daemon=True)
+            worker.start()
+            with pytest.raises(RuntimeError, match="the soak left threads running.*injected-survivor"):
+                _shutdown_smoke_runtime(runtime, before, budget=0.05)
+        else:
+            raise ValueError(mode)
+    finally:
+        release.set()
+        if worker is not None and mode == "survivor":
+            worker.join(2)
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["idle", "survivor"])
+def test_smoke_runtime_teardown(mode):
+    # Keep the same fresh-process measurement boundary as the real soak.
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--teardown", mode],
+        cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_a_150_cycle_soak_passes_quickly_and_writes_a_report(tmp_path):
@@ -148,4 +212,7 @@ def test_an_unbounded_map_is_detected():
 
 
 if __name__ == "__main__":
-    _run_smoke_child(Path(sys.argv[1]))
+    if sys.argv[1] == "--teardown":
+        _exercise_runtime_teardown(sys.argv[2])
+    else:
+        _run_smoke_child(Path(sys.argv[1]))
