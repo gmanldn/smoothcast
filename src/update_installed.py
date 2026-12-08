@@ -537,7 +537,7 @@ class InstalledRunner:
                        "Could not restart SmoothCast or finish update cleanup. Check again before restarting.")
             self._set("failed", message, 0)
             return {"ok": False, "message": message}
-        return {"ok": True, "message": self.message}
+        return {"ok": True, "restarted": True, "message": self.message}
 
 
 def _cancel_apply(handle) -> bool:
