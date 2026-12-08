@@ -268,6 +268,24 @@ def test_mark_refuses_unrelated_ranges_and_bounds_each_run(monkeypatch, capsys):
     assert "1 ticket(s) over the 2-per-run limit" in capsys.readouterr().out
 
 
+def test_verify_portable_matrix_has_attributed_worker_timeout_and_preserves_coverage():
+    verify = workflow("verify.yml")
+    job = verify.split("    name: Portable regressions (Python ", 1)[1].split(
+        "\n  portable-tests-native:", 1)[0]
+    assert "'pytest-timeout>=2.3,<3'" in job
+    assert "python scripts/ci/native_watchdog_probe.py" in job
+    assert "timeout-minutes: 35" in job
+    assert job.count("timeout-minutes: 28") == 2
+    commands = [line for line in job.splitlines() if "run: python -m pytest -q tests" in line]
+    assert len(commands) == 2
+    for command in commands:
+        assert "-n auto --timeout=180 --timeout-method=thread --max-worker-restart=8" in command
+        assert "--junitxml=verify-results.xml" in command
+    assert "--cov=src --cov-report=term --cov-fail-under=38" in commands[1]
+    assert 'coverage report --include="src/settings_catalog.py" --fail-under=97' in job
+    assert "if: always()" in job
+
+
 def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red():
     text = workflow("qualify-test.yml")
     plan = text.split("\n  plan:\n", 1)[1].split("\n  regressions:\n", 1)[0]

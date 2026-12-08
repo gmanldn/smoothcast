@@ -413,9 +413,9 @@ jobs:
     needs: [scope]
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
-    # Full Python 3.10 pytest exceeded 12 minutes on loaded shared runners.
-    # Do not skip tests or weaken coverage; use a bounded larger allowance.
-    timeout-minutes: 20
+    # #4857: use the proven native worker watchdog and preserve time for
+    # publishing attributed failure evidence rather than cancelling a hung job.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -440,7 +440,7 @@ jobs:
         run: python -m py_compile sc.py smoothcast
 
       - name: Install portable test dependencies
-        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'PyChromecast>=13.1.0,<15' 'catt>=0.12,<0.14' 'psutil>=5.9,<8' 'PyYAML>=6,<7' 'segno>=1.6,<2' 'pillow>=11,<14'
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' 'PyChromecast>=13.1.0,<15' 'catt>=0.12,<0.14' 'psutil>=5.9,<8' 'PyYAML>=6,<7' 'segno>=1.6,<2' 'pillow>=11,<14'
 
       - name: Install FFmpeg with bounded signed-mirror failover
         # The headless e2e gate (tests/test_headless_e2e*.py) probes uploads and
@@ -451,19 +451,25 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
 
+      - name: Prove native timeout recovery and JUnit attribution
+        timeout-minutes: 2
+        run: python scripts/ci/native_watchdog_probe.py
+
       - name: Run all portable regression tests
+        timeout-minutes: 28
         if: matrix.python-version != '3.13'
         env:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
-        run: python -m pytest -q tests -n auto --junitxml=verify-results.xml
+        run: python -m pytest -q tests -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
 
       - name: Run all portable regression tests with coverage
+        timeout-minutes: 28
         if: matrix.python-version == '3.13'
         env:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
         # Baseline measured 40% line coverage on 19 Nov 2026; the gate sits
         # just below it and may only be raised.
-        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto --junitxml=verify-results.xml
+        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
 
       - name: Per-module coverage ratchet for the Settings catalogue
         if: matrix.python-version == '3.13'
