@@ -1469,6 +1469,38 @@ class _Handler(BaseHTTPRequestHandler):
             return _secret_equal(supplied, expected)
         return True
 
+    def _discard_denied_body(self) -> None:
+        """Drain only a small fixed-length body before closing a denied request.
+
+        Unread TCP payload can reset the connection on Windows and lose the
+        403. Never parse or dispatch it; bound both bytes and total wait.
+        """
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.headers.get("Transfer-Encoding") or len(lengths) != 1:
+            return
+        try:
+            remaining = int(lengths[0])
+        except ValueError:
+            return
+        if not 0 < remaining <= MAX_BODY:
+            return
+        deadline = time.monotonic() + 0.25
+        previous = self.connection.gettimeout()
+        try:
+            while remaining:
+                budget = deadline - time.monotonic()
+                if budget <= 0:
+                    break
+                self.connection.settimeout(budget)
+                data = self.rfile.read1(remaining)
+                if not data:
+                    break
+                remaining -= len(data)
+        except OSError:
+            return  # incomplete/misbehaving clients still get a denial if writable
+        finally:
+            self.connection.settimeout(previous)
+
     def _authorized(self, path: str, method: str, *, csrf: bool = False) -> bool:
         """Authorize a request against the route's declared capability.
 
@@ -1489,6 +1521,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return False
             if capability not in self.server.participant_capabilities(
                     participant, host=self.server.session_is_host(self._cookie_token())):
+                self._discard_denied_body()
                 self._error(403, f"This action requires the {capability} capability",
                             code="portal.missing_capability")
                 return False
