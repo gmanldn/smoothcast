@@ -33,16 +33,37 @@ def _state_shows(guest: Guest, text: str) -> None:
     guest.page.locator("#state").filter(has_text=text).wait_for(timeout=8000)
 
 
+_JUMP_LINK = ("anchor => { const a = [...document.querySelectorAll('#settingsJump a')]"
+              ".find(el => el.hash === '#' + anchor); return a; }")
+
+
+def _settings_link(page, anchor: str):
+    """The Settings jump link for *anchor* once its section has host data (#4676)."""
+    page.locator("#settingsJump a[data-settings-jump]").first.wait_for(state="attached")
+    # The page hides the link to any section whose host data has not loaded yet
+    # (portal_page_js show()): a hidden link cannot be clicked and select_option on a
+    # hidden option is a silent no-op. Wait for it to become available so a control
+    # that has not loaded yet cannot look "hidden" under qualification load.
+    page.wait_for_function(f"anchor => {{ const a = ({_JUMP_LINK})(anchor); return !!a && !a.hidden; }}",
+                           arg=anchor, timeout=20000)
+    return page.locator(f'#settingsJump a[href="#{anchor}"]')
+
+
 def _open_settings_section(page, anchor: str = "settings-playback") -> None:
     """Grouped Settings shows one section at a time (#3148), so navigate the real
     control (narrow-screen selector, else the jump link) before touching a control
-    that would otherwise sit in a hidden section."""
-    page.locator("#settingsJump a[data-settings-jump]").first.wait_for(state="attached")
+    that would otherwise sit in a hidden section, then wait until that section is the
+    one shown so the caller's first inner-control probe sees a visible pane."""
+    link = _settings_link(page, anchor)
     picker = page.locator("#settingsGroupSelect")
     if picker.is_visible():
         picker.select_option(anchor)
     else:
-        page.locator(f'#settingsJump a[href="#{anchor}"]').click()
+        link.click()
+    page.wait_for_function(
+        f"anchor => {{ const a = ({_JUMP_LINK})(anchor);"
+        " return !!a && !a.hidden && a.getAttribute('aria-current') === 'true'; }",
+        arg=anchor, timeout=20000)
 
 
 def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
