@@ -26,7 +26,7 @@ env:
 
 # Preserve a running full qualification; superseded pending builds remain unqualified.
 concurrency:
-  group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && '-qualify' || '' }}
+  group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && format('-qualify-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
