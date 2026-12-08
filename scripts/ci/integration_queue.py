@@ -16,6 +16,7 @@ import time
 import uuid
 
 from check_pr_identity import validate
+from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
 from ship_patch import MARKER, VERSION_PATH, shipment_source
@@ -196,12 +197,15 @@ def prepare(base, head, branch):
     if not BRANCH.fullmatch(branch):
         raise Refused("not a managed ticket branch")
     source = head
-    if git("show", "-s", "--format=%s", head) == SUBJECT:
+    subject = git("show", "-s", "--format=%s", head)
+    if subject in (SUBJECT, RECOVERY_SUBJECT):
         parents = git("show", "-s", "--format=%P", head).split()
         if len(parents) != 1:
             raise Refused("allocation is not single-parent")
         source = parents[0]
-        if (git("diff", "--name-only", source, head) != VERSION_PATH
+        if subject == RECOVERY_SUBJECT:
+            validate_recovery(head, source)
+        elif (git("diff", "--name-only", source, head) != VERSION_PATH
                 or git("show", f"{head}:{VERSION_PATH}") !=
                 shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
             raise Refused("not an exact generated allocation")
@@ -222,6 +226,18 @@ def prepare(base, head, branch):
         tree = merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
     old = git("show", f"{base}:{VERSION_PATH}")
+    try:
+        recovery = recovery_version(base)
+    except VersionHistoryError as exc:
+        raise Refused(str(exc)) from exc
+    # A recovery allocation must carry the published first-parent history,
+    # even when a source branch acquired base through a secondary parent.
+    if recovery is not None and source == rebased:
+        if head != source and subject == RECOVERY_SUBJECT:
+            validate(base, head, branch)
+            return head
+        rebased = commit_tree(git("rev-parse", source + "^{tree}"), [base, source],
+                              "chore(integration): preserve develop high-water ancestry")
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
         raise Refused("source merge changed version metadata")
     if not git("diff", "--name-only", base, rebased):
@@ -235,13 +251,15 @@ def prepare(base, head, branch):
         git("read-tree", rebased, env=env)
         # Preserve the canonical trailing newline, which Git show's wrapper strips.
         original = subprocess.check_output(["git", "show", f"{rebased}:{VERSION_PATH}"], text=True)
-        blob = git("hash-object", "-w", "--stdin", data=shipment_source(original, rebased))
+        blob = git("hash-object", "-w", "--stdin",
+                   data=shipment_source(original, rebased,
+                                        patch_floor=recovery[2] - 1 if recovery else None))
         mode = git("ls-tree", rebased, "--", VERSION_PATH).split()[0]
         if mode != "100644":
             raise Refused("canonical version file is not a regular file")
         git("update-index", "--cacheinfo", f"{mode},{blob},{VERSION_PATH}", env=env)
         tree = identity(git("write-tree", env=env))
-    candidate = commit_tree(tree, [rebased], SUBJECT)
+    candidate = commit_tree(tree, [rebased], RECOVERY_SUBJECT if recovery else SUBJECT)
     validate(base, candidate, branch)
     return candidate
 
