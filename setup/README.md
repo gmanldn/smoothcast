@@ -26,7 +26,11 @@ usable cleanup interpreter is prepared before cleanup, but never started until
 cleanup succeeds. Run `python3 sc.py --clean` for an explicit reinstall and
 restart: it uses the current verified official develop snapshot, stops recognised
 owned primaries/helpers (including the old registered path), rebuilds the app
-runtime, and requires the exact running SHA before reporting success. Existing
+runtime, and requires the exact running SHA before reporting success. Clean
+maintenance stops the verified user boot service and update timer, then
+terminates recognised detached updater/setup workers before taking the
+kernel installation locks. It does not wait behind a running boot supervisor
+or delete lock files. The timer starts only after live-build verification. Existing
 registered paths are retained; after uninstall the default is lowercase
 `smoothcast`. User settings and media are preserved.
 

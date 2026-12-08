@@ -35,7 +35,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(managed_fetch, "verify_stage", lambda *_: events.append("verify"))
     monkeypatch.setattr(auto_update, "selected_revision", lambda *_: TIP)
     monkeypatch.setattr(auto_update, "await_live_build", lambda *_: True)
-    monkeypatch.setattr(explicit_launch, "_stop", lambda *_: events.append("stop") or True)
+    monkeypatch.setattr(explicit_launch, "_stop", lambda *a, **kw: events.append("stop") or True)
+    import clean_recovery
+    monkeypatch.setattr(clean_recovery, "quiesce_units", lambda *a: None)
+    monkeypatch.setattr(auto_update, "install_timer", lambda *a: None)
     monkeypatch.setattr(explicit_launch, "_install", lambda *a, **k: events.append(("install", k["clean_runtime"])))
     monkeypatch.setattr(operator_install.subprocess, "run",
                         lambda *a, **k: events.append(("launch", a[0], k["env"])) or SimpleNamespace(returncode=0))
@@ -64,7 +67,7 @@ def test_offline_refuses_before_stop(world, monkeypatch):
 
 
 def test_stop_failure_never_installs(world, monkeypatch):
-    monkeypatch.setattr(explicit_launch, "_stop", lambda *_: False)
+    monkeypatch.setattr(explicit_launch, "_stop", lambda *a, **kw: False)
     assert operator_install.run("linux", world.source, yes=True) == 1
     assert world.events == ["verify"]
 
@@ -104,7 +107,7 @@ def test_clean_install_preserves_existing_persistent_service(world, monkeypatch)
     monkeypatch.setattr(auto_update, "await_live_build",
                         lambda *a: world.events.append("verified-live") or True)
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
-    assert world.events[:6] == ["verify", "--disable", "stop", ("install", True),
+    assert world.events[:6] == ["verify", "stop", "--disable", ("install", True),
                                 "--enable", "verified-live"]
     assert registered[0]
 
@@ -130,7 +133,7 @@ def test_failed_install_restores_verified_previous_service(world, monkeypatch):
     monkeypatch.setattr(operator_install, "_service", service)
     monkeypatch.setattr(explicit_launch, "_install", fail)
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
-    assert world.events == ["verify", "--disable", "stop", "--enable"]
+    assert world.events == ["verify", "stop", "--disable", "--enable"]
     assert registered[0]
 
 
@@ -146,7 +149,7 @@ def test_persistent_interactive_offer_precedes_service_enable(world, monkeypatch
     monkeypatch.setattr(auto_update, "await_live_build",
                         lambda *a: world.events.append("verified-live") or True)
     assert operator_install.run("linux", world.source, clean=True) == 0
-    assert world.events[:7] == ["verify", "--disable", "stop", ("install", True),
+    assert world.events[:7] == ["verify", "stop", "--disable", ("install", True),
                                 "offer-lan", "--enable", "verified-live"]
     assert world.events[7][2]["SMOOTHCAST_LAN_OFFER_DONE"] == "1"
 
@@ -219,8 +222,23 @@ def test_clean_after_uninstall_stops_known_old_root_and_rebuilds(world, monkeypa
     monkeypatch.setattr(install_location, "previous_directory", lambda _: None)
     monkeypatch.setattr(install_location, "select_directory", lambda *a, **kw: new)
     monkeypatch.setattr(explicit_launch, "cleanup_python", lambda *a, **kw: Path(sys.executable) if available else None)
-    monkeypatch.setattr(explicit_launch, "_stop", lambda *a: world.events.append(("stop", a)) or True)
+    monkeypatch.setattr(explicit_launch, "_stop", lambda *a, **kw: world.events.append(("stop", a)) or True)
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
     stop = ("stop", (new, world.stage, old))
     install = ("install", True)
     assert world.events[:3] == (["verify", stop, install] if available else ["verify", install, stop])
+
+
+def test_clean_never_waits_on_install_lifetime_lock(world, monkeypatch):
+    from contextlib import contextmanager
+    import clean_recovery
+    monkeypatch.setattr(install_location, "wait_install_idle", lambda *a, **kw: pytest.fail("passive wait"))
+    monkeypatch.setattr(clean_recovery, "quiesce_units", lambda *a: world.events.append("quiesce"))
+    @contextmanager
+    def lock(root):
+        assert world.events[:3] == ["verify", "quiesce", "stop"]
+        world.events.append("lock")
+        yield
+    monkeypatch.setattr(install_location, "update_lock", lock)
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
+    assert world.events[:5] == ["verify", "quiesce", "stop", "lock", ("install", True)]
