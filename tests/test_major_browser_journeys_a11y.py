@@ -497,7 +497,9 @@ def test_live_desktop_uses_workspace_and_keeps_title_compact():
             assert page.locator("#title").evaluate(
                 "el => parseFloat(getComputedStyle(el).fontSize)") <= 24
             guest.open("queuePanel")
-            assert page.locator("main").bounding_box()["width"] <= 1120
+            # Owner now requires every pane to occupy the same workspace.
+            assert abs(page.locator("main").bounding_box()["width"] - main_width) <= 2
+            assert page.locator("#queuePanel").bounding_box()["width"] >= 0.90 * 1760
             guest.assert_clean()
     finally:
         room.close()

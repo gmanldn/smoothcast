@@ -47,7 +47,7 @@ header.app-bar::after{display:none}
 #appBar .brand .site-mark{background:var(--media-surface);box-shadow:none}
 #appBar .brand h1{font-weight:800;letter-spacing:-.035em}
 #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
-#dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-xs);gap:var(--sc-space-xs);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
+#dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:min(8px,var(--sc-radius-sm));padding:var(--sc-space-xs);gap:var(--sc-space-xs);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
 #dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid var(--nav-outline);border-radius:var(--sc-radius-sm);background:var(--nav);color:var(--on-nav)}
 #dashboard nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
 #dashboard nav a:hover{background:var(--nav-hover);color:var(--on-nav);border-color:var(--nav-active)}
@@ -60,6 +60,7 @@ header.app-bar::after{display:none}
 #dashboard>section section,#dashboard .room-card,#dashboard .home-action,#dashboard .glance-tile,#dashboard .queue-item{box-shadow:none}
 #dashboard details.help>summary,#dashboard details.tech-details>summary{font-weight:750}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{background-image:none;box-shadow:none}
+#dashboard #homePanel #playback{border-radius:min(8px,var(--sc-radius-sm))}
 #dashboard #homePanel #playback #title.big{font-weight:780;letter-spacing:-.035em}
 #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,32%,440px))}
 #dashboard #homePanel #playback .np-overview:not(:has(#livePoster:not([hidden]),#nowArt:not([hidden]))){grid-template-columns:minmax(0,1fr)}
@@ -126,8 +127,8 @@ CSS += r"""
 #queuePanel #queueHeading{font-size:1.25rem;color:var(--text);font-weight:800}
 #queuePanel #queue>.queue-item{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
 #queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
-#queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .18s ease,opacity .18s ease}
-#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue>.queue-item:hover>.queue-row-inspect,#queuePanel #queue>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1}
+#queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .18s ease,opacity .18s ease,visibility 0s linear .18s}
+#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue>.queue-item:hover>.queue-row-inspect,#queuePanel #queue>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
 #queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
 #queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}
 #queuePanel .queue-facts dt{color:var(--muted);font-size:.75rem;font-weight:600}
