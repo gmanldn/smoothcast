@@ -13,7 +13,7 @@ PID = 4242
 
 
 @pytest.fixture
-def proc(tmp_path):
+def proc(tmp_path, linux_receipt_metadata):
     root = tmp_path / "proc"
     (root / str(PID)).mkdir(parents=True)
     (root / "sys/kernel/random").mkdir(parents=True)
@@ -45,7 +45,8 @@ def _rec(cache, root, proc, applied=SHA):
 def test_roundtrip_displays_applied_revision(cache, root, proc):
     assert _rec(cache, root, proc, SHA.upper())
     assert ai.displayed_revision(cache, root=root, pid=PID, proc=proc) == SHA
-    assert (cache / ai.RECEIPT).stat().st_mode & 0o077 == 0
+    if os.name == "posix":
+        assert (cache / ai.RECEIPT).stat().st_mode & 0o077 == 0
 
 
 @pytest.mark.parametrize("applied", [None, "", "abc", "g" * 40, SHA + "0"])
@@ -114,9 +115,12 @@ def test_malformed_content_rejected(cache, root, proc, content):
     assert _read(cache, root, proc) is None
 
 
-def test_group_or_world_accessible_rejected(cache, root, proc):
+def test_group_or_world_accessible_rejected(cache, root, proc, linux_receipt_metadata):
+    _write(cache, _good(root))
+    assert _read(cache, root, proc) == SHA
     for mode in (0o640, 0o604, 0o660):
         _write(cache, _good(root), mode)
+        linux_receipt_metadata(mode)
         assert _read(cache, root, proc) is None
 
 
@@ -129,8 +133,12 @@ def test_symlink_rejected(cache, root, proc, tmp_path):
 
 
 def test_foreign_owner_rejected(cache, root, proc, monkeypatch):
-    _write(cache, _good(root))
-    monkeypatch.setattr(version, "_owner_uid", lambda: os.getuid() + 1)
+    path = _write(cache, _good(root))
+    assert _read(cache, root, proc) == SHA
+    # Keep the valid birth token so this tests the receipt descriptor owner,
+    # not the earlier /proc directory owner check.
+    monkeypatch.setattr(version, "_linux_birth", lambda *a: "boot-1:777")
+    monkeypatch.setattr(version, "_owner_uid", lambda: path.stat().st_uid + 1)
     assert _read(cache, root, proc) is None
 
 
