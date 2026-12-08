@@ -1382,6 +1382,10 @@ def gather_facts(installed: Path) -> dict:
 
 def _silent_primary(installed: Path, *, include_self: bool = False) -> tuple[int, str, str] | None:
     """Identify exactly one live primary of an immutable managed generation."""
+    # The receipt protocol uses Linux boot identity and POSIX ownership/mode.
+    # An unsupported host must not infer an equivalent generation from disk.
+    if target_name() != "linux":
+        return None
     import launch
     import paths
     import version
