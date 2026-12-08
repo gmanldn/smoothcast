@@ -2252,7 +2252,7 @@ def test_qualification_workflow_closes_from_its_own_snapshot_evidence():
     assert "contains(fromJSON('[\"success\",\"failure\"]'), needs.regressions.result)" in job
     assert "pattern: '*-${{ github.sha }}-*'" in job
     assert 'promote_test.py held --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in job
-    assert 'reconcile --close-tested --limit 30 --tested-sha "$GITHUB_SHA"' in job
+    assert 'reconcile --close-tested --limit 100 --tested-sha "$GITHUB_SHA"' in job
     assert '--run-id "$GITHUB_RUN_ID" --hold "$held"' in job
     # Fail closed: the hold defaults to every ticket unless scoping printed a held= line.
     assert job.index("held=all") < job.index("promote_test.py held")
@@ -2423,9 +2423,38 @@ def test_snapshot_closure_scan_is_bounded_when_no_candidate_is_ready(monkeypatch
     monkeypatch.setattr(agent, "_closure_ready",
                         lambda n, *a, **kw: inspected.append(n) or None)
     args = agent.build_parser().parse_args(
-        ["reconcile", *map(str, range(1, 121)), "--close-tested",
+        ["reconcile", *map(str, range(1, 321)), "--close-tested",
          "--tested-sha", tested, "--run-id", "91", "--limit", "30"])
     assert agent.cmd_reconcile(args) == 0
-    assert inspected == list(range(1, 101))
+    assert inspected == list(range(1, 301))
     assert not any(c[0] in ("reports", "close") for c in calls)
-    assert "scanned 100/120 candidates; closed 0/30" in capsys.readouterr().out
+    assert "scanned 300/320 candidates; closed 0/30" in capsys.readouterr().out
+
+
+def test_snapshot_deferred_queue_pages_and_recovers_unlabelled_receipts(monkeypatch):
+    pages = []
+    def get(endpoint):
+        pages.append(endpoint)
+        if "page=2" in endpoint:
+            return [{"number": 100}, {"number": 101}, {"number": 102, "pull_request": {}}]
+        return [{"number": n} for n in range(1, 101)]
+    monkeypatch.setattr(agent, "gh", get)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [
+        {"author_association": "OWNER", "body":
+         "<!-- sc-await-tests v1 issue=103 sha=" + "a" * 40 + " acceptance=" + "b" * 64 + " -->"}])
+    assert agent.deferred_queue(snapshot=True) == list(range(1, 102)) + [103]
+    assert len(pages) == 2
+
+
+def test_snapshot_closure_can_drain_more_than_thirty_receipts(monkeypatch, capsys):
+    tested, source = "c" * 40, "a" * 40
+    ready = {n: (source, "Required tests: tests/test_core.py") for n in range(1, 49)}
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for=ready)
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: f"https://github.com/{agent.REPO}/actions/runs/91")
+    args = agent.build_parser().parse_args(
+        ["reconcile", *map(str, ready), "--close-tested", "--tested-sha", tested,
+         "--run-id", "91", "--limit", "100"])
+    assert agent.cmd_reconcile(args) == 0
+    assert [c[1] for c in calls if c[0] == "close"] == list(ready)
+    assert calls.count(("reports", tested, 91)) == 1
+    assert "closed 48/100" in capsys.readouterr().out

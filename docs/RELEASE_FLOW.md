@@ -130,7 +130,8 @@ gates, delays or reverts a `develop` push:
   once on every open ticket whose commits are in the promoted range (idempotent
   marker, 100 tickets per run, `promote_test.py mark --dry-run` lists who would
   be commented without writing). Each qualification's own closure
-  sweep (#3766; `agent.py reconcile --close-tested --run-id`, 30 per run) runs once
+  sweep (#3766; `agent.py reconcile --close-tested --run-id`, up to 100 closures
+  and 300 candidates per run) runs once
   its suites finish, against that snapshot rather than the last promoted `test`
   tip, and closes a finished ticket when its receipt's named tests passed on every
   platform in that run's exact-SHA JUnit, promoted or not. Unrelated reds do not

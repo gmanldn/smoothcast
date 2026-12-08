@@ -102,7 +102,7 @@ jobs:
       contains(fromJSON('["success","failure"]'), needs.verify.result)
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,7 +136,7 @@ jobs:
             fi
           fi
           status=0
-          python3 scripts/agent.py reconcile --close-tested --limit 30 --tested-sha "$GITHUB_SHA" \
+          python3 scripts/agent.py reconcile --close-tested --limit 100 --tested-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --hold "$held" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           if [ "$status" != 0 ]; then echo "::warning::closure sweep incomplete (exit $status)"; fi
 
