@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -75,19 +76,36 @@ def test_too_few_samples_is_a_failure_not_a_silent_pass():
 
 
 # --- the real thing -----------------------------------------------------------
+def _run_smoke_child(report_path):
+    # The whole process is the measurement boundary: unrelated pytest workers'
+    # background tasks cannot enter the soak's resource accounting.
+    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
+        raise RuntimeError("soak smoke child requires the headless test sandbox")
+    threads_before = threading.active_count()
+    result = soak.run(150, report_path=report_path, quiet=True)
+    if result["verdict"] != "pass":
+        raise RuntimeError(f"soak failed: {result['failures']}")
+    if threading.active_count() > threads_before:
+        names = [thread.name for thread in threading.enumerate()]
+        raise RuntimeError(f"the soak left threads running: {names}")
+
+
 def test_a_150_cycle_soak_passes_quickly_and_writes_a_report(tmp_path):
     started = time.monotonic()
-    threads_before = threading.active_count()
     report_path = tmp_path / "soak-report.json"
-    result = soak.run(150, report_path=report_path, quiet=True)
+    # Inherit conftest's private HOME/runtime and child receiver-network fence.
+    # Keep the original 40-second bound; no retries or leak tolerances.
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), str(report_path)],
+        cwd=ROOT, capture_output=True, text=True, timeout=40, check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
     assert time.monotonic() - started < 40, "smoke budget is ~20 s on a normal machine"
-    assert result["verdict"] == "pass", result["failures"]
-    counts = result["counts"]
-    assert counts["seeks"] == 600 and counts["joins"] == 150 and counts["uploads"] >= 30
     saved = json.loads(report_path.read_text(encoding="utf-8"))
     assert saved["verdict"] == "pass" and saved["series"] and saved["simulated_hours"] > 1
+    counts = saved["counts"]
+    assert counts["seeks"] == 600 and counts["joins"] == 150 and counts["uploads"] >= 30
     assert {"threads", "fds", "rss_kb", "files", "maps"} <= set(saved["series"][0])
-    assert threading.active_count() <= threads_before, "the soak left threads running"
 
 
 def test_cli_returns_nonzero_on_a_failed_verdict(tmp_path, monkeypatch):
@@ -127,3 +145,7 @@ def test_an_unbounded_map_is_detected():
             ctx.server._lockouts[f"leak-{cycle}-{i}"] = 1e12
     result = soak.run(40, hooks=[leak], quiet=True)
     assert result["verdict"] == "fail" and any("map lockouts reached" in f for f in result["failures"])
+
+
+if __name__ == "__main__":
+    _run_smoke_child(Path(sys.argv[1]))
