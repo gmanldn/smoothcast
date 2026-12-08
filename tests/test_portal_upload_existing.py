@@ -16,10 +16,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import portal_upload_reuse
+import portal_page_js
 import portal_uploads
 from test_portal import PortalRig, decode, login
 
-SRC = Path(__file__).resolve().parents[1] / "src"
 DATA = bytes(range(256)) * 1031 + b"tail"  # > 192 KiB so all three samples differ
 FP = portal_uploads.sampled_fingerprint
 
@@ -74,7 +74,7 @@ def partials(rig):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_python_fingerprint_matches_the_browser_v3_hash(tmp_path):
-    source = (SRC / "portal_page_js.py").read_text("utf-8")
+    source = portal_page_js.JS
     marker = "const UPLOAD_FINGERPRINT_BYTES=64*1024;"
     js = marker + source.split(marker, 1)[1].split("async function matchesPendingFile", 1)[0]
     samples = [b"x", bytes(range(256)) * 100, DATA, os.urandom(3 * 64 * 1024 + 17)]
@@ -157,10 +157,36 @@ def test_batch_skips_only_the_matching_file(rig, tmp_path):
                   fingerprint=_fingerprint(new, tmp_path), queue=True)
     assert matched[0] == 200 and matched[1]["existing"]
     assert fresh[0] == 201 and "existing" not in fresh[1]
-    js = (SRC / "portal_page_js.py").read_text("utf-8")
-    branch = js.split('if(typeof state.existing==="string"){', 1)[1].split("const {id,chunk_size", 1)[0]
-    # The loop advances past this one file and keeps going with the rest.
-    assert "batchIndex++;" in branch and "continue;" in branch and "pendingUpload" not in branch
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_browser_existing_copy_advances_only_matching_batch_item():
+    js = portal_page_js.JS
+    start = js.index('if(typeof state.existing==="string"){')
+    branch = js[start:js.index("const {id,chunk_size", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let batchIndex=0,batchAdded=0,queueOnly=false,pendingUpload=null;
+const retired=[],sent=[],notes=[];
+function monitorText(){} function fileUnits(n){return String(n)}
+function transferEvent(){} function transferView(phase,received,size,note){assert.equal(phase,"deliver");assert.equal(received,size);notes.push(note)}
+function retireLocalUpload(i){retired.push(i)}
+const node={};const $=()=>node;
+function showError(){} async function refresh(){}
+const batch=[{existing:"saved",queue_only:true},{id:"new"}];
+while(batchIndex<batch.length){
+  const state=batch[batchIndex],file={size:5000};
+""" + branch + r"""
+  sent.push(state.id);batchIndex++;
+}
+assert.deepEqual(sent,["new"]);assert.deepEqual(retired,[0]);assert.equal(batchAdded,1);
+assert.equal(pendingUpload,null);assert.match(notes[0],/added to Up Next/);
+console.log("ok");
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
+                            timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
 
 
 def test_modified_stored_copy_is_not_reused(rig, tmp_path):
