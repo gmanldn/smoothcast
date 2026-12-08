@@ -27,5 +27,6 @@
   "geometry_tolerance_px": 2,
   "nav_min_weight": 750,
   "nav_min_font_px": 16,
-  "touch_min_px": 44
+  "touch_min_px": 44,
+  "pixel_baseline_status": "pending_review"
 }
