@@ -297,3 +297,44 @@ def test_local_preview_component_preserves_served_room_controller_script_boundar
     assert "window.scLocalPreview?.update(s,csrf)" in source
     assert "window.scLocalPreview={" not in source
     assert page.index(component) < page.index("<script>")
+
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_cover_pending_and_missing_json_bodies_finish_before_releasing_request():
+    """Real browser Fetch bodies, not a headers-only mocked promise."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True,
+                                             args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.replies=[];
+                window.fetch=async () => {
+                    const pending=replies.length===0;
+                    const response=new Response(JSON.stringify(pending?{ok:true,pending:true}:
+                        {ok:false,error:"No cover art"}),{status:pending?202:404,
+                        headers:{"Content-Type":"application/json"}});
+                    replies.push(response);
+                    return response;
+                };
+                window.sample={active:true,title:"Film",session_id:"s1",external_view:true,
+                    cover_id:"c".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.clock.run_for(1000)
+            assert page.evaluate("replies.map(r=>[r.status,r.bodyUsed])") == [[202, True], [404, True]]
+            assert page.locator("#livePoster").get_attribute("data-kind") == "placeholder"
+            assert page.locator(".lp-card span").text_content() == "External media"
+            assert page.evaluate("scLivePoster._debug().cover") is False
+            page.clock.run_for(10000)
+            assert page.evaluate("replies.length") == 2
+        finally:
+            browser.close()
