@@ -237,3 +237,43 @@ def test_deferred_update_rechecks_promptly_once_idle_without_bypassing_inflight(
     assert not check(False)
     now[0] = 20
     assert check(False)
+
+
+def test_expired_queued_check_is_cancelled_and_replaced_but_running_check_is_not():
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    now, jobs = [0.0], []
+    runner = SimpleNamespace(check=lambda: None)
+
+    def submit(*args):
+        jobs.append(Future())
+        return jobs[-1]
+
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+
+    def request():
+        return pus.request_check(runner, {"state": "deferred"}, manual=True,
+                                 clock=lambda: now[0], runtime=runtime)
+
+    assert request() == "scheduled"
+    now[0] = 119
+    assert request() == "in_progress"
+    now[0] = 120
+    assert request() == "scheduled"
+    assert jobs[0].cancelled()
+    assert jobs[1].set_running_or_notify_cancel()
+    now[0] = 241
+    assert request() == "overdue"
+    assert len(jobs) == 2 and not jobs[1].cancelled()
+    jobs[1].set_result(None)
+    assert request() == "scheduled"
+    assert len(jobs) == 3
+
+
+def test_manual_admission_distinguishes_refused_executor_and_ineligible_state():
+    from types import SimpleNamespace
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=lambda *args: None)
+    runner = SimpleNamespace(check=lambda: None)
+    assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=runtime) == "unavailable"
+    assert pus.request_check(runner, {"state": "restarting"}, manual=True, runtime=runtime) == "ineligible"
+    assert pus.request_check(runner, {"state": "checking"}, manual=True, runtime=runtime) == "in_progress"

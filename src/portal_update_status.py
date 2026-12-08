@@ -94,20 +94,16 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
             "detail": _clean(snapshot.get("message")) or "Check for updates before restarting."}
 
 
-def schedule_check(runner, snapshot: dict, *, manual: bool = False,
-                   clock=time.monotonic, runtime=None) -> bool:
-    """Coalesce HTTP polls and manual checks into one background request.
+_CHECK_DEADLINE = 120.0
 
-    A pending release verdict is not terminal. Recheck while a browser is
-    open, even if the runner previously reported current or failed. The
-    installed runner's transaction and activation fences remain authoritative.
-    """
+
+def request_check(runner, snapshot: dict, *, manual: bool = False,
+                  clock=time.monotonic, runtime=None) -> str:
+    """Return an explicit admission outcome; never overlap a running check."""
     import os
     if not manual and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        return False
+        return "suppressed"
     state = snapshot.get("state")
-    if state not in _CHECK_INTERVAL and not (manual and state == "blocked"):
-        return False
     if runtime is None:
         import task_runtime
         runtime = task_runtime.shared()
@@ -117,18 +113,32 @@ def schedule_check(runner, snapshot: dict, *, manual: bool = False,
         if previous is not None:
             started, future = previous
             if not future.done():
-                return False
-            # An idle verified candidate can advance at the service tick; do not
-            # repeatedly stage while a cast/transfer is still holding the fence.
+                if now - started < _CHECK_DEADLINE:
+                    return "in_progress"
+                # Only cancel an unstarted Future. A running update retains
+                # its reservation even when its cooperative deadline expires.
+                if not future.cancel():
+                    return "overdue"
+                previous = None
+                runner._portal_check_request = None
+        if state not in _CHECK_INTERVAL and not (manual and state == "blocked"):
+            return "in_progress" if state == "checking" else "ineligible"
+        if previous is not None:
             interval = 10 if state == "deferred" and snapshot.get("casting") is False else _CHECK_INTERVAL.get(state, 60)
             if not manual and now - started < interval:
-                return False
-        future = runtime.submit("network", runtime.scope(deadline=120.0),
+                return "backoff"
+        future = runtime.submit("network", runtime.scope(deadline=_CHECK_DEADLINE),
                                 lambda _s: runner.check())
         if future is None:
-            return False
+            return "unavailable"
         runner._portal_check_request = (now, future)
-        return True
+        return "scheduled"
+
+
+def schedule_check(runner, snapshot: dict, *, manual: bool = False,
+                   clock=time.monotonic, runtime=None) -> bool:
+    """Compatibility predicate for automatic status polling."""
+    return request_check(runner, snapshot, manual=manual, clock=clock, runtime=runtime) == "scheduled"
 
 
 def start_first_check(runner: object, snapshot: dict) -> bool:
