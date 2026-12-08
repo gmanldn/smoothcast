@@ -131,11 +131,17 @@ def test_portable_override_is_in_place_and_does_not_replace_shortcuts(entry):
     runtime.main.assert_called_once_with(["clip.mkv"], prechecked=True)
 
 
-def test_headless_version_reports_installed_not_checkout(entry, tmp_path):
+def test_headless_version_reports_installed_not_checkout(entry, tmp_path, monkeypatch, capsys):
     module, runtime = entry
     module._installed_root.return_value = tmp_path
+    seen = []
+    monkeypatch.setattr(module, "_installed_version", lambda root: seen.append(root) or "2.0.5")
     assert module.main(["--version"]) == 0
-    module._launch_installed.assert_called_once_with(tmp_path, ["--version"])
+    # The installed root's version is resolved in-process; neither the checkout
+    # nor the installed launcher is started (#4613, #3517).
+    assert seen == [tmp_path]
+    assert capsys.readouterr().out.strip() == "SmoothCast v2.0.5"
+    module._launch_installed.assert_not_called()
     module._bootstrap.assert_not_called()
     runtime.main.assert_not_called()
 
@@ -209,11 +215,24 @@ def test_checkout_updates_registered_install_before_handoff(entry, tmp_path):
     module._launch_installed.assert_called_once_with(tmp_path, ["--web-daemon"], updated=True)
     runtime.main.assert_not_called()
 
-def test_version_query_never_refreshes_installed_files(entry, tmp_path):
+def test_version_query_never_refreshes_installed_files(entry, tmp_path, monkeypatch):
     module, _runtime = entry
     module._installed_root.return_value = tmp_path
+    monkeypatch.setattr(module, "_installed_version", lambda root: "2.0.5")
     assert module.main(["--version"]) == 0
     sys.modules["checkout_refresh"].refresh.assert_not_called()
+    sys.modules["installed_update"].refresh.assert_not_called()
+
+
+def test_version_query_refuses_unverifiable_install(entry, tmp_path, monkeypatch, capsys):
+    # A version query must never print a version it cannot verify for the
+    # installed/running build (#4613).
+    module, _runtime = entry
+    module._installed_root.return_value = tmp_path
+    monkeypatch.setattr(module, "_installed_version", lambda root: None)
+    assert module.main(["--version"]) == 1
+    assert "could not be verified" in capsys.readouterr().err
+    module._launch_installed.assert_not_called()
 
 
 def test_new_install_handoff_uses_canonical_script(entry, tmp_path, monkeypatch):
