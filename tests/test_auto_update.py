@@ -2270,10 +2270,15 @@ def _hostile_pipe_marker(marker, monkeypatch):
         os.mkfifo(marker)
     else:
         # Native Windows has no filesystem FIFO. Exercise the identical
-        # nonregular-descriptor rejection with a real anonymous pipe, whose
-        # writer remains open: an accidental read would wait for data.
+        # nonregular-descriptor rejection with a real anonymous pipe.
+        # Seed a valid-looking marker and close the writer: a regressed
+        # reader would wrongly accept it, but cannot hang the test.
         import stat
         read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, b"a" * 40 + b"\n")
+        finally:
+            os.close(write_fd)
         original_open = os.open
         def open_marker(path, flags, *args, **kwargs):
             if Path(path) == marker:
@@ -2281,7 +2286,7 @@ def _hostile_pipe_marker(marker, monkeypatch):
             return original_open(path, flags, *args, **kwargs)
         assert stat.S_ISFIFO(os.fstat(read_fd).st_mode)
         monkeypatch.setattr(A.os, "open", open_marker)
-        return read_fd, write_fd
+        return (read_fd,)
     return ()
 
 
