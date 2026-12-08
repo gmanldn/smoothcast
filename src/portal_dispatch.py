@@ -138,10 +138,16 @@ def dispatch(w, operation: str, payload: dict, *,
             result.append(exc)
         finally:
             completed.set()
-            try:
-                w._publish_portal_status()
-            except Exception:  # noqa: BLE001 - status publish is best-effort
-                error_log.log_throttled("Portal status publish after a command failed", "Portal status publish after a command failed", code="portal.dispatch_cleanup_failed")
+            # Republishing the status is a best-effort convenience for HTTP
+            # readers. A host that does not offer the hook is simply skipped
+            # instead of being reported as a failed cleanup; a hook that is
+            # present but raises is still logged as a cleanup failure.
+            publish = getattr(w, "_publish_portal_status", None)
+            if publish is not None:
+                try:
+                    publish()
+                except Exception:  # noqa: BLE001 - status publish is best-effort
+                    error_log.log_throttled("Portal status publish after a command failed", "Portal status publish after a command failed", code="portal.dispatch_cleanup_failed")
         return False
 
     run = command_trace.propagate(run) or run
