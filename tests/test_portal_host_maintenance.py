@@ -256,3 +256,35 @@ def test_panel_exposes_signal_meter_and_action_is_routed():
     for ident in ("hostSignal", "hostSignalBars", "hostSignalHint"):
         assert f'id="{ident}"' in html
     assert hm.ACTIONS["signal"] == "signal_response"
+
+
+def test_folders_and_playback_answer_civilly_when_the_owner_returns_no_mapping():
+    """A non-mapping owner result is one polite 500, never an unhandled TypeError."""
+    for answer in (hm.folders_response, hm.playback_response):
+        handler = _Handler()
+        handler._body_cache = {"op": "state"}
+        handler.server.dispatch = lambda _op, _payload: "accepted"
+        answer(handler)
+        assert handler.sent == []
+        assert handler.errors == [(500, "SmoothCast could not read that setting just now.")]
+
+
+def test_folders_response_splats_a_mapping_and_keeps_owner_refusals():
+    from portal_errors import PortalRequestError
+
+    handler = _Handler()
+    handler._body_cache = {"op": "state"}
+    handler.server.dispatch = lambda _op, _payload: {"library": []}
+    hm.folders_response(handler)
+    assert handler.sent == [(200, {"ok": True, "library": []})]
+
+    def refuse(_op, _payload):
+        raise PortalRequestError(403, "Only the host computer can change folders")
+
+    refused = _Handler()
+    refused._body_cache = {"op": "library_add"}
+    refused.server.dispatch = refuse
+    hm.folders_response(refused)
+    assert refused.sent == []
+    assert refused.errors == [(403, "Only the host computer can change folders")]
+

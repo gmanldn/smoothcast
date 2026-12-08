@@ -123,6 +123,25 @@ def test_portal_dispatch_status_publish_failure_is_logged(monkeypatch):
     assert [c for _, c, _ in logged] == ["portal.dispatch_cleanup_failed"]
 
 
+def test_portal_dispatch_skips_a_host_without_the_status_hook(monkeypatch):
+    """A host that cannot publish status is skipped, not reported as a cleanup failure."""
+    import portal_dispatch
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    logged = _capture(monkeypatch)
+
+    class Inline:
+        def idle_add(self, fn):
+            fn()
+            return 1
+
+        def source_remove(self, _i):
+            return False
+
+    w = SimpleNamespace(_closing=False, _portal_handle=lambda _op, _payload: "ok")
+    assert portal_dispatch.dispatch(w, "other", {}, scheduler=Inline()) == "ok"
+    assert logged == []
+
+
 def test_mesh_error_callback_failure_is_logged(monkeypatch):
     import mesh_service
     monkeypatch.setattr(error_log, "_THROTTLE", {})
