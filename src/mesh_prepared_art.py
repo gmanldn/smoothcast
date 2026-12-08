@@ -51,7 +51,7 @@ def shared_artwork(indexer, key, entry, *, cache=None):
             return None
         return {"mime": art.mime, "sha256": hashlib.sha256(art.data).hexdigest(),
                 "data": base64.b64encode(art.data).decode("ascii")}
-    except Exception:  # artwork must not break ordinary entry revalidation
+    except Exception:  # noqa: BLE001 - artwork must not break ordinary entry revalidation
         return None
 
 
@@ -88,7 +88,7 @@ def peer_artwork(mesh, cover, cancelled=lambda: False):
         if queue_metadata.file_fingerprint(cover.path) != before:
             return None
         origins = mesh._peers_with(key)[:MAX_PEERS]
-    except Exception:
+    except Exception:  # noqa: BLE001 - an optional peer or closing index must not block local playback
         return None
     deadline = time.monotonic() + 4
     for origin in origins:
@@ -97,7 +97,7 @@ def peer_artwork(mesh, cover, cancelled=lambda: False):
         try:
             status, body = mesh.fetcher(origin, "/mesh/library/entry/" + key,
                                         {"revalidate": "1", "artwork": "1"})
-        except Exception:
+        except Exception:  # noqa: BLE001 - an optional peer or closing index must not block local playback
             continue
         if status != 200 or not isinstance(body, dict) or body.get("ok") is not True:
             continue

@@ -71,7 +71,7 @@ class PreparedCoverCache:
         if peer_art is not None and current():
             try:
                 remote = peer_art(cover)
-            except Exception:  # optional peer lookup must not prevent local generation
+            except Exception:  # noqa: BLE001 - optional peer lookup must not prevent local generation
                 remote = None
             if remote is not None and current():
                 return remote  # never persist peer bytes beyond current sharing authority
