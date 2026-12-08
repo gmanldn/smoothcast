@@ -8,7 +8,6 @@ import math
 import os
 
 import cast_first_paint
-import config_defaults
 import error_log
 import headless_discovery
 import portal_cover
@@ -59,17 +58,18 @@ class HeadlessPreviewMixin:
         provider = getattr(server, "link_readiness_provider", None)
         if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
             url = portal_cover.canonical_external_art(external.get("artwork"))
-            policy = "external_duration_lookup" if url and url.startswith("https://i.ytimg.com/") else "external_title_duration_lookup"
             from playback_state import external_title_query
+            from settings import ExternalLookupSettings
+
+            policy = ExternalLookupSettings.from_config(self.cfg)
             title = external.get("title") or "External stream"
-            title_enabled = self.cfg.get("external_title_duration_lookup",
-                                         config_defaults.DEFAULTS["external_title_duration_lookup"]) is True
-            query = external_title_query({"title": title}) if title_enabled else None
+            query = external_title_query({"title": title}) if policy.title else None
             # YouTube thumbnails have their own consent gate; never search a film
             # catalogue using the title of an identified public video.
-            if url and url.startswith("https://i.ytimg.com/"):
+            is_video = bool(url and url.startswith("https://i.ytimg.com/"))
+            if is_video:
                 query = None
-            if self.cfg.get(policy, config_defaults.DEFAULTS[policy]) is not True:
+            if not (policy.video if is_video else policy.title):
                 url = None
             if query and query[0] not in {"film", "episode"}:
                 query = None  # ambiguous bare programme: branded fallback
