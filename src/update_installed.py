@@ -243,6 +243,8 @@ class InstalledRunner:
         self._transaction = transaction
         self._lock = threading.Lock()
         self.state, self.message, self.behind, self.tip = "idle", "Not checked yet.", 0, None
+        self.running_revision: str | None = None
+        self.latest_revision: str | None = None
         self.target_version: str | None = None
         self.candidate_label: str | None = None
         self._outcome_path = Path(outcome_path) if outcome_path is not None else None
@@ -265,6 +267,7 @@ class InstalledRunner:
             if applied != tip or self.tip != tip or self.state not in ("available", "waiting"):
                 return False
             self.state, self.message, self.behind, self.tip = "current", "Update applied without restarting.", 0, None
+            self.running_revision = tip
             self.target_version = self.candidate_label = self._last_attempt = None
             self._scope = None
             return True
@@ -281,6 +284,7 @@ class InstalledRunner:
         return {"state": self.state, "message": message, "behind": self.behind,
                 "channel": self.channel, "can_update": self.state == "available",
                 "target_version": self.target_version, "candidate_label": self.candidate_label,
+                "running_revision": self.running_revision, "latest_revision": self.latest_revision,
                 "restart_scope": self._scope if self.state == "available" else None}
 
     def _set(self, state: str, message: str, behind: int | None = None, tip: str | None = None,
@@ -308,9 +312,11 @@ class InstalledRunner:
                     "Installed updates on this channel use the release installer. "
                     "No develop update was downloaded.")
                 self.behind, self.tip, self.target_version = 0, None, None
+                self.running_revision = self.latest_revision = self.candidate_label = None
                 return self._snap()
             self.state, self.message, self.behind, self.tip = "checking", "Checking for updates…", 0, None
-            self.target_version = None
+            self.target_version = self.candidate_label = None
+            self.running_revision = self.latest_revision = None
         try:
             with self._transaction():
                 return self._check_owned()
@@ -324,6 +330,11 @@ class InstalledRunner:
     def _check_owned(self) -> dict:
         try:
             running = self._rev(self.root)
+            if not isinstance(running, str) or not re.fullmatch(r"[0-9a-f]{40}", running):
+                self._set("failed", "Could not verify the running build. Check again.", 0)
+                return self.snapshot()
+            with self._lock:
+                self.running_revision = running
             attempt = (manual_attempt_message(self._outcome_path, running, self._activation())
                        if self._outcome_path is not None else None)
             with self._lock:
@@ -335,13 +346,19 @@ class InstalledRunner:
         if tip is None:
             self._set("failed", "Could not reach GitHub. Check your network.", 0)
             return self.snapshot()
+        if not isinstance(tip, str) or not re.fullmatch(r"[0-9a-f]{40}", tip):
+            self._set("failed", "Official develop returned an invalid revision. Check again.", 0)
+            return self.snapshot()
+        with self._lock:
+            self.latest_revision = tip
         if tip == running:
             self._set("current", "SmoothCast is up to date.", 0)
             return self.snapshot()
         try:
             staged = self._stage(self.stage_root, tip)
         except Exception as exc:  # noqa: BLE001 - any staging failure leaves the install untouched
-            self._set("failed", f"A newer build exists but could not be prepared: {exc}", 0)
+            self._set("failed", f"Official develop g{tip[:12]} differs from running g{running[:12]}; "
+                      f"could not be prepared: {exc}", 1)
             return self.snapshot()
         target_version = None
         try:
