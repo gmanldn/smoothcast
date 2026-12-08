@@ -32,7 +32,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def service(tmp_path, monkeypatch):
+def service(tmp_path, monkeypatch, isolated_headless_runtime):
     for name in ("config", "data", "cache", "state"):
         (tmp_path / name).mkdir()
         monkeypatch.setenv(f"XDG_{name.upper()}_HOME", str(tmp_path / name))
@@ -49,7 +49,7 @@ def service(tmp_path, monkeypatch):
             owner, cfg=dict(config_defaults.DEFAULTS), save=lambda _cfg: None,
             scan_source=lambda: ([], [tv.renderer()]))
         host.receivers.refresh()
-        assert until(lambda: host.receivers.rows() != [])
+        assert until(lambda: host.receivers.rows() != []), isolated_headless_runtime.errors
         portal = headless_portal.HostedPortal(host, ("127.0.0.1", 0), e2e.PIN)
         client = e2e.PortalClient(portal.port)
         try:
