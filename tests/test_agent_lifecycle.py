@@ -2154,8 +2154,31 @@ def test_qualification_evidence_job_names_match_the_workflows():
     gate = (workflows / "develop-regressions.yml").read_text(encoding="utf-8")
     assert f"    name: {agent.QUALIFY_PROMOTE_JOB}\n" in qualify
     assert "  regressions:\n    name: Regressions\n" in qualify
-    assert "    name: Regression suite (${{ matrix.os }})\n" in gate
+    # The native Mac advisory lane deliberately has a distinct name: a
+    # continued-on-error job must never masquerade as a required native pass.
+    assert (
+        "    name: ${{ matrix.os == 'macos-15' && "
+        "needs.classify.outputs.macos_advisory == 'true' && "
+        "'Native macOS advisory (2.7.0)' || "
+        "format('Regression suite ({0})', matrix.os) }}\n"
+    ) in gate
     assert "name: regressions-${{ github.sha }}-${{ matrix.os }}" in gate
+
+
+@pytest.mark.parametrize("prefix", ["", "Regressions / "])
+def test_native_macos_advisory_is_not_strict_native_evidence(prefix):
+    jobs = [
+        {"name": f"{prefix}Regression suite ({runner})", "conclusion": "success"}
+        for runner in agent.closure_evidence.PLATFORMS.values()
+    ]
+    assert agent.results_pass(jobs, prefix)
+    for job in jobs:
+        if job["name"] == f"{prefix}Regression suite (macos-15)":
+            job["name"] = f"{prefix}Native macOS advisory (2.7.0)"
+            break
+    else:
+        pytest.fail("native macOS suite missing from required evidence contract")
+    assert not agent.results_pass(jobs, prefix)
 
 
 @pytest.mark.parametrize("expires", [0, 1, 9999999999])
