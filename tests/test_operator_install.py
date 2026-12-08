@@ -225,8 +225,9 @@ def test_successful_launch_without_exact_live_sha_is_failure(world, monkeypatch)
 
 
 @pytest.mark.parametrize("available", [True, False])
-def test_clean_after_uninstall_stops_known_old_root_and_rebuilds(world, monkeypatch, available):
-    old = world.root.parent / "SmoothCast"
+@pytest.mark.parametrize("old_name", ["SmoothCast", "legacy-smoothcast"])
+def test_clean_after_uninstall_stops_known_old_root_and_rebuilds(world, monkeypatch, available, old_name):
+    old = world.root.parent / old_name
     new = world.root.parent / "smoothcast"
     monkeypatch.setattr(install_location, "saved_directory", lambda _: old)
     monkeypatch.setattr(install_location, "previous_directory", lambda _: None)
@@ -234,7 +235,10 @@ def test_clean_after_uninstall_stops_known_old_root_and_rebuilds(world, monkeypa
     monkeypatch.setattr(explicit_launch, "cleanup_python", lambda *a, **kw: Path(sys.executable) if available else None)
     monkeypatch.setattr(explicit_launch, "_stop", lambda *a, **kw: world.events.append(("stop", a)) or True)
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 0
-    stop = ("stop", (new, world.stage, old))
+    # Windows aliases differ only in spelling, not in the process root.
+    # A distinct saved installation must still be included on every platform.
+    roots = (new, world.stage) if old.resolve() == new.resolve() else (new, world.stage, old)
+    stop = ("stop", roots)
     install = ("install", True)
     assert world.events[:3] == (["verify", stop, install] if available else ["verify", install, stop])
 
