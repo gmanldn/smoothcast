@@ -174,3 +174,24 @@ CSS += r"""
   #playback #progress[value]::-moz-progress-bar{border-right:3px solid var(--text)}
 }
 """
+
+
+# Keep the external preview compact; the generic cinematic finish must not
+# override this more specific Live layout. A title card is art's fallback,
+# not an empty/error panel. Decorative layers never cover a decoded frame.
+CSS += r"""
+#dashboard #homePanel #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,24%,184px))}
+#dashboard #homePanel #playback .np-overview #livePoster[data-external="true"],#dashboard #homePanel #playback .np-overview #nowArt{max-width:184px;max-height:103.5px;aspect-ratio:16/9}
+#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card{isolation:isolate;overflow:hidden;gap:2px;padding:4px}
+#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card>.sc-cityscape{display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-2;opacity:.22;pointer-events:none}
+#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-brand-mark{display:block;position:absolute;bottom:4px;right:4px;width:22%;opacity:.16;z-index:-1;pointer-events:none}
+#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card strong{font-size:clamp(.68rem,1.1vw,1rem);line-height:1.15;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card span{font-size:.66rem;line-height:1.15}
+@media(max-width:480px){
+ #dashboard #homePanel #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,clamp(88px,29%,112px))}
+ #dashboard #homePanel #playback .np-overview #livePoster[data-external="true"],#dashboard #homePanel #playback .np-overview #nowArt{max-width:112px;max-height:63px}
+ #dashboard #homePanel #playback .np-overview:has(#livePoster[data-external="false"][data-idle="false"]:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ #dashboard #homePanel #playback .np-overview #livePoster[data-external="false"][data-idle="false"]{width:min(100%,240px);max-width:240px;max-height:135px;justify-self:start}
+}
+@media(prefers-contrast:more),(forced-colors:active){#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-card>.sc-cityscape,#livePoster[data-kind="placeholder"]:not([data-idle="true"]) .lp-brand-mark{display:none}}
+"""
