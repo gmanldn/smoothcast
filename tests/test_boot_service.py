@@ -108,6 +108,30 @@ def test_unit_for_different_installation_never_overwritten(world):
     assert not calls and path.read_text() == "unrelated service"
 
 
+def test_unit_from_a_removed_installation_is_adopted(world, tmp_path):
+    # A clean reinstall at the default path must preserve registration when the
+    # previous unit points at a deleted legacy install (#3857).
+    root, config, calls, run = world
+    path = boot_service.unit_path(config)
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{boot_service._ROOT_PREFIX}{tmp_path / 'removed'}\n")
+    boot_service.enable(root, config=config, python="/usr/bin/python3", run=run)
+    assert path.read_text().splitlines()[:1] == [f"{boot_service._ROOT_PREFIX}{root.resolve()}"]
+    assert install_location.boot_service_registered(root)
+
+
+def test_unit_for_a_live_installation_is_never_overwritten(world, tmp_path):
+    root, config, calls, run = world
+    other = tmp_path / "other"
+    other.mkdir()
+    path = boot_service.unit_path(config)
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{boot_service._ROOT_PREFIX}{other}\n")
+    with pytest.raises(OSError, match="another installation"):
+        boot_service.enable(root, config=config, run=run)
+    assert not calls
+
+
 def test_registered_service_prevents_older_updater_dispatch(world, monkeypatch):
     import auto_update
 
