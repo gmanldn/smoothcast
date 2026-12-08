@@ -321,8 +321,8 @@ def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[s
                 }, separators=(",", ":"))),
             )
         connection.execute(
-            "DELETE FROM activity WHERE id NOT IN "
-            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
             (ACTIVITY_LIMIT,),
         )
         connection.execute("DELETE FROM activity WHERE occurred_at < ?",
@@ -409,8 +409,8 @@ def record_successful_activation(*, app_version: str | None = None,
                 (time.time(), "activation_success", payload),
             )
         connection.execute(
-            "DELETE FROM activity WHERE id NOT IN "
-            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
             (ACTIVITY_LIMIT,),
         )
         connection.execute("DELETE FROM activity WHERE occurred_at < ?",
@@ -459,8 +459,8 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
             (time.time(), event_type, payload),
         )
         connection.execute(
-            "DELETE FROM activity WHERE id NOT IN "
-            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
             (ACTIVITY_LIMIT,),
         )
         connection.execute("DELETE FROM activity WHERE occurred_at < ?",
