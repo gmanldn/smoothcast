@@ -9,8 +9,6 @@ from __future__ import annotations
 import cache_first
 import cast_first_paint
 import guest_messages
-import hashlib
-from functools import lru_cache
 import os
 import pathlib
 import secrets
@@ -22,15 +20,10 @@ from play_from_search import UNAVAILABLE as UNAVAILABLE_COPY
 import portal_uploads
 from queue_component import QueueComponent
 import queue_metadata
+from queue_metadata import portal_queue_id
 import media_names
 from room_events import store_for
 import media_source
-
-
-@lru_cache(maxsize=2048)
-def portal_queue_id(path: str) -> str:
-    """Stable opaque queue identity for web clients; paths never leave the host."""
-    return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 ALREADY_PLAYING = "That item is already the current one; its position is unchanged."
