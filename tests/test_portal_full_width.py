@@ -108,3 +108,25 @@ def test_each_pane_uses_the_whole_window_width():
         finally:
             browser.close()
     room.close()
+
+
+@pytest.mark.skipif(sync_playwright is None, reason="Playwright is not installed")
+def test_reviewed_all_pane_visual_contract(tmp_path):
+    """One real capture matrix in the existing browser gate; no additional runner."""
+    import os
+    from scripts import visual_gallery as gallery
+
+    # Normal portable runs must not launch an expensive gallery accidentally.
+    if os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1":
+        pytest.skip("explicit opt-in: all-pane visual gallery in browser gate")
+    out = Path(os.environ.get("SMOOTHCAST_VISUAL_OUT", str(tmp_path / "gallery")))
+    gallery.render_web(out)
+    assert {p.stem for p in out.glob("*.png")} == set(gallery.room_names())
+    # Committed geometry/colour contract is mandatory from day one. PNG review
+    # bootstrap is explicit, never a claimed comparison pass. Once even one
+    # approved PNG is present the entire set is mandatory and no auto-update.
+    if gallery.BASELINES.exists() and any(gallery.BASELINES.glob("*.png")):
+        ok, lines = gallery.check_dir(gallery.BASELINES, out, out / "diffs")
+        assert ok, "\n".join(lines)
+    else:
+        print("PIXEL BASELINES UNVERIFIED: capture candidates require owner review")
