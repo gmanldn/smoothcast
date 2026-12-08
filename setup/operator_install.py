@@ -90,7 +90,12 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         # the destination again. Existing registered/custom paths stay intact.
         root = install_location.select_directory(target, explicit=destination, yes=yes or clean)
         registered = install_location.previous_directory(target)
-        extra_roots = (saved,) if saved is not None and saved.resolve() != root.resolve() else ()
+        # The old default may have been deleted along with its registration,
+        # while a primary executing its old absolute path is still alive.
+        legacy = install_location.default_directory(target).with_name("SmoothCast")
+        extra_roots = tuple(dict.fromkeys(path for path in (saved, legacy)
+                            if path is not None and path.resolve() != root.resolve()
+                            and (path == saved or root.resolve() == legacy.with_name("smoothcast").resolve())))
         if (root / ".git").exists():
             raise ValueError("An installer must not overwrite a development checkout.")
         if root.resolve() != launcher_root.resolve():

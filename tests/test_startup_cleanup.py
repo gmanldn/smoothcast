@@ -315,3 +315,11 @@ class StartupCleanupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_explicit_cleanup_recognises_only_exact_previous_server_path(tmp_path):
+    old = str(tmp_path / "SmoothCast" / "src" / "server.py")
+    with mock.patch.object(cleanup, "EXTRA_SERVER_SCRIPTS", (old,)):
+        assert cleanup.process_kind(("python3", old)) == "server"
+        assert cleanup.process_kind(("python3", str(tmp_path / "unrelated" / "server.py"))) is None
+        assert cleanup.process_kind(("python3", "-c", "print(1)", old)) is None

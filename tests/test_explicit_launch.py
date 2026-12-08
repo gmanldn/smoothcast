@@ -95,7 +95,7 @@ def test_stop_child_imports_the_stage_through_pythonpath_not_sys_path_edits(tmp_
     installed.mkdir()
     (stage / "setup" / "fresh_start.py").write_text(
         "psutil = object()\ncleared = []\n"
-        "def reset(found, src, *, strict_helpers=False):\n"
+        "def reset(found, src, *, strict_helpers=False, primary_check=None, installation_roots=()):\n"
         "    assert strict_helpers\n"
         "    import pathlib\n"
         "    assert pathlib.Path(src).name == 'src'\n"
@@ -103,6 +103,7 @@ def test_stop_child_imports_the_stage_through_pythonpath_not_sys_path_edits(tmp_
         "    return True\n", encoding="utf-8")
     (stage / "setup" / "launch.py").write_text(
         "import fresh_start, stage_marker\n"
+        "APP_SCRIPTS = ('cast_control.py', 'sc_core_daemon.py')\n"
         "def gui_instances(all_installations=False, target=None):\n"
         "    return [] if fresh_start.cleared else ['old']\n", encoding="utf-8")
     (stage / "src" / "stage_marker.py").write_text("", encoding="utf-8")  # src is importable too
@@ -112,6 +113,7 @@ def test_stop_child_imports_the_stage_through_pythonpath_not_sys_path_edits(tmp_
     monkeypatch.setitem(sys.modules, "fresh_start", SimpleNamespace(psutil=object()))
     assert explicit_launch._stop(installed, stage) is True
     (stage / "setup" / "launch.py").write_text(
+        "APP_SCRIPTS = ('cast_control.py', 'sc_core_daemon.py')\n"
         "def gui_instances(all_installations=False, target=None):\n    return ['still running']\n", encoding="utf-8")
     assert explicit_launch._stop(installed, stage) is False
 

@@ -56,6 +56,33 @@ class StopProcessTests(unittest.TestCase):
             raise ProcessLookupError(pid)
         self.assertEqual(fresh_start.stop_processes([77], process_factory=factory), [])
 
+    def test_strict_maintenance_stops_verified_descendants(self):
+        import os
+        primary = FakeProc(20, ignore_term=True)
+        child = FakeProc(21, ignore_term=True, argv=("ffmpeg", "-i", "movie"))
+        owner = FakeProc(os.getpid())
+        for proc in (primary, child, owner):
+            proc.username = lambda: "owner"
+        primary.children = lambda **kw: [child]
+        procs = {20: primary, 21: child, os.getpid(): owner}
+        ticks = iter(range(1000))
+        gone = fresh_start.stop_processes([20], grace=1, process_factory=procs.__getitem__,
+                                         primary_check=lambda argv: argv == primary.argv,
+                                         clock=lambda: next(ticks) * 0.5, sleep=lambda _: None)
+        self.assertEqual(set(gone), {20, 21})
+        self.assertEqual(primary.signals, ["TERM", "KILL"])
+        self.assertEqual(child.signals, ["TERM", "KILL"])
+        self.assertEqual(owner.signals, [])
+
+    def test_strict_maintenance_refuses_reused_primary(self):
+        import os
+        primary, owner = FakeProc(20), FakeProc(os.getpid())
+        primary.username = owner.username = lambda: "owner"
+        with self.assertRaises(RuntimeError):
+            fresh_start.stop_processes([20], process_factory={20: primary, os.getpid(): owner}.__getitem__,
+                                       primary_check=lambda _: False)
+        self.assertEqual(primary.signals, [])
+
     def test_changed_identity_before_signal_is_not_signalled(self):
         proc = FakeProc(20)
         original = proc.create_time
