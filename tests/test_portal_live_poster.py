@@ -338,3 +338,51 @@ def test_cover_pending_and_missing_json_bodies_finish_before_releasing_request()
             assert page.evaluate("replies.length") == 2
         finally:
             browser.close()
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_cover_body_survives_metadata_enrichment_but_not_identity_rotation():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.evaluate("""() => {
+                window.requests=[];
+                window.fetch=async (url, options)=>{
+                    const request={signal:options.signal};
+                    const stream=new ReadableStream({
+                        start(controller){request.finish=()=>{
+                            controller.enqueue(new TextEncoder().encode('{"ok":false,"error":"No cover art"}'));
+                            controller.close();
+                        };options.signal.addEventListener("abort",()=>controller.error(new DOMException("Aborted","AbortError")))}
+                    });
+                    request.response=new Response(stream,{status:404,headers:{"Content-Type":"application/json"}});
+                    requests.push(request);
+                    return request.response;
+                };
+                window.sample={active:true,title:"Film",session_id:"s1",external_view:true,
+                    cover_id:"c".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.wait_for_function("requests.length===1 && requests[0].response.bodyUsed")
+            page.evaluate("scLivePoster.update({...sample,cover_title:'Film enriched',cover_year:2026},'session',{})")
+            assert page.evaluate("requests.length") == 1
+            assert not page.evaluate("requests[0].signal.aborted")
+            assert page.locator(".lp-card strong").text_content() == "Film enriched"
+            page.evaluate("requests[0].finish()")
+            page.wait_for_function("!scLivePoster._debug().cover")
+            assert "Finding artwork" not in page.locator(".lp-card span").text_content()
+            page.evaluate("scLivePoster.update({...sample,cover_id:'d'.repeat(32)},'session',{})")
+            page.wait_for_function("requests.length===2 && requests[1].response.bodyUsed")
+            page.evaluate("scLivePoster.update({...sample,cover_id:'d'.repeat(32)},'new-session',{})")
+            page.wait_for_function("requests.length===3 && requests[2].response.bodyUsed")
+            assert page.evaluate("requests[1].signal.aborted")
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            assert page.evaluate("requests[2].signal.aborted")
+        finally:
+            browser.close()
