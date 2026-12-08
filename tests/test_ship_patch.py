@@ -216,6 +216,29 @@ class PatchShipTests(unittest.TestCase):
 
 
 
+    def test_serial_queue_recovers_above_published_peak_without_reusing_patch(self):
+        worker = self.worker1
+        version = worker / "src/version.py"
+        version.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 52\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "previous published high-water")
+        version.write_text("MAJOR = 1\nMINOR = 2\nPATCH = 49\n", encoding="utf-8")
+        self.git(worker, "commit", "-am", "simulate bad integration")
+        base = self.git(worker, "rev-parse", "HEAD")
+        self.pending_code(worker, "recovery-source")
+        source = self.git(worker, "rev-parse", "HEAD")
+        previous_cwd = Path.cwd()
+        os.chdir(worker)
+        self.addCleanup(os.chdir, previous_cwd)
+        branch = "sc/issue-4725-recovery"
+        candidate = integration_queue.prepare(base, source, branch)
+        self.assertEqual(ship_patch.parsed(self.git(worker, "show", f"{candidate}:src/version.py")),
+                         (1, 2, 53))
+        self.assertEqual(self.git(worker, "show", "-s", "--format=%s", candidate),
+                         integration_queue.RECOVERY_SUBJECT)
+        self.assertEqual(integration_queue.prepare(base, candidate, branch), candidate)
+        self.assertTrue(integration_queue.ancestor(source, candidate))
+        self.assertEqual(self.git(worker, "rev-parse", "HEAD"), source)
+
     def test_serial_queue_reallocates_stale_tail_without_rewriting_source(self):
         self.pending_code(self.worker1, "first")
         self.pending_code(self.worker2, "second")
