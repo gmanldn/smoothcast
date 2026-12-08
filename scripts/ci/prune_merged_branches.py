@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Delete only immutable, confirmed merged PR source refs, with a Git lease.
+"""Delete confirmed merged PR refs and explicitly approved ancestor refs with a Git lease.
 
 The default is an auditable dry run. A trusted develop workflow passes --apply;
 this module never needs a GitHub App administration permission or a shell.
