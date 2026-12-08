@@ -125,7 +125,9 @@ JS = r"""(function(){
       if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
       // A refresh can restore a session while the public identity read is
       // still pending. Immediately reconcile the new session, not its old backoff.
-      if(session!==csrf)window.updateTick();
+      // A session that was lost (logout) must not re-arm the poll: the page has
+      // already torn its timers down, so only a restored session reconciles here.
+      if(session!==csrf&&csrf)window.updateTick();
     }
   }
   // A response may overlap an older status poll. Wait for that bounded
