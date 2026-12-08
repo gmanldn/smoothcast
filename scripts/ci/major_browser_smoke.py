@@ -17,6 +17,9 @@ Exit 0: PASS, sign-off evidence for this SHA. 1: FAIL. 2: refused to run.
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import statistics
 import re
 import os
 import subprocess
@@ -116,12 +119,53 @@ def gate_files() -> list[str]:
 
 
 
+def timing_weights(raw: str) -> dict[str, float]:
+    """Timing estimates only, never qualification evidence; malformed means no history."""
+    try:
+        if len(raw) > 16384:
+            return {}
+        data = json.loads(raw)
+        if not isinstance(data, dict) or len(data) > 256:
+            return {}
+        return {key: float(value) for key, value in data.items()
+                if re.fullmatch(r"test_[A-Za-z0-9_]+", key)
+                and type(value) in (int, float) and math.isfinite(value)
+                and 0 < value <= 86400}
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return {}
+
+
 def shard_files(index: int, count: int = BROWSER_SHARDS) -> list[str]:
-    """Partition whole files deterministically; no test is filtered out."""
+    """Deterministic longest-estimate-first packing; every file runs once."""
     files = gate_files()
     if not 1 <= index <= count <= len(files) or len(files) != len(set(files)):
         raise ValueError("invalid browser shard partition")
-    return files[index - 1::count]
+    history = timing_weights(os.environ.get("SMOOTHCAST_BROWSER_WEIGHTS", "{}"))
+    known = {file: history[Path(file).stem] for file in files if Path(file).stem in history}
+    if not known:
+        return files[index - 1::count]
+    fallback = statistics.median(known.values())
+    weights = {file: known.get(file, fallback) for file in files}
+    groups: list[list[str]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for file in sorted(files, key=lambda f: (-weights[f], f)):
+        slot = min(range(count), key=lambda i: (loads[i], i))
+        groups[slot].append(file)
+        loads[slot] += weights[file]
+    # Keep within-shard execution order unchanged, including fixture locality.
+    return [file for file in files if file in groups[index - 1]]
+
+
+def export_timings(report: Path) -> str:
+    """Only wholly passing modules from a complete merged report teach scheduling."""
+    try:
+        from scripts.ci.junit_profile import profile
+    except ImportError:
+        from junit_profile import profile
+    return json.dumps({module: round(seconds, 3)
+                       for module, seconds, _count, red, skipped in profile(report)
+                       if not red and not skipped and seconds > 0}, sort_keys=True,
+                      separators=(",", ":"))
 
 
 def merge_shards(directory: Path, output: Path, sha: str, attempt: str) -> Counts:
@@ -226,11 +270,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shard", type=int, choices=range(1, BROWSER_SHARDS + 1),
                         help="run one partition of the hosted browser gate (not release sign-off)")
     parser.add_argument("--merge-shards", type=Path, help="merge exact-run hosted shard evidence")
+    parser.add_argument("--export-timings", type=Path, help="write scheduling estimates from merged JUnit to stdout")
     parser.add_argument("selectors", nargs="*", help="narrow to these pytest node ids")
     args = parser.parse_args(argv)
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("major-browser-smoke: refusing to run inside pytest", file=sys.stderr)
         return 2
+    if args.export_timings is not None:
+        if args.shard or args.selectors or args.merge_shards or args.junit:
+            parser.error("export timings is a standalone read-only command")
+        try:
+            print(export_timings(args.export_timings))
+        except (OSError, ValueError, ET.ParseError):
+            print("{}")
+        return 0
     if args.merge_shards is not None:
         if args.shard or args.selectors or args.junit is None:
             parser.error("merge requires --junit and no shard or selectors")
