@@ -384,6 +384,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
 #magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
 #magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain}
+@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
@@ -718,7 +719,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel .settings-jump-links a[aria-current="true"]{border-color:var(--accent);font-weight:700}
 #advancedPanel .settings-jump .settings-jump-select{display:none}
 #advancedPanel .settings-jump-links a[hidden],#advancedPanel .sc-filtered,#advancedPanel .sc-pane-off{display:none!important}
-@media(max-width:760px){#advancedPanel{grid-template-columns:minmax(0,1fr)}#advancedPanel>*,#advancedPanel>.settings-jump{grid-column:1}#advancedPanel>.settings-jump{grid-row:auto;position:static}#advancedPanel .settings-jump-links{display:none}#advancedPanel .settings-jump label.settings-jump-select,#advancedPanel .settings-jump select.settings-jump-select{display:block}#advancedPanel .settings-jump select.settings-jump-select{min-height:44px}}
+@media(max-width:760px){#advancedPanel{grid-template-columns:minmax(0,1fr)}#advancedPanel>*,#advancedPanel>.settings-jump{grid-column:1}#advancedPanel>.settings-jump{grid-row:auto;position:static}#advancedPanel .settings-jump-links{display:none}#advancedPanel .settings-jump label.settings-jump-select,#advancedPanel .settings-jump select.settings-jump-select{display:block}#advancedPanel .settings-jump input,#advancedPanel .settings-jump select.settings-jump-select{min-height:44px}}
 #advancedPanel [id^="settings-"],#advancedPanel #hostFolders,#advancedPanel #hostMaintenance,#advancedPanel #hostTransfer,#advancedPanel #hostLocalSettings,#advancedPanel #roomAccessPanel,#advancedPanel #hostReceiversPanel,#advancedPanel #magnetSettingsPanel,#advancedPanel #settingsYou{scroll-margin-top:72px}
 #advancedPanel #hostFolders,#advancedPanel #hostFolderBrowser{overflow-wrap:anywhere}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
