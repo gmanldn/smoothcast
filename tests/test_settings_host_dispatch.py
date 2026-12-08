@@ -387,6 +387,26 @@ def test_language_overrides_are_a_writable_web_control():
     assert 'id="hostSetting-language_overrides" type="text"' in settings_catalog.host_controls_html()
 
 
+def test_subtitle_source_shows_the_saved_external_file_choice():
+    """A saved ``subs="pick"`` must display as the external-file option.
+
+    The web catalogue used to list a *subset* of the desktop choices, so a
+    ``pick`` value saved by the Folders flow failed validation and silently fell
+    back to the default: Settings showed "Automatic" for a setting that was
+    really on "Choose a file…".
+    """
+    assert settings_catalog.validate_host_setting("subs", "pick") == ("subs", "pick")
+    assert settings_catalog.host_setting_values({"subs": "pick"})["subs"] == "pick"
+    assert settings_catalog.host_setting_values({"subs": "auto"})["subs"] == "auto"
+    # Every value the shared desktop row can store is offered, so the select can
+    # echo it back instead of landing on the first option.
+    html = settings_catalog.host_controls_html()
+    select = html[html.index('id="hostSetting-subs"'):]
+    select = select[:select.index("</select>")]
+    for _label, value in preference_choices.OPTIONS["subs"]:
+        assert f'<option value="{value}">' in select, value
+
+
 def test_hls_port_is_a_bounded_writable_web_control():
     key = "hls_port"
     assert settings_catalog.validate_host_setting(key, 8767) == (key, 8767)
