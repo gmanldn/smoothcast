@@ -44,6 +44,15 @@ STAGING_ADVISORIES = frozenset({"Close verified tickets (advisory)", BROWSER_JOB
                                 "Strict release qualification verdict",
                                 "Queue newest develop after qualification"})
 BROWSER_XML = "browser-journeys.xml"
+BROWSER_IDENTITY = "browser-identity.txt"
+
+
+class SnapshotReports(dict):
+    """Parsed reports from one exact qualification attempt, including lazy browser evidence."""
+
+    def __init__(self, attempt: int):
+        super().__init__()
+        self.attempt = attempt
 
 
 @functools.lru_cache(maxsize=1)
@@ -304,6 +313,34 @@ def _cached_reports(repository, sha, run_id, root, run):
     return result
 
 
+def require_browser_identity(path: Path, sha: str, run_id: int, attempt: int) -> None:
+    """Reject a missing or stale aggregate receipt even if its XML passes."""
+    try:
+        if (not path.is_file() or path.is_symlink() or path.stat().st_size > 128
+                or path.read_text(encoding="ascii").strip() != f"{sha} {run_id} {attempt}"):
+            raise EvidenceError("browser aggregate identity mismatch")
+    except (OSError, UnicodeError) as exc:
+        raise EvidenceError("browser aggregate identity unavailable") from exc
+
+
+def _browser_attempt(repository: str, sha: str, run_id: int, run) -> int:
+    endpoint = f"repos/{repository}/actions/runs/{run_id}"
+    try:
+        proc = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
+        if proc.returncode:
+            raise EvidenceError("browser run metadata unavailable")
+        row = json.loads(proc.stdout)
+        attempt = row.get("run_attempt")
+        if (row.get("id") != run_id or row.get("head_sha") != sha
+                or row.get("head_branch") != "develop"
+                or not str(row.get("path")).endswith(".github/workflows/qualify-test.yml")
+                or type(attempt) is not int or attempt <= 0):
+            raise EvidenceError("browser run identity mismatch")
+        return attempt
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError) as exc:
+        raise EvidenceError("browser run metadata unavailable") from exc
+
+
 def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, required: str, *,
                        run=subprocess.run) -> None:
     """Fetch the run's browser-journeys JUnit once, only if *required* names a linux: journey.
@@ -320,16 +357,20 @@ def add_browser_report(reports: dict, repository: str, sha: str, run_id: int, re
     reports[BROWSER] = None
     with tempfile.TemporaryDirectory(prefix="sc-closure-browser-") as scratch:
         try:
+            attempt = _browser_attempt(repository, sha, run_id, run)
+            if isinstance(reports, SnapshotReports) and attempt != reports.attempt:
+                raise EvidenceError("browser attempt differs from portable snapshot")
             proc = run(["gh", "run", "download", str(run_id), "--repo", repository,
                         "--name", f"browser-journeys-{sha}", "--dir", scratch],
                        capture_output=True, timeout=90, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return
-        if proc.returncode:
-            return
-        try:
-            reports[BROWSER] = load_report(Path(scratch) / BROWSER_XML)
-        except EvidenceError:
+            if proc.returncode:
+                return
+            require_browser_identity(Path(scratch) / BROWSER_IDENTITY, sha, run_id, attempt)
+            parsed = load_report(Path(scratch) / BROWSER_XML)
+            if _browser_attempt(repository, sha, run_id, run) != attempt:
+                raise EvidenceError("browser attempt changed during download")
+            reports[BROWSER] = parsed
+        except (OSError, subprocess.TimeoutExpired, EvidenceError):
             return
 
 
@@ -412,7 +453,7 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
         if row["name"] in by_name:
             raise EvidenceError("ambiguous snapshot job")
         by_name[row["name"]] = (row.get("status"), row.get("conclusion"))
-    result = {}
+    result = SnapshotReports(attempt)
     # The browser aggregate is usable only if every shard completed normally;
     # add_browser_report will still require the complete combined artifact.
     browser_states = [by_name.get(f"Browser shard ({i})") for i in range(1, 9)]
