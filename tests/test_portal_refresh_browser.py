@@ -201,3 +201,36 @@ def test_confirmed_host_version_advances_in_place_without_reload():
             browser.close()
     finally:
         rig.close()
+
+
+def test_relaunch_refreshes_existing_tab_without_opening_another(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    import browser_single_open as lease
+
+    marker = tmp_path / "browser-open.json"
+    monkeypatch.setattr(lease, "marker_path", lambda: marker)
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(service_workers="block")
+            opened = []
+            def open_tab(url):
+                page = context.new_page()
+                opened.append(page)
+                page.goto(url, wait_until="domcontentloaded")
+                return True
+            guard = lease.single_open(open_tab, marker=marker, env={})
+            assert guard(origin + "/")
+            page = opened[0]
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_tab')")
+            page.evaluate("window.scLauncherTestSentinel = true")
+            assert guard(origin + "/")
+            page.wait_for_function("() => !window.scLauncherTestSentinel", timeout=20000)
+            assert len(context.pages) == 1 and len(opened) == 1
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_refresh')")
+            browser.close()
+    finally:
+        rig.close()

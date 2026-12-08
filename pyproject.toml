@@ -418,6 +418,7 @@ py-modules = [
     "portal_page_live_css",
     "portal_page_responsive_css",
     "portal_page_update_js",
+    "portal_launcher_tab",
     "portal_persistent_update",
     "portal_picture",
     "portal_pool",

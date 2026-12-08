@@ -4282,6 +4282,10 @@ from portal_page_update_js import JS as UPDATE_JS  # noqa: E402
 
 JS += UPDATE_JS
 
+from portal_launcher_tab import SCRIPT as LAUNCHER_TAB_JS  # noqa: E402
+
+JS += LAUNCHER_TAB_JS
+
 
 import portal_music_folder  # noqa: E402
 
