@@ -71,7 +71,7 @@ their documented error; add each find as a regression.
 pins the immutable 40-character commit SHA with the upstream major as a comment
 (`# v4`). `tests/test_actions_sha_pinning.py` scans all workflows.
 
-**Fake receivers (#278):** use loopback fakes, never real devices. See [profile guide](fake_receivers.md) and [test harness details](../TESTING.md#fake-receiver-test-harness).
+**Fake receivers (#278):** `tests/fake_receivers.py`: `FakeDlnaRenderer`, `FakeCast`, `allow_loopback`, `advance(seconds)`. Never real devices. [Harness](../TESTING.md#fake-receiver-test-harness).
 
 **Minimum FFmpeg (#242):** `ffmpeg_compat.require_supported_ffmpeg` runs a
 bounded, GTK-free `ffmpeg -version` check before a receiver is replaced;

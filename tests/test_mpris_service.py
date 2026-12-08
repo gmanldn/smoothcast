@@ -6,7 +6,6 @@ One real-bus test runs only when dbus-fast and ``dbus-run-session`` exist.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
