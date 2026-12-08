@@ -282,3 +282,39 @@ def test_merge_preserves_red_evidence_and_refuses_signoff(tmp_path, monkeypatch)
     counts = smoke.merge_shards(root, output, sha, "2")
     assert counts == smoke.Counts(9, 0, 0, 1)
     assert not smoke.verdict(0, counts)[0]
+
+
+def test_weighted_browser_shards_balance_longest_files_first(monkeypatch):
+    import json
+
+    files = [f"tests/test_example_{i}.py" for i in range(8)]
+    costs = dict(zip(files, [90, 80, 70, 60, 60, 50, 40, 30]))
+    monkeypatch.setattr(smoke, "gate_files", lambda: files)
+    monkeypatch.delenv("SMOOTHCAST_BROWSER_WEIGHTS", raising=False)
+    unweighted = [sum(costs[file] for file in smoke.shard_files(i)) for i in range(1, 5)]
+    monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS",
+                       json.dumps({Path(file).stem: value for file, value in costs.items()}))
+    groups = [smoke.shard_files(i) for i in range(1, 5)]
+    assert sorted(file for group in groups for file in group) == sorted(files)
+    assert max(sum(costs[file] for file in group) for group in groups) < max(unweighted)
+    assert groups == [smoke.shard_files(i) for i in range(1, 5)]
+
+
+def test_timing_history_is_optional_and_bounded(monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS", '{"test_missing":100,"test_bad":NaN}')
+    assert smoke.shard_files(1) == smoke.gate_files()[::4]
+    assert smoke.timing_weights('{"test_a":1.5,"test_b":-1,"test_c":true,"test_d":1e99}') == {"test_a":1.5}
+    assert smoke.timing_weights("invalid") == {}
+    assert smoke.timing_weights(" " * 16385) == {}
+
+
+def test_timing_export_excludes_red_or_skipped_modules(tmp_path):
+    import json
+
+    report = tmp_path / "combined.xml"
+    report.write_text('<testsuite tests="3" failures="1" errors="0" skipped="1">'
+                      '<testcase classname="tests.test_green" name="test_ok" time="12.5"/>'
+                      '<testcase classname="tests.test_red" name="test_bad" time="0.1"><failure/></testcase>'
+                      '<testcase classname="tests.test_skip" name="test_skip" time="0"><skipped/></testcase>'
+                      '</testsuite>', encoding="utf-8")
+    assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5}
