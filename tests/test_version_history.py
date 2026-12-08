@@ -22,6 +22,39 @@ def source(major=1, minor=2, patch=1):
     return f"MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n"
 
 
+def batch_version_sources(root: Path, revisions: list[str]) -> list[str | None]:
+    """Read the immutable version files in one Git process, preserving order."""
+    if not revisions:
+        return []
+    queries = [f"{rev}:src/version.py" for rev in revisions]
+    data = subprocess.run(
+        ["git", "cat-file", "--batch"], cwd=root,
+        input=("\n".join(queries) + "\n").encode("ascii"),
+        capture_output=True, check=True, timeout=45,
+    ).stdout
+    cursor = 0
+    sources = []
+    for query in queries:
+        end = data.index(b"\n", cursor)
+        header = data[cursor:end].decode("ascii")
+        cursor = end + 1
+        if header == query + " missing":
+            sources.append(None)
+            continue
+        name, kind, size_text = header.split()
+        size = int(size_text)
+        if kind != "blob" or not 0 <= size <= 131072 or len(name) not in (40, 64):
+            raise ValueError("invalid release history blob")
+        stop = cursor + size
+        if data[stop:stop + 1] != b"\n":
+            raise ValueError("incomplete release history blob")
+        sources.append(data[cursor:stop].decode("utf-8").strip())
+        cursor = stop + 1
+    if cursor != len(data):
+        raise ValueError("unexpected release history batch output")
+    return sources
+
+
 class ReleaseIdentityMonotonicityTests(unittest.TestCase):
     """#1897: a newer released build never has an earlier date or a reused word.
 
@@ -52,15 +85,20 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
         # remains red until the exact coordinator recovery is demonstrated.
         affected = guard.recovered_incident_span(self._git("rev-parse", "HEAD"))
         builds = []
-        for revision in self._git("log", "--first-parent", f"-{self.WINDOW}", "--format=%H",
-                                  "HEAD", "--", "src/version.py").splitlines():
-            if revision in affected:
+        rows = [line.split("\t") for line in self._git(
+            "log", "--first-parent", f"-{self.WINDOW}", "--format=%H%x09%cI",
+            "HEAD", "--", "src/version.py").splitlines()]
+        rows = [(revision, date) for revision, date in rows if revision not in affected]
+        sources = batch_version_sources(Path(__file__).resolve().parents[1],
+                                        [revision for revision, _date in rows])
+        for (revision, date_text), version_source in zip(rows, sources):
+            if version_source is None:
                 continue
             try:
-                version = guard.parse_version(self._git("show", f"{revision}:src/version.py"))
-            except (guard.VersionHistoryError, subprocess.CalledProcessError):
-                continue                      # historical or unreadable format: not our window
-            date = self._when(self._git("show", "-s", "--format=%cI", revision))
+                version = guard.parse_version(version_source)
+            except guard.VersionHistoryError:
+                continue                      # historical format: not our window
+            date = self._when(date_text)
             label = f"v{version[0]}.{version[1]}.{version[2]}"
             # The word a released build displays is release_codename: its weapon is
             # PATCH-derived, so it is distinct for every build in the window.
@@ -85,6 +123,36 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
 
 
 class VersionHistoryTests(unittest.TestCase):
+    def test_batch_release_sources_match_individual_git_reads(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            path = root / "src/version.py"
+            path.parent.mkdir()
+            path.write_text(source(patch=1), encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "first")
+            first = git("rev-parse", "HEAD")
+            git("rm", "src/version.py")
+            git("commit", "-qm", "deleted")
+            missing = git("rev-parse", "HEAD")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(source(patch=2), encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "second")
+            second = git("rev-parse", "HEAD")
+            self.assertEqual(batch_version_sources(root, [second, missing, first]),
+                             [git("show", f"{second}:src/version.py"), None,
+                              git("show", f"{first}:src/version.py")])
+            self.assertEqual(batch_version_sources(root, []), [])
+
     def test_exactly_one_literal_bounded_version(self):
         self.assertEqual(guard.parse_version(source()), (1, 2, 1))
         for candidate in (
