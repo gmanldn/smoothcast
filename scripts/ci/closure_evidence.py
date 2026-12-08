@@ -41,7 +41,8 @@ STAGING_ADVISORIES = frozenset({"Close verified tickets (advisory)", BROWSER_JOB
                                 "Browser journeys (advisory evidence)",
                                 *(f"Browser shard ({index})" for index in range(1, 5)),
                                 "Early portable rejection proof", "Dispatch recovery for definitively red candidate",
-                                "Strict release qualification verdict"})
+                                "Strict release qualification verdict",
+                                "Queue newest develop after qualification"})
 BROWSER_XML = "browser-journeys.xml"
 
 

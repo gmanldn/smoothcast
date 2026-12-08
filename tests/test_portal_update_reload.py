@@ -91,3 +91,31 @@ function reloadForChangedBuild(data){
   assert.equal(reloads,0);assert.equal(gaveUp,1);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
+
+
+def test_same_build_recovery_after_outage_preserves_existing_page():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=["down","invalid","up"];let recovered=0;
+  await scReloadWhenBack(()=>{recovered++});
+  assert.equal(reloads,0);assert.equal(recovered,1);assert.equal(calls,3);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_new_build_after_outage_waits_for_valid_identity():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=["down","invalid","new"];let recovered=0;
+  await scReloadWhenBack(()=>{recovered++});
+  assert.equal(reloads,1);assert.equal(recovered,0);assert.equal(calls,3);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")

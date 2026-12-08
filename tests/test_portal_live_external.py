@@ -139,6 +139,7 @@ class ExternalRoom:
         self.actions, self.paused, self.base, self.t0 = [], False, 62.0, time.monotonic()
         self.external = True
         self.external_sample = None
+        self.artwork = None
         self.rig.server.dispatch = self.dispatch
 
     def position(self):
@@ -152,7 +153,7 @@ class ExternalRoom:
                 status["external"] = self.external_sample.snapshot()
             elif self.external:
                 status["external"] = {
-                    "title": "Big Buck Bunny", "app": "YouTube", "art": None, "position": self.position(),
+                    "title": "Big Buck Bunny", "app": "YouTube", "art": self.artwork, "position": self.position(),
                     "duration": 596.0, "duration_label": "9:56", "duration_provenance": "receiver",
                     "paused": self.paused, "can_pause": True, "can_seek": True, "can_stop": False,
                     "volume": 35, "receiver": "Living Room TV"}
@@ -218,8 +219,8 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert card["duration"] == "9:56" and card["seek"], card
     assert card["play"] and not card["stop"] and not card["next"] and not card["previous"], card
     assert card["volume"] == "35%" and card["poster"] and card["sideways"] == 0, card
-    assert page.locator("#livePoster .lp-card strong").text_content() == ""
-    assert page.locator("#livePoster .lp-card span").text_content() == "Preview unavailable"
+    assert page.locator("#livePoster .lp-card strong").text_content() == "Big Buck Bunny"
+    assert page.locator("#livePoster .lp-card span").text_content() == "External media"
     assert page.locator("#livePoster figcaption").is_hidden()
     first = _seconds(page.evaluate("document.getElementById('elapsed').textContent"))
     page.wait_for_timeout(2200)
@@ -628,9 +629,11 @@ def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_medi
     expect(poster.locator(".lp-brand-mark")).to_be_visible()
     page.evaluate("window.scLivePoster.update({active:true,title:'Actual film',session_id:'brand-regression'},null,{})")
     expect(poster).to_have_attribute("data-idle", "false")
-    expect(poster.locator(".sc-cityscape")).to_be_hidden()
-    expect(poster.locator(".lp-brand-mark")).to_be_hidden()
+    expect(poster.locator(".sc-cityscape")).to_be_visible()
+    expect(poster.locator(".lp-brand-mark")).to_be_visible()
     expect(poster.locator(".lp-card strong")).to_have_text("Actual film")
+    expect(poster.locator("figcaption")).to_be_hidden()
+    expect(poster).to_have_attribute("aria-label", "SmoothCast title card for Actual film")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
@@ -654,3 +657,67 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
     assert geometry["height"] >= 44 and geometry["sideways"] <= 0, geometry
     assert page.locator("#identifyExternal").is_visible()
     assert page.locator("#scBoot > .sc-cityscape").count() == 1
+
+
+def test_broken_external_art_preserves_title_card_and_recovers_on_new_identity(external_page):
+    import io
+    from PIL import Image
+    from playwright.sync_api import expect
+
+    page, room = external_page.page, external_page.room
+    poster, art = page.locator("#livePoster"), page.locator("#nowArt")
+    expect(poster).to_have_attribute("data-external", "true")
+    seen = []
+    def broken(route):
+        seen.append("broken")
+        route.fulfill(status=404, body="missing")
+    page.route("**/artwork-broken.jpg", broken)
+    room.artwork = "/artwork-broken.jpg"
+    page.evaluate("refresh()")
+    page.wait_for_function("() => document.getElementById('nowArt').complete && document.getElementById('nowArt').getAttribute('src') === '/artwork-broken.jpg'")
+    expect(poster).to_be_visible()
+    expect(art).to_be_hidden()
+    expect(poster.locator(".lp-card strong")).to_have_text("Big Buck Bunny")
+    expect(poster.locator(".sc-cityscape")).to_be_visible()
+    for _ in range(3):
+        page.evaluate("renderExternalCast({external_view:true, external_art:'/artwork-broken.jpg', title:'Big Buck Bunny'})")
+    assert seen == ["broken"]
+    payload = io.BytesIO()
+    Image.new("RGB", (160, 90), (20, 80, 150)).save(payload, "JPEG")
+    page.route("**/artwork-good.jpg", lambda route: route.fulfill(
+        status=200, content_type="image/jpeg", body=payload.getvalue()))
+    room.artwork = "/artwork-good.jpg"
+    page.evaluate("refresh()")
+    expect(art).to_be_visible()
+    assert art.evaluate("e => e.complete && e.naturalWidth === 160")
+    expect(poster).to_be_hidden()
+    room.artwork = None
+    page.evaluate("refresh()")
+    expect(poster).to_be_visible()
+    expect(art).to_be_hidden()
+    assert not room.actions
+
+
+def test_external_preview_geometry_and_navigation_brand_across_widths(external_page):
+    from playwright.sync_api import expect
+
+    page = external_page.page
+    expect(page.locator("#livePoster")).to_have_attribute("data-external", "true")
+    for width, height_limit in ((320, 64), (820, 104), (1600, 104)):
+        page.set_viewport_size({"width": width, "height": 900})
+        geometry = page.evaluate("""() => {
+          const p=document.querySelector('#livePoster'), r=p.getBoundingClientRect();
+          const nav=[...document.querySelectorAll('#dashboard nav a')].map(a=>{
+            const s=getComputedStyle(a);
+            return {weight:Number(s.fontWeight), border:parseFloat(s.borderTopWidth),
+                    style:s.borderTopStyle, height:a.getBoundingClientRect().height};
+          });
+          return {w:r.width,h:r.height,nav,overflow:document.documentElement.scrollWidth-innerWidth};
+        }""")
+        assert 0 < geometry["h"] <= height_limit, geometry
+        assert abs(geometry["w"] / geometry["h"] - 16 / 9) < .05, geometry
+        assert geometry["overflow"] <= 0, geometry
+        assert len(geometry["nav"]) >= 8
+        assert all(n["weight"] >= 700 and n["border"] >= 1 and n["style"] == "solid"
+                   and n["height"] >= 44 for n in geometry["nav"]), geometry
+        expect(page.locator("#uploadCastNow")).to_be_visible()

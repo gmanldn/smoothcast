@@ -3762,6 +3762,33 @@ def _ancestor(older: str, newer: str) -> bool:
                           cwd=ROOT, capture_output=True).returncode == 0
 
 
+SNAPSHOT_CLOSURE_LIMIT = 100
+SNAPSHOT_SCAN_LIMIT = 300
+
+
+def deferred_queue(*, snapshot: bool = False) -> list[int]:
+    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling."""
+    numbers: list[int] = []
+    endpoint = (f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
+                "&per_page=100&sort=updated&direction=asc")
+    for page in range(1, (SNAPSHOT_SCAN_LIMIT // 100 if snapshot else 1) + 1):
+        rows = gh(endpoint if page == 1 else f"{endpoint}&page={page}")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot read deferred closure queue")
+        numbers.extend(row["number"] for row in rows if isinstance(row, dict)
+                       and "pull_request" not in row and type(row.get("number")) is int)
+        if len(rows) < 100:
+            break
+    else:
+        if snapshot:
+            print("::warning::deferred closure queue scan reached page budget; further candidates remain")
+    # Recover recent receipts whose advisory label write failed.
+    recent = {int(m[1]) for c in recent_comments()
+              for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
+              if c.get("author_association") == "OWNER"}
+    return list(dict.fromkeys(numbers + sorted(recent)))
+
+
 def cmd_reconcile(a: argparse.Namespace) -> int:
     """Bounded lazy review; closing requires exact-run JUnit evidence.
 
@@ -3801,17 +3828,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         return snapshot_run(tested, run_id) if run_id else regression_run(tested)
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        rows = gh(f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
-                  "&per_page=100&sort=updated&direction=asc")
-        if not isinstance(rows, list):
-            raise td.DigestError("cannot read deferred closure queue")
-        numbers = [row["number"] for row in rows if isinstance(row, dict)
-                   and "pull_request" not in row and type(row.get("number")) is int]
-        # Also recover recent receipts whose advisory label write failed.
-        recent = {int(m[1]) for c in recent_comments()
-                  for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
-                  if c.get("author_association") == "OWNER"}
-        numbers = list(dict.fromkeys(numbers + sorted(recent)))
+        numbers = deferred_queue(snapshot=bool(run_id and close_tested))
     if not numbers:
         print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
         return 0
@@ -3844,12 +3861,12 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     reports = None
     report_error = None
     closed: list[int] = []
-    limit = max(1, min(a.limit, 30))
     # Qualification already paid for the expensive evidence. Do not spend its
     # entire closure allowance on held/stale/claimed candidates at the queue head.
     # Keep an independent hard scan bound and retain the normal interactive limit.
     snapshot_sweep = bool(run_id and close_tested and run)
-    batch = numbers[:100 if snapshot_sweep else limit]
+    limit = max(1, min(a.limit, SNAPSHOT_CLOSURE_LIMIT if snapshot_sweep else 30))
+    batch = numbers[:SNAPSHOT_SCAN_LIMIT if snapshot_sweep else limit]
     latest_refs = None
     eligible = [number for number in batch if number not in held]
     if run and not a.close and len(eligible) > 1:
@@ -3931,7 +3948,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     if close_tested:
         if snapshot_sweep:
             print(f"qualification closure: scanned {scanned}/{len(numbers)} candidates; "
-                  f"closed {len(closed)}/{limit} (scan cap 100)")
+                  f"closed {len(closed)}/{limit} (scan cap {SNAPSHOT_SCAN_LIMIT})")
         print(f"closed {len(closed)} finished and tested ticket(s)"
               + (": " + " ".join(f"#{n}" for n in closed) if closed else ""))
         return 0
@@ -4507,7 +4524,7 @@ def build_parser() -> argparse.ArgumentParser:
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
     reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
-    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per review or closures per CI snapshot (1-30)")
+    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per review (1-30) or closures per CI snapshot (1-100)")
     reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
     reconcile.add_argument("--check-tests", action="store_true",
                            help="download exact-run JUnit once and check named cases for the sweep")

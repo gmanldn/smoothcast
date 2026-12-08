@@ -86,29 +86,22 @@ only by CI, `main` is moved only by the owner.
 [Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
 gates, delays or reverts a `develop` push:
 
-- **Half-hour batch cycles.** The default branch is develop. Every develop push
-  starts a cheap planning tick (#3766); the cron at minutes 07 and 37 UTC is only
-  the fallback (GitHub fired it 6-8 hours apart). Ordinary ticks queue in one concurrency group and coalesce to the newest push.
-  Owner-approved adaptive recovery (8 December 2026): one additional fixed
-  recovery slot may admit a newer descendant only after the older run's
-  completed portable/Verify evidence proves a new failing ID outside the
-  approved baseline or an unexcusable mandatory failure. Unknown, missing
-  and potentially baseline-known red never open recovery. Strict candidates
-  reject any failed required job. Both slots preserve running work and
-  exact-SHA JUnit; recovery cannot recurse or repeat an attempted snapshot.
-  A separate FIFO writer serialises promotion and incomplete-red reports;
-  an obsolete red cannot reopen a blocker after a newer promotion. The
-  ordinary slot retains the 30-minute actual-start budget and defers while
-  recovery is active; the proven-red recovery exception bypasses that delay
-  once. A prior ordinary actual start within 30 minutes defers admission; already-promoted or already-attempted unchanged snapshots
-  skip the expensive lanes. Manual dispatch permits retry of an unchanged red
-  snapshot subject to the same cooldown. New commits do not invalidate a pinned
-  ancestor: the entire green snapshot is promoted together. The cheap planning
-  tick may still run while idle; GitHub scheduling delays are possible.
-  The separate installed-update gate keeps lightweight PATCH checks but
-  delegates all full suites to this scheduler. New updaters accept the
-  exact completed batch's required successful jobs; legacy clients can
-  advance on a subsequent green PATCH after the batch is promoted.
+- **Continuous serial qualification (owner 8 December 2026 emergency ruling).**
+  Exactly one qualification workflow may run at a time; no early recovery
+  slot and no cancellation of admitted work. Pushes queue coalesced ticks;
+  cron remains a fallback. Once all test lanes, ticket closure and promotion
+  bookkeeping finish, dispatch the latest changed official develop head.
+  New snapshots incur no artificial cooldown. A deterministic red exact SHA
+  waits for a source change or explicit owner retry; a cancelled/timed-out
+  admitted snapshot may automatically retry once after five minutes (next
+  available tick). Pending/no-op requests spend no retry allowance.
+  A valid pinned ancestor remains promotable if develop advanced. Ticket
+  acceptance requires positive named-test evidence independently of promotion;
+  bulk delivery notices require actual test advancement. Browser-specific
+  receipts are evaluated after browser evidence finishes. Strict 2.7 release
+  qualification and atomic non-forced test fast-forward remain unchanged.
+  GitHub event admission can lag the latest head; the continuation refreshes it
+  between cycles, never substitutes a new SHA into an existing run.
 - **Every lane runs; green means no new failures (#3697).** The cycle forces the
   regression gate above for every release class (three-OS suite, version
   history, Windows artifact) and the full
@@ -137,7 +130,8 @@ gates, delays or reverts a `develop` push:
   once on every open ticket whose commits are in the promoted range (idempotent
   marker, 100 tickets per run, `promote_test.py mark --dry-run` lists who would
   be commented without writing). Each qualification's own closure
-  sweep (#3766; `agent.py reconcile --close-tested --run-id`, 30 per run) runs once
+  sweep (#3766; `agent.py reconcile --close-tested --run-id`, up to 100 closures
+  and 300 candidates per run) runs once
   its suites finish, against that snapshot rather than the last promoted `test`
   tip, and closes a finished ticket when its receipt's named tests passed on every
   platform in that run's exact-SHA JUnit, promoted or not. Unrelated reds do not
