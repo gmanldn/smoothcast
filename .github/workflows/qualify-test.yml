@@ -373,7 +373,8 @@ jobs:
                     f"advisory job conclusion={jobs.get(pt.qb.MACOS_ADVISORY_JOB, 'missing')}. "
                     "See raw macOS logs and artifacts; setup/wheel remain required.")
           failures = pt.qb.strict_required_failures(jobs, macos_advisory=advisory)
-          verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"]),
+          verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"],
+                                                       native_identity=(run_id, attempt)),
                                    None, strict=True, macos_advisory=advisory)
           failures.extend(verdict.reasons)
           closure_evidence.require_browser_identity(
