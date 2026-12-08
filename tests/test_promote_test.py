@@ -395,7 +395,8 @@ def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_rec
     gate = text.split("\n  strict-release:\n", 1)[1].split("\n  promote:\n", 1)[0]
     promote = text.split("\n  promote:\n", 1)[1].split("\n  mark:\n", 1)[0]
     assert "needs: [plan, regressions, verify, browser-journeys]" in gate
-    assert "jobs = pt.run_jobs(repo, run_id)" in gate
+    assert "jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)" in gate
+    assert gate.count("check_run_identity()") == 3
     assert "strict_required_failures(jobs)" in gate
     assert "None, strict=True)" in gate
     assert 'browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))' in gate
