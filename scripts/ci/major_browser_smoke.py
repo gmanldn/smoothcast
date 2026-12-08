@@ -37,6 +37,8 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_live_pane_contract.py",
     "tests/test_portal_live_external.py",
     "tests/test_portal_live_first_paint.py",
+    "tests/test_portal_full_width.py",
+    "tests/test_portal_pane_ownership.py",
 )
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
@@ -178,11 +180,12 @@ def main(argv: list[str] | None = None) -> int:
     targets = args.selectors or gate_files()
     env = {key: value for key, value in os.environ.items() if key not in DISPLAY_KEYS}
     env[OPT_IN_ENV] = "1"
+    env["PYTHONUNBUFFERED"] = "1"  # preserve live progress through CI pipes
     env.setdefault("PLAYWRIGHT_BROWSERS_PATH", browsers_path())
     profile = Path(tempfile.mkdtemp(prefix="major-browser-profile-"))
     for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         env[key] = str(profile / key.lower())
-    command = [sys.executable, "-m", "pytest", "-rA",
+    command = [sys.executable, "-m", "pytest", "-vv", "-rA",
                "-p", "no:cacheprovider", f"--junitxml={junit}", *targets]
     returncode = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
     try:
