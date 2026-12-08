@@ -137,6 +137,11 @@ const window={scrollTo(options){assert.deepEqual(options,{top:0,behavior:"auto"}
 const top={focus(options){assert.deepEqual(options,{preventScroll:true});calls.push(["focus"])}};
 let lastNavigatedHash=null;
 function syncRoomBlade(){assert.equal(location.hash,"");calls.push(["route"])}
+// The page slice above is only located to reach goHome; declare the page helpers
+// it can call so the node-slice drift guard sees a self-contained slice.
+function chooseQueueUpload(){}
+async function post(){}
+function reloadForChangedBuild(){}
 """
     checks = r"""
 goHome({preventDefault(){calls.push(["prevent"])}});
