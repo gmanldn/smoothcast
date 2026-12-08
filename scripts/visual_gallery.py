@@ -104,6 +104,14 @@ def assert_layout(measurement, pane, theme, rules):
         assert row["color"] == rules["themes"][theme]["active" if row["current"] else "outline"], row
 
 
+def pixel_review_required(baselines: Path, rules: dict) -> bool:
+    status = rules["pixel_baseline_status"]
+    if status not in ("pending_review", "approved"):
+        raise ValueError("invalid visual baseline review status")
+    # Deleting every PNG cannot disable an already-approved comparison.
+    return status == "approved" or any(baselines.glob("*.png"))
+
+
 def render_web(out: Path) -> None:
     """Use the production room; freeze test data, never contact a real receiver."""
     from playwright.sync_api import sync_playwright
@@ -155,6 +163,7 @@ def render_web(out: Path) -> None:
                             for pane in rules["panes"]:
                                 page.locator(f'#dashboard > nav a[href="#{pane}"]').click()
                                 page.wait_for_function("(pane) => document.getElementById('dashboard').dataset.roomBlade === pane", arg=pane)
+                                page.mouse.move(0, 0)  # do not measure incidental hover styling
                                 page.evaluate("document.activeElement?.blur();scrollTo(0,0)")
                                 assert_layout(page.evaluate(MEASURE, pane), pane, theme, rules)
                                 if pane == "queuePanel":
@@ -180,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--capture", action="store_true", help="capture proposed baselines for human review; not a comparison pass")
     ap.add_argument("--out", type=Path, default=ROOT / "visual-out", help="render + diff output directory")
     args = ap.parse_args(argv)
+    if args.out.resolve().is_relative_to(BASELINES.resolve()):
+        ap.error("output must not overwrite reviewed baselines")
     render_web(args.out)
     if args.capture:
         print(f"captured candidate images in {args.out}; pixel comparison UNVERIFIED")
