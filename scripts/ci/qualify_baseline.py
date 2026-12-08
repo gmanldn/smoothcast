@@ -38,6 +38,8 @@ AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
 ADVISORY_JOBS = frozenset({
     "Plan qualification", "Close verified tickets (advisory)",
     "Browser journeys (advisory evidence)", "Browser journeys (release evidence)",
+    # The aggregate browser gate remains authoritative for strict qualification.
+    *(f"Browser shard ({index})" for index in range(1, 5)),
     "Strict release qualification verdict", "Promote test or record red",
     "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
 })
