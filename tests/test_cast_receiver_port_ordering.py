@@ -109,3 +109,36 @@ def test_stop_timeout_does_not_retire_an_inflight_session(monkeypatch):
     port._session = session
     monkeypatch.setattr(port, "wait_loaded", lambda timeout=60: False)
     assert port.stop() is False and port._session is session
+
+
+def test_status_connection_binds_routing_but_never_launches_receiver(monkeypatch):
+    from types import SimpleNamespace
+
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    sent = []
+    port._cast = SimpleNamespace(start_app=lambda *a: sent.append("LAUNCH"))
+    port._backend = object()
+    monkeypatch.setattr(port, "_attach", lambda: "dev")
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_backend",
+                        lambda b: sent.append("backend"))
+    monkeypatch.setattr(cast_receiver_port.castctl, "set_cast_helper",
+                        lambda h: sent.append("helper"))
+    assert port.connect() == "dev"
+    assert port.connect() == "dev"
+    assert sent == ["backend", "helper"]
+
+
+def test_cast_helper_test_context_refuses_real_destination(monkeypatch, capsys):
+    from types import SimpleNamespace
+    import headless_cast_helper
+
+    calls = []
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
+        get_chromecast_from_host=lambda *a, **k: calls.append(a)))
+    for host in ("192.0.2.1", "chromecast.local", "0.0.0.0", "::ffff:192.0.2.1"):
+        assert headless_cast_helper.main([
+            host + ":8009", "-d", "dev", "cast", "http://127.0.0.1/media.mp4",
+        ]) == 1
+    assert not calls
+    assert "refuses non-loopback" in capsys.readouterr().err
