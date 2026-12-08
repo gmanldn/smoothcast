@@ -197,7 +197,8 @@ def test_three_browsers_announce_and_converge_on_move_while_playing():
             assert feedback.get_attribute("role") == "status"
             assert feedback.get_attribute("aria-live") == "polite"
             assert f"Moving {moved_title} from position 2 of 5 to position 3" in feedback.text_content()
-            assert "Waiting for the room to accept the move" in feedback.text_content()
+            # The optimistic announcement names the next list update (#4393).
+            assert "Updating Up Next" in feedback.text_content()
             release.set()
             feedback.filter(
                 has_text=f"{moved_title} moved to position 3 of 5").wait_for(timeout=5000)
@@ -670,16 +671,29 @@ def test_global_transfer_badge_persists_on_other_blades(width):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
             page = browser.new_page(viewport={"width": width, "height": 800}, service_workers="block")
+            # The synthetic transfer must survive every status poll: serving it
+            # from the status route keeps the badge state deterministic, where a
+            # one-shot JS injection is wiped by the next room refresh.
+            transfer = {"id": "synthetic", "title": "Clip", "stage": "receiving",
+                        "received": 50, "committed": 40, "size": 100, "intent": "queue"}
+
+            def carry_transfer(route):
+                response = route.fetch()
+                data = response.json()
+                # applyStatus feeds the nested room snapshot to the painters.
+                if isinstance(data.get("state"), dict):
+                    data["state"]["room_transfers"] = [transfer]
+                headers = {name: value for name, value in response.headers.items()
+                           if name.lower() not in ("content-length", "content-encoding", "transfer-encoding")}
+                route.fulfill(status=response.status, headers=headers, json=data)
+
+            page.route("**/api/status", carry_transfer)
             try:
                 page.goto(origin + "/", wait_until="domcontentloaded")
                 assert not page.locator("#barTransfers").is_visible()
                 page.locator("#name").fill("Transfer indicator")
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for()
-                page.evaluate("""() => {
-                  renderRoomTransfers({room_transfers:[{id:'synthetic', title:'Clip', stage:'receiving',
-                    received:50, committed:40, size:100, intent:'queue'}]});
-                }""")
                 page.locator("#barTransfers").wait_for()
                 assert "50%" in page.locator("#barTransfers").get_attribute("aria-label")
                 page.locator('nav a[href="#findPanel"]').click()
