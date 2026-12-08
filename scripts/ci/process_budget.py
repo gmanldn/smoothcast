@@ -263,6 +263,35 @@ class Permit:
 
 
 _TICKET_ATTEMPTS = 100
+_WINDOWS_TICKETS = os.name == "nt"
+_TICKET_NAMESPACE_WAIT = 10.0
+
+
+@contextlib.contextmanager
+def _ticket_namespace(root: Path):
+    """Windows cannot unlink open files. Serialize queue namespace changes there.
+
+    The guard is kernel-owned (released on crash) and never held while waiting
+    for a permit. POSIX keeps the existing lock-and-unlink algorithm.
+    """
+    if not _WINDOWS_TICKETS:
+        yield
+        return
+    handle = open(root / ".queue-namespace.lock", "a+b")
+    locked = False
+    try:
+        deadline = time.monotonic() + _TICKET_NAMESPACE_WAIT
+        while not (locked := _try_lock(handle)):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise BudgetWaitExceeded("timed out acquiring the ticket namespace guard")
+            time.sleep(min(0.01, remaining))
+        yield
+    finally:
+        if locked:
+            _unlock(handle)
+        else:
+            handle.close()
 
 
 def _is_same_file(handle, path: Path) -> bool:
@@ -287,46 +316,69 @@ class _Ticket:
         # concurrent is_head() may lock it and unlink it (#3598). Losing that race either
         # fails our lock (the reaper holds it) or leaves us holding an unlinked file; both
         # only mean "take a fresh ticket". Never queue on a file nobody else can see.
-        for _ in range(_TICKET_ATTEMPTS):
-            path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
-            handle = open(path, "a+b")
-            if not _try_lock(handle):
-                handle.close()
-                continue
-            if _is_same_file(handle, path):
-                self.path, self.handle = path, handle
-                return
-            _unlock(handle)
+        with _ticket_namespace(root):
+            for _ in range(_TICKET_ATTEMPTS):
+                path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
+                handle = open(path, "a+b")
+                if not _try_lock(handle):
+                    handle.close()
+                    continue
+                if _is_same_file(handle, path):
+                    self.path, self.handle = path, handle
+                    return
+                _unlock(handle)
         raise OSError(f"cannot take a queue ticket in {root} after {_TICKET_ATTEMPTS} attempts")
 
     def is_head(self, root: Path) -> bool:
-        for other in sorted(root.glob("q-*")):
-            if other == self.path:
-                return True
-            try:
-                probe = open(other, "a+b")
-            except OSError:
-                continue
-            if _try_lock(probe):  # owner is gone: reap it
+        with _ticket_namespace(root):
+            for other in sorted(root.glob("q-*")):
+                if other == self.path:
+                    return True
+                try:
+                    probe = open(other, "r+b")  # never recreate a vanished ticket
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    return False  # unable to prove this earlier waiter is dead
+                if not _try_lock(probe):
+                    probe.close()
+                    return False
+                if _WINDOWS_TICKETS:
+                    # No creator or reaper can enter the namespace until
+                    # this stale handle is closed AND its name is removed.
+                    _unlock(probe)
                 try:
                     other.unlink()
-                except OSError:
+                except FileNotFoundError:
                     pass
-                _unlock(probe)
-            else:
-                probe.close()
-                return False
+                except OSError:
+                    # Fail closed if another process still holds the file open.
+                    if _WINDOWS_TICKETS:
+                        return False
+                finally:
+                    if not _WINDOWS_TICKETS:
+                        _unlock(probe)
         return True
 
     def drop(self) -> None:
         try:
-            self.path.unlink()
+            with _ticket_namespace(self.path.parent):
+                if _WINDOWS_TICKETS:
+                    _unlock(self.handle)
+                try:
+                    self.path.unlink()
+                except OSError:
+                    pass
         except OSError:
+            # An unavailable namespace must not leak our ticket lock or
+            # discard the caller's newly acquired permit. A reaper can finish.
             pass
-        try:
-            _unlock(self.handle)
-        except OSError:
-            pass
+        finally:
+            if not self.handle.closed:
+                try:
+                    _unlock(self.handle)
+                except OSError:
+                    pass
 
 
 def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None,
