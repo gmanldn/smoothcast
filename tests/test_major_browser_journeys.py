@@ -683,15 +683,31 @@ def test_phone_widths_give_every_room_control_a_44px_target_and_nothing_clipped(
                 if p != "findPanel"]
             assert {"homePanel", "queuePanel", "advancedPanel"} <= set(panels), panels
             host.open("advancedPanel")
-            host.page.locator("#hostSettingsControls select").first.wait_for(state="visible")
+            # Grouped Settings shows one section at a time (#4313): walk each section
+            # so the phone probe measures every host control, not just the default one.
+            sections = host.page.evaluate(
+                "[...document.querySelectorAll('#settingsJump a[data-settings-jump]')]"
+                ".map(a => a.getAttribute('href').slice(1))")
+            host.page.locator("#settingsJump a[data-settings-jump]").first.wait_for(state="attached")
+
+            def open_section(anchor):
+                picker = host.page.locator("#settingsGroupSelect")
+                if picker.is_visible():
+                    picker.select_option(anchor)
+                else:
+                    host.page.locator(f'#settingsJump a[href="#{anchor}"]').click()
+
             problems = []
             for panel in panels:
                 host.open(panel)
                 host.page.evaluate(f"document.querySelectorAll('#{panel} details').forEach(d => d.open = true)")
-                problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
-                wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
-                if wide > inner:
-                    problems.append(f"{panel}: page is {wide}px wide in {inner}px")
+                for anchor in (sections if panel == "advancedPanel" else [None]):
+                    if anchor is not None:
+                        open_section(anchor)
+                    problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
+                    wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+                    if wide > inner:
+                        problems.append(f"{panel}: page is {wide}px wide in {inner}px")
             assert not problems, problems
             host.assert_clean()
     finally:
