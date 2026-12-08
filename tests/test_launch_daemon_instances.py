@@ -40,12 +40,15 @@ def test_known_script_accepts_the_daemon_but_not_other_files(tree):
     assert not launch.known_gui_script(str(tree / "src" / "sc.py"))
 
 
-def test_proc_scan_finds_daemon_and_gtk_in_one_tree_and_other_installs(tmp_path, tree):
+def test_proc_scan_finds_daemon_and_gtk_in_one_tree_and_other_installs(tmp_path, tree, monkeypatch):
     gtk, daemon = (str(tree / "src" / n) for n in launch.APP_SCRIPTS)
     proc = _proc(tmp_path, {
         11: ["/usr/bin/python3", gtk], 12: ["/usr/bin/python3", daemon],
         13: ["/usr/bin/python3", str(tree / "src" / "sc.py")],
         14: ["/usr/bin/tail", daemon]})
+    # Simulate the POSIX uid seam on Windows without disabling the owner check.
+    if not hasattr(launch.os, "getuid"):
+        monkeypatch.setattr(launch.os, "getuid", lambda: proc.stat().st_uid, raising=False)
     with mock.patch.object(launch.os, "getpid", return_value=1), \
          mock.patch.object(launch.os, "getppid", return_value=1):
         assert sorted(launch.gui_instances(proc, target=tree / "src" / "cast_control.py")) == [11, 12]
@@ -120,9 +123,11 @@ def test_macos_listing_failure_never_invents_an_instance():
         assert launch.gui_instances(NO_PROC, all_installations=True) == []
 
 
-def test_production_scan_ignores_explicitly_isolated_test_daemons(tmp_path, tree):
+def test_production_scan_ignores_explicitly_isolated_test_daemons(tmp_path, tree, monkeypatch):
     daemon = str(tree / "src/sc_core_daemon.py")
     proc = _proc(tmp_path, {pid: ["python3", daemon] for pid in (101, 102, 103, 104)})
+    if not hasattr(launch.os, "getuid"):
+        monkeypatch.setattr(launch.os, "getuid", lambda: proc.stat().st_uid, raising=False)
     (proc / "101/environ").write_bytes(b"HOME=/home/operator\0")
     (proc / "102/environ").write_bytes(b"SMOOTHCAST_TEST_CONTEXT=1\0")
     (proc / "103/environ").write_bytes(b"PYTEST_CURRENT_TEST=tests/test_headless_e2e.py::test_boot (call)\0")
