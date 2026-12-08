@@ -2248,7 +2248,7 @@ def test_qualification_workflow_closes_from_its_own_snapshot_evidence():
     workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
     job = workflow.split("\n  close-tested:\n", 1)[1].split("\n  # ", 1)[0]
     assert "name: Close verified tickets (advisory)" in job and "continue-on-error: true" in job
-    assert "needs: [plan, regressions, verify]" in job
+    assert "needs: [plan, regressions, verify, browser-journeys]" in job
     assert "contains(fromJSON('[\"success\",\"failure\"]'), needs.regressions.result)" in job
     assert "pattern: '*-${{ github.sha }}-*'" in job
     assert 'promote_test.py held --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in job
