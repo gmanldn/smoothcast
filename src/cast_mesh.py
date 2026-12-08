@@ -221,7 +221,8 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
 
 def _submit_mesh_cleanup(window: object, remote: object, entry: object,
                          service: object, graceful: bool) -> None:
-    """Run independent, bounded mesh cleanup steps under one cancellable owner scope."""
+    """Run independent cleanup even if ordinary network workers are saturated."""
+    import supervisor
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=10.0)
     window._mesh_cleanup_scope = scope            # type: ignore[attr-defined]
@@ -233,14 +234,15 @@ def _submit_mesh_cleanup(window: object, remote: object, entry: object,
     if service is not None:
         steps.append(("mesh-stop", lambda: service.stop(graceful=graceful)))
     for name, close in steps:
-        def run(_scope: task_runtime.Scope, *, name=name, close=close) -> None:
+        def run(*, name=name, close=close) -> None:
             try:
                 close()
             except Exception as exc:  # noqa: BLE001 - independent cleanup must continue
                 runtime.errors.append((name, exc))
 
-        if runtime.submit("network", scope, run) is None:
-            runtime.errors.append((name, RuntimeError("task runtime rejected mesh cleanup")))
+        # Essential cleanup cannot be dropped on pool saturation or cancellation.
+        # Reuse the supervisor fallback if the shared runtime is already closed.
+        supervisor._spawn(name, run, scope)
 
 
 def push_clients(window: object, *, people=None, screens=None, discovered=None) -> None:
