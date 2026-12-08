@@ -138,4 +138,35 @@ MemAvailable < 1 GiB. Real-daemon files weigh more; identical runs are serialize
 impact-selected `-x` pytest, capped at 90 s, rest UNVERIFIED and deferred. Micro lane and tuning
 (#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
 
+## Never disturb the live node or an active stream
+
+This workstation runs a **live, installed SmoothCast node** (`systemctl --user`, unit
+`smoothcast-core`) that may be serving a stream from an **external room source** to a real
+TV/speaker. Development must never stop, restart or starve it.
+
+- Keep the host test permit (above): **one local test process at a time**, stand down under
+  memory pressure. Do **not** set `SMOOTHCAST_PYTEST_PERMIT=0` to force heavy or parallel runs.
+- Never `systemctl --user restart/stop smoothcast-core`, never aim a test port, cast control
+  or the mesh at the live install, and never disable automatic activation to make a test pass.
+  Tests keep using private `PortalRig`/ephemeral ports (a foreign HLS server is skipped,
+  #2284); the `smoke-hls-port-collision` lesson (#1987) is exactly what that prevents.
+
+**Verified facts — do not re-investigate:**
+
+- The every-30 s self-update only **stages**: its journal says *"boot service owns restart
+  authority; disable it for maintenance. No update applied."* The gate
+  (`setup/auto_update.py:decide_flip`) returns `wait` for a running primary (#1973/#2438) and
+  applies a `restart_scope=="none"` candidate with no process action (#1976), so staging a
+  develop build never drops a live stream.
+- Promotion CI (qualify, regressions, browser journeys) runs on **GitHub-hosted** runners, not
+  here; the self-hosted runner serves the private `gmanldn/smoothcast-runner` repo only.
+
+**Confirm a clean session:** `systemctl --user show smoothcast-core -p NRestarts -p
+ActiveEnterTimestamp` and `journalctl --user -u smoothcast-core --since <start>` — a clean run
+adds no `smoothcast-core` restart.
+
+**Known gap (owner-level):** `earlyoom` here is `--prefer ^(python3|...)$` and the node runs as
+`python3` (`oom_score_adj=200`), so heavy local load under memory pressure can get it killed
+and drop the stream; keep local load minimal until the core is excluded from `earlyoom`.
+
 A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).
