@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -183,8 +184,13 @@ def test_browser_report_is_fetched_once_and_only_when_a_journey_is_required():
 
     def download(args, **kwargs):
         calls.append(args)
+        if args[:2] == ["gh", "api"]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "id": 10, "head_sha": "b" * 40, "head_branch": "develop",
+                "path": ".github/workflows/qualify-test.yml", "run_attempt": 2}))
         if "--dir" in args:
             path = Path(args[args.index("--dir") + 1]) / E.BROWSER_XML
+            path.with_name(E.BROWSER_IDENTITY).write_text(f"{'b' * 40} 10 2")
             path.write_text(f'<testsuite><testcase classname="{JOURNEY}" name="test_one"/></testsuite>',
                             encoding="utf-8")
         return SimpleNamespace(returncode=0)
@@ -196,7 +202,7 @@ def test_browser_report_is_fetched_once_and_only_when_a_journey_is_required():
     selector = "linux:tests/test_major_browser_journeys_settings.py::test_one"
     for _ in range(2):
         E.add_browser_report(data, "gmanldn/smoothcast", sha, 10, selector, run=download)
-    assert len(calls) == 1 and f"browser-journeys-{sha}" in calls[0] and "10" in calls[0]
+    assert len(calls) == 3 and f"browser-journeys-{sha}" in calls[1] and "10" in calls[1]
     assert E.check(data, selector) == "linux: 1 required cases passed"
     missing = reports()
     E.add_browser_report(missing, "gmanldn/smoothcast", sha, 10, selector,
@@ -290,3 +296,37 @@ def test_snapshot_refuses_attempt_change_after_collecting_reports():
 
     with pytest.raises(E.EvidenceError, match="attempt changed"):
         E.fetch_snapshot_reports("gmanldn/smoothcast", sha, 10, run=run)
+
+
+@pytest.mark.parametrize("identity,attempts,pinned,passed", [
+    ("{sha} 10 2", [2, 2], 2, True),
+    ("{sha} 10 1", [2], 2, False),
+    ("{sha} 11 2", [2], 2, False),
+    (None, [2], 2, False),
+    ("{sha} 10 2", [2, 3], 2, False),
+    ("{sha} 10 3", [3], 2, False),
+])
+def test_browser_snapshot_requires_same_attempt(identity, attempts, pinned, passed):
+    sha = "b" * 40
+    current = iter(attempts)
+    def transport(args, **kwargs):
+        if args[:2] == ["gh", "api"]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "id": 10, "head_sha": sha, "head_branch": "develop",
+                "path": ".github/workflows/qualify-test.yml", "run_attempt": next(current)}))
+        destination = Path(args[args.index("--dir") + 1])
+        (destination / E.BROWSER_XML).write_text(
+            f'<testsuite><testcase classname="{JOURNEY}" name="test_one"/></testsuite>')
+        if identity is not None:
+            (destination / E.BROWSER_IDENTITY).write_text(identity.format(sha=sha))
+        return SimpleNamespace(returncode=0)
+
+    data = E.SnapshotReports(pinned)
+    selector = "linux:tests/test_major_browser_journeys_settings.py::test_one"
+    E.add_browser_report(data, "gmanldn/smoothcast", sha, 10, selector, run=transport)
+    if passed:
+        assert E.check(data, selector) == "linux: 1 required cases passed"
+    else:
+        assert data[E.BROWSER] is None
+        with pytest.raises(E.EvidenceError):
+            E.check(data, selector)
