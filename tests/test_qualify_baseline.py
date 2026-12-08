@@ -531,6 +531,40 @@ def test_native_receipt_rejects_partial_or_inconsistent_junit(tmp_path, conclusi
     assert result[job] == (frozenset(ids) if accepted else None)
 
 
+@pytest.mark.parametrize("receipt,accepted", [
+    ("correct", True), ("missing", False), ("wrong-sha", False),
+    ("wrong-run", False), ("wrong-attempt", False), ("oversized", False),
+    ("malformed", False),
+])
+def test_strict_native_report_requires_exact_attempt_receipt(tmp_path, receipt, accepted):
+    sha = "a" * 40
+    directory = tmp_path / qb.artifact_name(WIN, sha)
+    directory.mkdir()
+    (directory / "regression-results.xml").write_bytes(junit())
+    (directory / "regression-exit.txt").write_text("0\n")
+    identities = {
+        "correct": f"{sha} 7 2\n",
+        "wrong-sha": f"{'b' * 40} 7 2\n",
+        "wrong-run": f"{sha} 8 2\n",
+        "wrong-attempt": f"{sha} 7 1\n",
+        "oversized": f"{sha} 7 2" + " " * 129,
+        "malformed": f"{sha} 7",
+    }
+    if receipt != "missing":
+        (directory / "regression-identity.txt").write_text(identities[receipt])
+    result = pt.load_junit({WIN: "success"}, sha, str(tmp_path), native_identity=(7, 2))
+    assert result[WIN] == (frozenset() if accepted else None)
+    verdict = qb.evaluate({WIN: "success"}, result, None, strict=True, required=[WIN])
+    assert verdict.ok is accepted
+    # Historical baseline staging intentionally retains its existing contract.
+    assert pt.load_junit({WIN: "success"}, sha, str(tmp_path))[WIN] == frozenset()
+
+
+def test_strict_workflow_passes_native_attempt_to_junit_reader():
+    workflow = (ROOT / ".github/workflows/qualify-test.yml").read_text(encoding="utf-8")
+    assert 'native_identity=(run_id, attempt)' in workflow
+
+
 def test_strict_release_verdict_requires_each_named_job():
     green = dict.fromkeys(qb.STRICT_RELEASE_JOBS, "success")
     assert set(qb.REQUIRED_JOBS) <= set(green)
