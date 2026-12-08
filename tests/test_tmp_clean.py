@@ -49,6 +49,15 @@ def test_allocated_bytes_handles_posix_sparse_and_windows_stat_shapes():
     assert tmp_clean._allocated_bytes(SimpleNamespace(st_size=100)) == 100
 
 
+def test_in_use_respects_native_path_components(tmp_path):
+    root = tmp_path / "sc-e2e-held"
+    assert tmp_clean.in_use(root, {str(root)})
+    assert tmp_clean.in_use(root, {str(root / "nested" / "file")})
+    assert not tmp_clean.in_use(root, {str(root.with_name(root.name + "2") / "file")})
+    if os.name == "nt":
+        assert tmp_clean.in_use(root, {str(root / "file").upper().replace("\\", "/")})
+
+
 def test_scan_lists_only_old_repo_owned_unheld_dirs(tmp_path):
     t = _tree(tmp_path)
     got = {c.path for c in _scan(tmp_path, {str(t["held"] / "f")})}
