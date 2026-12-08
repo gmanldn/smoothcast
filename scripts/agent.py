@@ -37,7 +37,7 @@ import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
-from ci import regression_attribution  # noqa: E402
+from ci import regression_attribution, selective_receipt  # noqa: E402
 from ci import tmp_clean  # noqa: E402
 from ci import pipeline_lag  # noqa: E402
 
@@ -3674,6 +3674,18 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
     return None
 
 
+def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
+    """A run URL survives reruns; recheck the attempt before recording closure."""
+    if type(attempt) is not int or attempt <= 0:
+        return False
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    return (isinstance(run, dict) and run.get("id") == run_id
+            and run.get("head_sha") == sha and run.get("head_branch") == "develop"
+            and str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            and run.get("event") in ("push", "schedule", "workflow_dispatch")
+            and run.get("run_attempt") == attempt)
+
+
 def _gate_run(sha: str) -> str | None:
     payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                  f"?head_sha={sha}&branch=develop&event=push&per_page=50")
@@ -3920,6 +3932,21 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             print(f"#{number}: JUnit verified — {evidence}")
         if not (a.close or close_tested):
             continue
+        acceptance_marker = ""
+        if snapshot_sweep:
+            request = _AWAIT_TESTS.search(body)
+            if request is None or int(request[1]) != number or request[2] != source:
+                print(f"#{number}: WAIT — missing matching deferred acceptance identity")
+                continue
+            try:
+                receipt = selective_receipt.make(issue=number, source=source, snapshot=tested,
+                                                 acceptance=request[3], run_id=run_id,
+                                                 attempt=getattr(reports, "attempt", None),
+                                                 required=required, reports=reports)
+                acceptance_marker = "\n" + selective_receipt.marker(receipt)
+            except closure_evidence.EvidenceError as exc:
+                print(f"#{number}: WAIT — cannot record acceptance evidence: {exc}")
+                continue
         verification = (a.verification.strip() if a.close else
                         f"Finished ticket; required tests passed in the "
                         f"{'qualification snapshot' if run_id else 'green run'}'s exact-SHA JUnit: {evidence}")
@@ -3932,7 +3959,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             continue
         try:
             git("fetch", "-q", "origin", "develop")
-            if _closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run:
+            if (_closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run
+                    or (snapshot_sweep and not snapshot_attempt_matches(tested, run_id, receipt["attempt"]))):
                 print(f"#{number}: closure evidence changed; retry review")
                 if a.close:
                     return 3
@@ -3941,7 +3969,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
                         f"Verification: {verification}\n"
-                        f"JUnit: {evidence}\nCI: {run}\n{marker}")
+                        f"JUnit: {evidence}\nCI: {run}\n{marker}{acceptance_marker}")
             if not isinstance(posted, dict) or type(posted.get("id")) is not int:
                 raise td.DigestError("GitHub did not confirm closure evidence")
             close_issue(number)

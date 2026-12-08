@@ -150,10 +150,11 @@ jobs:
       - name: Run full portable regression suite
         shell: bash
         run: |
-          rm -f regression-exit.txt regression-results.xml
+          rm -f regression-exit.txt regression-results.xml regression-identity.txt
           code=0
           python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
+          printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
           exit "$code"
       - name: Summarise regression cost from existing JUnit
         if: always() && hashFiles('regression-results.xml') != ''
@@ -169,6 +170,8 @@ jobs:
           path: |
             regression-results.xml
             regression-exit.txt
+            regression-identity.txt
+          overwrite: true
           if-no-files-found: error
           retention-days: 30
 

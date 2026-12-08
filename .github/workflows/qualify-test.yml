@@ -245,8 +245,14 @@ jobs:
           SMOOTHCAST_BROWSER_WEIGHTS: ${{ needs.plan.outputs.browser_weights }}
         run: |
           set -euo pipefail
+          rm -f "$RUNNER_TEMP/browser-journeys.xml" "$RUNNER_TEMP/browser-identity.txt"
           status=0
           python3 scripts/ci/major_browser_smoke.py --merge-shards "$RUNNER_TEMP/browser-pieces" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # merge_shards writes XML only after validating all expected pieces.
+          # Bind the aggregate even on a normal red merge for independent closure.
+          if [ -s "$RUNNER_TEMP/browser-journeys.xml" ]; then
+            printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/browser-identity.txt"
+          fi
           test "$status" = 0
           test "$SHARDS" = success
       - name: Profile combined browser evidence
@@ -259,8 +265,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-journeys-${{ github.sha }}
-          path: ${{ runner.temp }}/browser-journeys.xml
+          path: |
+            ${{ runner.temp }}/browser-journeys.xml
+            ${{ runner.temp }}/browser-identity.txt
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
       - name: Export timing estimates from existing combined JUnit
@@ -340,19 +349,30 @@ jobs:
           from pathlib import Path
           from scripts.ci import promote_test as pt
           from scripts.ci import major_browser_smoke as browser
+          from scripts.ci import closure_evidence
 
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
           run_id = int(os.environ["GITHUB_RUN_ID"])
-          run = pt.api(f"repos/{repo}/actions/runs/{run_id}")
-          if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
-                  or run.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])):
-              raise SystemExit("Strict release: run identity does not match candidate")
-          jobs = pt.run_jobs(repo, run_id)
+          attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+          endpoint = f"repos/{repo}/actions/runs/{run_id}"
+
+          def check_run_identity():
+              run = pt.api(endpoint)
+              if (run.get("id") != run_id or run.get("head_sha") != sha
+                      or run.get("head_branch") != "develop"
+                      or run.get("run_attempt") != attempt):
+                  raise SystemExit("Strict release: run identity does not match candidate")
+
+          check_run_identity()
+          jobs = pt.strict_run_jobs(repo, run_id, attempt, sha)
           failures = pt.qb.strict_required_failures(jobs)
           verdict = pt.qb.evaluate(jobs, pt.load_junit(jobs, sha, os.environ["EVIDENCE"]),
                                    None, strict=True)
           failures.extend(verdict.reasons)
+          closure_evidence.require_browser_identity(
+              Path(os.environ["BROWSER_JUNIT"]).with_name(closure_evidence.BROWSER_IDENTITY),
+              sha, run_id, attempt)
           counts = browser.parse_junit(Path(os.environ["BROWSER_JUNIT"]))
           ok, detail = browser.verdict(0, counts)
           if not ok:
@@ -360,6 +380,7 @@ jobs:
           failures += [f"{key}: {os.environ.get(key, 'missing')}"
                        for key in ("REGRESSIONS", "VERIFY", "BROWSER")
                        if os.environ.get(key) != "success"]
+          check_run_identity()
           if failures:
               print(f"Strict release BLOCKED sha={sha}")
               print("\n".join(failures))
