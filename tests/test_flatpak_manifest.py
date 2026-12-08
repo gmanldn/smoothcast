@@ -178,6 +178,18 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(env["PATH"], "/app/bin:/usr/bin")
         self.assertNotIn("SMOOTHCAST_NO_BROWSER", env)  # browser_open's single-tab marker decides
 
+    def test_app_bin_is_first_and_unique_when_already_present(self):
+        launcher = load_launcher()
+        seen = []
+
+        def which(name, path=None):
+            seen.append((name, path))
+            return "/usr/bin/xdg-open"
+
+        env = launcher.build_environment({"PATH": "/usr/bin:/app/bin:/bin:/app/bin"}, which)
+        self.assertEqual(env["PATH"], "/app/bin:/usr/bin:/bin")
+        self.assertEqual(seen, [("xdg-open", env["PATH"])])
+
     def test_without_a_browser_portal_the_url_is_announced_not_opened(self):
         _, ((_, _, env),) = self.run_launcher([], {"PATH": "/app/bin"}, False)
         self.assertEqual(env["SMOOTHCAST_NO_BROWSER"], "1")
