@@ -91,8 +91,18 @@ def route(handler, method: str, path: str) -> bool:
         return True
     if body.get("action") == "check":
         import portal_update_status
-        portal_update_status.schedule_check(runner, runner.snapshot(), manual=True)
-        handler._send(202, {"ok": True, **runner.snapshot()})
+        admission = portal_update_status.request_check(runner, runner.snapshot(), manual=True)
+        if admission in ("scheduled", "in_progress"):
+            handler._send(202, {"ok": True, **runner.snapshot(), "check_admission": admission})
+        else:
+            message = {
+                "overdue": "An earlier update check is overdue and still running; no duplicate was started.",
+                "ineligible": "An update check cannot start in the current state.",
+                "unavailable": "The update worker is unavailable. Check again shortly.",
+            }.get(admission, "Update check was not scheduled. Check again shortly.")
+            handler._send(503 if admission == "unavailable" else 409,
+                          {**runner.snapshot(), "ok": False, "message": message,
+                           "check_admission": admission})
         return True
     if body.get("action") == "stash_update":
         # Dirty checkout only (#2889): the runner re-checks it; without the flag it just asks.
