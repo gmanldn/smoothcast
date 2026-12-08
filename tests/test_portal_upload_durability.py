@@ -4,6 +4,7 @@ from io import BytesIO
 import os
 import stat
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -754,7 +755,7 @@ def test_verified_tracked_upload_is_not_expired_by_age(tmp_path):
         manager.close()
 
 
-def test_queue_upload_receipts_follow_exact_identity_across_restart(tmp_path):
+def test_queue_upload_receipts_follow_exact_identity_across_restart(tmp_path, monkeypatch):
     from cast_portal_queue import portal_queue_id
 
     owner = "p" * 43
@@ -762,8 +763,24 @@ def test_queue_upload_receipts_follow_exact_identity_across_restart(tmp_path):
     try:
         uid = first.create(owner, "same.mkv", 3)["id"]
         first.append(owner, uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
-        path, _, dispatch = first.finalize(owner, uid, queue_only=True)
+        # The fixture is intentionally not a video. Stub only the codec probe,
+        # as in test_portal_uploads; storage, catalogue and receipts stay real.
+        probes = []
+
+        def probe(path):
+            assert path.read_bytes() == b"abc"
+            probes.append(path)
+            return SimpleNamespace(has_video=True, audio_streams=[],
+                                   is_audio_only=False, duration=2.0)
+
+        with monkeypatch.context() as patch:
+            patch.setattr("streamer.ffprobe", probe)
+            path, _, dispatch = first.finalize(owner, uid, queue_only=True)
+        assert probes == [path]
         assert dispatch
+        record = MediaCatalogue(tmp_path / ".media-catalogue.sqlite3").get(uid)
+        assert record.state == "published"
+        assert record.digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         ident = portal_queue_id(str(path))
         other = portal_queue_id(str(tmp_path / "same.mkv"))
         assert first.room_queue_receipts({ident, other}) == {}
