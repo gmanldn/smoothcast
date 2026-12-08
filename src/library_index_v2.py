@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import threading
@@ -379,8 +380,13 @@ class LibraryIndexer:
                                 stack.append(Path(item.path))
                             elif item.is_file(follow_symlinks=False) and \
                                     Path(item.name).suffix.lower() in VIDEO_EXT | AUDIO_EXT:
-                                found.append((os.path.relpath(item.path, root).replace(os.sep, "/"),
-                                              item.stat(follow_symlinks=False)))
+                                # Windows DirEntry.stat omits inode/device identity.
+                                # Use the same stat contract as the post-hash/probe
+                                # checks, without following a replaced symlink.
+                                info = os.stat(item.path, follow_symlinks=False)
+                                if stat.S_ISREG(info.st_mode):
+                                    found.append((os.path.relpath(item.path, root).replace(os.sep, "/"),
+                                                  info))
                         except OSError:
                             complete = False
             except OSError:

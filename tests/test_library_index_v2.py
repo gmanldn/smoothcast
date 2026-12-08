@@ -47,6 +47,28 @@ def test_add_modify_delete_produce_ordered_changelog(tmp_path):
     assert idx.count() == 1
 
 
+def test_scan_captures_same_file_identity_as_post_hash_stat(tmp_path):
+    idx, _folder, lib = make(tmp_path)
+    media = lib / "identity.mkv"
+    media.write_bytes(b"stable media bytes")
+    try:
+        found, complete = idx._walk(lib)
+        assert complete and len(found) == 1
+        rel, observed = found[0]
+        current = media.stat()
+        assert rel == "identity.mkv"
+        assert (observed.st_dev, observed.st_ino, observed.st_size,
+                observed.st_mtime_ns, observed.st_ctime_ns) == (
+                    current.st_dev, current.st_ino, current.st_size,
+                    current.st_mtime_ns, current.st_ctime_ns)
+        assert idx.scan_all()["added"] == 1
+        key = fingerprint.quick_hash(media)
+        assert idx.resolve_path(key) == media.resolve()
+        assert idx.scan_all()["skipped"] == 1
+    finally:
+        idx._conn.close()
+
+
 def test_unchanged_files_are_not_rehashed(tmp_path, monkeypatch):
     idx, _f, lib = make(tmp_path)
     (lib / "a.mkv").write_bytes(b"x" * 50)
