@@ -127,3 +127,48 @@ def test_refused_worker_retries_and_mirror_transport_never_poison_durable_runtim
     harvester.observe(mirror)
     assert not admitted
     assert MediaKnowledge(path).title_duration(query) == 600
+
+
+def test_commercial_provider_is_retained_with_known_title_even_without_technical_facts(tmp_path):
+    info = {"display_name": " Netflix ", "title": "Example (2020)",
+            "content_id": "https://private.example/watch?token=secret"}
+    key, payload = evidence(info)
+    assert key == identity_key(query=("film", "example", 2020, 0))
+    assert json.loads(payload) == {"reported_provider": "netflix"}
+    store = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    work = []
+    harvester = ExternalHarvester(store, lambda fn, **kw: work.append(fn) or True)
+    harvester.observe(info)
+    harvester.observe(info)
+    assert len(work) == 1
+    work.pop()()
+    assert MediaKnowledge(store.path).observations(key) == [{"reported_provider": "netflix"}]
+    harvester.observe(info)
+    assert not work
+
+
+def test_anonymous_commercial_stream_has_provider_evidence_not_programme_facts(tmp_path):
+    info = {"display_name": "Netflix", "title": "Netflix", "app_id": "private",
+            "player_state": "PLAYING", "stream_type": "BUFFERED",
+            "content_type": "application/dash+xml", "duration": 600,
+            "size_bytes": 100000, "bitrate_bps": 40000, "media_session_id": 1234,
+            "content_id": "https://private.example/manifest?token=secret"}
+    key, payload = evidence(info)
+    assert key == "provider:netflix"
+    facts = {"reported_provider": "netflix", "stream_type": "BUFFERED",
+             "content_type": "application/dash+xml"}
+    assert json.loads(payload) == facts
+    store = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    assert store.record_observation(key, payload)
+    reopened = MediaKnowledge(store.path)
+    assert reopened.observations(key) == [facts]
+    assert reopened.get(key) is None
+    assert reopened.title_duration(("programme", "netflix", 0, 0)) is None
+
+
+def test_provider_labels_are_allowlisted_and_mirroring_is_excluded():
+    for label in ("Netflix https://private.example", "Unknown app", "Chrome Mirroring"):
+        assert evidence({"display_name": label, "duration": 20}) is None
+    key, payload = evidence({"display_name": "Amazon Prime Video", "title": "Amazon Prime Video"})
+    assert key == "provider:prime-video"
+    assert json.loads(payload) == {"reported_provider": "prime-video"}
