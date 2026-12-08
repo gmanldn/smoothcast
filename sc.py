@@ -5,8 +5,8 @@ The same Python entry point prepares the project runtime, registers the Linux
 desktop entry, starts (or attaches to) the windowless SmoothCast service and opens
 the web UI in the browser. There is no native window and no fallback to one (#2007).
 `setup/launch.py` is the internal startup helper, not a second user-facing launcher.
-`--clean` (alias `--fresh`) stops this user's stale service and helpers, clears stale
-stream state, then starts clean.
+`--clean` (alias `--fresh`) verifies official develop, stops this user's
+SmoothCast processes, rebuilds the installed runtime and verifies the restarted build.
 """
 from __future__ import annotations
 
@@ -99,6 +99,11 @@ def _missing_registered_root(target: str) -> Path | None:
     try:
         saved = Path(install_location.config_path(target).read_text(encoding="utf-8").strip()).expanduser()
         if saved.is_absolute() and not saved.exists() and not saved.is_symlink():
+            # Uninstalling the former capitalised default must not recreate it.
+            # A surviving registered custom installation is never renamed.
+            default = install_location.default_directory(target)
+            if saved.name == "SmoothCast" and saved.parent == default.parent:
+                return None
             return saved
     except (OSError, ValueError, RuntimeError):
         pass
@@ -344,8 +349,7 @@ def _main(argv: list[str] | None = None) -> int:
         # reset. Verify official sources before stopping any live owner.
         if (fresh and target is not None and not portable and not _headless(args)
                 and not os.environ.get("SMOOTHCAST_HANDOFF")
-                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")
-                and _missing_registered_root(target) is None):
+                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
             import operator_install
             return operator_install.run(target, ROOT, clean=True, launch_args=args)
 
