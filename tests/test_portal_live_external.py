@@ -627,7 +627,10 @@ def test_idle_preview_and_boot_splash_share_cinematic_brand_without_masking_medi
     from playwright.sync_api import expect
     page = external_page.page
     expect(page.locator("#scBoot > .sc-cityscape")).to_have_count(1)
-    assert page.locator("#scBoot").is_hidden()
+    # The dashboard is ready before the non-interactive 150ms splash fade ends.
+    # Check both readiness and removal; never mistake a fade for a stuck boot.
+    assert page.evaluate("() => window.scBootPending() === false")
+    expect(page.locator("#scBoot")).to_be_hidden(timeout=1000)
     page.evaluate("window.scLivePoster.update({active:false,title:''},null,{})")
     poster = page.locator("#livePoster")
     expect(poster).to_have_attribute("data-idle", "true")
