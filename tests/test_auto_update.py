@@ -2265,11 +2265,37 @@ def test_build_marker_regular_and_symlink_work(tmp_path):
     assert A._snapshot_revision(root) == sha
 
 
-@pytest.mark.parametrize("kind", ["fifo", "zero", "huge", "nonascii", "dir"])
-def test_build_marker_hostile_reads_as_absent(tmp_path, kind):
-    root, marker = _marker_root(tmp_path)
-    if kind == "fifo":
+def _hostile_pipe_marker(marker, monkeypatch):
+    if hasattr(os, "mkfifo"):
         os.mkfifo(marker)
+    else:
+        # Native Windows has no filesystem FIFO. Exercise the identical
+        # nonregular-descriptor rejection with a real anonymous pipe.
+        # Seed a valid-looking marker and close the writer: a regressed
+        # reader would wrongly accept it, but cannot hang the test.
+        import stat
+        read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, b"a" * 40 + b"\n")
+        finally:
+            os.close(write_fd)
+        original_open = os.open
+        def open_marker(path, flags, *args, **kwargs):
+            if Path(path) == marker:
+                return os.dup(read_fd)
+            return original_open(path, flags, *args, **kwargs)
+        assert stat.S_ISFIFO(os.fstat(read_fd).st_mode)
+        monkeypatch.setattr(A.os, "open", open_marker)
+        return (read_fd,)
+    return ()
+
+
+@pytest.mark.parametrize("kind", ["fifo", "zero", "huge", "nonascii", "dir"])
+def test_build_marker_hostile_reads_as_absent(tmp_path, kind, monkeypatch):
+    root, marker = _marker_root(tmp_path)
+    handles = ()
+    if kind == "fifo":
+        handles = _hostile_pipe_marker(marker, monkeypatch)
     elif kind == "zero":
         if not Path("/dev/zero").exists():
             pytest.skip("no /dev/zero")
@@ -2280,15 +2306,23 @@ def test_build_marker_hostile_reads_as_absent(tmp_path, kind):
         marker.write_bytes(b"\xff\xfe" + b"a" * 40)
     else:
         marker.mkdir()
-    assert A._snapshot_revision(root) is None
+    try:
+        assert A._snapshot_revision(root) is None
+    finally:
+        for fd in handles:
+            os.close(fd)
 
 
-def test_restore_install_refuses_fifo_marker(tmp_path):
+def test_restore_install_refuses_fifo_marker(tmp_path, monkeypatch):
     snap, marker = _marker_root(tmp_path / "snap") if (tmp_path / "snap").mkdir() is None else (None, None)
-    os.mkfifo(marker)
+    handles = _hostile_pipe_marker(marker, monkeypatch)
     logs = []
-    assert A.restore_install(tmp_path / "inst", snap, "a" * 40, log=logs.append) is False
-    assert logs
+    try:
+        assert A.restore_install(tmp_path / "inst", snap, "a" * 40, log=logs.append) is False
+        assert logs
+    finally:
+        for fd in handles:
+            os.close(fd)
 
 
 
