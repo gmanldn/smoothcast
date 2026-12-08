@@ -104,10 +104,35 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
     blobs = set()
     for offset in range(0, len(rows), 100):
         batch = rows[offset:offset + 100]
-        found = (git("rev-parse", *(f"{rev}:{VERSION_FILE}" for rev in batch)) or "").splitlines()
-        if len(found) != len(batch) or any(not _SHA.fullmatch(blob) for blob in found):
+        # Path-limited history includes deletion commits. Resolve each
+        # immutable tree entry independently without losing the whole batch
+        # when an older commit genuinely has no canonical version file.
+        queries = [f"{rev}:{VERSION_FILE}" for rev in batch]
+        try:
+            proc = subprocess.run(
+                ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                input=("\n".join(queries) + "\n").encode("ascii"),
+                capture_output=True, timeout=45, check=False)
+            if proc.returncode or len(proc.stdout) > 65536:
+                raise VersionHistoryError("published version object lookup failed")
+            found = proc.stdout.decode("ascii").splitlines()
+        except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
+            raise VersionHistoryError("cannot resolve published version history") from exc
+        if len(found) != len(batch):
             raise VersionHistoryError("incomplete published version history")
-        blobs.update(found)
+        for rev, query, row in zip(batch, queries, found):
+            if row == query + " missing":
+                # A missing blob object is not the same as a missing path.
+                # ls-tree must confirm absence; any referenced object fails.
+                if git("ls-tree", rev, "--", VERSION_FILE) != "":
+                    raise VersionHistoryError("published version object is missing")
+                continue
+            blob, sep, kind = row.partition(" ")
+            if not sep or kind != "blob" or not _SHA.fullmatch(blob):
+                raise VersionHistoryError("invalid published version object")
+            blobs.add(blob)
+    if not blobs:
+        raise VersionHistoryError("no published version history")
     peak = revision_version(base)
     ordered = sorted(blobs)
     for offset in range(0, len(ordered), 128):
