@@ -1408,7 +1408,21 @@ def candidate_ports(preferred: int = PORT) -> list[int]:
 
 
 def _port_open(port: int) -> bool:
+    """Detect occupied ports without Windows' slow closed-port TCP connects.
+
+    The Windows exclusive bind checks availability immediately, including
+    reserved ports. It never listens or sends traffic; a failed bind is
+    conservatively busy, and a separate HTTP probe proves server ownership.
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+                sock.bind(("127.0.0.1", port))
+            except OSError:
+                return True
+            return False
         sock.settimeout(0.4)
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
