@@ -122,7 +122,9 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "  push:\n    branches: [develop]\n" in events
     assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
-    assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
+    assert "  group: smoothcast-qualify-test${{ inputs.recovery_from && '-recovery' || '' }}\n  cancel-in-progress: false\n" in text
+    assert text.count("group: smoothcast-test-promotion-writer") == 2
+    assert text.count("queue: max") == 2
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
     assert "ref: ${{ github.sha }}" in text
     # Only issue bookkeeping is advisory; qualification lanes cannot ignore red.
@@ -159,7 +161,10 @@ def test_job_token_is_read_only_and_main_is_never_touched():
     text = workflow("qualify-test.yml")
     promote = text.split("\n  promote:\n", 1)[1]
     assert "permissions:\n  contents: read\n  actions: read\n" in text
-    assert ": write" not in text
+    # Dispatch alone can request a workflow; no branch-write permissions.
+    dispatch = text.split("  recovery-dispatch:\n", 1)[1].split("\n  # Separate strict", 1)[0]
+    assert "actions: write" in dispatch and text.count(": write") == 1
+    assert "contents: write" not in text and "SC_PATCH_TOKEN" not in dispatch
     # Only the owner token passes the test ruleset; no silent job-token fallback.
     assert "GH_TOKEN: ${{ secrets.SC_PATCH_TOKEN }}\n" in promote
     assert 'test -n "$GH_TOKEN"' in promote
@@ -383,6 +388,7 @@ def test_strict_release_cannot_promote_with_advisory_browser_or_skipped_fake_rec
 def test_incomplete_admitted_run_reports_without_artifacts_or_promotion(monkeypatch):
     sha, test = "a" * 40, "b" * 40
     monkeypatch.setattr(pt, "remote_tip", lambda branch: test)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old == new)
     monkeypatch.setattr(pt, "git", lambda *args: "42")
     monkeypatch.setattr(pt, "_tracking_issues", lambda repo: [2142])
     def no_judge(*args):
@@ -390,7 +396,7 @@ def test_incomplete_admitted_run_reports_without_artifacts_or_promotion(monkeypa
     monkeypatch.setattr(pt, "judge", no_judge)
     writes = []
     monkeypatch.setattr(pt, "api", lambda path, method="GET", payload=None:
-                        writes.append((path, method, payload)))
+                        {} if method == "GET" else writes.append((path, method, payload)))
     assert pt.main(["red", "--sha", sha, "--run-url", "run",
                     "--lane", "regressions=failure", "--lane", "browser=cancelled",
                     "--lane", "promotion=skipped", "--run-id", "42", "--evidence-dir", "missing"]) == 0
@@ -412,3 +418,56 @@ def test_incomplete_report_never_attempts_a_promotion_or_runs_on_idle_ticks():
     assert "download-artifact" not in report
     assert "exit 1" in report
     assert "cancel-in-progress: false" in text
+
+
+def test_early_rejection_never_guesses_from_known_red_or_missing_receipt():
+    job = pt.qb.REQUIRED_JOBS[0]
+    jobs = {job: "failure", "Browser journeys (release evidence)": None}
+    baseline = {job: frozenset({"a::old"})}
+    assert pt.definitive_rejection(jobs, {job: baseline[job]}, baseline, strict=False) == []
+    assert pt.definitive_rejection(jobs, {}, baseline, strict=False) == []
+    assert pt.definitive_rejection(jobs, {job: frozenset({"a::new"})}, baseline, strict=False)
+    assert pt.definitive_rejection(jobs, {}, baseline, strict=True)
+    assert pt.definitive_rejection({"Verify / Ruff lint": "failure"}, {}, None, strict=False)
+    assert not pt.definitive_rejection({"Verify / Ruff lint": None}, {}, None, strict=False)
+
+
+@pytest.mark.parametrize("proof,other,older,attempted,expected", [
+    (True, False, True, False, True),
+    (False, False, True, False, False),
+    (True, True, True, False, False),
+    (True, False, False, False, False),
+    (True, False, True, True, False),
+])
+def test_recovery_slot_requires_definitive_parent_and_unattempted_descendant(proof, other, older, attempted, expected):
+    sha, prior = "a" * 40, "b" * 40
+    def get(path):
+        if "status=in_progress" in path:
+            return {"workflow_runs": [{"id": 1}, {"id": 2}] + ([{"id": 3}] if other else [])}
+        if path.endswith("/runs/1"):
+            return {"id": 1, "head_branch": "develop", "head_sha": prior if older else sha,
+                    "path": ".github/workflows/qualify-test.yml"}
+        if path.endswith("/runs/1/jobs?per_page=100"):
+            return {"jobs": [{"name": pt.RECOVERY_JOB, "status": "in_progress"}] if proof else []}
+        if "head_sha=" in path:
+            return {"workflow_runs": [{"id": 4}] if attempted else []}
+        if path.endswith("/runs/4/jobs?per_page=100"):
+            return {"jobs": [{"name": "Verify / Test lane", "started_at": "t", "conclusion": "failure"}]}
+        raise AssertionError(path)
+    assert pt.recovery_admission("owner/repo", sha, 2, 1, get=get,
+                                 ancestor=lambda old, new: old == prior and new == sha)[0] is expected
+
+
+def test_ordinary_slot_does_not_overlap_an_active_recovery():
+    assert not pt.recovery_admission("owner/repo", "a" * 40, 2, None,
+                                     get=lambda path: {"workflow_runs": [{"id": 1}, {"id": 2}]})[0]
+    assert pt.recovery_admission("owner/repo", "a" * 40, 2, None,
+                                 get=lambda path: {"workflow_runs": [{"id": 2}]})[0]
+
+
+def test_superseded_red_does_not_reopen_tracking_issue(monkeypatch):
+    sha, test = "a" * 40, "b" * 40
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: test)
+    monkeypatch.setattr(pt, "is_ancestor", lambda old, new: old == sha and new == test)
+    monkeypatch.setattr(pt, "api", lambda *a, **kw: pytest.fail("superseded red wrote to GitHub"))
+    assert pt.main(["red", "--sha", sha, "--run-url", "run", "--lane", "verify=failure"]) == 0
