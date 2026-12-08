@@ -445,3 +445,103 @@ def test_play_key_is_revision_fenced_and_refuses_while_busy(tmp_path):
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "k"})
     assert error.value.status == 409 and str(path) not in host.queue
+
+
+class NextHost(QueueHost):
+    """A host whose enqueue reaches the shared store, so placement is durable."""
+
+    def __init__(self):
+        super().__init__(with_room_service=True)
+
+    def _enqueue(self, paths, *, position=None, expected_revision=None):
+        service = self._room_service
+        args = (paths,) if position is None else (paths, position)
+        service.submit_queue(secrets.token_hex(8), "add" if position is None else "add_at",
+                             *args, expected_revision=expected_revision)
+
+    def _rebuild_queue(self):
+        pass
+
+
+def _uploaded(root: Path, name: str) -> Path:
+    root.mkdir(exist_ok=True)
+    path = root / f"{name}.mkv"
+    path.write_bytes(b"validated media")
+    return path
+
+
+def _next_host(tmp_path: Path) -> "NextHost":
+    host = NextHost()
+    host._portal = SimpleNamespace(server=SimpleNamespace(
+        uploads=SimpleNamespace(root=tmp_path / "uploads")))
+    host.busy = False
+    (tmp_path / "uploads").mkdir(exist_ok=True)
+    return host
+
+
+def test_queue_add_next_places_a_new_upload_after_the_current_item(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "a" * 32)
+    revision = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(upload), "name": "guest.mkv", "placement": "next",
+        "queue_revision": revision,
+    }) == "Queued next."
+
+    resolved = str(upload.resolve())
+    assert host.queue == ["/private/one.mkv", resolved, "/private/two.mkv"]
+    assert room_events.replay(host._room_service.queue.log).items == host.queue
+
+
+def test_queue_add_next_places_at_front_when_nothing_playing_is_queued(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "b" * 32)
+    host.now_playing = "/private/unlisted.mkv"   # playing media is not in Up Next
+    revision = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(upload), "placement": "next", "queue_revision": revision,
+    }) == "Queued next."
+    assert host.queue[0] == str(upload.resolve())
+
+
+def test_queue_add_still_appends_without_the_placement_field(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "c" * 32)
+
+    assert host._portal_queue_action("queue_add", {"path": str(upload)}) == "Added to the queue."
+    assert host.queue[-1] == str(upload.resolve())
+
+
+def test_two_guests_adding_next_cannot_reorder_a_stale_queue(tmp_path):
+    host = _next_host(tmp_path)
+    first = _uploaded(tmp_path / "uploads", "d" * 32)
+    second = _uploaded(tmp_path / "uploads", "e" * 32)
+    stale = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(first), "placement": "next", "queue_revision": stale,
+    }) == "Queued next."   # the accepted edit advances the revision
+
+    with pytest.raises(portal.PortalRequestError) as error:
+        host._portal_queue_action("queue_add", {
+            "path": str(second), "placement": "next", "queue_revision": stale,
+        })
+    assert error.value.status == 409
+    assert str(second.resolve()) not in host.queue
+
+
+def test_add_to_up_next_on_an_already_queued_upload_moves_it(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "f" * 32)
+    resolved = str(upload.resolve())
+    host._enqueue([resolved])                     # already in Up Next, at the end
+    revision = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(upload), "placement": "next", "queue_revision": revision,
+    }) == "Queued next."
+    assert host.queue == ["/private/one.mkv", resolved, "/private/two.mkv"]
+    assert host.queue.count(resolved) == 1
+
