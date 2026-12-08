@@ -2212,8 +2212,16 @@ def test_browser_release_job_exposes_actual_result_and_strict_promotion_requires
     workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
     job = workflow.split("  browser-journeys:\n", 1)[1].split("\n\n", 1)[0]
     assert f"name: {agent.closure_evidence.BROWSER_JOB}" in job
-    assert "continue-on-error" not in job and "needs: plan\n" in job
-    assert "scripts/ci/major_browser_smoke.py --junit" in job
+    assert "continue-on-error" not in job and "needs: [plan, browser-shards]" in job
+    shards = workflow.split("  browser-shards:\n", 1)[1].split("\n  # Keep the existing named gate", 1)[0]
+    assert "needs: plan" in shards and "fail-fast: false" in shards
+    assert "continue-on-error" not in shards
+    assert "scripts/ci/major_browser_smoke.py --shard" in shards
+    assert "browser-piece-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}" in shards
+    assert "scripts/ci/major_browser_smoke.py --merge-shards" in job
+    assert "SHARDS: ${{ needs.browser-shards.result }}" in job
+    assert 'test "$SHARDS" = success' in job
+    assert "pattern: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.*" in job
     assert "name: browser-journeys-${{ github.sha }}" in job and "if: always()" in job
     promote = workflow.split("  promote:\n", 1)[1].split("\n  mark:", 1)[0]
     assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
