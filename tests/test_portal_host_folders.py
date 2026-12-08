@@ -188,6 +188,9 @@ def test_guest_and_unknown_operations_are_refused_without_mutation(home):
 
 
 def test_subtitle_file_pick_is_confined_and_clearable(home, monkeypatch, tmp_path):
+    # Exercise confinement independently of native drive discovery: on Windows
+    # the sibling temporary directory is otherwise inside an allowed drive.
+    monkeypatch.setattr(hf, "roots", lambda: [home])
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     good = home / "Films" / "movie.en.srt"
@@ -224,16 +227,25 @@ def test_hostile_request_paths_refuse_cleanly(home, bad):
             fn(bad)
 
 
-def test_traversal_and_symlink_escape_refused(home, tmp_path):
+def test_traversal_and_symlink_escape_refused(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(hf, "roots", lambda: [home])
     outside = tmp_path / "outside"
     outside.mkdir()
-    if os.name != "nt":
-        (home / "Films" / "link").symlink_to(outside)
-        with pytest.raises(hf.FolderError):
-            hf.resolve_allowed(str(home / "Films" / "link"))
-        assert all(e["name"] != "link" for e in hf.browse(str(home / "Films"))["folders"])
+    link = home / "Films" / "link"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        # The restricted root contract must still run on Windows runners
+        # without symlink privilege. Exercise the resolved target seam.
+        real = hf._real
+        monkeypatch.setattr(hf, "_real", lambda requested, message:
+                            outside if requested == str(link) else real(requested, message))
+    with pytest.raises(hf.FolderError):
+        hf.resolve_allowed(str(link))
+    assert all(e["name"] != "link" for e in hf.browse(str(home / "Films"))["folders"])
     with pytest.raises(hf.FolderError):
         hf.resolve_allowed(str(home / "Films" / ".." / ".." / "outside"))
+    assert hf.resolve_allowed(str(home / "Films" / ".." / "Music")) == home / "Music"
 
 
 def test_storage_choose_rejects_nul_and_surrogate_paths(tmp_path):
