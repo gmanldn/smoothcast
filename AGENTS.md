@@ -37,7 +37,7 @@ staging for `main`): [coordination](docs/COORDINATION.md).
 
 Canonical SemVer: `src/version.py`. Only the serial coordinator allocates one
 PATCH per integrated ticket; source-only PRs labelled `sc-integration-ready`.
-No independent merge/allocation (#3910). Builds identify SHA, date and mnemonic
+No independent merge/allocation (#3910). Builds identify Git commit SHA, date and mnemonic
 (`smoothcast --version`). Main and MINOR/MAJOR are owner-directed.
 [Journal](docs/CHANGELOG.md).
 
