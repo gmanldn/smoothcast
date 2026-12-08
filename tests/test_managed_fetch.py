@@ -335,3 +335,27 @@ def test_checked_tip_preserves_safe_http_rate_limit_diagnostic():
 def test_checked_tip_rejects_malformed_sha_with_specific_reason():
     with pytest.raises(mf.FetchError, match="exact commit SHA"):
         mf.latest_tip_checked(Net(sha="bad"))
+
+
+def test_rate_limit_includes_quota_and_reset_without_raw_headers():
+    import urllib.error
+
+    def limited(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 403, "private",
+                                    {"X-RateLimit-Remaining": "0", "X-RateLimit-Limit": "60",
+                                     "X-RateLimit-Reset": "1893456000"}, None)
+
+    with pytest.raises(mf.RateLimitError, match="0/60.*2030-01-01 00:00:00 UTC"):
+        mf.latest_tip_checked(limited)
+    assert mf.is_forward(OLD, TIP, limited) is False
+    with pytest.raises(mf.RateLimitError):
+        mf.is_forward(OLD, TIP, limited, raise_rate_limit=True)
+
+
+def test_plain_permission_denial_is_not_a_rate_limit():
+    import urllib.error
+    def denied(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 403, "denied", {}, None)
+    with pytest.raises(mf.FetchError) as error:
+        mf.latest_tip_checked(denied)
+    assert not isinstance(error.value, mf.RateLimitError)

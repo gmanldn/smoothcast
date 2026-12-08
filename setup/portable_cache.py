@@ -137,6 +137,8 @@ def _bounded_tip(trees: Path, state: dict, opener, budget: float, *,
                 return
             except mf.FetchError as exc:
                 out["reason"] = _short(exc)
+                if strict:
+                    out["error"] = exc
                 cause = exc.__cause__
                 # Retry a transient transport failure once, never a signature,
                 # archive validation, disk, rate-limit or permission refusal.
@@ -157,6 +159,8 @@ def _bounded_tip(trees: Path, state: dict, opener, budget: float, *,
     thread.join(budget)
     if thread.is_alive():
         return None, f"update check exceeded {budget:g}s"
+    if strict and not out.get("tree") and "error" in out:
+        raise out["error"]
     return out.get("tree"), out.get("reason", "update check failed")
 
 

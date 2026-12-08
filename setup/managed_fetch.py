@@ -15,6 +15,7 @@ import http.client
 import json
 import os
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import shutil
@@ -49,6 +50,38 @@ _CACHE_MAX = 32
 
 class FetchError(RuntimeError):
     """The archive could not be fetched, bounded or verified."""
+
+
+class RateLimitError(FetchError):
+    """GitHub explicitly asked this client to stop making REST requests."""
+
+    def __init__(self, status: int, headers):
+        self.reset_at = None
+        headers = headers or {}
+        try:
+            reset = int(headers.get("X-RateLimit-Reset", "0"))
+            if 0 < reset < 253402300799:
+                self.reset_at = reset
+        except (TypeError, ValueError):
+            pass
+        try:
+            retry = int(headers.get("Retry-After", "0"))
+            if 0 < retry <= 86400:
+                self.reset_at = max(self.reset_at or 0, int(time.time()) + retry)
+        except (TypeError, ValueError):
+            pass
+        detail = f"HTTP {status} (GitHub API rate limit exhausted)"
+        limit = headers.get("X-RateLimit-Limit", "")
+        if isinstance(limit, str) and re.fullmatch(r"[0-9]{1,8}", limit):
+            if headers.get("X-RateLimit-Remaining") == "0":
+                detail += f"; 0/{limit} requests remaining"
+        if self.reset_at:
+            try:
+                reset_text = datetime.fromtimestamp(self.reset_at, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                detail += f"; retry after {reset_text}"
+            except (OSError, OverflowError, ValueError):
+                self.reset_at = None
+        super().__init__(detail + " fetching api.github.com")
 
 
 def official_url(url: object) -> bool:
@@ -88,8 +121,13 @@ def _open(url: str, opener, accept: str, timeout: float, etag: str = ""):
         host = url.split("/")[2]
         if isinstance(exc, urllib.error.HTTPError):
             detail = f"HTTP {exc.code}"
-            if exc.code in (403, 429) and (exc.headers or {}).get("X-RateLimit-Remaining") == "0":
-                detail += " (GitHub API rate limit exhausted)"
+            headers = exc.headers or {}
+            if host == "api.github.com" and (
+                exc.code == 429 or exc.code == 403 and (
+                    headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")
+                )
+            ):
+                raise RateLimitError(exc.code, headers) from exc
         elif isinstance(exc, urllib.error.URLError):
             # Report the exception category, never proxy URLs or credentials.
             detail = f"URLError ({type(exc.reason).__name__})"
@@ -161,7 +199,8 @@ def recent_history(count: int, opener=None, branch: str = "develop") -> list[str
 
 
 def is_forward(installed: str | None, tip: str, opener=None, *, max_pages: int = MAX_WALK_PAGES,
-               budget_s: float = WALK_BUDGET_S, clock=time.monotonic) -> bool:
+               budget_s: float = WALK_BUDGET_S, clock=time.monotonic,
+               raise_rate_limit: bool = False) -> bool:
     """``installed`` is an ancestor of (or equal to) ``tip``; unknown installed allowed.
 
     Bounded: pages of ``WALK_PAGE`` commits reachable from ``tip`` are read newest first until
@@ -181,6 +220,10 @@ def is_forward(installed: str | None, tip: str, opener=None, *, max_pages: int =
         try:
             data = _json(f"{API}/commits?sha={tip}&per_page={WALK_PAGE}&page={page}", opener,
                          limit=MAX_PAGE_JSON, cache=False)
+        except RateLimitError:
+            if raise_rate_limit:
+                raise
+            return False
         except FetchError:
             return False
         shas = [item.get("sha") for item in data if isinstance(item, dict)] if isinstance(data, list) else []
