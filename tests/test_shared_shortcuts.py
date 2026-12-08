@@ -30,9 +30,11 @@ def test_single_source_maps_all_required_keys_to_the_browser():
 
 def test_web_key_handler_protects_inputs_focus_permissions_and_busy_state():
     html = portal._HTML
-    assert 'event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]")' in html
     # #2070: Space/Enter on a focused <summary> toggles its disclosure, never play/pause.
-    assert html.count(",summary,[contenteditable]") >= 2
+    # Both keydown handlers guard it; the room page also guards the local-preview
+    # media elements first, so a focused <video>/<audio> never fires a shortcut (#4420).
+    assert 'closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]")' in html  # host maintenance
+    assert 'closest("input,textarea,select,button,summary,video,audio,[contenteditable],[role=textbox],[role=slider]")' in html  # room page
     for guard in ("event.defaultPrevented", "event.repeat", "event.isComposing",
                   "event.ctrlKey", "event.metaKey", "event.altKey", "stalePage"):
         assert guard in html
