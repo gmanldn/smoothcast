@@ -29,6 +29,20 @@ from progress_model import ReceiverInfo
 
 StatusListener = Callable[[ReceiverInfo], None]
 
+# MediaController.update_status() can implicitly LAUNCH its supporting app
+# when the receiver has no media namespace. Observation must never do that.
+_MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
+
+
+def _request_passive_media_status(receiver: Any) -> None:
+    """Read the existing app only; never fall back to a launch-capable controller."""
+    socket = receiver.socket_client
+    if _MEDIA_NAMESPACE in socket.app_namespaces:
+        # send_app_message rechecks the namespace and never launches an app,
+        # including when the app disappears between the two checks.
+        socket.send_app_message(_MEDIA_NAMESPACE, {"type": "GET_STATUS"})
+
+
 
 def _fail(code: str) -> tuple[bool, str]:
     """Failure result carrying reviewed catalogue copy; records the code (#521)."""
@@ -342,7 +356,7 @@ class PyChromecastBackend:
             # A new receiver's socket may be slow to accept a status request.
             # Never hold the shared registry lock during that request.
             try:
-                cast.media_controller.update_status()
+                _request_passive_media_status(cast)
             except Exception:  # noqa: BLE001 - the initial status request is optional
                 error_log.log("Initial Cast status request failed", exc_info=True, code="cast.backend_cleanup_failed")
             return identifier
@@ -780,7 +794,7 @@ class PyChromecastBackend:
         try:
             for request in (
                 lambda: cast.socket_client.receiver_controller.update_status(),
-                lambda: cast.media_controller.update_status(),
+                lambda: _request_passive_media_status(cast),
             ):
                 try:
                     request()
