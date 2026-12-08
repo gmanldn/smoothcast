@@ -58,6 +58,10 @@ class LeaseLost(Refused):
     """Stop the entire sweep when coordinator ownership is uncertain."""
 
 
+class RuntimeReload(Refused):
+    """Stop the service before a ticket uses outdated integration helpers."""
+
+
 class MutationUncertain(Refused):
     """A remote write may have landed; stop the sweep and reobserve."""
 
@@ -486,6 +490,27 @@ def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
     conflicts_store(memo, memo_path)
 
 
+def exact_merge_readback(base, candidate, current):
+    """A published ticket must be the exact reviewed merge, not just reachable.
+
+    A later develop advance is allowed, provided the first publication after
+    base was the expected two-parent merge with the entire certified tree.
+    Any other reachable candidate is an integrity incident, not an ACK.
+    """
+    for sha in (base, candidate, current):
+        identity(sha)
+    if not ancestor(candidate, current):
+        return False
+    rows = git("rev-list", "--first-parent", "--reverse", "--parents",
+               f"{base}..{current}").splitlines()
+    first = rows[0].split() if rows else []
+    if (len(first) != 3 or first[1:] != [base, candidate]
+            or git("rev-parse", first[0] + "^{tree}") !=
+            git("rev-parse", candidate + "^{tree}")):
+        raise MutationUncertain("published merge differs from certified base, parents or tree; stop integration")
+    return True
+
+
 def integrate(number, apply, holder=None):
     if apply:
         require_lease(holder)
@@ -496,6 +521,8 @@ def integrate(number, apply, holder=None):
             retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
+    if apply and os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
+        require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
     except Conflict as exc:
@@ -540,7 +567,9 @@ def integrate(number, apply, holder=None):
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         try:
             current_base = refresh()
-            integrated = ancestor(candidate, current_base)
+            integrated = exact_merge_readback(base, candidate, current_base)
+        except MutationUncertain:
+            raise
         except (Refused, OSError, subprocess.SubprocessError) as read_error:
             raise MutationUncertain("merge outcome and readback uncertain; reobserve next sweep") from read_error
         if integrated:
@@ -559,7 +588,9 @@ def integrate(number, apply, holder=None):
         print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return False
     try:
-        integrated = ancestor(candidate, refresh())
+        integrated = exact_merge_readback(base, candidate, refresh())
+    except MutationUncertain:
+        raise
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
     if not integrated:
@@ -731,8 +762,8 @@ def sweep(apply, limit, holder=None, rows=None):
             return bool(rows)
         try:
             pending = not integrate_with_retry(number, apply, holder)
-        except LeaseLost:
-            raise  # do not continue publishing other PRs after losing ownership
+        except (LeaseLost, RuntimeReload):
+            raise  # stop publishing after losing ownership or observing new helper code
         except MutationUncertain as exc:
             print(f"PR #{number}: {exc}; pausing integration sweep", flush=True)
             return True
@@ -755,6 +786,15 @@ REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py"))
+
+
+def require_current_runtime(base):
+    """Fence allocations on the exact fetched base, including stale-base retries."""
+    loaded = identity(git("rev-parse", "HEAD"))
+    if not ancestor(loaded, base):
+        raise RuntimeReload("loaded coordinator no longer descends into fetched develop")
+    if git("diff", "--name-only", loaded, base, "--", *RUNTIME_HELPERS):
+        raise RuntimeReload(f"coordinator helpers changed at {base[:12]}; restart before allocation")
 
 
 class RuntimeRefresh:
@@ -835,6 +875,9 @@ def main():
                         else:
                             worked = sweep(args.apply, args.limit, holder, rows=rows)
                         idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
+                    except RuntimeReload as exc:
+                        print(str(exc), flush=True)
+                        return 0  # systemd restarts after the finally block releases the lease
                     except LeaseLost:
                         print("standby: integration lease unavailable", flush=True)
                         idle = IDLE_POLL_MAX // 2
