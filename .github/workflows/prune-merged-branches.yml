@@ -1,11 +1,12 @@
 name: Safely prune merged SmoothCast branches
 
 on:
-  # One-time backfill when this workflow is first integrated on develop.
+  # One-time merged and pinned ancestor backfill when this workflow changes (#4597).
   push:
     branches: [develop]
     paths:
       - .github/workflows/prune-merged-branches.yml
+      - scripts/ci/prune_merged_branches.py
   # Thereafter remove only unchanged same-repository source refs after merge.
   pull_request:
     branches: [develop]
