@@ -317,3 +317,21 @@ def test_archive_staging_prunes_old_stages(tmp_path, monkeypatch):
     stage = A.stage_installed(tmp_path, TIP)
     names = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
     assert stage.name in names and len(names) == A.KEEP_STAGED
+
+
+def test_checked_tip_preserves_safe_http_rate_limit_diagnostic():
+    import urllib.error
+
+    def limited(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 403, "private proxy detail",
+                                    {"X-RateLimit-Remaining": "0"}, None)
+
+    with pytest.raises(mf.FetchError, match="HTTP 403.*rate limit exhausted") as err:
+        mf.latest_tip_checked(limited)
+    assert "private proxy detail" not in str(err.value)
+    assert mf.latest_tip(limited) is None
+
+
+def test_checked_tip_rejects_malformed_sha_with_specific_reason():
+    with pytest.raises(mf.FetchError, match="exact commit SHA"):
+        mf.latest_tip_checked(Net(sha="bad"))
