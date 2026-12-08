@@ -481,9 +481,11 @@ def test_cast_port_observes_without_launching_an_app_and_backs_off(monkeypatch):
     assert commands == [("pause",), ("seek", "12.5"), ("play",), ("stop",), ("volume", "30"),
                         ("volumemute", "true")]
     assert launched == [] and routed == []  # an observer never takes process-wide routing
-    port._connect()  # our own LOAD path still launches the media receiver, once
+    # Attaching our own receiver takes process-wide routing; the media app is
+    # launched by the LOAD helper, never by an attach (#4609).
     port._connect()
-    assert launched == [cast_receiver_port.DEFAULT_APP] and routed == ["backend", "helper"]
+    port._connect()
+    assert launched == [] and routed == ["backend", "helper"]
 
     down = cast_receiver_port.CastReceiverPort("192.168.1.21:8009", backend_factory=lambda d: backend)
     monkeypatch.setattr(pychromecast, "get_chromecast_from_host",
