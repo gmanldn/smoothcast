@@ -244,11 +244,13 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     stamp = commit_date if isinstance(commit_date, str) and _DISPLAY_DATE.fullmatch(commit_date) else None
     marker = (commit + "\n" + (stamp + "\n" if stamp else "")).encode("ascii")
     marker_entry = (len(marker), hashlib.sha256(marker).hexdigest())
-    # A downloaded archive stage already carries the exact marker this function would
-    # write (#2834). Only a byte-identical copy is dropped (it is regenerated below);
-    # any other candidate-supplied marker is still refused as forged.
+    # Older Windows archive writers translated LF to CRLF. Accept only the
+    # exact same SHA/date encoded with those line endings, then regenerate
+    # the canonical LF marker. Every other supplied marker remains forbidden.
+    legacy_marker = marker.replace(b"\n", b"\r\n")
+    legacy_entry = (len(legacy_marker), hashlib.sha256(legacy_marker).hexdigest())
     planned = [item for item in planned
-               if not (item[0] == BUILD_MARKER and item[1:] == marker_entry)]
+               if not (item[0] == BUILD_MARKER and item[1:] in (marker_entry, legacy_entry))]
     for name, _size, _digest in planned:
         folded = name.casefold()
         if (folded == BUILD_MARKER or folded.startswith(BUILD_MARKER + "/")

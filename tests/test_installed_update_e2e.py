@@ -246,7 +246,7 @@ def test_2_download_stages_exact_archive_without_git(world):
     assert stage == world.stage_root / TIP2[:12]
     assert managed_fetch.is_archive_stage(stage)
     assert (stage / "src/version.py").read_bytes() == world.web.files[TIP2]["src/version.py"]
-    assert (stage / managed_fetch.MARKER).read_text().splitlines() == [TIP2, "2026-12-03 090000"]
+    assert (stage / managed_fetch.MARKER).read_bytes() == f"{TIP2}\n2026-12-03 090000\n".encode("ascii")
     assert any("codeload.github.com" in u for u in world.web.requests)
     assert not any(s and Path(s[0]).name == "git" for s in _TRAP.spawns), _TRAP.spawns
     assert_decoy_untouched()

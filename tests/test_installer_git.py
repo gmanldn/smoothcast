@@ -51,6 +51,7 @@ def test_git_fallback_pins_official_ref_and_proves_ancestry(tmp_path, monkeypatc
     if ancestor:
         stage, tip = ig.acquire(tmp_path, OLD, report=lambda _: None)
         assert tip == TIP and (stage / mf.MARKER).read_text().splitlines()[0] == TIP
+        assert b"\r" not in (stage / mf.MARKER).read_bytes()
         assert (stage / "sc.py").is_file()
     else:
         with pytest.raises(mf.FetchError, match="not a proven ancestor"):

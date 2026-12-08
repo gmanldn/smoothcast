@@ -102,6 +102,22 @@ def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
     assert list((root / "releases").iterdir()) == [published[0]]
 
 
+@pytest.mark.parametrize("separator", [b"\n", b"\r\n"])
+def test_archive_build_marker_line_endings_canonicalised(tmp_path, separator):
+    source, root, files = sample(tmp_path)
+    date = "2026-12-03 090000"
+    canonical = f"{COMMIT}\n{date}\n".encode("ascii")
+    supplied = canonical.replace(b"\n", separator)
+    (source / "src" / ".smoothcast-build").write_bytes(supplied)
+    files = {**files, "src/.smoothcast-build": {
+        "size": len(supplied), "sha256": hashlib.sha256(supplied).hexdigest()}}
+    released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=date)
+    assert (released / "src" / ".smoothcast-build").read_bytes() == canonical
+    manifest = json.loads((released / "stage-manifest.json").read_text())
+    assert manifest["files"]["src/.smoothcast-build"] == {
+        "size": len(canonical), "sha256": hashlib.sha256(canonical).hexdigest()}
+
+
 def test_rejects_candidate_supplied_build_marker(tmp_path):
     source, root, files = sample(tmp_path)
     data = b"forged\n"
