@@ -536,16 +536,17 @@ payload=base;
 async function tick(ms){now+=ms;window.updateTick();await new Promise(setImmediate)}
 (async()=>{
   await tick(0);assert.equal(reads,1);
-  await tick(9999);assert.equal(reads,1);
+  await tick(4999);assert.equal(reads,1);
   await tick(1);assert.equal(reads,2);
   healthy=false;
-  await tick(10000);assert.equal(reads,3);
+  await tick(5000);assert.equal(reads,3);
   await tick(19999);assert.equal(reads,3);
   await tick(1);assert.equal(reads,4);
   await tick(39999);assert.equal(reads,4);
   healthy=true;
   await tick(1);assert.equal(reads,5);
-  await tick(10000);assert.equal(reads,6);
+  await tick(4999);assert.equal(reads,5);
+  await tick(1);assert.equal(reads,6);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     result = subprocess.run(["node", "-e", prefix + _block() + check],
