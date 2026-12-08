@@ -171,6 +171,7 @@ jobs:
             regression-results.xml
             regression-exit.txt
             regression-identity.txt
+          overwrite: true
           if-no-files-found: error
           retention-days: 30
 
