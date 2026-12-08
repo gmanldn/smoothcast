@@ -59,13 +59,21 @@ def test_refuses_during_open_transaction_and_without_live_set(tmp_path, monkeypa
     assert mr.retire_generations(quiet, keep=0) == []
 
 
-def test_live_generations_reads_proc_cmdline_and_unknown_without_proc(tmp_path):
+def test_live_generations_reads_proc_cmdline_and_unknown_without_proc(tmp_path, monkeypatch):
     root = make(tmp_path, current=C[8], previous=C[7])
     proc = tmp_path / "proc"
     (proc / "42").mkdir(parents=True)
-    line = f"python {root}/releases/{C[0]}/src/cast_control.py".encode().replace(b" ", b"\0")
+    script = root / "releases" / C[0] / "src" / "cast_control.py"
+    line = b"python\0" + os.fsencode(script) + b"\0"
     (proc / "42" / "cmdline").write_bytes(line)
-    os.symlink(tmp_path, proc / "42" / "cwd")
+    cwd = proc / "42" / "cwd"
+    try:
+        os.symlink(tmp_path, cwd, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        readlink = os.readlink
+        monkeypatch.setattr(os, "readlink", lambda path: str(tmp_path) if path == cwd else readlink(path))
     assert mr.live_generations(root, proc) == {C[0]}
     assert mr.live_generations(root, tmp_path / "nope") is None
 
@@ -91,6 +99,6 @@ def test_missing_cwd_does_not_discard_live_command_line(tmp_path):
     proc = tmp_path / "proc"
     (proc / "42").mkdir(parents=True)
     (proc / "42" / "cmdline").write_bytes(
-        f"python\\0{root}/releases/{C[0]}/src/sc_core_daemon.py\\0".replace("\\0", "\0").encode())
+        b"python\0" + os.fsencode(root / "releases" / C[0] / "src" / "sc_core_daemon.py") + b"\0")
     assert mr.live_generations(root, proc) == {C[0]}
     assert C[0] not in mr.retirement_candidates(root, live=mr.live_generations(root, proc), keep=0)
