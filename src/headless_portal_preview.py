@@ -60,9 +60,23 @@ class HeadlessPreviewMixin:
         if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
             url = portal_cover.canonical_external_art(external.get("artwork"))
             policy = "external_duration_lookup" if url and url.startswith("https://i.ytimg.com/") else "external_title_duration_lookup"
-            if url and self.cfg.get(policy, config_defaults.DEFAULTS[policy]) is True:
-                cover = portal_cover.ExternalCover(url, external.get("title") or "External stream",
-                                                  None, external.get("receiver") or "")
+            from playback_state import external_title_query
+            title = external.get("title") or "External stream"
+            title_enabled = self.cfg.get("external_title_duration_lookup",
+                                         config_defaults.DEFAULTS["external_title_duration_lookup"]) is True
+            query = external_title_query({"title": title}) if title_enabled else None
+            # YouTube thumbnails have their own consent gate; never search a film
+            # catalogue using the title of an identified public video.
+            if url and url.startswith("https://i.ytimg.com/"):
+                query = None
+            if self.cfg.get(policy, config_defaults.DEFAULTS[policy]) is not True:
+                url = None
+            if query and query[0] not in {"film", "episode"}:
+                query = None  # ambiguous bare programme: branded fallback
+            if url or query:
+                display, year = portal_cover.parse_title(title)
+                cover = portal_cover.ExternalCover(url or "", display, year,
+                                                  external.get("receiver") or "", query)
         preview = getattr(server, "preview_bridge", None)
         art = getattr(server, "cover_bridge", None)
         if preview is not None:
@@ -74,12 +88,23 @@ class HeadlessPreviewMixin:
                 doc["cover_id"] = art.publish(
                     cover, start=lambda work: self._preview_submit(work, "network"),
                     retry_after=60.0,
-                    resolve=lambda c, cancelled: portal_cover.fetch_external(
+                    resolve=lambda c, cancelled: self._resolve_external_cover(
                         c, provider, lambda: self._closing or cancelled()))
             else:
                 doc["cover_id"] = art.publish(cover)
             doc["cover_title"] = cover.title if cover else None
             doc["cover_year"] = cover.year if cover else None
+
+    @staticmethod
+    def _resolve_external_cover(cover, provider, cancelled):
+        if cover.url:
+            art = portal_cover.fetch_external(cover, provider, cancelled)
+            if art is not None or cancelled():
+                return art
+        if cover.query and not cancelled():
+            from portal_catalogue_art import resolve
+            return resolve(cover.query, provider, cancelled)
+        return None
 
     def _starting_cover(self, item: str | None):
         """The artwork we already know while our LOAD prepares (#4000 ruling 1).

@@ -6,7 +6,7 @@ import random
 
 def city_svg(scope: str) -> str:
     """An atmospheric riverfront; unique paint IDs for every inline instance."""
-    if scope not in {"boot", "idle", "header", "manual-cover", "manual-back"}:
+    if scope not in {"boot", "idle", "header", "live", "manual-cover", "manual-back"}:
         raise ValueError("unknown brand scene")
     p = "sc-city-" + scope
     rng = random.Random(2026)
