@@ -596,3 +596,40 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
     result = subprocess.run(["node", "-"], input=prefix + _block() + script,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed for the update client contract")
+def test_refresh_reconciles_new_session_without_click_or_public_poll_delay():
+    prefix = HARNESS.split("BLOCK", 1)[0].replace(
+        'let csrf="paired",stalePage=false;', 'let csrf=null,stalePage=false;').replace(
+        "const fetch=async()=>({ok:true,json:async()=>payload});",
+        """const reads=[];let finishPublic;
+const fetch=async path=>{
+  reads.push(path);
+  if(path==="/api/config")return new Promise(resolve=>{finishPublic=resolve});
+  return {ok:true,json:async()=>payload};
+};""")
+    script = r"""
+(async()=>{
+  payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check"}};
+  window.updateTick();
+  assert.deepEqual(reads,["/api/config"]);
+  csrf="paired";
+  window.updateTick();
+  assert.deepEqual(reads,["/api/config"],"single-flight preserved");
+  finishPublic({ok:false});
+  await new Promise(setImmediate);
+  assert.deepEqual(reads,["/api/config","/api/update"]);
+  assert.equal(btn.dataset.updateState,"current");
+  assert.deepEqual(sent,[],"refresh must not POST an update command");
+  now+=4999;window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,2);
+  now++;window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,3);
+  csrf="new-session";window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,4,"new session bypasses old cadence");
+  assert.deepEqual(sent,[]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
