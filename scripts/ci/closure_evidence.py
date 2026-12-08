@@ -384,11 +384,17 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
     endpoint = f"repos/{repository}/actions/runs/{run_id}"
     try:
         meta = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
-        jobs = run(["gh", "api", endpoint + "/jobs?per_page=100"],
-                   capture_output=True, timeout=30, check=False)
-        if meta.returncode or jobs.returncode:
+        if meta.returncode:
             raise EvidenceError("snapshot metadata unavailable")
-        identity, payload = json.loads(meta.stdout), json.loads(jobs.stdout)
+        identity = json.loads(meta.stdout)
+        attempt = identity.get("run_attempt")
+        if type(attempt) is not int or attempt <= 0:
+            raise EvidenceError("snapshot attempt identity unavailable")
+        jobs = run(["gh", "api", endpoint + f"/attempts/{attempt}/jobs?per_page=100"],
+                   capture_output=True, timeout=30, check=False)
+        if jobs.returncode:
+            raise EvidenceError("snapshot jobs unavailable")
+        payload = json.loads(jobs.stdout)
         rows = payload["jobs"]
         if (identity["id"] != run_id or identity["head_sha"] != sha
                 or identity["head_branch"] != "develop"
@@ -397,7 +403,7 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
                 or not isinstance(rows, list) or len(rows) >= 100
                 or payload["total_count"] != len(rows)):
             raise EvidenceError("snapshot identity or job list mismatch")
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise EvidenceError("snapshot metadata unavailable") from exc
     by_name = {}
     for row in rows:
@@ -427,7 +433,11 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
                             "--name", f"regressions-{sha}-{runner}", "--dir", str(destination)],
                            capture_output=True, timeout=90, check=False)
                 receipt = destination / "regression-exit.txt"
-                if (proc.returncode or not receipt.is_file() or receipt.is_symlink()
+                provenance = destination / "regression-identity.txt"
+                if (proc.returncode or not provenance.is_file() or provenance.is_symlink()
+                        or provenance.stat().st_size > 128
+                        or provenance.read_text(encoding="ascii").strip() != f"{sha} {run_id} {attempt}"
+                        or not receipt.is_file() or receipt.is_symlink()
                         or receipt.stat().st_size > 16
                         or receipt.read_text(encoding="ascii").strip() != expected):
                     continue
@@ -437,4 +447,15 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
                 result[platform] = report
             except (OSError, UnicodeError, subprocess.TimeoutExpired, EvidenceError):
                 continue
+    # Recheck after all downloads: a concurrently started rerun invalidates the
+    # entire snapshot review rather than mixing attempts under the same run ID.
+    try:
+        latest = run(["gh", "api", endpoint], capture_output=True, timeout=30, check=False)
+        if latest.returncode:
+            raise EvidenceError("snapshot attempt recheck unavailable")
+        current = json.loads(latest.stdout)
+        if (current.get("id"), current.get("head_sha"), current.get("run_attempt")) != (run_id, sha, attempt):
+            raise EvidenceError("snapshot attempt changed during review")
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, TypeError) as exc:
+        raise EvidenceError("snapshot attempt recheck unavailable") from exc
     return result
