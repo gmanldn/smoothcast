@@ -6,28 +6,17 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
 
-**Owner policy (28 Nov 2026):** lazy scheduling, not coverage or evidence.
-Link behavioural changes to regression assertions (ideally red then green) and
-run available headless checks before a PR or record UNVERIFIED. Ticket PRs may
-merge without remote CI or hardware; merge is not qualification or acceptance.
-Each ticket PR allocates one source-bound PATCH; the changelog is generated on
-demand. Full regression is required for a MINOR/MAJOR transition since the last
-qualified ancestor, even when a later PATCH supersedes a pending run. Proven
-baseline failures stay recorded but do not block unrelated integration;
-new/unclassified and mandatory integrity failures block checked shipments.
+**Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
+Link behaviour to regressions (ideally red then green); run headless or record
+UNVERIFIED. PR integration is not qualification. One source-bound PATCH per
+ticket; on-demand changelog. MINOR/MAJOR need full regression cumulatively
+since last qualified ancestor, even after superseding PATCHes. Proven baseline
+red stays recorded; new/unclassified and mandatory failures block checked shipments.
 
-**Clean-install release invariant (#4595):** Changes to launcher, bootstrap,
-process cleanup, boot services, updater, installation location or runtime
-replacement must preserve the [owner clean-install contract](preferences.md#clean-install-and-restart-contract).
-Add deterministic tests for verify-before-stop, bounded TERM/KILL escalation,
-service/updater quiescence before lock acquisition, no passive wait or stale
-fallback, fresh runtime at the same SHA, failed/partial install recovery,
-exact running SHA and restoration of scheduling only after successful restart.
-Exercise Linux, macOS and Windows using isolated installations, mocked native
-services or dedicated test users, synthetic media and loopback/fake receivers.
-Do not run `sc.py --clean` against the real user's installation in automated
-tests. Keep platform-specific evidence explicit; a green mocked test is not
-proof of native service or package-manager behaviour.
+**Clean-install (#4595):** enforce the [owner contract](preferences.md#clean-install-and-restart-contract) in launcher/setup/update tests: verified fresh source,
+quiescence before locks, fresh same-SHA runtime, failure recovery, exact live
+SHA and scheduler restoration. Isolated Linux/macOS/Windows fixtures only;
+never clean the user's installation. Mocked evidence is not native proof.
 
 **Setup import boundary (#690):** run
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
@@ -47,12 +36,10 @@ The hosted portable suite runs without PyGObject on all three platforms and
 reports GTK-dependent skips with a reason; no GTK lane exists. Manual
 Verify, packaging, physical receivers and owner-only main integration are separate.
 
-Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation)
-for implemented tickets awaiting verification. `reconcile --check-tests` reuses
-exact-run JUnit and verifies named passing cases before closure. Link issue,
-paths, tests and results to the SHA; CI green alone is not acceptance. Missing,
-skipped, pending or failed qualification is not a pass. Preserve assertions and
-report platform gaps.
+Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation).
+`reconcile --check-tests` verifies named passing cases in exact-run JUnit.
+Link issue, paths, tests and SHA; CI green alone is not acceptance.
+Missing/skipped/pending/failed evidence is not a pass. Report platform gaps.
 
 When testing is requested, use the headless lanes (`scripts/ci/test_scope.py`):
 
@@ -125,13 +112,9 @@ receiver evidence; no baseline-red or applicable skip qualifies. Record
 inapplicable or separately exercised tests with their reason/evidence.
 See [release flow](../RELEASE_FLOW.md). Physical hardware is separate (#208).
 
-**Real-device tests:** need an intentionally available receiver and clear scope.
-Never report Chromecast/DLNA, macOS or Windows native playback as verified from
-portable CI alone; check device ownership, playlist lifecycle, subtitles and
-error paths.
-
-Keep full failing logs, concise success output, reproducible commands and
-honest untested conditions.
+**Real-device tests:** intentionally available receiver and explicit scope only.
+Portable CI is not native playback evidence; verify ownership, playlist,
+subtitles and errors. Retain failing logs, reproducible commands and untested conditions.
 
 ## Host test permit (#3271)
 
