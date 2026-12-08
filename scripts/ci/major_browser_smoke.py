@@ -17,6 +17,7 @@ Exit 0: PASS, sign-off evidence for this SHA. 1: FAIL. 2: refused to run.
 from __future__ import annotations
 
 import argparse
+import re
 import os
 import subprocess
 import sys
@@ -40,6 +41,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_full_width.py",
     "tests/test_portal_pane_ownership.py",
 )
+BROWSER_SHARDS = 4
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
 DISPLAY_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
 
@@ -113,6 +115,70 @@ def gate_files() -> list[str]:
     return journeys + list(EXISTING_BROWSER_SUITES)
 
 
+
+def shard_files(index: int, count: int = BROWSER_SHARDS) -> list[str]:
+    """Partition whole files deterministically; no test is filtered out."""
+    files = gate_files()
+    if not 1 <= index <= count <= len(files) or len(files) != len(set(files)):
+        raise ValueError("invalid browser shard partition")
+    return files[index - 1::count]
+
+
+def merge_shards(directory: Path, output: Path, sha: str, attempt: str) -> Counts:
+    """Join exactly the expected run-attempt artifacts; reject missing/duplicate cases.
+
+    The matrix must also succeed: XML alone cannot excuse an interrupted job.
+    Preserve the existing canonical artifact for strict qualification and closure.
+    """
+    try:
+        from scripts.ci.junit_profile import MAX_XML, MAX_CASES
+    except ImportError:
+        from junit_profile import MAX_XML, MAX_CASES
+
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or not attempt.isdecimal():
+        raise ValueError("invalid browser evidence identity")
+    expected = {f"browser-piece-{sha}.{attempt}.{i}" for i in range(1, BROWSER_SHARDS + 1)}
+    if {p.name for p in directory.iterdir()} != expected:
+        raise ValueError("missing or unexpected browser shard artifacts")
+    combined = ET.Element("testsuites")
+    all_cases: set[tuple[str, str]] = set()
+    for index in range(1, BROWSER_SHARDS + 1):
+        path = directory / f"browser-piece-{sha}.{attempt}.{index}" / "browser-journeys.xml"
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_XML + 1)
+        if len(raw) > MAX_XML or b"\0" in raw or re.search(rb"<!\s*(?:DOCTYPE|ENTITY)", raw, re.I):
+            raise ValueError("unsafe browser JUnit")
+        root = ET.fromstring(raw)
+        counts = parse_junit(path)
+        suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+        wanted = {Path(file).stem for file in shard_files(index)}
+        seen: set[str] = set()
+        cases = list(root.iter("testcase"))
+        if len(cases) != counts.tests:
+            raise ValueError("browser JUnit case count mismatch")
+        for case in cases:
+            classname, name = case.get("classname", ""), case.get("name", "")
+            modules = wanted.intersection(classname.split("."))
+            identity = (classname, name)
+            if len(modules) != 1 or not name or identity in all_cases:
+                raise ValueError("unexpected or duplicate browser case")
+            seen.update(modules)
+            all_cases.add(identity)
+            if len(all_cases) > MAX_CASES:
+                raise ValueError("browser JUnit case budget exceeded")
+        if seen != wanted:
+            raise ValueError("browser shard omitted a suite")
+        for suite in suites:
+            # Verify successful counters against actual case outcomes too.
+            for key, tag in (("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
+                if int(suite.attrib[key]) != sum(case.find(tag) is not None for case in suite.iter("testcase")):
+                    raise ValueError("browser JUnit outcome mismatch")
+            combined.append(suite)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(combined).write(output, encoding="utf-8", xml_declaration=True)
+    return parse_junit(output)
+
+
 def browsers_path() -> str:
     """Installed Playwright browsers, resolved before the profile is isolated."""
     if sys.platform == "win32":
@@ -157,11 +223,31 @@ def source_identity() -> tuple[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--junit", type=Path, help="JUnit output path (default: a temp file)")
+    parser.add_argument("--shard", type=int, choices=range(1, BROWSER_SHARDS + 1),
+                        help="run one partition of the hosted browser gate (not release sign-off)")
+    parser.add_argument("--merge-shards", type=Path, help="merge exact-run hosted shard evidence")
     parser.add_argument("selectors", nargs="*", help="narrow to these pytest node ids")
     args = parser.parse_args(argv)
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("major-browser-smoke: refusing to run inside pytest", file=sys.stderr)
         return 2
+    if args.merge_shards is not None:
+        if args.shard or args.selectors or args.junit is None:
+            parser.error("merge requires --junit and no shard or selectors")
+        try:
+            sha, _label = source_identity()
+            if sha != os.environ["GITHUB_SHA"] or tree_dirty():
+                raise ValueError("browser evidence checkout mismatch")
+            args.junit.unlink(missing_ok=True)
+            counts = merge_shards(args.merge_shards, args.junit, sha, os.environ["GITHUB_RUN_ATTEMPT"])
+            ok, detail = verdict(0, counts)
+        except (OSError, KeyError, ValueError, ET.ParseError) as exc:
+            print(f"browser merge FAIL: {exc}", file=sys.stderr)
+            return 1
+        print(f"browser merge {'PASS' if ok else 'FAIL'} sha={sha}: {detail}")
+        return 0 if ok else 1
+    if args.shard and args.selectors:
+        parser.error("shard cannot be combined with selectors")
     sha, label = source_identity()
     dirty = tree_dirty()  # before the run, so files it writes cannot hide edits
     print(f"major-browser-smoke: source {sha} ({label}){' with local changes' if dirty else ''}")
@@ -177,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError:
         print("major-browser-smoke: FAIL: cannot initialise JUnit report", file=sys.stderr)
         return 1
-    targets = args.selectors or gate_files()
+    targets = shard_files(args.shard) if args.shard else (args.selectors or gate_files())
     env = {key: value for key, value in os.environ.items() if key not in DISPLAY_KEYS}
     env[OPT_IN_ENV] = "1"
     env["PYTHONUNBUFFERED"] = "1"  # preserve live progress through CI pipes
@@ -203,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"major-browser-smoke: UNQUALIFIED sha={sha} version={label}: {detail}; "
               f"cannot sign off: {'; '.join(reasons)}")
         return 3
+    if args.shard:
+        print(f"major-browser-smoke: SHARD {args.shard}/{BROWSER_SHARDS} OK sha={sha}: {detail}; not release sign-off")
+        return 0
     print(f"major-browser-smoke: PASS sha={sha} version={label}: {detail}")
     return 0
 
