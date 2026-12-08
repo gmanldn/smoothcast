@@ -114,6 +114,27 @@ class PortHelperTests(unittest.TestCase):
         primary.shutdown.assert_called_once_with()
         primary.server_close.assert_called_once_with()
 
+    def test_windows_port_probe_uses_exclusive_bind_not_timed_connect(self):
+        for occupied in (False, True):
+            with self.subTest(occupied=occupied), \
+                 mock.patch.object(streamer.socket, "SO_EXCLUSIVEADDRUSE", 4, create=True), \
+                 mock.patch.object(streamer.socket, "socket") as factory:
+                sock = factory.return_value.__enter__.return_value
+                sock.connect_ex.side_effect = AssertionError("closed-port connect stalls Windows")
+                if occupied:
+                    sock.bind.side_effect = OSError("reserved or occupied")
+                self.assertEqual(streamer._port_open(8767), occupied)
+                sock.setsockopt.assert_called_once_with(streamer.socket.SOL_SOCKET, 4, 1)
+                sock.bind.assert_called_once_with(("127.0.0.1", 8767))
+                sock.connect_ex.assert_not_called()
+                factory.return_value.__exit__.assert_called_once()
+
+    def test_port_probe_detects_real_loopback_listener(self):
+        with streamer.socket.socket(streamer.socket.AF_INET, streamer.socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            self.assertTrue(streamer._port_open(listener.getsockname()[1]))
+
     def test_real_probe_identifies_our_server_on_any_port(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.H)
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
