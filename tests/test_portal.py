@@ -24,6 +24,13 @@ import portal_cast_upload
 
 PIN = "234567"
 
+# A hosted runner can abort a loopback connection under load (Windows WinError
+# 10053, raised as ConnectionAbortedError, or a reset). Reads and pre-dispatch
+# refusals are idempotent, so an opt-in caller may retry once; mutating calls
+# stay single-shot because a resent write is not idempotent.
+_TRANSIENT_CONNECTION_ERRORS = (ConnectionAbortedError, ConnectionResetError,
+                                BrokenPipeError, ConnectionRefusedError, TimeoutError)
+
 
 class PortalRig:
     def __init__(self, uploads=None, clock=None, queue=None):
@@ -61,7 +68,7 @@ class PortalRig:
         return f"127.0.0.1:{self.port}"
 
     def request(self, method, path, body=None, *, cookie=None, csrf=None, origin=None, host=None,
-                content_type=None, extra_headers=None):
+                content_type=None, extra_headers=None, retry_transient=False):
         headers = {"Host": host or self.host}
         if origin is not None:
             headers["Origin"] = origin
@@ -77,13 +84,22 @@ class PortalRig:
                 headers["Content-Type"] = content_type
         headers.update(extra_headers or {})
         # 30 s: completing an upload hashes and fsyncs, which is slow on loaded Windows runners.
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
-        try:
-            conn.request(method, path, body=body, headers=headers)
-            response = conn.getresponse()
-            return response.status, response.read(), dict(response.getheaders())
-        finally:
-            conn.close()
+        # ``retry_transient`` retries a transport abort once for an idempotent caller;
+        # a second abort still surfaces, so a genuine failure is never hidden.
+        attempts = 2 if retry_transient else 1
+        last_error: Exception | None = None
+        for _attempt in range(attempts):
+            conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
+            try:
+                conn.request(method, path, body=body, headers=headers)
+                response = conn.getresponse()
+                return response.status, response.read(), dict(response.getheaders())
+            except _TRANSIENT_CONNECTION_ERRORS as exc:
+                last_error = exc
+            finally:
+                conn.close()
+        assert last_error is not None
+        raise last_error
 
     def close(self):
         self.server.shutdown()
@@ -96,6 +112,58 @@ def rig():
     value = PortalRig()
     yield value
     value.close()
+
+
+def test_request_without_retry_surfaces_a_transient_connection_abort(monkeypatch):
+    value = PortalRig()
+    try:
+        class _AlwaysAbort(HTTPConnection):
+            def getresponse(self, *_args, **_kwargs):
+                raise ConnectionAbortedError(10053, "aborted by the host machine")
+
+        monkeypatch.setitem(globals(), "HTTPConnection", _AlwaysAbort)
+        with pytest.raises(ConnectionAbortedError):
+            value.request("GET", "/api/status")
+    finally:
+        value.close()
+
+
+def test_request_retries_one_transient_connection_abort_then_succeeds(monkeypatch):
+    value = PortalRig()
+    try:
+        aborts: list[int] = []
+
+        class _AbortOnce(HTTPConnection):
+            def getresponse(self, *args, **kwargs):
+                aborts.append(1)
+                if len(aborts) == 1:
+                    raise ConnectionAbortedError(10053, "aborted by the host machine")
+                return super().getresponse(*args, **kwargs)
+
+        monkeypatch.setitem(globals(), "HTTPConnection", _AbortOnce)
+        status, _body, _headers = value.request("GET", "/api/status", retry_transient=True)
+        assert isinstance(status, int)
+        assert len(aborts) == 2  # the aborted attempt plus exactly one retry
+    finally:
+        value.close()
+
+
+def test_request_retries_once_then_surfaces_a_persistent_abort(monkeypatch):
+    value = PortalRig()
+    try:
+        aborts: list[int] = []
+
+        class _AlwaysAbort(HTTPConnection):
+            def getresponse(self, *_args, **_kwargs):
+                aborts.append(1)
+                raise ConnectionAbortedError(10053, "aborted by the host machine")
+
+        monkeypatch.setitem(globals(), "HTTPConnection", _AlwaysAbort)
+        with pytest.raises(ConnectionAbortedError):
+            value.request("GET", "/api/status", retry_transient=True)
+        assert len(aborts) == 2  # one bounded retry, then the real failure surfaces
+    finally:
+        value.close()
 
 
 def decode(body):
