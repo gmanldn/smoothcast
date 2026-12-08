@@ -106,25 +106,46 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         elif registered is None or registered.resolve() != root.resolve():
             raise ValueError("Refusing to overwrite an unregistered source tree.")
         clean = choose_clean(yes=yes, clean=clean)
+        print(f"SmoothCast: installation directory: {root}", flush=True)
         print("SmoothCast: checking the latest official develop before stopping any processes.", flush=True)
+        print("SmoothCast: existing node, settings and media remain protected during source acquisition.", flush=True)
+        previous = auto_update.selected_revision(root) if root.exists() else None
+        cache_root = portable_cache.default_cache_root(target)
         try:
-            choice = portable_cache.resolve_install(portable_cache.default_cache_root(target))
+            try:
+                choice = portable_cache.resolve_install(cache_root)
+                if choice.source != "fresh" or not choice.sha:
+                    raise managed_fetch.FetchError("no fresh official candidate")
+                if previous and previous != choice.sha and not managed_fetch.is_forward(
+                    previous, choice.sha, raise_rate_limit=True
+                ):
+                    raise managed_fetch.FetchError("Latest candidate is not a verified forward update.")
+                stage, tip = choice.tree.resolve(), choice.sha
+                transport = "GitHub HTTPS archive"
+            except managed_fetch.RateLimitError as limited:
+                import installer_git
+                print(f"SmoothCast: {limited}.", flush=True)
+                print("SmoothCast: trying isolated official HTTPS Git transport; no GitHub account required.", flush=True)
+                try:
+                    stage, tip = installer_git.acquire(cache_root / portable_cache.TREES, previous,
+                                                       report=lambda msg: print(f"SmoothCast: {msg}", flush=True))
+                except managed_fetch.FetchError as fallback:
+                    raise managed_fetch.FetchError(
+                        f"{limited}; Git fallback failed ({fallback}). "
+                        "Retry after the quota resets, or install Git if unavailable."
+                    ) from fallback
+                transport = "official HTTPS Git"
         except managed_fetch.FetchError as exc:
             raise RuntimeError(
                 f"Cannot confirm latest official develop ({exc}); "
                 "installation and running node left unchanged."
             ) from exc
-        if choice.source != "fresh" or not choice.sha:
-            raise RuntimeError("Cannot confirm latest official develop; installation and running node left unchanged.")
-        stage, tip = choice.tree.resolve(), choice.sha
         managed_fetch.verify_stage(stage, tip)
+        print(f"SmoothCast: verified source {tip[:12]} via {transport}.", flush=True)
         install_location.validate_destination(stage, root)
         if registered is not None and registered.resolve() != root.resolve():
             if install_location.boot_service_registered(registered):
                 raise RuntimeError("Disable the old registered boot service before changing installation directory.")
-        previous = auto_update.selected_revision(root) if root.exists() else None
-        if previous and previous != tip and not managed_fetch.is_forward(previous, tip):
-            raise RuntimeError("Latest candidate is not a verified forward update.")
         persistent = install_location.boot_service_registered(root)
         primaries = launch.gui_instances(all_installations=True)
         print("SmoothCast: recognised primary processes: " +
@@ -156,6 +177,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         with install_location.update_lock(root):
             if stop_first and not clean and not explicit_launch._stop(root, stage, *extra_roots):
                 raise RuntimeError("Could not safely stop prior SmoothCast processes; installation unchanged.")
+            print("SmoothCast: installing verified sources and preparing the application runtime.", flush=True)
             explicit_launch._install(root, stage, target, tip, clean_runtime=clean)
             if auto_update.selected_revision(root) != tip:
                 raise RuntimeError("Installed launcher does not select the requested develop revision.")
@@ -182,6 +204,7 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             env["SMOOTHCAST_LAN_OFFER_DONE"] = "1"
         if yes:
             env["SMOOTHCAST_INSTALL_NONINTERACTIVE"] = "1"
+        print("SmoothCast: starting the installed WebUI and checking the exact running revision.", flush=True)
         result = subprocess.run([sys.executable, str(root / "sc.py"), *launch_args],
                                 cwd=root, env=env, timeout=240, check=False)
         if result.returncode:
