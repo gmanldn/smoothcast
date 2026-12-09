@@ -6,10 +6,9 @@ names; the lookup bridge and local-file art stay there.
 """
 from __future__ import annotations
 
-import re
 import time
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from external_art_policy import canonical_external_art as canonical_external_art
 
 MAX_ART_BYTES = 1_572_864
 
@@ -33,33 +32,6 @@ class ExternalCover(NamedTuple):
     year: int | None
     receiver: str
     query: tuple | None = None
-
-
-def canonical_external_art(url: object) -> str | None:
-    """Only fixed image-CDN paths; strip all query strings and reject credentials."""
-    if not isinstance(url, str) or len(url) > 2048:
-        return None
-    try:
-        parts = urlsplit(url)
-        host = parts.hostname
-        if (parts.scheme != "https" or not host or parts.netloc != host
-                or parts.username or parts.password or parts.port is not None):
-            return None
-    except ValueError:
-        return None
-    if host == "i.ytimg.com":
-        match = re.fullmatch(r"/vi/([A-Za-z0-9_-]{11})/(?:default|mqdefault|hqdefault|sddefault|maxresdefault|[0-3])\.jpg", parts.path)
-        if match:
-            return f"https://i.ytimg.com/vi/{match.group(1)}/hqdefault.jpg"
-    if host == "image.tmdb.org":
-        match = re.fullmatch(r"/t/p/(?:w185|w342|w500|w780|original)/([A-Za-z0-9_-]{1,160}\.jpg)", parts.path)
-        if match:
-            return f"https://image.tmdb.org/t/p/w500/{match.group(1)}"
-    if host == "static.tvmaze.com" and re.fullmatch(
-            r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/[0-9]{1,10}/[0-9]{1,12}\.jpg",
-            parts.path):
-        return f"https://static.tvmaze.com{parts.path}"
-    return None
 
 
 def external_art_url(info: dict) -> str | None:
