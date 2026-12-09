@@ -365,10 +365,11 @@ let dialogue=null;
 const captionTracks=()=>Array.from(video.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
 function dialogueOwns(d){return d&&d.token===epoch&&video.getAttribute("src")===d.src}
 function dialogueModes(d){return d.modes.every(([track,mode])=>track.mode===mode)}
-function endDialogue(restore=true){
+function endDialogue(){
   const d=dialogue;dialogue=null;
   if(!d)return;
-  if(restore&&dialogueOwns(d)&&d.track&&dialogueModes(d))d.track.mode=d.before;
+  // Release only the temporary mode we still own; preserve user changes to every track.
+  if(dialogueOwns(d)&&d.track&&d.track.mode==="showing"&&captionTracks().includes(d.track))d.track.mode=d.before;
 }
 function replayDialogue(){
   if(!localTransportLive()||!metadataReady||video.seeking||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(video.currentTime)||video.currentTime<=0)return;
@@ -398,7 +399,7 @@ video.addEventListener("timeupdate",()=>{
   if(dialogue&&(!dialogueOwns(dialogue)||!dialogue.pending&&video.currentTime>=dialogue.end))endDialogue();
 });
 video.addEventListener("ended",()=>endDialogue());
-video.textTracks?.addEventListener("change",()=>{if(dialogue&&!dialogueModes(dialogue))endDialogue(false)});
+video.textTracks?.addEventListener("change",()=>{if(dialogue&&!dialogueModes(dialogue))endDialogue()});
 video.textTracks?.addEventListener("addtrack",()=>endDialogue());
 video.textTracks?.addEventListener("removetrack",()=>endDialogue());
 video.addEventListener("playing",()=>{
