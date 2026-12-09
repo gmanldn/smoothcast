@@ -936,3 +936,82 @@ def test_metadata_enrichment_preserves_retry_and_painted_cover():
             assert page.evaluate("calls.length") == 3
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_local_transport_reports_metadata_buffering_and_seek_state():
+    """Drive the real component with deterministic browser media events, no receivers."""
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(local.HTML)
+            page.evaluate("""() => {
+                const video=document.getElementById("localPreviewVideo");
+                const state={paused:false,ended:false,error:null,seeking:false,
+                             readyState:4,duration:120,currentTime:20};
+                for(const key of Object.keys(state)){
+                    Object.defineProperty(video,key,{get:()=>state[key],
+                        set:value=>state[key]=value,configurable:true});
+                }
+                video.play=async()=>{};
+                video.pause=()=>{state.paused=true};
+                video.load=()=>{};
+                window.calls=[];
+                window.fetch=async url=>{
+                    calls.push(url);
+                    return {status:200,json:async()=>({ok:true,generation:"a".repeat(64),mime:"audio/wav"})};
+                };
+                window.drive=(changes,event)=>{
+                    Object.assign(state,changes);
+                    video.dispatchEvent(new Event(event));
+                    return document.getElementById("localPreviewStatus").textContent;
+                };
+                window.keySeek=()=>{
+                    video.dispatchEvent(new KeyboardEvent("keydown",{
+                        key:"ArrowRight",bubbles:true,cancelable:true}));
+                    return state.currentTime;
+                };
+            }""")
+            page.add_script_tag(content=local.SCRIPT)
+            page.evaluate("""scLocalPreview.update({active:false,
+                queue:[{id:"a",title:"Synthetic",media_kind:"audio"}]},"auth")""")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("document.getElementById('localPreviewVideo').hasAttribute('src')")
+            assert page.locator("#localPreviewForward").is_disabled()
+            assert page.locator("#localPreviewBack").is_disabled()
+            assert page.evaluate("keySeek()") == 20
+            page.evaluate("drive({},'loadedmetadata')")
+            assert page.locator("#localPreviewForward").is_enabled()
+            assert page.evaluate("keySeek()") == 30
+            cases = [
+                ("drive({},'playing')", "Playing here"),
+                ("drive({readyState:2},'waiting')", "Buffering here"),
+                ("drive({readyState:4},'playing')", "Playing here"),
+                ("drive({},'stalled')", "Playing here"),
+                ("drive({readyState:2},'stalled')", "Buffering here"),
+                ("drive({seeking:true},'seeking')", "Seeking here"),
+                ("drive({},'waiting')", "Seeking here"),
+                ("drive({seeking:false},'seeked')", "Buffering here"),
+                ("drive({readyState:4},'playing')", "Playing here"),
+                ("drive({paused:true,seeking:true},'seeking')", "Seeking here"),
+                ("drive({seeking:false},'seeked')", "Paused here"),
+                ("drive({readyState:2},'waiting')", "Paused here"),
+                ("drive({paused:false,readyState:4},'playing')", "Playing here"),
+                ("drive({seeking:true},'seeking')", "Seeking here"),
+                ("drive({seeking:false},'seeked')", "Playing here"),
+            ]
+            for expression, expected in cases:
+                assert page.evaluate(expression).startswith(expected), expression
+            page.evaluate("drive({ended:true},'ended')")
+            assert page.evaluate("drive({readyState:2},'waiting')").startswith("Finished here")
+            page.locator("#localPreviewStop").click()
+            stopped = page.locator("#localPreviewStatus").text_content()
+            assert page.evaluate("drive({ended:false,paused:false},'waiting')") == stopped
+            assert page.evaluate("calls") == ["/api/media/a?preview=1"]
+        finally:
+            browser.close()
