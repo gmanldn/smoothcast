@@ -47,12 +47,14 @@ def context_fingerprint(root: Path) -> str:
 
 
 
-def hosted_repository_fingerprint(idx: imp.Index) -> str | None:
+def hosted_repository_fingerprint(idx: imp.Index, *, include_indexed: bool = True) -> str | None:
     """Supplemental input identity for a clean, immutable hosted checkout.
 
     Hash every tracked path and mode (collection topology), plus the blob
-    identity of every file outside the Python index. Verify that the index
-    corresponds to the exact Git tree. A missing or uncertain input is a miss.
+    identity of every file outside the Python index. By default also hash
+    every indexed file: only separately proven dependency completeness may
+    opt into the narrower fingerprint. Verify the index and actual working
+    bytes against the exact Git tree. Unknown input identity is a miss.
     This is NOT a complete reuse key or permission to skip a test: dynamic
     dependencies, execution environment and positive receipts need separate
     proof. Ignored/generated runtime inputs are not represented by this hash.
@@ -97,18 +99,19 @@ def hosted_repository_fingerprint(idx: imp.Index) -> str | None:
                 return None
             seen.add(rel)
             expected = blob.decode("ascii")
-            if rel in indexed:
-                if idx.blob_of(rel) != expected:
-                    return None
-                content = None  # indexed contents belong in each test's dependency key
-            else:
-                if imp.blob_sha(path) != expected:
-                    return None
-                content = expected
+            # Git status can report clean for transformed checkout bytes
+            # (CRLF, clean filters) or a stale stat cache. Verify raw bytes
+            # even for indexed files, not just the supplied index snapshot.
+            if imp.blob_sha(path) != expected:
+                return None
+            if rel in indexed and idx.blob_of(rel) != expected:
+                return None
+            content = expected if include_indexed or rel not in indexed else None
             rows.append((rel, mode.decode("ascii"), content))
         if not indexed <= seen or git("rev-parse", "HEAD").strip() != head or git(*status_args):
             return None
-        payload = json.dumps(["hosted-repository-v1", sorted(rows)], separators=(",", ":"))
+        payload = json.dumps(["hosted-repository-v2", include_indexed, sorted(rows)],
+                             separators=(",", ":"))
         return hashlib.sha256(payload.encode()).hexdigest()
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, UnicodeError):
         return None
