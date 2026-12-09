@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
-import re
+import ast
 import sys
 from pathlib import Path
 
@@ -82,11 +82,47 @@ def test_the_gate_runs_the_existing_browser_suites_too():
         assert suite in files and (ROOT / suite).is_file(), suite
 
 
+def playwright_driven(source):
+    """Recognise explicit Playwright imports and literal pytest.importorskip calls."""
+    nodes = list(ast.walk(ast.parse(source)))
+    pytest_names, require_names = set(), set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split('.')[0] == 'playwright':
+                    return True
+                if alias.name == 'pytest':
+                    pytest_names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if (node.module or '').split('.')[0] == 'playwright':
+                return True
+            if node.module == 'pytest':
+                require_names.update(alias.asname or alias.name for alias in node.names
+                                     if alias.name == 'importorskip')
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Name) and func.id in require_names
+                or isinstance(func, ast.Attribute) and func.attr == 'importorskip'
+                and isinstance(func.value, ast.Name) and func.value.id in pytest_names):
+            continue
+        arg = node.args[0] if node.args else next(
+            (kw.value for kw in node.keywords if kw.arg == 'modname'), None)
+        if (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                and arg.value.split('.')[0] == 'playwright'):
+            return True
+    return False
+
+
+def browser_suite_paths(root):
+    return {path.relative_to(root).as_posix() for path in root.glob("tests/test_*.py")
+            if playwright_driven(path.read_text(encoding="utf-8"))}
+
+
 def test_every_playwright_suite_is_in_the_major_gate():
     """A new real-browser test file cannot silently stay outside the MAJOR gate."""
-    driving = {str(path.relative_to(ROOT).as_posix()) for path in ROOT.glob("tests/test_*.py")
-               if re.search(r"^\s*(from|import) playwright\b",
-                            path.read_text(encoding="utf-8"), re.MULTILINE)}
+    driving = browser_suite_paths(ROOT)
     assert driving, "no Playwright-driven suites found; the scan is broken"
     missing = driving - set(smoke.gate_files())
     assert not missing, f"add to EXISTING_BROWSER_SUITES: {sorted(missing)}"
