@@ -31,6 +31,22 @@ def test_attach_installed_daemon_and_fence_shutdown(monkeypatch, tmp_path):
     assert owner.handle("queue.add", {"media": "/m/a.wav"})["reason"] == "closing"
 
 
+def test_update_runner_facade_reexports_the_canonical_classes():
+    """#4307: the facade briefly shadowed its own imports with stale copies.
+
+    Splitting the retry/idle wrappers into their own modules (Refs #4123) left the
+    old class bodies behind in ``portal_update_runner``, so the local definitions
+    silently shadowed the imported ones and the daemon wired the wrong type. Class
+    identity, not the printed name, is the contract; a name check would pass.
+    """
+    import portal_persistent_update
+    import update_runner_wrappers
+
+    assert portal_update_runner.PersistentStageRunner is portal_persistent_update.PersistentStageRunner
+    assert portal_update_runner.IdleDaemonRunner is update_runner_wrappers.IdleDaemonRunner
+    assert portal_update_runner.RetryableInitRunner is update_runner_wrappers.RetryableInitRunner
+
+
 def test_daemon_update_reservation_refuses_busy_owner():
     owner = headless_owner.HeadlessOwner()
     owner._load_idle.clear()
