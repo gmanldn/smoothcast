@@ -131,21 +131,23 @@ fit.addEventListener("change",applyPicture);aspect.addEventListener("change",app
 pictureReset.addEventListener("click",resetPicture);
 function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
 function syncControls(){
+  const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
-  controls.hidden=!active;back.disabled=forward.disabled=!seekable;
-  replay.disabled=!seekable||video.ended||!!video.error;
-  picture.hidden=!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0);
+  set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
+  set(replay,"disabled",!seekable||video.ended||!!video.error);
+  set(picture,"hidden",!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0));
   const index=playlist.findIndex(row=>row.id===source?.id);
-  previous.disabled=!active||index<=0;
-  nextItem.disabled=!active||index<0||index>=playlist.length-1;
-  picker.disabled=!(session&&playlist.length&&(!running||active));
-  if(index>=0)picker.value=source.id;
+  set(previous,"disabled",!active||index<=0);
+  set(nextItem,"disabled",!active||index<0||index>=playlist.length-1);
+  set(picker,"disabled",!(session&&playlist.length&&(!running||active)));
+  if(index>=0)set(picker,"value",source.id);
   const speed=String(video.playbackRate);
-  rate.value=rates.has(video.playbackRate)?speed:"";
-  volume.value=String(Math.round(video.volume*100));
-  volumeText.textContent=volume.value+"%";
-  mute.setAttribute("aria-pressed",String(video.muted));
-  mute.textContent=video.muted?"Unmute":"Mute";
+  set(rate,"value",rates.has(video.playbackRate)?speed:"");
+  set(volume,"value",String(Math.round(video.volume*100)));
+  set(volumeText,"textContent",volume.value+"%");
+  const muted=String(video.muted);
+  if(mute.getAttribute("aria-pressed")!==muted)mute.setAttribute("aria-pressed",muted);
+  set(mute,"textContent",video.muted?"Unmute":"Mute");
 }
 function seekLocal(seconds){
   if(!localReady()||!metadataReady||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(seconds))return;
