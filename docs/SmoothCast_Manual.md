@@ -1,10 +1,12 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.6.392 | 5 December 2026**
+**Product guide and technical reference | 2.7.0 preparation | text review 9 December 2026**
 
 **Media Engineered Beautifully - Automatically**
 
-Source snapshot: [63d4e44dd82e72329f29e2a52cdbfa16bd966909](https://github.com/gmanldn/smoothcast/commit/63d4e44dd82e72329f29e2a52cdbfa16bd966909), `develop` at v2.6.392, committed 5 December 2026. PDF: [SmoothCast_Manual.pdf](SmoothCast_Manual.pdf), built from this file by `scripts/build_manual.py`. This edition revises the 2.5 guide for the 2.6 series: the web room is now the primary interface, with a Room pane, a navigable Settings pane and a light site survey; rooms take automatic ports and a portless `smoothcast.local` entry; installed copies update from the web only. Screenshots show the real web room served on loopback with sample titles; no receiver was involved. *Implemented* means the code is present, *verified* means a recorded automated check, and *qualified* means the native or physical scenario was tested.
+**Edition status:** text corrections during 2.7.0 preparation; 2.7.0 is not yet qualified. The source launcher runs a GTK-free daemon and opens the web UI; GTK-era operating instructions and legacy component diagrams are historical. The promoted evidence baseline at review is [2.6.820](https://github.com/gmanldn/smoothcast/actions/runs/48220905596); see [platform status](PLATFORM_STATUS.md) and [release flow](RELEASE_FLOW.md). The previous illustrated edition used commit [63d4e44dd82e](https://github.com/gmanldn/smoothcast/commit/63d4e44dd82e72329f29e2a52cdbfa16bd966909) on 5 December. Its screenshots and [PDF](SmoothCast_Manual.pdf) have not been regenerated. Implemented means code exists; verified means recorded automated evidence; qualified means the relevant exact scenario passed. Physical devices remain separate.
+
+Current planned improvements (not shipped guarantees): upload recovery (#1244), compact Queue add controls (#4347), international identification and artwork (#4173/#4918), Media Smart Upload (#4930), hosted test-result reuse (#4790).
 
 ## PART I — The experience
 
@@ -22,9 +24,9 @@ SmoothCast is a media player, a casting engine and a shared room in one self-hos
 - **Built not to break.** Commands are sequenced and idempotent, a stale or double tap cannot skip a film, and a misbehaving phone, screen or receiver cannot interrupt what is playing.
 - **It stays yours.** Everything runs on your own network and is never reachable from the internet. Free software under GPL-3.0-or-later, with every feature included.
 
-| 0 | 1 | 8 | 1,061 |
+| 0 | 1 | 8 | Automated |
 | --- | --- | --- | --- |
-| accounts, cloud services or guest installs | computer runs the app; every other device uses a browser | browser screens or speakers per room, beside your Cast and DLNA receivers | automated test modules guard the build, all runnable without a television |
+| accounts, cloud services or guest installs | computer runs the app; every other device uses a browser | browser screens or speakers per room, beside your Cast and DLNA receivers | regression coverage without a television |
 
 Sources: README.md; docs/PRODUCT.md; docs/VISION.md; LICENSE
 
@@ -36,7 +38,7 @@ Sources: README.md; docs/PRODUCT.md; docs/VISION.md; LICENSE
 
 #### Install and open
 
-Download the repository ZIP, extract it, open a terminal in that folder and run `python3 sc.py` (on Windows, `py -3 sc.py`). The first run prepares an isolated runtime and a registered installation; it needs network access and may ask your package manager for GTK4, libadwaita and FFmpeg. An interactive install ends by opening the web room and printing its address on your network. Later runs simply open the app. `python3 sc.py --version` reports the version without starting anything.
+Download the repository ZIP, extract it, open a terminal in that folder and run `python3 sc.py` (on Windows, `py -3 sc.py`). The first run prepares an isolated runtime and a registered installation; it needs network access and may ask your package manager for native media dependencies such as FFmpeg. An interactive install ends by opening the web room and printing its address on your network. Later runs simply open the app. `python3 sc.py --version` reports the version without starting anything.
 
 #### Try it without a television
 
@@ -383,12 +385,12 @@ Sources: README.md; docs/ERRORS.md; docs/WEB_TRANSFER_JOURNEY.md; docs/UPDATE_AR
 
 *An honest account of what is built, what is checked and what still needs real hardware.*
 
-| Area | State at v2.6.392 |
+| Area | Status (9 December text review) |
 | --- | --- |
 | Desktop player, Google Cast casting, audio processing, subtitles | Implemented on Linux, the working reference platform |
 | Shared web room, uploads, Up Next, browser screens, Room survey, Settings navigation | Implemented; verified by loopback tests and an opt-in headless-browser journey |
 | Portless `smoothcast.local`, automatic 666-series ports | Implemented on Linux with an explicit-consent helper; native check from a second device pending; macOS and Windows unqualified |
-| Headless daemon as the default launch, GTK removal | Decided and under way (#2007); the desktop window still hosts the room today |
+| Headless daemon as the default launch, GTK removal | Headless daemon is the default; GTK runtime and native fallback retired (#2007); exact 2.7.0 qualification outstanding |
 | DLNA / UPnP playback | Beta; automated protocol tests only |
 | Mesh discovery, shared library, range streaming | Implemented; on by default on a private LAN |
 | YouTube and open-torrent acquisition | Implemented; off by default; live provider qualification open (#588) |
@@ -412,11 +414,11 @@ Sources: docs/PLATFORM_STATUS.md; docs/DEVICE_COMPATIBILITY.md; docs/PACKAGING.m
 
 #### Runtime
 
-Python 3.10+, FFmpeg 5.0+ and, while the desktop window still hosts the room, GTK4/libadwaita (`ffmpeg`, `ffprobe`, `ffplay`) and the catt Google Cast backend. The web room uses only the Python standard-library HTTP server; no web framework is added. The page, styles and scripts are served locally with no external assets.
+Python 3.10+, FFmpeg 5.0+ (`ffmpeg`, `ffprobe`, `ffplay`) and the Cast backend. GTK is not a runtime requirement. The web room uses only the Python standard-library HTTP server; no web framework is added. The page, styles and scripts are served locally with no external assets.
 
 #### Thread ownership
 
-GTK owns the window, the queue and room mutations. Web actions are marshalled onto the GTK thread; status reads never wait for it. Blocking work runs in bounded daemon worker domains and returns through one coalescing GLib dispatcher (up to 64 callbacks per idle source). A full queue rejects with an actionable message instead of blocking the interface.
+The daemon owns receiver, queue and room authority. Web actions pass through the owner scheduler; bounded worker domains isolate blocking operations from the interactive path. A full queue rejects with an actionable message instead of blocking the interface.
 
 | Domain | Workers | Waiting | Work |
 | --- | --- | --- | --- |
@@ -447,7 +449,7 @@ Sources: README.md; docs/INVARIANTS.md; docs/ASYNC_WORKERS.md; docs/agents/archi
 
 #### Preflight
 
-A bounded `ffmpeg -version` check runs off the GTK thread before any existing receiver is stopped. FFprobe metadata is cached while file size and modification time match. On the first cast of an MKV, a 0.8-second sample is decoded with the selected audio track and subtitle filter, encoded privately and verified to contain real frames; this can add up to 20 seconds once per unchanged film. A failed preflight sends no cast command.
+A bounded `ffmpeg -version` check runs off the interactive path before any existing receiver is stopped. FFprobe metadata is cached while file size and modification time match. On the first cast of an MKV, a 0.8-second sample is decoded with the selected audio track and subtitle filter, encoded privately and verified to contain real frames; this can add up to 20 seconds once per unchanged film. A failed preflight sends no cast command.
 
 #### Direct play and conversion
 
@@ -557,7 +559,7 @@ The headless room scans Cast and DLNA independently of any open browser. The sca
 
 #### Reads and events
 
-`GET /api/status` serves a versioned snapshot published by the GTK thread, with `snapshot_age_ms`. `/api/events` is a Server-Sent Events stream with `epoch:sequence` IDs; on reconnect the participant's own missed events are replayed and a full snapshot always follows. Polling remains as a fallback.
+`GET /api/status` serves a versioned snapshot published by the daemon, with `snapshot_age_ms`. `/api/events` is a Server-Sent Events stream with `epoch:sequence` IDs; on reconnect the participant's own missed events are replayed and a full snapshot always follows. Polling remains as a fallback.
 
 #### Limits
 
@@ -930,13 +932,13 @@ Sources: docs/PACKAGING.md; docs/PLATFORM_STATUS.md; docs/DEVICE_COMPATIBILITY.m
 
 #### Headless by rule
 
-Routine tests never launch the real window, steal desktop focus or contact a real receiver. Pytest marks its subprocesses with a GUI-refusal flag, and the normal launcher refuses `--self-test` before bootstrap. GTK widget checks run only inside a private Xvfb session with isolated home, XDG and D-Bus (`scripts/test_gui_isolated.py`, `scripts/gui_checks.py`).
+Routine tests never launch the real window, steal desktop focus or contact a real receiver. Pytest marks its subprocesses with a GUI-refusal flag, and the normal launcher refuses `--self-test` before bootstrap. The current browser suite runs in isolated Chromium with loopback fake receivers; retired GTK widget tooling is historical.
 
 #### Layers
 
 | Layer | What it uses |
 | --- | --- |
-| Portable suite (1,061 test modules) | Fake receivers, synthetic media, loopback HTTP, fake clocks |
+| Portable suite | Fake receivers, synthetic media, loopback HTTP, fake clocks |
 | Google Cast protocol fake | An in-process CASTV2 receiver (`fakecast`) |
 | Mesh simulator | Deterministic network and clock, with budget assertions |
 | Real-FFmpeg lane | Synthetic clips through actual filters and encoders |
@@ -974,7 +976,7 @@ Sources: docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md;
 
 #### Snapshot
 
-This edition describes `develop` at v2.6.392, commit `63d4e44dd82e72329f29e2a52cdbfa16bd966909`, committed 5 December 2026 at 09:13:46 UTC. It revises the 2.5.56 edition from the repository's documentation and the changes since; constants carried over from the earlier edition were not re-measured and the source is authoritative where they differ. Ticket numbers refer to github.com/gmanldn/smoothcast.
+The illustrated source edition described develop v2.6.392. This 9 December text review corrects the headless architecture, qualification and planned requirements; rebuild PDF and loopback screenshots after the exact release. Source and live issue evidence remain authoritative.
 
 #### Licence
 
