@@ -346,8 +346,8 @@ class MeshLoop:
                         return
                     with self._lock:
                         # Always allow one routine timer per turn. Yield the
-                        # remaining batch on urgent admission or time budget.
-                        if index and (self._urgent or time.monotonic() >= deadline):
+                        # remaining batch on priority admission or time budget.
+                        if index and (self._urgent or self._completions or time.monotonic() >= deadline):
                             break
                         if not self._heap or self._heap[0][0] > now:
                             break
