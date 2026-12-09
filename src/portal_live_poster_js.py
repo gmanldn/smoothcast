@@ -9,10 +9,13 @@ from __future__ import annotations
 SETTLE_MS = 250
 RETRY_MS = 500
 MAX_TRIES = 8
+# External receiver art plus catalogue fallback can take over 20 seconds.
+# Twelve linear 500ms pending attempts span 33 seconds; scrub remains at eight.
+COVER_MAX_TRIES = 12
 SCRIPT = r"""
 (function(){
 "use strict";
-const SETTLE=__SETTLE__,RETRY=__RETRY__,MAX_TRIES=__TRIES__,TIMEOUT=5000,MAX_FRAME=262144,MAX_ART=1572864;
+const SETTLE=__SETTLE__,RETRY=__RETRY__,MAX_TRIES=__TRIES__,COVER_MAX_TRIES=__COVER_TRIES__,TIMEOUT=5000,MAX_FRAME=262144,MAX_ART=1572864;
 const fig=document.getElementById("livePoster")||document.createElement("figure");
 fig.id="livePoster";fig.hidden=true;fig.dataset.kind="";fig.replaceChildren();
 fig.setAttribute("role","img");fig.setAttribute("aria-label","Preview");
@@ -84,7 +87,7 @@ async function lpFetchCover(){
       const result=await r.json();
       if(!current())return;
       if(r.status===202&&result?.pending===true){
-        again=++coverTries<MAX_TRIES;if(!again)lpMissingCover();
+        again=++coverTries<COVER_MAX_TRIES;if(!again)lpMissingCover();
       }else lpMissingCover();
       return;
     }
@@ -192,4 +195,4 @@ window.scLivePoster={
   _debug(){return {key,kind:fig.dataset.kind,frameToken,coverToken,frame:!!frameFlight,cover:!!coverFlight}}
 };
 })();
-""".replace("__SETTLE__", str(SETTLE_MS)).replace("__RETRY__", str(RETRY_MS)).replace("__TRIES__", str(MAX_TRIES))
+""".replace("__SETTLE__", str(SETTLE_MS)).replace("__RETRY__", str(RETRY_MS)).replace("__TRIES__", str(MAX_TRIES)).replace("__COVER_TRIES__", str(COVER_MAX_TRIES))
