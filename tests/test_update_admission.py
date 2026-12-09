@@ -67,3 +67,52 @@ def test_unreadable_activity_refuses_the_restart_and_is_logged(monkeypatch):
     assert not gate.reserve(broken)
     assert logged == ["runtime.background_job_failed"]
     assert gate.reserve(lambda: False)  # the failed reservation was released
+
+
+def test_only_explicit_false_allows_idle_reservation():
+    gate = update_admission.Admission()
+    work = gate.wrap(lambda: "fenced")(lambda: "admitted")
+
+    class Remote:
+        busy = False
+
+        def update_busy(self):
+            return self.busy
+
+    remote = Remote()
+    gate.register_probe(remote.update_busy)
+    for ambiguous in (None, 0, "", [], {}, True, "unknown"):
+        assert not gate.reserve(lambda: ambiguous)
+        assert work() == "admitted"
+        remote.busy = ambiguous
+        assert not gate.reserve(lambda: False)
+        assert work() == "admitted"
+        remote.busy = False
+    assert gate.reserve(lambda: False)
+    assert work() == "fenced"
+    gate.release()
+    assert work() == "admitted"
+
+
+def test_probe_and_logging_failure_cannot_strand_admission(monkeypatch):
+    import error_log
+
+    def failed(*args, **kwargs):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(error_log, "log", failed)
+    gate = update_admission.Admission()
+
+    class Remote:
+        def update_busy(self):
+            return failed()
+
+    remote = Remote()
+    gate.register_probe(remote.update_busy)
+    assert not gate.reserve(lambda: False)
+    assert gate.wrap(lambda: False)(lambda: True)()
+    # Weak probe registration must not retain a retired service.
+    del remote
+    assert not gate.reserve(failed)
+    assert gate.reserve(lambda: False)
+    gate.release()

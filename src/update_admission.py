@@ -47,15 +47,24 @@ class Admission:
                 return False
             self._reserved = True
             probes = [ref() for ref in self._probes]
+        admitted = False
         try:
-            if not busy() and not any(probe() for probe in probes if probe is not None):
-                return True
+            # Only an explicit idle result is proof. Unknown, malformed and
+            # falsey non-boolean values must not authorise an update restart.
+            admitted = (busy() is False and
+                        all(probe() is False for probe in probes if probe is not None))
+            return admitted
         except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
-            import error_log
-            error_log.log("Update admission could not read activity; treating the room as busy",
-                          exc_info=True, code="runtime.background_job_failed")
-        self.release()
-        return False
+            try:
+                import error_log
+                error_log.log("Update admission could not read activity; treating the room as busy",
+                              exc_info=True, code="runtime.background_job_failed")
+            except Exception:  # noqa: BLE001 - diagnostics cannot strand the admission fence
+                pass
+            return False
+        finally:
+            if not admitted:
+                self.release()
 
     def release(self):
         with self._lock:
