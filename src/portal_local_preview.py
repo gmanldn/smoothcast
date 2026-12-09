@@ -121,7 +121,7 @@ fit.addEventListener("change",applyPicture);aspect.addEventListener("change",app
 pictureReset.addEventListener("click",resetPicture);
 function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
 function syncControls(){
-  const active=localReady(),seekable=active&&Number.isFinite(video.duration)&&video.duration>0;
+  const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
   controls.hidden=!active;back.disabled=forward.disabled=!seekable;
   picture.hidden=!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0);
   const index=playlist.findIndex(row=>row.id===source?.id);
@@ -137,7 +137,7 @@ function syncControls(){
   mute.textContent=video.muted?"Unmute":"Mute";
 }
 function seekLocal(seconds){
-  if(!localReady()||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(seconds))return;
+  if(!localReady()||!metadataReady||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(seconds))return;
   try{video.currentTime=Math.max(0,Math.min(video.duration,seconds))}catch(_){}
 }
 rate.addEventListener("change",()=>{
@@ -333,11 +333,27 @@ video.addEventListener("loadedmetadata",()=>{
   if(!wantsPlayback)note("Paused here · drag the local timeline to inspect a frame");
 });
 video.addEventListener("play",()=>{if(localReady()&&!video.paused)wantsPlayback=true});
-video.addEventListener("playing",()=>{if(localReady()&&!video.paused)note("Playing here · TV unchanged")});
+function localTransportLive(){return localReady()&&!video.ended&&!video.error}
+video.addEventListener("playing",()=>{
+  if(localTransportLive()&&!video.paused&&!video.seeking)note("Playing here · TV unchanged");
+});
 video.addEventListener("pause",()=>{
-  if(localReady()&&video.paused&&!video.ended&&!video.error){
+  if(localTransportLive()&&video.paused){
     wantsPlayback=false;note("Paused here · drag the local timeline to inspect a frame");
   }
+});
+for(const event of ["waiting","stalled"])video.addEventListener(event,()=>{
+  if(localTransportLive()&&!video.paused&&!video.seeking&&video.readyState<3)
+    note("Buffering here · TV unchanged");
+});
+video.addEventListener("seeking",()=>{
+  if(localTransportLive()&&metadataReady&&video.seeking)note("Seeking here · TV unchanged");
+});
+video.addEventListener("seeked",()=>{
+  if(!localTransportLive()||!metadataReady||video.seeking)return;
+  if(video.paused)note("Paused here · drag the local timeline to inspect a frame");
+  else if(video.readyState<3)note("Buffering here · TV unchanged");
+  else note("Playing here · TV unchanged");
 });
 video.addEventListener("ended",()=>{
   if(!localReady()||!video.ended)return;
