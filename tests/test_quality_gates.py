@@ -39,8 +39,8 @@ class QualityGateTests(unittest.TestCase):
     def test_policy_files_exist_and_point_at_the_issue_workflow(self):
         self.assertIn("docs/ISSUES.md", read("CONTRIBUTING.md"))
         self.assertIn("security/advisories/new", read("SECURITY.md"))
-        template = read(".github/PULL_REQUEST_TEMPLATE.md")
-        for field in ("Verification class", "Real device", "Isolated GTK"):
+        template = read(".github/pull_request_template.md")
+        for field in ("Verification class", "Real device", "Isolated GTK", "sc-test-impact-v1"):
             self.assertIn(field, template)
 
 
