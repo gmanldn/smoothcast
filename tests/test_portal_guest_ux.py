@@ -334,6 +334,7 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
     recovery = _fn("renderRecoveryStrip") + _fn("cancelRecoveryNotice")
+    smart_reset = _fn("resetSmartUpload") + _fn("syncSmartUpload")
     assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
     assert 'id="queueHeading" tabindex="-1"' in portal._HTML
     assert '">Queue</h2>' in portal._HTML
@@ -365,6 +366,10 @@ const pendingControls={clear(){}};const roomEvents={stop(){}};
 function syncRemoteWakeLock(){}
 function resetUploadBatch(){}
 function showError(id,msg){$(id).textContent=msg}
+let smartTransfer={id:"previous-upload"},smartPaused=false,smartRunning=false;
+Object.assign(elements,{smartUploadFiles:{value:"file",files:[]},smartUploadProgress:{value:60},
+ smartUploadStatus:{textContent:"Uploading"},smartUploadStart:{disabled:false,textContent:"Resume"},
+ smartUploadPause:{hidden:false},smartUploadForget:{hidden:false}});
 """
     scenario = r"""
 showJoinedRoom();
@@ -386,8 +391,14 @@ assert.equal(recoveryNoticeTimer,null);
 assert.equal(recoveryNoticeEpoch,1);
 assert.equal(recoveryNoticeReason,"");
 assert.equal(recoveryNoticeError,"");
+assert.equal(smartTransfer,null);
+assert.equal(smartPaused,true);
+assert.equal(elements.smartUploadFiles.value,"");
+assert.equal(elements.smartUploadProgress.value,0);
+assert.equal(elements.smartUploadStart.disabled,true);
+assert.equal(elements.smartUploadForget.hidden,true);
 """
-    subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + recovery + scenario,
+    subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + recovery + smart_reset + scenario,
                    check=True, text=True, timeout=30)
 
 
