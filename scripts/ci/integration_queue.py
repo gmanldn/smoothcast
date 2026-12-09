@@ -11,6 +11,7 @@ import re
 import random
 import socket
 import subprocess
+import review_handoff
 import tempfile
 import time
 import uuid
@@ -554,6 +555,9 @@ def integrate(number, apply, holder=None):
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
+    # Trusted, advisory audit of the actual candidate, before publication.
+    # The existing lease, source and hosted-identity fences remain authoritative.
+    review_handoff.report(number, base, candidate)
     if candidate != head:
         if inspect(number)["headRefOid"] != head:
             raise Refused("PR head changed before publication; preserve branch")
@@ -836,7 +840,8 @@ def sweep(apply, limit, holder=None, rows=None):
 REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
-    "ship_patch.py", "tmp_clean.py", "temp_base.py"))
+    "ship_patch.py", "tmp_clean.py", "temp_base.py",
+    "review_handoff.py", "review_tripwires.py", "test_impact_gate.py"))
 
 
 def require_current_runtime(base):
