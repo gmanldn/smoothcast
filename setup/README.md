@@ -12,6 +12,8 @@ Internet access and OS-native administrator approval may be necessary.
 | macOS Intel/Apple Silicon | `bash setup/macsetup.sh` | `~/Applications/smoothcast` | Homebrew |
 | Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (interactive setup and launch) | `%LOCALAPPDATA%\Programs\smoothcast` | PowerShell + MSYS2 UCRT64 |
 
+**Current runtime (9 December 2026):** the canonical `sc.py` starts or attaches to the windowless daemon and opens the browser. No GTK runtime or native-window fallback is required. Default application folder basename is exactly `smoothcast` on every platform; explicitly selected custom paths are preserved. Older GUI notes below are historical where inconsistent with the current launcher. See [platform evidence](../docs/PLATFORM_STATUS.md).
+
 ### Unified operator installer (owner #3841)
 
 Once Python 3.10+ is available, run `python3 sc.py --install` (Windows:

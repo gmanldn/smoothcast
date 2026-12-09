@@ -1,7 +1,6 @@
 # SmoothCast architecture — open the relevant module
 
-SmoothCast is Python 3.10+ with GTK4/libadwaita, FFmpeg, Chromecast (`catt`)
-and DLNA. Ordinary tests do not import GTK.
+SmoothCast uses Python 3.10+, FFmpeg, Cast and DLNA, with a GTK-free daemon and one browser UI. Current entry points: `sc.py`, `setup/launch.py`, `src/sc_core_daemon.py`, `src/sc_core_steps.py`, `src/headless_owner.py`, `src/headless_portal.py`, `src/portal.py`. See [Mesh2 lifecycle](../MESH2_LIFECYCLE.md).
 
 <!-- invariant: INV-009 -->
 
@@ -10,11 +9,11 @@ and DLNA. Ordinary tests do not import GTK.
 The 24 November owner UX directive, acceptance rules and orchestration
 constraints are in [preferences](preferences.md#ux-and-orchestration).
 
-## GTK window: seven smaller modules
+## GTK window: seven smaller modules (historical pre-cutover map)
 
 <!-- invariant: INV-011 -->
 
-Main GTK entry point: `src/cast_control.py`; `MainWindow` inherits:
+Historical entry point and mixin map; retained for old commits and invariant traceability only. Do not implement new code against deleted modules; consult current source and the lifecycle map.
 
 | Concern | Module |
 | --- | --- |

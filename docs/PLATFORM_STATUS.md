@@ -1,29 +1,31 @@
 # Platform status
 
-Status recorded **21 November 2026** for SmoothCast commit
-[`abffb94`](https://github.com/gmanldn/smoothcast/commit/abffb9494b4b655da5a3371e579eaa4a58de8826).
-Passing CI verifies the listed automated checks; it does not qualify native GUI
-playback or receiver interoperability.
+Evidence snapshot: **9 December 2026**, promoted `test` version **2.6.820**,
+commit [a1522548ba5d](https://github.com/gmanldn/smoothcast/commit/a1522548ba5dddfcc60a38f36fcf6ddfce0fc5a7),
+[qualification run 48220905596](https://github.com/gmanldn/smoothcast/actions/runs/48220905596),
+attempt 1. This is not qualification of 2.7.0 or any newer develop head.
 
-| Platform | Automated evidence | Native desktop and real-cast status |
+| Platform | Exact automated evidence | Physical/native package evidence |
 | --- | --- | --- |
-| Linux: Debian 13, x86_64 workbench; Ubuntu 24.04 CI | Verify SmoothCast [run 44878517277](https://github.com/gmanldn/smoothcast/actions/runs/44878517277) passed the Linux portable regression, media-integration, setup-contract, and installed-artifact jobs. | **Unverified.** No native GUI or receiver test was run for this qualification matrix. |
-| macOS 15 runner | Verify SmoothCast [run 44878517277](https://github.com/gmanldn/smoothcast/actions/runs/44878517277) passed the portable regression, setup-contract, and installed-artifact jobs on `macos-15`. | **Unverified.** CI does not launch the native app or cast to a real receiver. |
-| Windows 2025 runner | Verify SmoothCast [run 44878517277](https://github.com/gmanldn/smoothcast/actions/runs/44878517277) passed the portable regression, setup-contract, and installed-artifact jobs on `windows-2025`. | **Unverified.** CI does not launch the native app or cast to a real receiver. |
+| Ubuntu 24.04 | Native regression: 19,811 cases, 411 skipped, zero failures/errors; exit 0. Setup and installed wheel passed. | Physical receiver and native package lifecycle not established by this run. |
+| Windows 2025 | Native regression: 19,808 cases, 1,011 skipped, zero failures/errors; exit 0. Setup and installed wheel passed. | Physical receiver and native package lifecycle not established by this run. |
+| macOS 15 | Setup and installed wheel passed; native regression is advisory under owner #4754 for 2.7.0 preparation and exact 2.7.0. | No native full-suite pass asserted here; physical receiver unverified. |
+
+All eight browser shards and both Linux portable Python 3.10/3.13 suites
+passed in this qualification. The native macOS exception expires at 2.7.1;
+it is not a general waiver. Native regression skips are not proof of the
+skipped cases. See [release flow](RELEASE_FLOW.md) for mandatory gates.
 
 ## Remaining qualification work
 
-Issue [#209](https://github.com/gmanldn/smoothcast/issues/209) remains open.
-Its native checks need macOS and Windows desktop sessions plus a real
-Chromecast, and Linux GUI/device checks need an explicitly scoped receiver
-session. The current host is Debian Linux; those native sessions and a receiver
-were not available for this run. Portable CI must not be reported as GUI,
-network-discovery, or Chromecast playback evidence.
+2.7.0 must be allocated and qualified at its own exact SHA before CI promotes
+it to `test`. Hardware interoperability remains tracked in #208/#209; fake
+receiver and loopback browser evidence is not real-TV evidence. The owner
+does not require missing physical equipment to block 2.7.0. See
+[device compatibility](DEVICE_COMPATIBILITY.md).
 
-The matrix above records runner-level evidence only. Add dated rows with the
-OS version, architecture, SmoothCast commit, named receiver and per-scenario
-results after a native qualification run. Keep receiver protocol compatibility
-in [Device compatibility](DEVICE_COMPATIBILITY.md).
+The older packaging and encoder evidence below retains its original dates
+and scope; it must not be attributed to the current candidate.
 
 ## Windows MSI evidence (#535)
 
