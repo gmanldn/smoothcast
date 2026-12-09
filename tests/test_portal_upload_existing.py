@@ -354,3 +354,44 @@ def test_exact_digest_lookup_requires_durable_owned_content(tmp_path):
         assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
     finally:
         uploads.close()
+
+
+def test_exact_digest_restart_requires_reverification_before_reuse(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+
+    root = tmp_path / "uploads"
+    digest = hashlib.sha256(DATA).hexdigest()
+    original = portal_uploads.UploadManager(root)
+    try:
+        uid = original.create("owner", "original.mkv", len(DATA))["id"]
+        original.append("owner", uid, f"bytes 0-{len(DATA) - 1}/{len(DATA)}",
+                        len(DATA), BytesIO(DATA))
+        original.finalize("owner", uid, queue_only=False)
+        original.finish_dispatch("owner", uid, accepted=True)
+        meta = root / f"{uid}.upload.json"
+        saved = json.loads(meta.read_text())
+        del saved["content"]
+        meta.write_text(json.dumps(saved))
+    finally:
+        original.close()
+
+    recovered = portal_uploads.UploadManager(root)
+    try:
+        queued = []
+        schedule = recovered._schedule_verify
+        monkeypatch.setattr(recovered, "_schedule_verify", queued.append)
+        assert recovered.find_existing_by_digest("intruder", len(DATA), digest) is None
+        assert recovered.find_existing_by_digest("owner", len(DATA), "0" * 64) is None
+        assert queued == []
+        assert recovered.find_existing_by_digest("owner", len(DATA), digest) is None
+        assert queued == [uid]
+        monkeypatch.setattr(recovered, "_schedule_verify", schedule)
+        schedule(uid)
+        assert recovered.wait_for_verification(10)
+        match = recovered.find_existing_by_digest("owner", len(DATA), digest)
+        assert match is not None and match["id"] == uid and match["sha256"] == digest
+        assert match["path"].read_bytes() == DATA
+        assert recovered.status("owner", uid)["receipt_saved"]
+    finally:
+        recovered.close()
