@@ -123,7 +123,8 @@ CSS += r"""
 #queuePanel #queue>.queue-item{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
 #queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
 #queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .18s ease,opacity .18s ease,visibility 0s linear .18s}
-#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue>.queue-item:hover>.queue-row-inspect,#queuePanel #queue>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+#queuePanel #queue[data-dragging="true"]>.queue-item>.queue-row-inspect{transition:none}
 #queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
 #queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}
 #queuePanel .queue-facts dt{color:var(--muted);font-size:.75rem;font-weight:600}
