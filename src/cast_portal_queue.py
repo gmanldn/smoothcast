@@ -574,6 +574,11 @@ class PortalQueueController:
         if callable(prewarm):
             prewarm()
         w._portal_observe_queue()
+        # Single edits on the daemon use _queue_command(), which saves the
+        # checkpoint. Bulk edits bypass that wrapper but must save too.
+        checkpoint = getattr(w, "on_queue_change", None)
+        if callable(checkpoint) and checkpoint() is False:
+            raise PortalRequestError(503, "Queue changed; recovery checkpoint could not be saved. Refresh before retrying.")
         return ("Removed selected items from Up Next." if operation == "queue_remove"
                 else "Selected items moved together.")
 
