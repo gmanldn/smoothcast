@@ -126,30 +126,44 @@ def _refuse_privileged_default_store(path: Path | None) -> None:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000,
-                                 isolation_level=None)
-    connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    _enable_write_ahead_log(connection)
-    connection.execute("PRAGMA synchronous=NORMAL")
-    return connection
+    """Open a write transaction with a single bounded initial lock budget."""
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    # The WAL retry loop owns its wait; a SQLite busy handler on every
+    # attempt would multiply the configured timeout by _WAL_ATTEMPTS.
+    connection = sqlite3.connect(path, timeout=0, isolation_level=None)
+    try:
+        connection.execute("PRAGMA busy_timeout=0")
+        _enable_write_ahead_log(connection, deadline=deadline)
+        remaining = max(0, int((deadline - time.monotonic()) * 1000))
+        connection.execute(f"PRAGMA busy_timeout={remaining}")
+        connection.execute("PRAGMA synchronous=NORMAL")
+        remaining = max(0, int((deadline - time.monotonic()) * 1000))
+        connection.execute(f"PRAGMA busy_timeout={remaining}")
+        connection.execute("BEGIN IMMEDIATE")
+        # Once admitted, normal transaction operations retain their existing
+        # busy policy (including commit in rollback-journal mode).
+        connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
-def _enable_write_ahead_log(connection: sqlite3.Connection) -> None:
-    """Best-effort WAL switch that tolerates a concurrent first-time opener.
-
-    A journal-mode change needs an exclusive lock and may return SQLITE_BUSY
-    without invoking the busy handler, so retry; if another connection still
-    holds the lock, keep the default rollback journal rather than failing the
-    install. Serialization is unaffected: writers already take BEGIN IMMEDIATE.
-    """
+def _enable_write_ahead_log(connection: sqlite3.Connection, *, deadline: float | None = None) -> None:
+    """Best-effort WAL switch, retrying within the caller's nonblocking budget."""
+    if deadline is None:
+        deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
     for attempt in range(_WAL_ATTEMPTS):
+        if time.monotonic() >= deadline:
+            return
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             return
         except sqlite3.OperationalError:
-            if attempt + 1 == _WAL_ATTEMPTS:
+            remaining = deadline - time.monotonic()
+            if attempt + 1 == _WAL_ATTEMPTS or remaining <= 0:
                 return
-            time.sleep(_WAL_RETRY_SECONDS)
+            time.sleep(min(_WAL_RETRY_SECONDS, remaining))
 
 
 def _connect_reader(path: Path) -> sqlite3.Connection:
@@ -254,7 +268,6 @@ def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[s
             pass
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         schema = connection.execute("PRAGMA user_version").fetchone()[0]
         if schema > SCHEMA_VERSION:
             raise RuntimeError(f"install database schema {schema} is newer than this app")
@@ -381,7 +394,6 @@ def record_successful_activation(*, app_version: str | None = None,
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         schema = connection.execute("PRAGMA user_version").fetchone()[0]
         if schema != SCHEMA_VERSION:
             raise RuntimeError("installed state is not initialized for this schema")
@@ -453,7 +465,6 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute(
             "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
             (time.time(), event_type, payload),
@@ -481,7 +492,6 @@ def clear_activity(*, path: Path | None = None) -> int:
         return 0
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute("DELETE FROM activity")
         connection.commit()
         return int(cursor.rowcount)

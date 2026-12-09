@@ -87,6 +87,43 @@ def test_wal_switch_gives_up_without_failing_the_open(monkeypatch):
     assert connection.calls == 3
 
 
+def test_writer_admission_shares_budget_across_wal_and_begin(monkeypatch, tmp_path):
+    clock = [10.0]
+    statements = []
+
+    class Connection:
+        closed = False
+
+        def execute(self, sql):
+            statements.append(sql)
+            if sql == "PRAGMA journal_mode=WAL":
+                # Simulate scheduler delay during contention, independent of
+                # machine speed and without sleeping for real.
+                clock[0] += 0.4
+                raise sqlite3.OperationalError("database is locked")
+            if sql == "BEGIN IMMEDIATE":
+                raise sqlite3.OperationalError("database is locked")
+
+        def close(self):
+            self.closed = True
+
+    connection = Connection()
+    def connect(path, *, timeout, isolation_level):
+        assert timeout == 0 and isolation_level is None
+        return connection
+
+    monkeypatch.setattr(install_store.sqlite3, "connect", connect)
+    monkeypatch.setattr(install_store.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(install_store.time, "sleep",
+                        lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        install_store._connect(tmp_path / "store")
+    assert statements[0] == "PRAGMA busy_timeout=0"
+    assert statements.count("PRAGMA journal_mode=WAL") < install_store._WAL_ATTEMPTS
+    assert statements[-2:] == ["PRAGMA busy_timeout=0", "BEGIN IMMEDIATE"]
+    assert connection.closed
+
+
 def test_v1_store_migrates_without_losing_install_identity(tmp_path):
     target = _v1_database(tmp_path / "install.sqlite3")
     facts = install_store.initialize(target)
@@ -220,6 +257,8 @@ def test_corrupt_store_is_reported_and_preserved(tmp_path):
 def test_locked_store_times_out_without_corrupting_state(tmp_path):
     target = tmp_path / "install.sqlite3"
     install_store.initialize(target)
+    before = install_store.installed_state(target)
+    metadata_before = install_store.metadata(target)
     blocker = sqlite3.connect(target, isolation_level=None)
     try:
         blocker.execute("PRAGMA journal_mode=WAL")
@@ -231,7 +270,8 @@ def test_locked_store_times_out_without_corrupting_state(tmp_path):
     finally:
         blocker.execute("ROLLBACK")
         blocker.close()
-    assert install_store.installed_state(target)["install_id"]
+    assert install_store.installed_state(target) == before
+    assert install_store.metadata(target) == metadata_before
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
