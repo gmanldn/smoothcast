@@ -10,14 +10,20 @@ election recovery <= 2 s after dead detection. Failed/unknown samples are
 counted, never filtered. Results are simulated, not a real-network number.
 The loopback case exercises real HTTP dispatch with both routine timer heaps full.
 """
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
-import random
 from dataclasses import dataclass, field
+import json
+import os
+import random
+import time
 
 import pytest
 
 import mesh_http
+import mesh_model as mm
+import mesh_sim as sim
+import mesh_state as st
 import mesh_udp
 from mesh_roles import VoteRequest, VoteState, VoterConfig, consider_vote, election_majority
 from mesh_sim import percentile
@@ -162,3 +168,140 @@ def test_two_node_loss_without_majority_reports_unknown_not_green():
     config = VoterConfig(ROOM, 1, frozenset(voters))
     req = VoteRequest(ROOM, 1, 1, voters[1], 0, 0)
     assert not election_majority(config, req, [(voters[1], req)])
+
+
+SLO_GATE_ENV = "SMOOTHCAST_MESH_SLO_GATE"
+CONTROL_SAMPLES = 32
+SUBSCRIBERS = 4
+
+
+def _record(node, rev):
+    """A minimal but real own record for the production state machine."""
+    return mm.NodeRecord(node_id=node, boot_id="e" * 32, name="N", version="1.2.0",
+                         rev=rev, boot_epoch=50)
+
+
+@pytest.mark.integration
+def test_production_control_and_subscriber_convergence_under_sustained_load():
+    """Real HttpRpc + MeshLoop + ViewPublisher under sustained control load (#1236).
+
+    The assertions are hardware-independent: no admitted control request is lost
+    or refused, and every subscriber sees strictly newer generations until it
+    reaches the published one. Receipt and convergence percentiles are measured
+    and printed; the latency gates apply only when SMOOTHCAST_MESH_SLO_GATE=1 so
+    the default suite never fails on a busy runner.
+    """
+    own = "1" * 32
+    with ExitStack() as cleanup:
+        client_loop, peer_loop = mesh_udp.MeshLoop(), mesh_udp.MeshLoop()
+        for loop in (client_loop, peer_loop):
+            cleanup.callback(loop.stop)
+            loop.start()
+        client = mesh_http.HttpRpc(client_loop, "127.0.0.1")
+        cleanup.callback(client.close)
+        peer = mesh_http.HttpRpc(peer_loop, "127.0.0.1")
+        cleanup.callback(peer.close)
+
+        state = st.MeshState(_record(own, 0), clock=peer_loop)
+        publisher = st.ViewPublisher(clock=peer_loop, state=state, is_alive=lambda _n: True,
+                                     schedule_publication=peer_loop.call_later_publication)
+        cleanup.callback(publisher.close)
+        subscribers = [publisher.subscribe(limit=64) for _ in range(SUBSCRIBERS)]
+        for subscription in subscribers:
+            cleanup.callback(subscription.close)
+            subscription.poll()                     # drop the opening snapshot
+
+        revision = {"n": 0}
+
+        def handler(_source, payload):
+            if payload.startswith(b"commit\n"):
+                revision["n"] += 1
+                state.set_own(_record(own, revision["n"]))
+                publisher.changed()
+                return json.dumps({"rev": revision["n"]}).encode()
+            return b"{}"
+
+        peer.set_handler(handler)
+        address = f"127.0.0.1:{peer.port}"
+
+        def control(kind):
+            done = Future()
+            started = time.perf_counter()
+            client.request(address, kind, lambda *result: done.set_result(result))
+            return done.result(timeout=10), (time.perf_counter() - started) * 1000
+
+        def observe(subscription, deadline):
+            """Generations this subscriber has seen, oldest first."""
+            seen = []
+            while not seen or seen[-1] < publisher.view.generation:
+                if time.perf_counter() >= deadline:
+                    break
+                for item in subscription.poll():
+                    seen.append(item.view.generation if isinstance(item, st.Snapshot)
+                                else item.generation)
+                time.sleep(0.001)
+            return seen
+
+        receipts, convergence = [], []
+        for _ in range(CONTROL_SAMPLES):
+            started = time.perf_counter()
+            result, receipt_ms = control(b"commit\n{}")
+            assert result == (json.dumps({"rev": revision["n"]}).encode(), None)
+            receipts.append(receipt_ms)
+            deadline = time.perf_counter() + 5
+            for subscription in subscribers:
+                seen = observe(subscription, deadline)
+                assert seen, "a subscriber never saw a committed revision"
+                assert seen == sorted(set(seen)), "a subscriber saw a stale or repeated generation"
+                assert seen[-1] == publisher.view.generation, "a subscriber never converged"
+            convergence.append((time.perf_counter() - started) * 1000)
+
+        # Sustained concurrent control. A saturated client may refuse, but the
+        # refusal must be explicit and retryable -- never a silent drop or timeout.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            burst = list(pool.map(lambda _: control(b"ping\n{}"), range(CONTROL_SAMPLES)))
+        refusals = 0
+        for result, _ms in burst:
+            if result == (b"{}", None):
+                continue
+            assert result == (None, mesh_http.RETRYABLE_BUSY), result
+            refusals += 1
+            deadline = time.perf_counter() + 5
+            while time.perf_counter() < deadline:
+                result, _ms = control(b"ping\n{}")
+                if result == (b"{}", None):
+                    break
+                assert result == (None, mesh_http.RETRYABLE_BUSY), result
+                time.sleep(0.01)
+            assert result == (b"{}", None), "a refused control request never succeeded on retry"
+        assert revision["n"] == CONTROL_SAMPLES
+        assert peer.completion_refused == client.completion_refused == 0
+        assert refusals <= CONTROL_SAMPLES
+
+    print("mesh-slo samples=%d control_receipt_ms p50=%.2f p95=%.2f max=%.2f "
+          "convergence_ms p50=%.2f p95=%.2f max=%.2f"
+          % (len(receipts), percentile(receipts, 50), percentile(receipts, 95), max(receipts),
+             percentile(convergence, 50), percentile(convergence, 95), max(convergence)))
+    if os.environ.get(SLO_GATE_ENV) == "1":
+        assert percentile(receipts, 95) < 100, "p95 control receipt gate"
+        assert percentile(convergence, 95) < 250, "p95 committed convergence gate"
+
+
+def test_a_slow_subscriber_is_dropped_to_a_snapshot_not_a_stale_view():
+    """A subscriber that falls behind is reset to the current view, never left stale (#1236)."""
+    own = "1" * 32
+    clock = sim.SimClock()
+    state = st.MeshState(_record(own, 0), clock=clock)
+    publisher = st.ViewPublisher(clock=clock, state=state, is_alive=lambda _n: True)
+    try:
+        subscription = publisher.subscribe(limit=1)
+        subscription.poll()                     # opening snapshot
+        for rev in (1, 2, 3):
+            state.set_own(_record(own, rev))
+            publisher.flush()
+        assert subscription.overflows >= 1      # the slow subscriber was reset, not lost
+        items = subscription.poll()
+        assert len(items) == 1 and isinstance(items[0], st.Snapshot)
+        assert items[0].view.generation == publisher.view.generation
+    finally:
+        publisher.close()
