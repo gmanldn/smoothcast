@@ -27,6 +27,9 @@ def _rows(page) -> list[str]:
 
 
 def _pick(page, folder) -> None:
+    help_panel = page.locator("#queueHelp")
+    if not help_panel.evaluate("el => el.open"):
+        help_panel.locator("summary").first.click()
     with page.expect_file_chooser(timeout=10000) as chooser:
         page.locator("#musicFolderPick").click()
     chooser.value.set_files(str(folder))
