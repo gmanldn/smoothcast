@@ -14,6 +14,7 @@ from __future__ import annotations
 import portal_brand_scene
 import smoothcast_assets
 from portal_live_poster_js import (
+    COVER_MAX_TRIES as COVER_MAX_TRIES,
     MAX_TRIES as MAX_TRIES, RETRY_MS as RETRY_MS, SETTLE_MS as SETTLE_MS, SCRIPT as SCRIPT)
 from portal_live_poster_style import CSS as CSS, FADE_MS as FADE_MS
 
