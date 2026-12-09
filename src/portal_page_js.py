@@ -281,8 +281,8 @@ function clock(s){if(s==null||!Number.isFinite(s))return "--:--";s=Math.floor(Ma
 function nowPlayingTitle(title){const text=String(title||"");
   const episode=/^(.+?)\.S(\d{2,3})E(\d{2,3})((?:\.[^.]+){0,6}?)\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
   if(episode&&episode[1].includes(".")){const name=episode[4].slice(1).replace(/\./g," ");return episode[1].replace(/\./g," ")+" · S"+episode[2]+" E"+episode[3]+(name?" · "+name:"")}
-  const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER)(?:[.\s-]|$)/i.exec(text);
-  if(film&&film[1].includes("."))return film[1].replace(/\./g," ")+" ("+film[2]+")";
+  const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER|RERIP|UHD)(?:[.\s-]|$)/i.exec(text);
+  if(film&&/^[^.\s]/.test(film[1]))return film[1].replace(/\./g," ")+" ("+film[2]+")";
   const release=/^(.+?)[ ._]+\(?((?:19|20)\d{2})\)?[ ._]+(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip)(?:[.\s_-]|$)/i.exec(text);
   return release?release[1].replace(/[._]+/g," ").trim()+" ("+release[2]+")":text}
 // Live card view (#2076): an EXTERNAL cast (another app on the receiver) drives the same
