@@ -66,7 +66,7 @@ def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int, 
     elif kind == "video":
         args += ["-map", "0:V:0", "-map", "0:a:0?", "-c:v", "libx264",
                  "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                 "-vf", "scale='min(1280,iw)':-2", "-threads", "2",
+                 "-vf", "scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'", "-threads", "2",
                  "-c:a", "aac", "-ac", "2", "-b:a", "160k"]
     else:
         args += ["-vn", "-map", "0:a:0", "-c:a", "aac", "-ac", "2", "-b:a", "192k"]
