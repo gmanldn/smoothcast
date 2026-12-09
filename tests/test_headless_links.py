@@ -232,3 +232,51 @@ def test_daemon_room_without_owner_permission_has_no_jobs(tmp_path, monkeypatch,
         assert served.server.link_readiness_provider.kinds == frozenset()
     finally:
         served.close()
+
+
+def test_successful_setup_rebinds_missing_worker_and_preserves_existing_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    server = FakeServer()
+    ready = [False]
+    kinds_seen = []
+    def factory(kinds):
+        kinds_seen.append(tuple(kinds))
+        return FakeProvider(kinds, ready=ready[0], search=ready[0])
+    attached = headless_links.DaemonLinks(
+        server, tmp_path, {"portal_link_youtube": True, "portal_link_magnet": False},
+        provider_factory=factory)
+    attached.attach()
+    assert server.link_jobs is None
+    original = server.link_readiness_provider
+    server.refresh_link_readiness()  # no qualification, still unavailable
+    assert server.link_jobs is None
+    ready[0] = True
+    server.refresh_link_readiness()
+    assert server.link_readiness_provider is not original
+    jobs = server.link_jobs
+    assert jobs.provider is server.link_readiness_provider
+    assert jobs.capabilities() == {"youtube": True, "magnet": False}
+    assert kinds_seen == [("youtube",)] * 3
+    server.refresh_link_readiness()
+    assert server.link_jobs is jobs and len(kinds_seen) == 3
+    attached.close()
+    server.refresh_link_readiness()
+    assert server.link_jobs is jobs and not jobs.capabilities()["youtube"]
+
+
+def test_setup_refresh_never_publishes_after_shutdown_or_enables_disabled_kinds(tmp_path, monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    server = FakeServer()
+    seen = []
+    def factory(kinds):
+        seen.append(tuple(kinds))
+        return FakeProvider(kinds, ready=True)
+    attached = headless_links.DaemonLinks(
+        server, tmp_path, {"portal_link_youtube": False, "portal_link_magnet": False},
+        provider_factory=factory)
+    attached.attach()
+    server.refresh_link_readiness()
+    assert seen == [(), ()] and server.link_jobs is None
+    server.stopping.set()
+    server.refresh_link_readiness()
+    assert seen == [(), ()] and server.link_jobs is None
