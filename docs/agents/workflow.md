@@ -4,19 +4,15 @@
 `sc/issue-N-*` branch with a PR to `develop`. Never check out, commit to or
 push to `develop`.
 
-`develop` is the only active development line; `main` is release-only.
-
 ## Granite 1 — mandatory for every change
 
-Follow the [test-first quality contract](../GRANITE_1.md). Before implementation, state preserved behaviour and acceptance; add or identify executable tests. Before shipment, complete the PR test-impact and evidence declaration, including unverified checks and any intentional test replacement. The serial coordinator and exact-SHA qualification remain authoritative.
+Follow [Granite 1](../GRANITE_1.md): before coding, state preserved behaviour and acceptance; add or identify tests. Before shipping, declare test impact, evidence, unverified checks and intentional test replacements.
 
-For new contributions, prepare the [structured test-impact declaration](../TEST_IMPACT.md)
-against the final source-only head and its actual merge-base. Keep the
-declaration in the PR body (not a commit containing its own SHA).
-Run the optional preflight when a native checkout exists; hosted agents may
-submit the same declaration for audit and explicitly record unverified tests.
-The coordinator remains the sole integration authority. Do not invent passing
-evidence to satisfy a declaration.
+Put the [structured test-impact declaration](../TEST_IMPACT.md) in the PR body,
+bound to the final source-only head and actual merge-base (not a self-SHA
+commit). Run optional preflight in native checkouts; hosted agents declare
+unverified tests explicitly. Never invent evidence. Only the coordinator
+integrates; exact-SHA qualification governs acceptance.
 
 ## Start and work
 
@@ -34,7 +30,7 @@ evidence to satisfy a declaration.
    three times; stop on uncertainty. Work leases default 30/45/60 minutes;
    `--ttl` permits 30–180.
    Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
-2. Keep the change small, stage **named files** and commit via
+2. Stage a small change's **named files** and ship via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
    and report them UNVERIFIED; correctness, safety and mandatory integrity
@@ -47,8 +43,8 @@ evidence to satisfy a declaration.
    commit or `git diff > file` (hook-enforced, #3562).
 3. `ship` pushes only the issue branch, creates or reuses its source-only PR,
    and labels it `sc-integration-ready`. Only the coordinator reconciles
-   develop, allocates the PATCH, and requests an exact-head merge. A stopped
-   coordinator leaves work queued; no classic fallback or independent merge.
+   develop, allocates the PATCH, and requests an exact-head merge. If stopped,
+   work stays queued; no classic fallback or independent merge.
    Preserve genuine conflicts and uncertain receipts for explicit recovery.
 4. Resume a clean pending-delivery worktree before creating another. Recover
    its exact receipt after winning the claim; `finish` reconciles queued receipts; legacy unmerged
@@ -84,12 +80,10 @@ unrelated reds. Merged PRs and PATCH checks are not acceptance. On idle cycles u
   the lease is released. Do not queue missing features, hardware acceptance,
   native installer checks or owner decisions as if they only need CI.
 
-At the start/end of a cycle, spend one bounded pass reviewing the queue instead
-of polling every job:
+At cycle boundaries, review the queue once instead of polling every job:
 
 ```sh
-# Close every finished ticket (a --defer-close receipt whose source, acceptance
-# and lease still hold) whose required tests passed in the green run.
+# Close eligible --defer-close receipts with passing required tests.
 python3 scripts/agent.py reconcile --close-tested
 python3 scripts/agent.py reconcile --limit 10 --check-tests
 python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA
@@ -120,8 +114,7 @@ changelog in a ticket PR; generate the journal with
 ### Serial integration and required identity
 
 See [release flow](../RELEASE_FLOW.md). Queue use is mandatory (#3910),
-including fresh clones and outages. The old queue flag is inert and the
-environment cannot select classic shipment. Source checks do not qualify
+including fresh clones and outages. The old queue flag is inert; environment cannot select classic shipment. Source checks do not qualify
 the integrated tree. Preserve old unmerged allocated receipts for explicit
 coordinator handoff; never reallocate them independently.
 
@@ -150,9 +143,8 @@ content is merged and accepted.
 - `python3 scripts/agent.py prune` removes only clean issue worktrees whose
   branch head is already merged into `origin/develop` and whose issue has no
   active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and manual worktrees.
-- The hosted GitHub connector follows the same branch → PR → merge path;
-  connector code that updates `develop` directly must fail closed.
+- Hosted connector: same branch → PR → merge path; direct `develop` updates
+  must fail closed.
 
-See [coordination](../COORDINATION.md), [testing](testing.md), and
-[sandbox networking](sandbox-network.md) for detailed claim, check and
-transport behavior.
+Details: [coordination](../COORDINATION.md), [testing](testing.md),
+[sandbox networking](sandbox-network.md).
