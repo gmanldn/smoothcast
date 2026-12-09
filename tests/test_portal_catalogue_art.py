@@ -187,3 +187,55 @@ def test_real_external_snapshot_preserves_qualified_art_identity(monkeypatch, me
         assert seen == [expected] and bridge.request(doc["cover_id"]) == pc.Art(JPEG, "image/jpeg")
         if expected[0] == "film":
             assert doc["cover_year"] == 1956
+
+
+@pytest.mark.parametrize("field", ["artworkUrl60", "artworkUrl30"])
+def test_exact_movie_recovers_alternate_artwork_field(field):
+    result = {**row(), "artworkUrl100": None, field: APPLE}
+    assert art.catalogue_url(FILM, lambda _: {"results": [result]}, lambda: False) == CANON
+    conflict = {**row(), "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")}
+    assert art.catalogue_url(FILM, lambda _: {"results": [result, conflict]}, lambda: False) is None
+
+
+@pytest.mark.parametrize("failure", [None, b"not an image", OSError("CDN failure")])
+def test_exact_film_retries_smaller_rendition_and_caches(tmp_path, monkeypatch, failure):
+    from portal_cover_cache import PreparedCoverCache
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    calls = []
+
+    def fetch_image(url):
+        calls.append(url)
+        if url == CANON:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        assert url == APPLE
+        return JPEG
+
+    kwargs = dict(fetch=lambda _: {"results": [row()]}, fetch_image=fetch_image)
+    for _ in range(2):
+        assert art.resolve(FILM, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                           **kwargs) == pc.Art(JPEG, "image/jpeg")
+    assert calls == [CANON, APPLE]
+
+
+def test_small_rendition_retains_url_validation():
+    assert art._approved_image_variant(CANON)
+    assert art._approved_image_variant(APPLE)
+    assert not art._approved_image_variant(APPLE + "?secret=x")
+    assert not art._approved_image_variant(APPLE.replace("100x100", "900x900"))
+    assert not art._approved_image_variant(APPLE.replace("is1-ssl.mzstatic.com", "example.com"))
+
+
+def test_cancelled_large_artwork_never_retries(tmp_path, monkeypatch):
+    from portal_cover_cache import PreparedCoverCache
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    calls = []
+
+    def fetch_image(url):
+        calls.append(url)
+        return None
+
+    assert art.resolve(FILM, None, lambda: bool(calls), cache=PreparedCoverCache(tmp_path),
+                       fetch=lambda _: {"results": [row()]}, fetch_image=fetch_image) is None
+    assert calls == [CANON]
