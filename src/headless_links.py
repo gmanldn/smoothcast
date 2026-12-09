@@ -68,6 +68,7 @@ class DaemonLinks:
             factory = self._factory or link_acquisition.CommandProvider
             provider = self.provider = factory(link_kinds(self.cfg))
             self.server.link_readiness_provider = provider
+            self.server.refresh_link_readiness = self.refresh_readiness
             if any(provider.capabilities().values()):
                 self._publish()
         except Exception as exc:  # noqa: BLE001 - optional; the room serves without links
@@ -98,9 +99,24 @@ class DaemonLinks:
 
         self._spawn("room-search-qualification", work)
 
-    def _publish(self) -> None:
-        server, provider = self.server, self.provider
+    def refresh_readiness(self) -> None:
+        """Reconnect a newly qualified worker, without replacing a live job journal."""
         with self._lock:
+            stopping = getattr(self.server, "stopping", None)
+            if (self._closed or self.server.link_jobs is not None
+                    or (stopping is not None and stopping.is_set())):
+                return
+            # Re-read executable paths and the newly qualified wrapper. Retain
+            # the permissions of this room, not the setup utility's permissions.
+            factory = self._factory or link_acquisition.CommandProvider
+            provider = factory(self.provider.kinds if self.provider is not None else link_kinds(self.cfg))
+            self.provider = self.server.link_readiness_provider = provider
+        self._publish()
+
+    def _publish(self) -> None:
+        server = self.server
+        with self._lock:
+            provider = self.provider
             if self._closed or provider is None or server.link_jobs is not None:
                 return
             stopping = getattr(server, "stopping", None)

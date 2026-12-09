@@ -60,7 +60,7 @@ def link_setup_status() -> dict:
                 "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
 
 
-def start_link_setup() -> dict:
+def start_link_setup(on_ready=None) -> dict:
     """Install and attack-test the link-isolation launcher off the request thread."""
     import link_setup
     if link_setup.link_provision.unsupported_reason():
@@ -71,6 +71,11 @@ def start_link_setup() -> dict:
         _link.update(state="running", message="Testing isolation… this takes a few seconds.")
 
     def done(ok: bool, text: str) -> None:
+        if ok and callable(on_ready):
+            try:
+                on_ready()
+            except Exception:  # noqa: BLE001 - report failure without exposing paths
+                ok, text = False, "Isolation qualified but room worker refresh failed. Retry setup."
         with _link_lock:
             _link.update(state="ok" if ok else "failed", message=text)
 
@@ -83,7 +88,7 @@ def link_setup_response(handler) -> None:
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    result = start_link_setup()
+    result = start_link_setup(getattr(handler.server, "refresh_link_readiness", None))
     if result.pop("ok"):
         handler._send(result.pop("status"), {"ok": True, **result})
     else:
