@@ -30,6 +30,7 @@ class PersistentStageRunner:
         self._settle, self._advance_lock = settle, threading.Lock()
         self._restart_required, self._release_bounce = restart_required, release_bounce
         self._restart_proven_tip = None
+        self._step_diagnostic_failed = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
         self._clock, self._min_uptime = clock, min_uptime
@@ -53,6 +54,7 @@ class PersistentStageRunner:
 
     def snapshot(self):
         result = dict(self.runner.snapshot())
+        result["step_diagnostic_failed"] = self._step_diagnostic_failed
         # The supervisor activates a stage only across a service bounce, so
         # only an explicit "none" scope means it can apply without one (#3987).
         needs_restart = self._needs_restart(result)
@@ -130,7 +132,7 @@ class PersistentStageRunner:
                 return True
         except Exception as exc:  # noqa: BLE001 - settlement is not restart authority
             settlement_failed = True
-            update_admission.log_failure("update_settle", exc)
+            self._step_diagnostic_failed = not update_admission.log_failure("update_settle", exc)
         try:
             if not self._ready_tip(tip):
                 return self._refuse("candidate_changed")
@@ -151,7 +153,7 @@ class PersistentStageRunner:
             else:
                 self._restart_proven_tip = tip
         except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
-            update_admission.log_failure("update_settle", exc)
+            self._step_diagnostic_failed = not update_admission.log_failure("update_settle", exc)
             return self._refuse("restart_unproven")
         self._try_bounce(tip, proof_key)
         return False
@@ -168,7 +170,7 @@ class PersistentStageRunner:
                 self._prepared = key
                 return True
         except Exception as exc:  # noqa: BLE001 - an unprepared candidate is simply not bounced
-            update_admission.log_failure("update_prepare", exc)
+            self._step_diagnostic_failed = not update_admission.log_failure("update_prepare", exc)
         return self._refuse("prepare_refused")
 
     def _preparation_current(self, tip, proof_key) -> bool:
@@ -205,7 +207,7 @@ class PersistentStageRunner:
                 try:
                     self._release_bounce(tip)
                 except OSError as exc:
-                    update_admission.log_failure("update_release_claim", exc)
+                    self._step_diagnostic_failed = not update_admission.log_failure("update_release_claim", exc)
             return self._refuse("bounce_error")
         finally:
             if not self._restarting:
