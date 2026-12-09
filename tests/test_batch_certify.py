@@ -653,6 +653,15 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
     assert run.returncode == 1, diagnostics
     assert report.is_file() and receipt.is_file(), diagnostics
     assert bc.positive_cache_files(report, group, run.stdout, receipt, allow_red=True) == group[:1]
+    import hashlib
+
+    raw = receipt.read_bytes()
+    expected = {"tests/test_a.py::test_pass", "tests/test_b.py::test_red",
+                "tests/test_c.py::test_skip"}
+    assert rc.read_hosted_case_receipt(raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+                                      expected_cases=expected) == {
+        "tests/test_a.py::test_pass": "passed", "tests/test_b.py::test_red": "failed",
+        "tests/test_c.py::test_skip": "skipped"}
 
 
 
@@ -780,3 +789,40 @@ def test_hosted_observations_require_verified_current_complete_pass():
     changed = replace(row, input_key="f" * 64, run_id=11, completed_at=1050)
     assert lookup([changed, row]) is None
     assert lookup([row, changed], input_key=changed.input_key) == changed
+
+
+def test_hosted_case_receipt_requires_complete_independent_collection_and_digest():
+    import hashlib
+
+    node = "tests/test_a.py::test_a"
+    good = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+    data = {"version": 1, "passed": {"tests/test_a.py": 1},
+            "case_receipt": {"version": 1, "exitstatus": 0,
+                             "collected": [node], "phases": {node: good}}}
+
+    def check(expected=None):
+        raw = json.dumps(data).encode()
+        return rc.read_hosted_case_receipt(
+            raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+            expected_cases={node} if expected is None else expected)
+
+    assert check() == {node: "passed"}
+    assert check({node, "tests/test_a.py::test_b"}) is None
+    raw = json.dumps(data).encode()
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256="0" * 64, expected_cases={node}) is None
+    receipt = data["case_receipt"]
+    receipt["collected"] = [node, node]
+    assert check() is None
+    receipt["collected"] = [node]
+    receipt["phases"][node] = good[:2]
+    assert check() is None  # missing teardown contradicts green exit
+    receipt["exitstatus"] = 1
+    assert check() == {node: "incomplete"}
+    receipt["phases"][node] = [good[0], good[0], good[2]]
+    assert check() is None
+    receipt["phases"][node] = [good[0], ["call", "xfail-or-xpass"], good[2]]
+    assert check() == {node: "xfail"}
+    raw = b'{"version":1,"version":1}'
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256=hashlib.sha256(raw).hexdigest(), expected_cases={node}) is None
