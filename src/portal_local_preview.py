@@ -349,7 +349,7 @@ async function begin(){
   finally{if(request===controller)request=null}
 }
 video.addEventListener("loadedmetadata",()=>{
-  if(!running||!video.hasAttribute("src"))return;
+  if(!localReady()||video.readyState<1)return;
   metadataReady=true;
   if(startAt>0&&Number.isFinite(video.duration)){
     try{video.currentTime=Math.min(startAt,Math.max(0,video.duration-.05))}catch(_){}
