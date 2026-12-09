@@ -42,3 +42,45 @@ These are release requirements, not assertions of completed implementation.
 5. Resume via another eligible node with the same transfer identity only when authenticated routing and verified prefix are available. Otherwise resume from zero with the original file where possible; browser file access may require re-selection. Never invent continuity, assume a replica, or replay a Cast Now intent without valid authority.
 
 Private runner evidence must cover privacy-safe lifecycle phases and bounded retry/throughput/commit timing, without names, addresses, URLs, tokens or raw paths. Release acceptance requires injected restart/rollback at every durable transition, lost acknowledgements, browser reconnect, disk exhaustion, and mixed-version alternate-node recovery. Local checkpoint preservation alone is not seamless cross-node recovery.
+
+## 2.8 storage admission and recovery (#5144, #5213, #5224)
+
+Design and acceptance contract (9 December 2026). The ticket/PR and exact-SHA
+qualification receipts are authoritative for implementation status; this
+section is not a claim of completed cross-platform qualification.
+
+- **Plan before allocating:** direct browser/receiver Range and mesh relay do
+  not require a local full-file staging allocation in the pure route planner.
+  Progressive ingestion reads a growing staged host file; its initial buffer
+  is not its total disk requirement. For a positive measured staging budget,
+  require both a known complete source size fitting that budget and a fitting
+  startup buffer. Complete upload also needs the full size to fit. Exclude
+  infeasible staged routes from the fallback ladder, not just the first
+  choice. Zero budget is the existing unmeasured sentinel, not proof of space
+  or a reservation. A route decision never authorizes playback or allocation.
+- **Forecast conservatively:** the finite-media constant-rate deficit is
+  ceil(size_bytes * max(0, bitrate - bottleneck) / bitrate), with both transfer
+  legs positively measured. It is a startup lower bound, not proof of
+  available verified bytes or variable-bitrate playback continuity.
+- **Fail truthfully:** local prepared-media capacity failures reported by
+  HTTP 507 remain distinct from media defects. Never publish incomplete
+  output or a false completed receipt. A known rendition storage failure may
+  retry (automatic or explicit) only when measured free space covers the
+  configured maximum job size plus the existing 128 MiB safety floor. Failed
+  measurement is not available capacity. Retain the failure marker when
+  cache room or worker admission is refused; clear it only on actual worker
+  admission. Ordinary media failures retain explicit retry semantics.
+- **Preserve ownership and data:** active read leases, original media,
+  durable upload receipts, queued items and current/rollback generations
+  are protected. Use existing cache ownership and pin rules; no emergency
+  deletion of unrelated files, playback command replay, new polling loop or
+  receiver activation. The capacity measurement is advisory and may race
+  with other writers; the worker's existing preflight and failure boundary
+  remain mandatory. This is not a filesystem reservation.
+- **Acceptance:** synthetic exact-fit/one-byte-short/unknown-size route tests,
+  direct/relay fallback checks, repeated retry under low or unavailable
+  capacity, cache/worker refusal after space briefly returns, recovery when
+  capacity returns, and ordinary media-failure retry. Broader runtime
+  ENOSPC/EDQUOT/read-only, fsync/rename/receipt, restart and concurrent
+  playback qualification remains tracked by #5144 and #5056; no physical
+  receiver or actual disk exhaustion is required for these focused tests.
