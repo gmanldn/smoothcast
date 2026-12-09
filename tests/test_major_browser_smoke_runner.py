@@ -92,6 +92,36 @@ def test_every_playwright_suite_is_in_the_major_gate():
     assert not missing, f"add to EXISTING_BROWSER_SUITES: {sorted(missing)}"
 
 
+@pytest.mark.parametrize("source,expected", [
+    ("import playwright", True),
+    ("from playwright.sync_api import sync_playwright", True),
+    ("import os, playwright.sync_api as pw", True),
+    ('import pytest\npytest.importorskip("playwright.sync_api")', True),
+    ('import pytest as pt\npt.importorskip(\n    "playwright.async_api"\n)', True),
+    ('from pytest import importorskip as require\nrequire("playwright")', True),
+    ('import pytest\npytest.importorskip(modname="playwright.sync_api")', True),
+    ('# import playwright\n"""from playwright import example"""', False),
+    ('"""\nimport playwright\n"""', False),
+    ('import pytest\npytest.importorskip("playwright_fake")', False),
+    ('from .playwright import helper', False),
+    ('import pytest\npytest.importorskip("other")', False),
+])
+def test_playwright_inventory_recognises_real_import_forms(source, expected):
+    assert playwright_driven(source) is expected
+
+
+def test_importorskip_suite_cannot_escape_inventory(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_direct.py").write_text("import playwright", encoding="utf-8")
+    (tests / "test_optional.py").write_text(
+        'import pytest\npytest.importorskip("playwright.sync_api")', encoding="utf-8")
+    (tests / "test_unrelated.py").write_text("import json", encoding="utf-8")
+    gated = {"tests/test_direct.py"}
+    assert browser_suite_paths(tmp_path) - gated == {"tests/test_optional.py"}
+    assert browser_suite_paths(tmp_path) - (gated | {"tests/test_optional.py"}) == set()
+
+
 class _Run:
     """Stub subprocess.run: git identity, git status, then a pytest that writes JUnit."""
 
@@ -158,7 +188,13 @@ def test_local_playback_browser_suites_are_sharded_exactly_once(monkeypatch, his
              for file in smoke.shard_files(i)]
     for suite in ("tests/test_local_dialogue_replay.py",
                   "tests/test_portal_rich_identity.py",
-                  "tests/test_local_metadata_readiness.py"):
+                  "tests/test_local_metadata_readiness.py",
+                  "tests/test_dialogue_ownership.py",
+                  "tests/test_local_control_layout.py",
+                  "tests/test_first_run_local_journey.py",
+                  "tests/test_local_control_churn.py",
+                  "tests/test_pwa_offline.py",
+                  "tests/test_web_journey_daemon.py"):
         assert (ROOT / suite).is_file()
         assert files.count(suite) == 1, suite
 
