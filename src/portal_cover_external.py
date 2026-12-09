@@ -23,6 +23,13 @@ def _sniff(data: bytes) -> str | None:
         return "image/jpeg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
+    # WebP is a bounded RIFF raster, not arbitrary RIFF or active content.
+    if (len(data) >= 20 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+            and int.from_bytes(data[4:8], "little") + 8 == len(data)
+            and data[12:16] in {b"VP8 ", b"VP8L", b"VP8X"}):
+        size = int.from_bytes(data[16:20], "little")
+        if 0 < size and 20 + size + (size & 1) <= len(data):
+            return "image/webp"
     return None
 
 
