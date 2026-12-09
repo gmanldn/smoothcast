@@ -61,7 +61,7 @@ Small ticket PRs; no optional CI wait. Record skipped checks as UNVERIFIED.
 new regressions block checked shipments; MINOR/MAJOR need full regression.
 Lease/branch/version guards apply. **Never launch the real GUI or control real
 receivers in tests.** Use `scripts/test_gui_isolated.py`; full suite
-`python3 -m pytest -q tests`. [Testing](docs/agents/testing.md).
+`python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
 One agent/ticket, no subagents; escalate specific blockers.

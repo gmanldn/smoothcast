@@ -4,7 +4,8 @@
 - Existing behaviours preserved:
 - Intentional behaviour changes (or none):
 
-## Test impact
+## Granite 1 — test impact
+[Quality engineering contract](../blob/develop/docs/GRANITE_1.md).
 For each affected behaviour, choose one disposition and name the relevant test cases:
 
 | Behaviour or changed component | Added / updated / existing sufficient / not applicable | Test IDs and rationale |
@@ -12,6 +13,9 @@ For each affected behaviour, choose one disposition and name the relevant test c
 | | | |
 
 For bug fixes, identify the original failure and regression reproducer. Record whether the same assertion failed before and passed after. For unchanged tests, explain why they already cover the affected behaviour. For nonbehavioural changes, explain why testing is not applicable.
+
+- Critical mutation or smoke evidence (or why not applicable):
+- Performance budget and operation-count evidence (or why not applicable):
 
 ## Verification evidence
 - Tested source SHA:
