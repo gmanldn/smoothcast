@@ -305,7 +305,10 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
         if total and (position is None or position <= total):
             return total, "estimate"
     if str(info.get("stream_type") or "").upper() != "LIVE":
-        total = _EXTERNAL_FILM_RUNTIME_SECONDS.get(external_title_query(info))
+        query = external_title_query(info)
+        from external_identity import reference_film
+        reference = reference_film(query) if not external_video_identity(info) else None
+        total = _EXTERNAL_FILM_RUNTIME_SECONDS.get(query) or (reference[1] if reference else None)
         if total and (position is None or position <= total):
             return total, "estimate"
     # LIVE is a weak transport hint: a finite identity may still resolve.
@@ -320,7 +323,14 @@ def external_mirror_catalogue_duration(info, metadata, generation) -> float:
     if (external_is_mirroring(info) and metadata is not None
             and type(generation) is int and metadata.generation == generation
             and metadata.video_id == external_title_identity(info)):
-        return _display_seconds(metadata.seconds) or 0.0
+        total = _display_seconds(metadata.seconds)
+        if total:
+            return total
+    if external_is_mirroring(info) and not external_video_identity(info):
+        from external_identity import reference_film
+        reference = reference_film(external_title_query(info))
+        if reference:
+            return float(reference[1])
     return 0.0
 
 
