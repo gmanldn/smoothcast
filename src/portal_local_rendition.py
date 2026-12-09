@@ -15,6 +15,7 @@ import tempfile
 import time
 
 import portal_media
+import portal_local_route
 import process_priority
 
 MAX_BYTES = 2 * 1024**3
@@ -25,16 +26,20 @@ DEMUXERS = "mov,matroska,webm,avi,asf,mpegts,mpeg,flv,mp3,aac,flac,ogg,wav,aiff"
 PROFILE = "local-mp4-v1"
 
 
-def rendition_key(content_sha256: str, kind: str) -> str:
+def rendition_key(content_sha256: str, kind: str, *, route=None) -> str:
     """Stable key for already verified full-content digest, not a sampled hash."""
     if (not isinstance(content_sha256, str) or len(content_sha256) != 64
             or any(c not in "0123456789abcdef" for c in content_sha256)
             or kind not in {"audio", "video"}):
         raise ValueError("invalid rendition identity")
-    return hashlib.sha256(f"{PROFILE}:{kind}:{content_sha256}".encode("ascii")).hexdigest()
+    profile = PROFILE
+    if route is not None:
+        portal_local_route.copy_args(route, kind)
+        profile = f"local-remux-mp4-v1:{route.video_index}:{route.audio_index}"
+    return hashlib.sha256(f"{profile}:{kind}:{content_sha256}".encode("ascii")).hexdigest()
 
 
-def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int) -> list[str]:
+def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int, *, route=None) -> list[str]:
     """A complete, ordinary MP4/M4A with fast-start, never an unseekable pipe."""
     if kind not in {"audio", "video"} or type(max_bytes) is not int or not 0 < max_bytes <= MAX_BYTES:
         raise ValueError("invalid rendition profile")
@@ -44,7 +49,9 @@ def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int) 
             "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS,
             "-threads", "2", "-i", "file:" + str(source),
             "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
-    if kind == "video":
+    if route is not None:
+        args += portal_local_route.copy_args(route, kind)
+    elif kind == "video":
         args += ["-map", "0:V:0", "-map", "0:a:0?", "-c:v", "libx264",
                  "-preset", "veryfast", "-pix_fmt", "yuv420p",
                  "-vf", "scale='min(1280,iw)':-2", "-threads", "2",
@@ -103,7 +110,7 @@ def verified_digest(source: Path, expected_generation: str, *, cancelled=lambda:
 
 def prepare(source: Path, directory: Path, kind: str, expected_generation: str, *,
             cancelled=lambda: False, max_bytes=MAX_BYTES, timeout=MAX_SECONDS,
-            popen=subprocess.Popen, clock=time.monotonic) -> Path:
+            popen=subprocess.Popen, clock=time.monotonic, route=None) -> Path:
     """Create a job-private complete rendition; remove failed/partial output.
 
     This is a blocking worker primitive, not an HTTP or UI-thread entrypoint.
@@ -116,6 +123,8 @@ def prepare(source: Path, directory: Path, kind: str, expected_generation: str, 
             or type(max_bytes) is not int or not 2 * 1024**2 <= max_bytes <= MAX_BYTES
             or not 0 < timeout <= MAX_SECONDS):
         raise ValueError("invalid preparation arguments")
+    if route is not None:
+        portal_local_route.copy_args(route, kind)
     if cancelled() or _generation(source) != expected_generation:
         raise portal_media.MediaError(409, "Local media changed before preparation")
     ffmpeg = portal_media.ffmpeg_path()
@@ -132,7 +141,7 @@ def prepare(source: Path, directory: Path, kind: str, expected_generation: str, 
         success = False
         try:
             deadline = clock() + timeout
-            proc = popen(command(ffmpeg, source, target, kind, max_bytes),
+            proc = popen(command(ffmpeg, source, target, kind, max_bytes, route=route),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, close_fds=True,
                          **process_priority.launch_kwargs())

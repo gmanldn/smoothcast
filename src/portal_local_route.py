@@ -109,3 +109,22 @@ def choose(facts, kind, *, supported=(), native_confirmed=False,
         return fallback
     return Route("remux", _index(video) if video is not None else None,
                  _index(audio) if audio is not None else None, mime)
+
+
+def copy_args(route, kind):
+    """Explicit selected-stream mapping for an internal remux receipt."""
+    if not isinstance(route, Route) or route.mode != "remux" or kind not in {"audio", "video"}:
+        raise ValueError("invalid remux route")
+    video, audio = route.video_index, route.audio_index
+    for index in (video, audio):
+        if index is not None and (type(index) is not int or not 0 <= index <= 65535):
+            raise ValueError("invalid remux stream index")
+    if ((kind == "audio" and (video is not None or audio is None))
+            or (kind == "video" and video is None)
+            or (video is not None and video == audio)):
+        raise ValueError("invalid remux stream selection")
+    args = []
+    for index in (video, audio):
+        if index is not None:
+            args += ["-map", f"0:{index}"]
+    return args + ["-c", "copy"]
