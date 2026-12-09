@@ -1620,6 +1620,7 @@ class Session:
         self.ffmpeg = None
         self.server = None
         self.caster = None
+        self.cancelled_load_stopped = False
         # VAAPI requires Linux's /dev/dri. Windows/macOS use libx264 from
         # the first frame rather than stalling for 15 s on impossible VAAPI.
         self.used_software_fallback = platform.system() != "Linux"
@@ -1866,14 +1867,37 @@ class Session:
             return ""
         return " ".join(line.strip() for line in content[-lines:] if line.strip())
 
-    def stop_owned_hls(self, device: str, url: str) -> None:
-        """Release this exact SmoothCast load with one bounded stop."""
+    def stop_owned_hls(self, device: str, url: str, *, settle: bool = False) -> bool:
+        """Release this exact SmoothCast load with at most one bounded STOP.
+
+        After cancelling a dispatched LOAD, its media status may still be in
+        flight on the independent status connection. Allow a short settlement
+        window while the encoder/server remain alive. Never stop a different
+        active content identity, or send a STOP without exact ownership.
+        """
         try:
-            info = castctl.info(device, timeout=2.0)
-            if playback_state.url_cast_matches(info, url):
-                castctl.command(device, "stop", timeout=2.0)
+            deadline = time.monotonic() + 2.0 if settle else 0.0
+            while True:
+                remaining = deadline - time.monotonic() if settle else 2.0
+                if remaining <= 0:
+                    return False
+                info = castctl.info(device, timeout=min(2.0, remaining))
+                if playback_state.url_cast_matches(info, url):
+                    accepted, _message = castctl.command(device, "stop", timeout=2.0)
+                    return bool(accepted)
+                if not settle:
+                    return False
+                if (isinstance(info, dict)
+                        and castctl.player_state(info) in playback_state.PLAYING_STATES
+                        and info.get("content_id")):
+                    return False  # another active load: do not interfere
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                time.sleep(min(0.1, remaining))
         except Exception as exc:  # noqa: BLE001 - best-effort receiver cleanup
             castctl.log_backend_failure(f"Owned Cast release failed: {exc}")
+            return False
 
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
@@ -2225,6 +2249,7 @@ class Session:
         picture_config: dict | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
+        self.cancelled_load_stopped = False
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
         if cancel is not None and cancel.is_set():
@@ -2565,7 +2590,10 @@ class Session:
             if self.caster is not None:
                 _terminate(self.caster)
                 self.caster = None
-                self.stop_owned_hls(device, url)
+                if cancel is not None and cancel.is_set():
+                    self.cancelled_load_stopped = self.stop_owned_hls(device, url, settle=True)
+                else:
+                    self.stop_owned_hls(device, url)
             raise
         self.state = SessionState(
             file=str(media.path), mode="transcode", offset=max(0.0, offset),
