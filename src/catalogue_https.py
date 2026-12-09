@@ -6,12 +6,14 @@ with the original hostname. Caller owns worker admission and cancellation.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 import http.client
 import json
 import re
 import socket
 import ssl
 import time
+import threading
 from urllib.parse import parse_qs, urlsplit
 
 from link_egress import resolve_public
@@ -142,3 +144,66 @@ def fetch_json(url, cancelled, deadline):
         raise OSError("invalid catalogue response") from exc
     finally:
         connection.close()
+
+
+class _SharedCatalogue:
+    """Small process-local cache of responses, not of accepted media identities."""
+
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._cache = OrderedDict()
+        self._active = set()
+
+    def get(self, url, cancelled, deadline, fetch):
+        # Separate transport implementations; never reuse an isolated-launcher result.
+        key = (url, fetch)
+        with self._condition:
+            while True:
+                _remaining(deadline, cancelled)
+                hit = self._cache.get(key)
+                if hit is not None:
+                    expires, raw = hit
+                    if time.monotonic() < expires:
+                        self._cache.move_to_end(key)
+                        break
+                    del self._cache[key]
+                if key not in self._active:
+                    if len(self._active) >= 16:
+                        raise TimeoutError("catalogue sharing capacity exhausted")
+                    self._active.add(key)
+                    raw = None
+                    break
+                self._condition.wait(min(0.05, _remaining(deadline, cancelled)))
+        if raw is not None:
+            result = json.loads(raw)  # independently owned mutable data for each consumer
+            _remaining(deadline, cancelled)
+            return result
+        try:
+            result = fetch(url, cancelled, deadline)
+            _remaining(deadline, cancelled)
+            if isinstance(result, (dict, list)):
+                raw = json.dumps(result, separators=(",", ":")).encode("utf-8")
+                if len(raw) <= MAX_BYTES:
+                    with self._condition:
+                        self._cache[key] = (time.monotonic() + 15.0, raw)
+                        self._cache.move_to_end(key)
+                        while len(self._cache) > 16:
+                            self._cache.popitem(last=False)
+            return result
+        finally:
+            with self._condition:
+                self._active.discard(key)
+                self._condition.notify_all()
+
+
+_SHARED_CATALOGUE = _SharedCatalogue()
+
+
+def shared_json(url, cancelled, deadline):
+    """Reuse recent fixed-origin evidence after the caller's consent checks.
+
+    Exact endpoint validation and cancellation apply even on cache hits. Each
+    consumer must still independently qualify identity, runtime and artwork.
+    """
+    endpoint(url)
+    return _SHARED_CATALOGUE.get(url, cancelled, deadline, fetch_json)
