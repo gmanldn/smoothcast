@@ -2715,3 +2715,18 @@ def test_archive_ancestry_recovers_using_only_private_official_history(tmp_path,
     # Dirty developer files are never an input to the cache proof.
     (repo / "src" / "version.py").write_text("dirty", encoding="utf-8")
     assert A.validate_staged(stage, tip, old)
+
+
+def test_boot_owner_never_registers_legacy_timer(tmp_path, monkeypatch, capsys):
+    import install_location
+    import pytest
+    root, home = tmp_path / "app", tmp_path / "cfg"
+    root.mkdir()
+    (root / install_location.BOOT_SERVICE_MARKER).write_text("registration")
+    for enable in (False, True):
+        assert A.install_timer(root, home=home, enable=enable,
+                               run=lambda *_a, **_k: pytest.fail("unexpected systemctl")) == []
+    assert not home.exists()
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert A.main(["--install-timer", "--installed", str(root)]) == 0
+    assert "legacy timer not installed" in capsys.readouterr().out

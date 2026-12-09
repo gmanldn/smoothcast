@@ -2481,8 +2481,11 @@ def _unit_path(value: str | Path) -> str:
 
 def install_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
                   enable=True, run=subprocess.run) -> list[Path]:
-    """Write user units and verify scheduling; raise OSError if systemd cannot activate them."""
+    """Write user units unless the persistent boot service owns this installation."""
+    import install_location
     import sys
+    if install_location.boot_service_registered(installed):
+        return []  # boot owner stages and activates; never arm a second scheduler
     base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     unit_dir = base / "systemd" / "user"
     unit_dir.mkdir(parents=True, exist_ok=True)
@@ -2787,6 +2790,9 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"SmoothCast update: timer not verified ({exc}).", file=sys.stderr)
             return 1
+        if not written:
+            print("SmoothCast update: boot service owns automatic updates; legacy timer not installed.")
+            return 0
         for path in written:
             print(f"SmoothCast update: wrote {path}")
         print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
