@@ -204,3 +204,14 @@ CSS += r"""
   #playback #state{min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
 }
 """
+
+
+# Active media preview leads the card (#4155); retain the later adaptive idle canvas.
+CSS += r"""
+#dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden])){grid-template-columns:minmax(0,1fr);justify-items:center;gap:var(--sc-space-sm)}
+#dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{order:-1;width:min(100%,360px);max-width:360px;max-height:none;aspect-ratio:16/9;height:auto;margin:0 auto;justify-self:center;object-fit:contain}
+#dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden]))>.np-description{width:100%;text-align:center;min-width:0;box-sizing:border-box}
+@media(max-width:480px){
+ #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
+}
+"""
