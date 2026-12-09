@@ -684,8 +684,11 @@ def test_publication_reservation_survives_full_timer_heap(monkeypatch):
         assert pub.publications == 1
         # Reservation becomes available again after the previous publication.
         ready.clear()
-        state.set_own(replace(own, rev=102, name="Next"))
-        pub.changed()
+        def change_again():
+            state.set_own(replace(own, rev=102, name="Next"))
+            pub.changed()
+
+        assert loop.call_soon_urgent(change_again)
         assert ready.wait(3)
         assert pub.view.node(own.node_id).rev == 102
     finally:
