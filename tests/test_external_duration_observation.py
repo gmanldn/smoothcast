@@ -578,4 +578,9 @@ def test_almost_famous_reference_estimate_is_immediate_and_never_overrides_strea
     for title in ("Almost Famous (2000) [Bootleg Cut]", "Almost Famous (2000) [Extended]",
                   "Almost Famous (2000) [Bootleg]", "Almost Famous (2024)", "Almost Famous S01E01"):
         assert external_display_duration({"title": title, "stream_type": "BUFFERED"}) == (0, "unknown"), title
-    assert external_display_duration({"title": "Almost Famous", "stream_type": "LIVE"}) == (0, "unknown")
+    # A known film work may arrive over a LIVE-marked transport. A catalogue
+    # estimate must not be confused with the receiver's actual duration.
+    assert external_display_duration({"title": "Almost Famous", "stream_type": "LIVE"}) == (7320, "estimate")
+    assert external_display_duration({"title": "Unknown live", "stream_type": "LIVE"}) == (0, "live")
+    assert external_display_duration({"title": "Almost Famous", "stream_type": "LIVE",
+                                      "display_name": "YouTube", "content_id": VIDEO}) == (0, "unknown")
