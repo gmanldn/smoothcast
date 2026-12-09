@@ -11,6 +11,8 @@ from importlib import metadata
 import json
 import os
 import platform
+import re
+import subprocess
 from pathlib import Path
 import sys
 
@@ -42,6 +44,74 @@ def context_fingerprint(root: Path) -> str:
             digest = "absent"
         h.update(json.dumps([rel, digest]).encode())
     return h.hexdigest()
+
+
+
+def hosted_repository_fingerprint(idx: imp.Index) -> str | None:
+    """Supplemental input identity for a clean, immutable hosted checkout.
+
+    Hash every tracked path and mode (collection topology), plus the blob
+    identity of every file outside the Python index. Verify that the index
+    corresponds to the exact Git tree. A missing or uncertain input is a miss.
+    This is NOT a complete reuse key or permission to skip a test: dynamic
+    dependencies, execution environment and positive receipts need separate
+    proof. Ignored/generated runtime inputs are not represented by this hash.
+    """
+    if idx.broken:
+        return None
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(
+            ["git", *args], cwd=idx.root, capture_output=True, check=True,
+            timeout=30,
+        ).stdout
+
+    try:
+        root = Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\r\n")))
+        if root.resolve() != idx.root.resolve():
+            return None
+        status_args = ("status", "--porcelain=v1", "-z", "--untracked-files=all")
+        head = git("rev-parse", "HEAD").strip()
+        if not re.fullmatch(rb"[0-9a-f]{40}", head) or git(*status_args):
+            return None
+        # Reject assume-unchanged and skip-worktree entries: status alone
+        # cannot establish that these working files match their tree.
+        flags = git("ls-files", "-v", "-z").split(b"\0")
+        if any(not entry.startswith(b"H ") for entry in flags if entry):
+            return None
+        raw = git("ls-tree", "-r", "-z", "--full-tree", head.decode("ascii"))
+        if not raw.endswith(b"\0"):
+            return None
+        indexed = set(idx.records)
+        seen: set[str] = set()
+        rows = []
+        for entry in raw[:-1].split(b"\0"):
+            metadata, name = entry.split(b"\t", 1)
+            mode, kind, blob = metadata.split(b" ")
+            if (mode not in (b"100644", b"100755") or kind != b"blob"
+                    or not re.fullmatch(rb"[0-9a-f]{40}", blob)):
+                return None  # symlinks, submodules or unknown object identity
+            rel = os.fsdecode(name)
+            path = idx.root / rel
+            if rel in seen or path.is_symlink() or not path.is_file():
+                return None
+            seen.add(rel)
+            expected = blob.decode("ascii")
+            if rel in indexed:
+                if idx.blob_of(rel) != expected:
+                    return None
+                content = None  # indexed contents belong in each test's dependency key
+            else:
+                if imp.blob_sha(path) != expected:
+                    return None
+                content = expected
+            rows.append((rel, mode.decode("ascii"), content))
+        if not indexed <= seen or git("rev-parse", "HEAD").strip() != head or git(*status_args):
+            return None
+        payload = json.dumps(["hosted-repository-v1", sorted(rows)], separators=(",", ":"))
+        return hashlib.sha256(payload.encode()).hexdigest()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, UnicodeError):
+        return None
 
 
 def key_for(test: str, idx: imp.Index) -> str | None:
