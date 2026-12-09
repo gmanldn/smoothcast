@@ -6,13 +6,12 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
 
-**Granite 1 (owner 9 Dec 2026):** follow the [test-first contract](../GRANITE_1.md) on every change: red/green tests, preserve regressions and budgets, declare test impact, mutate critical contracts, smoke-test affected journeys. Unexecuted checks are UNVERIFIED.
+**Granite 1 (owner 9 Dec 2026):** [test-first](../GRANITE_1.md) every change: red/green, preserve regressions/budgets, declare impact, mutate critical contracts, smoke-test affected journeys. Unexecuted checks are UNVERIFIED.
 
-**Test selection and evidence:** [test-impact preflight and decision matrix](../TEST_IMPACT.md).
-Name unit/regression/mutation/smoke dispositions for each affected component.
-Reuse dependency-keyed positive evidence where the existing rules allow it;
-never reuse stale or negative results as passes. The initial validator is
-preflight only, not a new mandatory CI job.
+**[Test-impact preflight and matrix](../TEST_IMPACT.md):** declare unit/regression/
+mutation/smoke dispositions per affected component. Reuse dependency-keyed
+positive evidence only as allowed; never stale/negative results as passes.
+Validator is preflight only, not mandatory CI.
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
 Link behaviour to regressions (ideally red then green); run headless or record
@@ -44,12 +43,12 @@ The hosted portable suite runs without PyGObject on all three platforms and
 reports GTK-dependent skips with a reason; no GTK lane exists. Manual
 Verify, packaging, physical receivers and owner-only main integration are separate.
 
-Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation).
-`reconcile --check-tests` verifies named passing cases in exact-run JUnit.
-Link issue, paths, tests and SHA; CI green alone is not acceptance.
-Missing/skipped/pending/failed evidence is not a pass. Report platform gaps.
+[Lazy closure](workflow.md#lazy-test-to-close-reconciliation):
+`reconcile --check-tests` checks named cases in exact-run JUnit. Link issue,
+paths, tests, SHA; CI green alone is not acceptance. Missing/skipped/pending/
+failed evidence is not a pass. Report platform gaps.
 
-When testing is requested, use the headless lanes (`scripts/ci/test_scope.py`):
+Use headless lanes (`scripts/ci/test_scope.py`):
 
 ```sh
 python3 -m compileall -q src scripts setup tests
@@ -60,10 +59,9 @@ python3 -m pytest -q tests -n auto  # optional comprehensive run
 
 pytest runs at nice 19 with idle I/O so it never competes with the desktop or a
 live cast (#2396); `SMOOTHCAST_TEST_PRIORITY=normal` opts out.
-The test harness strips desktop display/session handles at collection; manual
-Verify sets `SMOOTHCAST_TEST_CONTEXT=1`. An untested change is not green. Never
-remove these guards or run tests repeatedly to check whether the GUI raises a
-window. `tests/gui_source.py` gives source/AST UI assertions without GTK.
+Collection strips desktop display/session handles; manual Verify sets
+`SMOOTHCAST_TEST_CONTEXT=1`. Never remove these guards or repeatedly test
+whether the GUI raises a window. Untested is not green. `tests/gui_source.py` gives source/AST UI assertions without GTK.
 
 **Manual CI checks (#250-#255, #260, #262):** `ruff check src scripts setup tests
 smoothcast setup.py` fails on new violations; the 3.13 job gates
@@ -131,9 +129,8 @@ All pytest runs take a host-wide permit weighted by worker count. Wait timeout (
 
 ## Never disturb the live node or an active stream
 
-The workstation may run a **live installed node** (`systemctl --user`, unit
-`smoothcast-core`) serving an **external room source** to a real TV/speaker.
-Never stop, restart or starve it.
+A **live installed node** (`systemctl --user`, unit `smoothcast-core`) may
+serve an **external room source** to a TV/speaker. Never stop, restart or starve it.
 
 - Keep the host permit: **one local test process at a time**; stand down under
   memory pressure. Never set `SMOOTHCAST_PYTEST_PERMIT=0` to force heavy/parallel tests.
@@ -142,6 +139,6 @@ Never stop, restart or starve it.
   Use private `PortalRig`/ephemeral ports; skip foreign HLS servers (#2284,
   #1987 `smoke-hls-port-collision`).
 
-See [live-node verification and known host constraints](../TESTING.md#live-node-verification-and-host-constraints) for verified staging policy, restart audit and earlyoom warning.
+[Live-node constraints](../TESTING.md#live-node-verification-and-host-constraints): staging policy, restart audit, earlyoom warning.
 
 A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).
