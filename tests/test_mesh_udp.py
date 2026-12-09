@@ -646,3 +646,66 @@ def test_timer_scheduled_by_running_loop_needs_no_socket_wake(loop, monkeypatch)
     assert loop.call_soon_urgent(lambda: loop.call_later(0, done.set))
     assert done.wait(2)
     assert wakes and all(thread is not loop._thread for thread in wakes)
+
+
+def test_publication_reservation_survives_full_timer_heap(monkeypatch):
+    """Real scheduler + real publisher: no further input needed after refusal."""
+    from dataclasses import replace
+    import mesh_state
+    import mesh_model
+
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 2)
+    loop = mesh_udp.MeshLoop("smoothcast-publication-reserved")
+    own = mesh_model.NodeRecord(node_id="1" * 32, boot_id="2" * 32,
+                                name="local", rev=1)
+    state = mesh_state.MeshState(own, clock=loop)
+    pub = mesh_state.ViewPublisher(
+        clock=loop, state=state, is_alive=lambda _: True,
+        schedule_publication=loop.call_later_publication)
+    ready = threading.Event()
+    sub = pub.subscribe(on_ready=ready.set)
+    sub.poll()
+    ready.clear()
+    try:
+        assert not loop.call_later(60, lambda: None).cancelled
+        assert not loop.call_later(60, lambda: None).cancelled
+        assert loop.call_later(0, lambda: None).cancelled
+        for rev in range(2, 102):
+            state.set_own(replace(own, rev=rev, name=f"Node {rev}"))
+            pub.changed()
+        assert len(loop._heap) == 3
+        assert loop.call_later_publication(0, lambda: None).cancelled
+        assert loop.call_later(0, lambda: None).cancelled
+        loop.start()
+        assert ready.wait(3)
+        items = sub.poll()
+        assert len(items) == 1 and isinstance(items[0], mesh_state.Delta)
+        assert pub.view.node(own.node_id).rev == 101
+        assert pub.publications == 1
+        # Reservation becomes available again after the previous publication.
+        ready.clear()
+        state.set_own(replace(own, rev=102, name="Next"))
+        pub.changed()
+        assert ready.wait(3)
+        assert pub.view.node(own.node_id).rev == 102
+    finally:
+        loop.stop()
+        pub.close()
+    assert loop.call_later_publication(0, lambda: None).cancelled
+
+
+def test_cancelled_publication_reservation_is_reusable_and_bounded(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 1)
+    loop = mesh_udp.MeshLoop("smoothcast-publication-cancel")
+    try:
+        assert not loop.call_later(60, lambda: None).cancelled
+        for _ in range(100):
+            timer = loop.call_later_publication(60, lambda: None)
+            assert not timer.cancelled
+            assert len(loop._heap) <= 2
+            timer.cancel()
+        assert not loop.call_later_publication(60, lambda: None).cancelled
+        assert len(loop._heap) == 2
+        assert loop.call_later_publication(60, lambda: None).cancelled
+    finally:
+        loop.stop()
