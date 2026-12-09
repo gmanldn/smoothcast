@@ -120,6 +120,7 @@ def test_external_youtube_duration_needs_exact_qualified_worker_but_not_guest_se
     assert len(calls) == 2
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux service executable discovery")
 def test_linux_service_discovers_installed_youtube_without_activated_path(monkeypatch, tmp_path):
     prefix = tmp_path / "installed" / ".venv"
     bin_dir = prefix / "bin"
@@ -127,7 +128,6 @@ def test_linux_service_discovers_installed_youtube_without_activated_path(monkey
     youtube = bin_dir / "yt-dlp"
     youtube.write_text("#!/bin/sh\n", encoding="utf-8")
     youtube.chmod(0o700)
-    monkeypatch.setattr(links.sys, "platform", "linux")
     monkeypatch.setattr(links.sys, "prefix", str(prefix))
     monkeypatch.setattr(links.sys, "base_prefix", str(tmp_path / "base"))
     monkeypatch.setattr(links.sys, "executable", str(bin_dir / "python"))
