@@ -133,7 +133,8 @@ def request_check(runner, snapshot: dict, *, manual: bool = False,
             interval = 10 if state == "deferred" and snapshot.get("casting") is False else _CHECK_INTERVAL.get(state, 60)
             if not manual and now - started < interval:
                 return "backoff"
-        future = runtime.submit("network", runtime.scope(deadline=_CHECK_DEADLINE),
+        # Keep potentially slow staging/preflight out of the shared network lane.
+        future = runtime.submit("update", runtime.scope(deadline=_CHECK_DEADLINE),
                                 lambda _s: runner.check())
         if future is None:
             return "unavailable"
