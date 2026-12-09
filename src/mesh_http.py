@@ -57,16 +57,55 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         # Admit connections before spawning a worker, including slow headers.
         self._connection_slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        # One source address may hold at most half the slots: a single slow or
+        # hostile LAN peer must never starve every other peer's inbound RPC
+        # (#4008). Accounting is per source host, so its ephemeral ports share one
+        # fair share, and it is charged here, before any request data is read.
+        self._per_source_cap = MAX_CONCURRENT // 2
+        self._source_lock = threading.Lock()
+        self._source_open: dict[str, int] = {}
         super().__init__(*args, **kwargs)
 
+    @staticmethod
+    def _source_key(client_address) -> str | None:
+        """The peer's address, never its ephemeral port; None when unknown."""
+        if isinstance(client_address, tuple) and client_address and isinstance(client_address[0], str):
+            return client_address[0]
+        return None
+
+    def _acquire_source(self, source: str) -> bool:
+        with self._source_lock:
+            held = self._source_open.get(source, 0)
+            if held >= self._per_source_cap:
+                return False
+            self._source_open[source] = held + 1
+            return True
+
+    def _release_source(self, source: str) -> None:
+        with self._source_lock:
+            left = self._source_open.get(source, 0) - 1
+            if left > 0:
+                self._source_open[source] = left
+            else:
+                self._source_open.pop(source, None)
+
     def process_request(self, request, client_address):
+        source = self._source_key(client_address)
+        if source is not None and not self._acquire_source(source):
+            # This source already holds its fair share: refuse before any worker.
+            self._reject_busy(request)
+            return
         if not self._connection_slots.acquire(blocking=False):
+            if source is not None:
+                self._release_source(source)
             self._reject_busy(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:  # noqa: BLE001 - return admission on thread-start failure
             self._connection_slots.release()
+            if source is not None:
+                self._release_source(source)
             raise
 
     def handle_error(self, request, client_address):
@@ -91,6 +130,9 @@ class _Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._connection_slots.release()
+            source = self._source_key(client_address)
+            if source is not None:
+                self._release_source(source)
 
 
 class HttpRpc:
