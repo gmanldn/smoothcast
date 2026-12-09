@@ -549,9 +549,14 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     term.api("queue.add", {"media": str(term.media[1])})
     assert term.play(term.media[0])["accepted"] is True
     assert until(lambda: term.calls("LOAD"), LOAD_WAIT), term.failure()
+    deadline = time.monotonic() + SHUTDOWN_WAIT
     term.request_exit(signal.SIGTERM)
-    assert term.proc.wait(SHUTDOWN_WAIT) == 0, term.stderr()
-    assert term.calls("STOP"), "the receiver was left playing after SIGTERM"
+    assert term.proc.wait(max(0.0, deadline - time.monotonic())) == 0, term.failure()
+    # The receiver records commands on its own worker, independently of daemon exit.
+    remaining = max(0.0, deadline - time.monotonic())
+    assert term.calls("STOP") or until(lambda: term.calls("STOP"), remaining), (
+        "Receiver did not record STOP after SIGTERM\n" + term.failure()
+    )
     checkpoints = list(term.sandbox.root.rglob("room-checkpoint.json"))
     assert checkpoints and json.loads(checkpoints[0].read_text("utf-8")), "no state saved"
     assert not own_processes(term.sandbox.root, "ffmpeg")
