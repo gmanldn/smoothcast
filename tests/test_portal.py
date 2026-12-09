@@ -382,7 +382,7 @@ const clearTimeout = id => timers.delete(id);
 const setInterval = () => 0; // background pollers must not keep the harness alive
 const fetch = (_url, {signal}) => {
   if(_url==="/api/session")return Promise.resolve({status:401,ok:false,
-    json:async()=>({ok:false,error:"Session expired"})});
+    json:async()=>({ok:false,error:"Session expired",stream_epoch:"current-room-epoch"})});
   if(_url!=="/api/status")return Promise.resolve({status:404,ok:false,json:async()=>({})}); // other features' polls are not under test
   requests++;
   return new Promise((resolve, reject) => {
@@ -422,7 +422,10 @@ const fetch = (_url, {signal}) => {
   activeUploadController = new AbortController();
   document.getElementById("videoFile").value = "stale.wav";
   respond({status:401, ok:false, json:async()=>({error:"Session expired"})});
-  for(let index=0;index<3;index++)await Promise.resolve();
+  // The 401 now reconciles the existing cookie with /api/session before
+  // expiring it. Drain that complete promise chain, not a guessed microtask count.
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(statusRequest,null);
   assert.equal(csrf, "");
   assert.equal(timers.size, 0);
   assert.equal(element("dashboard").hidden, true);
@@ -2420,7 +2423,12 @@ assert.equal(room.healthy(),false);
 assert.equal(fallbacks,1);
 assert.equal(timers.size,1);
 broken=false;
-room.start(); // A successful fallback poll may reconnect before the retry.
+room.start(); // Poll success must not bypass the independent SSE backoff.
+assert.equal(streams.length,1);
+assert.equal(timers.size,1);
+const [retryId,retry]=[...timers.entries()][0];
+assert.equal(retry.ms,1000);
+timers.delete(retryId);retry.fn();
 const second=streams[1];
 second.emit({state:{}});
 assert.equal(room.healthy(),true);
