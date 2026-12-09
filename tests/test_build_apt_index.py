@@ -1,7 +1,6 @@
 """Exercise actual Debian package/index tools without touching host APT state."""
 from datetime import datetime, timezone
 import gzip
-from pathlib import Path
 import shutil
 import subprocess
 
