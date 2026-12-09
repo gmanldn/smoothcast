@@ -179,3 +179,60 @@ def test_non_object_status_request_is_refused_without_raising(body):
     """Handler parity with the acquisition bridge: never AttributeError (#588)."""
     _, _, rpc, peers, _, _ = rig()
     assert rpc.handler(peers[0].address, body) is None
+
+
+@pytest.mark.parametrize("rows,expected", [([], 15), ([job()], 30)])
+def test_confirmed_idle_peers_halve_status_rpc_traffic(rows, expected):
+    service, clock, rpc, _, _, _ = rig()
+    count = 0
+    for second in range(60):
+        clock.now = 10.0 + second
+        service._tick()
+        if rpc.pending:
+            assert len(rpc.pending) == 1
+            callback = rpc.pending.pop()[3]
+            callback({"node": B, "boot": BOOT_B, "hello": service.hello.wire(),
+                      "jobs": rows}, None)
+            count += 1
+        assert service.snapshot()["nodes"][0]["freshness"] == "live"
+    assert count == expected
+    service.close()
+
+
+def test_idle_active_and_failed_observation_use_distinct_cadences():
+    service, clock, rpc, _, _, _ = rig()
+
+    def tick(rows):
+        service._tick()
+        callback = rpc.pending.pop()[3]
+        callback(None if rows is None else {
+            "node": B, "boot": BOOT_B, "hello": service.hello.wire(), "jobs": rows,
+        }, None)
+        return callback
+
+    tick([])
+    clock.now += 2
+    service._tick()
+    assert not rpc.pending
+    clock.now += 2
+    tick([job()])
+    clock.now += 2
+    tick([])
+    clock.now += 2
+    service._tick()
+    assert not rpc.pending
+    clock.now += 2
+    duplicate = tick(None)
+    assert service.snapshot()["nodes"][0]["freshness"] == "stale"
+    duplicate(None, "duplicate")
+    assert service._inflight == 0
+    clock.now += 4
+    service._tick()
+    assert not rpc.pending
+    clock.now += 1
+    tick([job()])
+    assert service.snapshot()["nodes"][0]["freshness"] == "live"
+    clock.now += 2
+    tick([job(received=2048)])
+    assert service.snapshot()["nodes"][0]["jobs"][0]["received"] == 2048
+    service.close()
