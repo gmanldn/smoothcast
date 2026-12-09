@@ -1,6 +1,7 @@
 """Extra branch coverage for the plain-words update status (#2285); no I/O."""
 from __future__ import annotations
 
+from concurrent.futures import Future
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -113,14 +114,14 @@ def test_start_first_check_skips_busy_or_blocked_states(monkeypatch, state):
     assert rt.submitted == []
 
 
-def test_start_first_check_submits_a_bounded_network_job_that_runs_check(monkeypatch):
+def test_start_first_check_submits_a_bounded_update_job_that_runs_check(monkeypatch):
     rt = _Runtime(object())
     _patch_runtime(monkeypatch, rt)
     calls = []
     runner = SimpleNamespace(check=lambda: calls.append("check"))
     assert pus.start_first_check(runner, {"state": "idle"}) is True
     work_class, scope, fn = rt.submitted[0]
-    assert (work_class, scope) == ("network", ("scope", 120.0)) and calls == []
+    assert (work_class, scope) == ("update", ("scope", 120.0)) and calls == []
     fn(None)
     assert calls == ["check"]
 
@@ -128,3 +129,15 @@ def test_start_first_check_submits_a_bounded_network_job_that_runs_check(monkeyp
 def test_start_first_check_reports_refused_submission(monkeypatch):
     _patch_runtime(monkeypatch, _Runtime(None))
     assert pus.start_first_check(SimpleNamespace(check=lambda: None), {"state": "idle"}) is False
+
+
+def test_repeated_status_polls_keep_one_update_job(monkeypatch):
+    future = Future()
+    rt = _Runtime(future)
+    _patch_runtime(monkeypatch, rt)
+    runner = SimpleNamespace(check=lambda: None)
+    assert pus.start_first_check(runner, {"state": "idle"}) is True
+    for _ in range(100):
+        assert pus.start_first_check(runner, {"state": "idle"}) is False
+    assert len(rt.submitted) == 1
+    assert rt.submitted[0][:2] == ("update", ("scope", 120.0))
