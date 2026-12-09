@@ -868,9 +868,17 @@ def test_slow_external_artwork_fallback_is_visible_or_exhausts_bounded_retry(rea
             }""", ready_after)
             page.add_script_tag(content=poster.SCRIPT)
             page.evaluate("scLivePoster.update(sample,'session',{})")
-            page.clock.run_for(15_000)
-            assert "Finding artwork" in page.locator(".lp-card span").text_content()
-            page.clock.run_for(20_000)
+            # Drain real Fetch bodies between virtual-time advances. Otherwise the
+            # clock can jump through the network deadline before browser I/O runs.
+            for attempt in range(1, poster.COVER_MAX_TRIES + 1):
+                page.wait_for_function(
+                    "n => calls.length===n&&!scLivePoster._debug().cover", arg=attempt)
+                if attempt == poster.MAX_TRIES:
+                    assert "Finding artwork" in page.locator(".lp-card span").text_content()
+                if (attempt == poster.COVER_MAX_TRIES
+                        or page.locator("#livePoster").get_attribute("data-kind") == "art"):
+                    break
+                page.clock.run_for(poster.RETRY_MS * attempt)
             if ready_after is None:
                 assert page.locator("#livePoster").get_attribute("data-kind") == "placeholder"
                 assert "Finding artwork" not in page.locator(".lp-card span").text_content()
@@ -1013,5 +1021,82 @@ def test_local_transport_reports_metadata_buffering_and_seek_state():
             stopped = page.locator("#localPreviewStatus").text_content()
             assert page.evaluate("drive({ended:false,paused:false},'waiting')") == stopped
             assert page.evaluate("calls") == ["/api/media/a?preview=1"]
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("status", [404, 202])
+def test_terminal_cover_survives_enrichment(status):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""status => {
+                window.calls=[];
+                window.fetch=async (url,options)=>{
+                    calls.push([JSON.parse(options.body).cover_id,options.headers['X-CSRF-Token']]);
+                    return {status,json:async()=>({pending:status===202})};
+                };
+                window.sample={active:true,title:'Film',session_id:'s1',external_view:true,cover_id:'a'.repeat(32)};
+            }""", status)
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.clock.run_for(35_000)
+            expected = 1 if status == 404 else poster.COVER_MAX_TRIES
+            assert page.evaluate("calls.length") == expected
+            assert page.locator(".lp-card span").text_content() == "External media"
+            for year in (2024, 2025, 2026):
+                page.evaluate("year=>scLivePoster.update({...sample,cover_year:year},'session',{})", year)
+                assert page.locator(".lp-card span").text_content() == f"{year} · External media"
+                assert page.evaluate("calls.length") == expected
+            page.clock.run_for(60_000)
+            assert page.evaluate("calls.length") == expected
+            page.evaluate("scLivePoster.update({...sample,cover_id:'b'.repeat(32)},'session',{})")
+            assert page.evaluate("calls.at(-1)") == ["b" * 32, "session"]
+            assert page.evaluate("calls.length") == expected + 1
+            page.evaluate("scLivePoster.update(sample,'renewed',{})")
+            assert page.evaluate("calls.at(-1)") == ["a" * 32, "renewed"]
+            assert page.evaluate("calls.length") == expected + 2
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_timeout_late_success_clears_pending():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.requests=[];
+                window.fetch=async (url,options)=>{
+                    const req={signal:options.signal};requests.push(req);
+                    return {status:202,json:()=>new Promise(resolve=>{req.finish=()=>resolve({pending:true})})};
+                };
+                window.sample={active:true,title:'Film',session_id:'s1',external_view:true,cover_id:'a'.repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.clock.run_for(5001)
+            assert page.evaluate("requests[0].signal.aborted")
+            assert page.locator(".lp-card span").text_content() == "External media"
+            page.evaluate("requests[0].finish()")
+            page.wait_for_function("!scLivePoster._debug().cover")
+            assert page.locator(".lp-card span").text_content() == "External media"
+            page.clock.run_for(60_000)
+            assert page.evaluate("requests.length") == 1
         finally:
             browser.close()

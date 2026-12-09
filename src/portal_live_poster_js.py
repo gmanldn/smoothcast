@@ -28,7 +28,7 @@ if(brand)card.append(brand);
 card.append(cardTitle,cardNote);
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
 let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
-    frameFlight=null,coverRetry=null,frameRetry=null,settleTimer=null,front=0,coverTries=0,coverEpoch=0;
+    frameFlight=null,coverRetry=null,frameRetry=null,settleTimer=null,front=0,coverTries=0,coverEpoch=0,coverMissing=false;
 function lpMount(){
   const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
@@ -59,7 +59,7 @@ function lpAbort(keepCover=false,drainCover=false){
   clearTimeout(frameRetry);clearTimeout(settleTimer);frameRetry=settleTimer=null;wanted=null;
   if(!keepCover){
     clearTimeout(coverRetry);coverRetry=null;
-    coverEpoch++;coverTries=0;
+    coverEpoch++;coverTries=0;coverMissing=false;
     if(!drainCover){if(coverFlight)coverFlight.abort();coverFlight=null}
   }
   if(frameFlight)frameFlight.abort();frameFlight=null;
@@ -69,14 +69,17 @@ function lpPost(url,body,controller){
     headers:Object.assign({"Content-Type":"application/json","X-CSRF-Token":csrf},headers),body:JSON.stringify(body)});
 }
 function lpMissingCover(){
+  coverMissing=true;
   if(fig.dataset.kind==="placeholder"&&cardNote.textContent.includes("Finding artwork…")){
     cardNote.textContent=cardNote.textContent.replace("Finding artwork…","External media");fig.setAttribute("aria-label","SmoothCast title card for "+cardTitle.textContent);
   }
 }
 async function lpFetchCover(){
-  const tk=coverToken,session=csrf,epoch=coverEpoch;if(!tk||!session||coverFlight||coverRetry!==null||fig.dataset.kind==="frame")return;
-  const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
+  const tk=coverToken,session=csrf,epoch=coverEpoch;if(!tk||!session||coverMissing||coverFlight||coverRetry!==null||fig.dataset.kind==="frame")return;
+  const controller=new AbortController();
   coverFlight=controller;
+  const same=()=>coverFlight===controller&&epoch===coverEpoch&&tk===coverToken&&session===csrf;
+  const deadline=setTimeout(()=>{controller.abort();if(same())lpMissingCover()},TIMEOUT);
   const current=()=>epoch===coverEpoch&&tk===coverToken&&session===csrf&&!controller.signal.aborted;
   let again=false;
   try{
@@ -103,7 +106,7 @@ async function lpFetchCover(){
       if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
       lpPaint(bitmap,480);lpKind("art");
     }finally{bitmap.close()}
-  }catch(_){if(coverFlight===controller&&epoch===coverEpoch&&tk===coverToken&&session===csrf)lpMissingCover()}
+  }catch(_){if(same())lpMissingCover()}
   finally{
     clearTimeout(deadline);
     if(coverFlight===controller){
@@ -172,17 +175,18 @@ window.scLivePoster={
     // Session changes also revoke all in-flight work from the previous session.
     if(next===key&&!sessionChanged)return; // status-only changes never repaint
     // Metadata enrichment does not revoke the same authenticated cover ID.
-    // Preserve its pending retry or painted art, not just an in-flight body.
+    // Preserve pending, painted and terminal-missing outcomes across enrichment.
     const keepCover=!!(nextCover&&nextCover===coverToken&&!sessionChanged&&
-      ((coverFlight&&!coverFlight.signal.aborted)||coverRetry!==null||fig.dataset.kind==="art"));
+      (coverMissing||(coverFlight&&!coverFlight.signal.aborted)||coverRetry!==null||fig.dataset.kind==="art"));
     key=next;coverToken=nextCover;fig.dataset.external=String(external);
     fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s,keepCover,!sessionChanged&&!!csrf);
     if(fig.dataset.kind==="art")return; // Same authenticated cover: keep pixels and updated label.
     if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
     else if(external){
       cardTitle.textContent=fig.dataset.title||"External media";
-      cardNote.textContent=[s.cover_year?String(s.cover_year):"",coverToken?"Finding artwork…":"External media"].filter(Boolean).join(" · ");
-      fig.setAttribute("aria-label",coverToken?"External source artwork pending":"SmoothCast title card for "+cardTitle.textContent);
+      const pending=coverToken&&!coverMissing;
+      cardNote.textContent=[s.cover_year?String(s.cover_year):"",pending?"Finding artwork…":"External media"].filter(Boolean).join(" · ");
+      fig.setAttribute("aria-label",pending?"External source artwork pending":"SmoothCast title card for "+cardTitle.textContent);
     }
     else if(!cardNote.textContent)cardNote.textContent="SmoothCast";
     caption.hidden=true;
