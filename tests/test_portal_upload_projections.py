@@ -67,3 +67,31 @@ def test_announced_rows_expire_and_room_projection_is_bounded():
     assert len(rows) == 24 and all(row["stage"] == "waiting" for row in rows)
     assert len({row["id"] for row in rows}) == 24
     assert "expired-owner" not in expired and "current-owner" in expired
+
+
+@pytest.mark.parametrize("received,committed", [(0, 100), (50, 100), (100, 50), (100, 100)])
+def test_upload_summary_reports_consistent_offsets_and_completion(received, committed):
+    item = upload(received=received, committed=committed)
+    summary = projection.upload_summary(item, 20)
+    assert summary["received"] == received
+    assert summary["committed"] == min(received, committed)
+    assert summary["percent"] == received
+    assert summary["bytes_per_second"] == received // 10
+    assert summary["complete"] == (received == committed == 100)
+
+
+@pytest.mark.parametrize("keep_partial,storage_only,receipt_saved,directory_synced,complete", [
+    (False, False, False, True, True),
+    (True, False, False, False, False),
+    (True, False, False, True, True),
+    (False, True, False, True, False),
+    (False, True, True, False, False),
+    (False, True, True, True, True),
+])
+def test_upload_summary_requires_directory_sync_even_for_progressive_sources(
+        keep_partial, storage_only, receipt_saved, directory_synced, complete):
+    item = upload(keep_partial=keep_partial, storage_only=storage_only,
+                  receipt_saved=receipt_saved, directory_synced=directory_synced)
+    summary = projection.upload_summary(item, 20)
+    assert summary["complete"] == complete
+    assert summary["phase"] == ("complete" if complete else "finalizing")
