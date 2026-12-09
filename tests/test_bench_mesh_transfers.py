@@ -186,3 +186,60 @@ def test_benchmark_segment_is_invisible_until_complete(tmp_path, monkeypatch):
     assert observed == [32768]
     assert target.read_bytes() == payload
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_absolute_gate_flags_slow_latency_and_unfair_shares():
+    metrics = bench.transfer_metrics
+    healthy = {"fairness": 1.0, "operation_ms": {"p50": 10.0, "p95": 50.0, "p99": 90.0}}
+    assert metrics.absolute_gate(healthy, "2m") == []
+    assert metrics.gate_coverage(healthy, "2m") == []
+
+    unfair = {"fairness": 0.4, "operation_ms": {"p95": metrics.LATENCY_P95_MS["2m"] + 1}}
+    failures = metrics.absolute_gate(unfair, "2m")
+    assert any("fairness" in item for item in failures)
+    assert any("p95 operation latency" in item for item in failures)
+
+
+def test_gate_coverage_reports_unmeasured_inputs_without_failing():
+    metrics = bench.transfer_metrics
+    # The synthetic encoder start measures neither per-client shares nor percentiles.
+    encoder = {"fairness": None, "operation_ms": {}}
+    assert metrics.absolute_gate(encoder, "synthetic-source") == []
+    assert metrics.gate_coverage(encoder, "synthetic-source") == ["fairness"]
+
+
+def test_trend_line_is_compact_and_keeps_unknown_as_null():
+    metrics = bench.transfer_metrics
+    line = metrics.trend_line("node-copy", "2m", {
+        "operation_ms": {"p50": 1.0, "p95": 2.0, "p99": 3.0},
+        "fairness": 0.99, "mib_s": 12.5, "corrupt_bytes": 0})
+    assert line == {"scenario": "node-copy", "size": "2m", "p50_ms": 1.0, "p95_ms": 2.0,
+                    "p99_ms": 3.0, "fairness": 0.99, "mib_s": 12.5, "corrupt_bytes": 0}
+    assert metrics.trend_line("production-encoder", "synthetic-source", {})["p95_ms"] is None
+
+
+def test_gate_is_opt_in_and_trend_lines_are_reported(tmp_path):
+    def run(*extra):
+        report_path = tmp_path / "report.json"
+        done = subprocess.run(
+            [sys.executable, "scripts/ci/bench_mesh_transfers.py",
+             "--size", "64k", "--scenario", "node-copy", "--output", str(report_path), *extra],
+            cwd=ROOT, timeout=60, capture_output=True, text=True, encoding="utf-8",
+            errors="replace")
+        return done, json.loads(report_path.read_text(encoding="utf-8"))
+
+    plain, report = run()
+    assert plain.returncode == 0, plain.stderr[-800:]
+    assert report["gate"]["enabled"] is False
+    assert "gate_failures" not in report["runs"][0]
+
+    gated, report = run("--gate", "--trend")
+    assert gated.returncode == 0, gated.stdout[-800:] + gated.stderr[-800:]
+    assert report["gate"]["enabled"] is True
+    assert report["gate"]["fairness_min"] == bench.transfer_metrics.FAIRNESS_MIN
+    gated_run = report["runs"][0]
+    assert gated_run["gate_failures"] == []
+    assert gated_run["gate_coverage"] == []
+    assert report["trend"] and set(report["trend"][0]) == {
+        "scenario", "size", "p50_ms", "p95_ms", "p99_ms", "fairness", "mib_s", "corrupt_bytes"}
+    assert "trend " in gated.stderr and '"p95_ms"' in gated.stderr
