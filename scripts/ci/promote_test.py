@@ -631,7 +631,17 @@ def recovery_admission(repo: str, sha: str, current: int, parent: int | None, *,
     payload = get(endpoint + "?branch=develop&status=in_progress&per_page=100")
     active = _run_rows(payload)
     if len(active) >= 100 or payload.get("total_count", len(active)) > len(active):
-        raise PromoteError("active qualification history truncated")
+        # Retry without the branch query filter and verify the complete result.
+        alternate = get(endpoint + "?status=in_progress&per_page=100")
+        active = _run_rows(alternate)
+        if (len(active) >= 100 or alternate.get("total_count") != len(active)
+                or len({row["id"] for row in active}) != len(active)
+                or any(not isinstance(row.get("head_branch"), str)
+                       or not row["head_branch"] for row in active)
+                or not any(row["id"] == current and row["head_branch"] == DEVELOP
+                           for row in active)):
+            raise PromoteError("active qualification history truncated")
+        active = [row for row in active if row["head_branch"] == DEVELOP]
     others = [row for row in active if row["id"] != current]
     if parent is None:
         if others:
