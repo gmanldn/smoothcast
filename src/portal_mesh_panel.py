@@ -205,7 +205,7 @@ _PANEL = r"""
             const time=document.createElement("span");time.className="muted";time.textContent=timing(item.position)+" / "+timing(item.duration);
             row.append(progress,time);
             if(item.state==="PLAYING"){
-              const clock={progress,time,duration:item.duration,position:item.position,index,base:item.position,at:Date.now()};
+              const clock={progress,time,duration:item.duration,position:item.position,index,base:Math.min(item.position,item.duration),at:Date.now(),remaining:0};
               live.push(clock);syncStreamClock(clock,item,clock.at);
             }
           }else if(Number.isFinite(item.duration)&&item.duration>0){
@@ -224,17 +224,27 @@ _PANEL = r"""
     }
   };
   let live=[];
+  const STREAM_ESTIMATE_MS=30000; // two normal receiver observation intervals
+  function paintStreamClock(clock,now){
+    const elapsed=Math.max(0,now-clock.at);
+    const value=Math.min(clock.duration,clock.base+Math.min(elapsed,clock.remaining)/1000);
+    const text=timing(value)+" / "+timing(clock.duration)+(elapsed>=clock.remaining?" · Awaiting fresh report":"");
+    if(clock.progress.value!==value)clock.progress.value=value;
+    if(clock.time.textContent!==text)clock.time.textContent=text;
+  }
   function syncStreamClock(clock,item,now){
     const age=item?.observed_age_ms;
-    if(!Number.isFinite(age)||age<0)return; // no new timing evidence
-    clock.base=Math.min(clock.duration,clock.position+Math.min(age,600000)/1000);
-    clock.at=now;
-    clock.progress.value=clock.base;
-    clock.time.textContent=timing(clock.base)+" / "+timing(clock.duration);
+    if(Number.isFinite(age)&&age>=0){
+      clock.remaining=Math.max(0,STREAM_ESTIMATE_MS-age);
+      // Already stale observations convey a reported position, not a current estimate.
+      clock.base=Math.min(clock.duration,clock.position+(clock.remaining>0?age/1000:0));
+      clock.at=now;
+    } // absent evidence never renews the existing estimate
+    paintStreamClock(clock,now);
   }
   const timing=value=>{if(!Number.isFinite(value)||value<0)return "";const s=Math.floor(value),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=String(s%60).padStart(2,"0");return h?h+":"+String(m).padStart(2,"0")+":"+r:m+":"+r};
   // Receivers are polled every 15 s; advance playing streams between polls so the position stays current.
-  if(typeof setInterval==="function"){const timer=setInterval(()=>{const now=Date.now();for(const s of live){const at=Math.min(s.duration,s.base+(now-s.at)/1000);s.progress.value=at;s.time.textContent=timing(at)+" / "+timing(s.duration)}},1000);if(timer&&typeof timer.unref==="function")timer.unref()}
+  if(typeof setInterval==="function"){const timer=setInterval(()=>{const now=Date.now();for(const s of live)paintStreamClock(s,now)},1000);if(timer&&typeof timer.unref==="function")timer.unref()}
   function model(){
     const list=[...nodes.values()].sort((a,b)=>(a.node_id===local?-1:b.node_id===local?1:a.name.localeCompare(b.name)||a.node_id.localeCompare(b.node_id)));
     const versions=list.map(n=>n.version).filter(v=>semver(v));

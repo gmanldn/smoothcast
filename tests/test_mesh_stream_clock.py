@@ -67,6 +67,30 @@ const stopped=rows()[1];assert.equal(stopped.children[2].value,30);
 now+=10000;tick();assert.equal(stopped.children[2].value,30);
 window.scRenderMeshRoom({network_activity:[]});
 assert.equal(rows().length,0);
+// A new observation without age is not permission to extrapolate.
+show({...sample,observed_age_ms:null});
+const unknown=rows()[1];
+now+=1000;tick();assert.equal(unknown.children[2].value,30);
+assert.match(unknown.children[3].textContent,/Awaiting fresh report/);
+// A valid observation begins a bounded estimate without rebuilding the row.
+show(sample);assert.equal(rows()[1],unknown);
+now+=29999;tick();assert.ok(Math.abs(unknown.children[2].value-59.999)<1e-9);
+assert.doesNotMatch(unknown.children[3].textContent,/Awaiting fresh report/);
+now+=1;tick();assert.equal(unknown.children[2].value,60);
+assert.match(unknown.children[3].textContent,/Awaiting fresh report/);
+now+=60000;tick();assert.equal(unknown.children[2].value,60);
+show({...sample,observed_age_ms:null});now+=1000;tick();
+assert.equal(unknown.children[2].value,60,"missing age cannot renew horizon");
+show({...sample,observed_age_ms:91000});
+assert.equal(unknown.children[2].value,30,"already stale report shows observed position");
+assert.match(unknown.children[3].textContent,/Awaiting fresh report/);
+show({...sample,observed_age_ms:0});
+assert.equal(rows()[1],unknown);assert.equal(unknown.children[2].value,30);
+assert.doesNotMatch(unknown.children[3].textContent,/Awaiting fresh report/);
+now+=1000;tick();assert.equal(unknown.children[2].value,31);
+show({...sample,position:40,observed_age_ms:-1});
+const invalid=rows()[1];now+=2000;tick();assert.equal(invalid.children[2].value,40);
+assert.match(invalid.children[3].textContent,/Awaiting fresh report/);
 """
     subprocess.run(["node", "-"], input=harness + helpers + scenario,
                    text=True, check=True, timeout=30)
