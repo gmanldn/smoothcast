@@ -1,10 +1,10 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | 2.7.0 preparation | text review 9 December 2026**
+**Product guide and technical reference | develop v2.7.0 | 9 December 2026**
 
 **Media Engineered Beautifully - Automatically**
 
-**Edition status:** text corrections during 2.7.0 preparation; 2.7.0 is not yet qualified. The source launcher runs a GTK-free daemon and opens the web UI; GTK-era operating instructions and legacy component diagrams are historical. The promoted evidence baseline at review is [2.6.820](https://github.com/gmanldn/smoothcast/actions/runs/48220905596); see [platform status](PLATFORM_STATUS.md) and [release flow](RELEASE_FLOW.md). The previous illustrated edition used commit [63d4e44dd82e](https://github.com/gmanldn/smoothcast/commit/63d4e44dd82e72329f29e2a52cdbfa16bd966909) on 5 December. Its screenshots and [PDF](SmoothCast_Manual.pdf) have not been regenerated. Implemented means code exists; verified means recorded automated evidence; qualified means the relevant exact scenario passed. Physical devices remain separate.
+Source snapshot: [fa82f895b46a553a62a559d8da662298e146b20c](https://github.com/gmanldn/smoothcast/commit/fa82f895b46a553a62a559d8da662298e146b20c), build identity `v2.7.0 - 2026-12-09 050828 - Eager-Adze`, `develop` at v2.7.0 (not yet qualified). **Edition status:** 2.7 PDF rebuilt from this file by `scripts/build_manual.py`; 2.7.0 strict qualification is still pending. The source launcher runs a GTK-free daemon and opens the web UI; GTK-era operating instructions and legacy component diagrams are historical. The promoted evidence baseline at review is [2.6.820](https://github.com/gmanldn/smoothcast/actions/runs/48220905596) (with `test` at `3f85b15fc133`); see [platform status](PLATFORM_STATUS.md) and [release flow](RELEASE_FLOW.md). Loopback screenshots (`docs/manual/*.jpg`) retain the 5 December illustrated capture (`63d4e44dd82e`) until refreshed. Implemented means code exists; verified means recorded automated evidence; qualified means the relevant exact scenario passed. Physical devices remain separate.
 
 Current planned improvements (not shipped guarantees): upload recovery (#1244), compact Queue add controls (#4347), international identification and artwork (#4173/#4918), Media Smart Upload (#4930), hosted test-result reuse (#4790).
 
@@ -953,7 +953,7 @@ Parity tables, the state-field table, the action registry, the invariant map, th
 
 #### Release qualification
 
-`scripts/ci/release_qualification.py` reports a release as not qualified until dated evidence is recorded per check. A real Chromecast play, seek and stop session is a mandatory gate. A missing entry means pending, never passing.
+`scripts/ci/release_qualification.py` reports a release as not qualified until dated evidence is recorded per check. For the 2.7 series, strict automated Linux/Windows regressions, portable Python 3.10/3.13, setup and installed-wheel checks, FFmpeg/media integration, real-browser journeys and simulated receivers are mandatory, while physical receiver playback checks are tracked separately in `#208`. A missing entry means pending, never passing.
 
 Sources: docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md; docs/CLIENT_COHERENCE.md
 
@@ -976,7 +976,7 @@ Sources: docs/TESTING.md; docs/agents/testing.md; docs/RELEASE_QUALIFICATION.md;
 
 #### Snapshot
 
-The illustrated source edition described develop v2.6.392. This 9 December text review corrects the headless architecture, qualification and planned requirements; rebuild PDF and loopback screenshots after the exact release. Source and live issue evidence remain authoritative.
+This 9 December 2026 edition describes `develop` at v2.7.0 (commit `fa82f895b46a553a62a559d8da662298e146b20c`, strict 2.7.0 qualification still pending) and rebuilds the 2.7 PDF; loopback screenshots retain the 5 December illustrated capture until refreshed. Source and live issue evidence remain authoritative.
 
 #### Licence
 
