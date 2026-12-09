@@ -198,7 +198,9 @@ class AssignmentLedger:
         clean = lambda v: v if type(v) is int and 0 <= v <= MAX_BYTES else 0  # noqa: E731
         total = clean(total)
         received = min(clean(received), total) if total else clean(received)
-        job.received, job.total = max(job.received, received), total
+        job.received = max(job.received, received)
+        # A conflicting size cannot erase accepted progress or imply completion.
+        job.total = total if total >= job.received else 0
         job.lease_until, job.seen_at = now + self.lease_seconds, now
 
     def tick(self, now: float) -> list[str]:
