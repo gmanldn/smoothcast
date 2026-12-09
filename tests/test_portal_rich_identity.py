@@ -113,3 +113,40 @@ def test_decoded_portrait_art_adapts_layout_and_resets_for_landscape():
             assert page.locator("#livePoster").get_attribute("data-portrait") is None
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="browser journey: set SMOOTHCAST_BROWSER_SMOKE=1")
+def test_live_title_responsive_typography_and_wrapping():
+    from playwright.sync_api import sync_playwright
+    import portal_page_css
+
+    markup = '''<main id="dashboard"><section id="homePanel"><section id="playback">
+<div class="np-overview"><div class="np-description" style="width:min(100%,360px);min-width:0">
+<p id="title" class="big">A deliberately long film title</p></div></div>
+</section></section></main>'''
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 320, "height": 800})
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(markup)
+            page.add_style_tag(content=portal_page_css.CSS)
+            for root_size in (16, 32):
+                page.locator("html").evaluate("(el,size)=>{el.style.fontSize=size+'px'}", root_size)
+                for width in (320, 375, 768, 1280, 1760):
+                    page.set_viewport_size({"width": width, "height": 800})
+                    result = page.locator("#title").evaluate('''el=>{
+                        const style=getComputedStyle(el);
+                        return {size:parseFloat(style.fontSize),weight:parseInt(style.fontWeight),
+                                wrap:style.overflowWrap};
+                    }''')
+                    assert 1.1 * root_size - .01 <= result["size"] <= 1.5 * root_size, (width, root_size, result)
+                    assert result["weight"] >= 700
+                    assert result["wrap"] == "anywhere"
+            page.set_viewport_size({"width": 320, "height": 800})
+            page.locator("#title").evaluate("el=>{el.textContent='UnbrokenFilmName'.repeat(8)}")
+            assert page.locator("#title").evaluate('''el=>el.clientWidth>0 &&
+                el.scrollWidth<=el.clientWidth+1 && el.clientHeight>parseFloat(getComputedStyle(el).lineHeight)''')
+        finally:
+            browser.close()
