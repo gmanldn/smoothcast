@@ -1,5 +1,9 @@
 # Agent coordination — isolated tickets and automatic integration
 
+## Current release freeze (#4787)
+
+Until exact 2.7.0 is qualified and promoted to `test`, queue only proven mandatory release blockers, critical security/data-loss defects and minimum release/coordinator work. Do not interrupt admitted qualification. Defer discretionary enhancements and docs-only changes. The coordinator is the sole PATCH allocator; #3756 authorises the separate MINOR after required evidence. Main remains owner-only.
+
 ## Required path
 
 Agents must not work directly on `develop` or push to it. A ticket starts in
