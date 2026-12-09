@@ -194,6 +194,13 @@ def external_title_query(info: dict | None) -> tuple | None:
                 return None
             return "film", name.casefold(), int(year.group()), 0
     # A bare programme is a search candidate, not an exact episode match.
+    # A technical tag can be bracketed even without a release year. Remove
+    # only recognised quality/codec tags, never an arbitrary title qualifier.
+    title = re.sub(
+        r"(?i)[ ._-]+[\\[(](?:480p|576p|720p|1080p|2160p|4320p|4k|"
+        r"web[- ._]?dl|web[- ._]?rip|blu[- ._]?ray|brrip|bdrip|"
+        r"hdtv|dvdrip|remux|x26[45]|h[. ]?26[45]|hevc)[\\])]"
+        r"(?=$|[ ._\\-\\[(])", " ", title)
     title = _RELEASE_NOISE.sub("", title).strip(" ._-")
     if (re.search(r"(?i)\bS\d{1,2}E\d+|\b\d{1,2}x\d+|\b(?:live|news|stream|unknown)\b", title)
             or years or len(title) < 3 or not any(ch.isalpha() for ch in title)):
