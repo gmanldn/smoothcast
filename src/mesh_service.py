@@ -238,7 +238,9 @@ class MeshService:
             schedule_publication=loop.call_later_publication)
         self.replicator = mesh_sync.Replicator(
             clock=loop, rpc=self.rpc, rng=rng, beacon=self.beacon, membership=self.membership,
-            state=self.mesh_state, publisher=self.publisher)
+            state=self.mesh_state, publisher=self.publisher,
+            schedule_push=loop.call_later_replication_push,
+            schedule_repair=loop.call_later_replication_repair)
         self.acquisition_activity = mesh_acquisition_activity.AcquisitionActivity(
             clock=loop, rpc=self.rpc, members=self.membership.members,
             record=self.mesh_state.get, own=lambda: self.mesh_state.own,
