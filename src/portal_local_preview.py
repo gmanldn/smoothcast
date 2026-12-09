@@ -55,6 +55,8 @@ HTML = """
 </div>
 <button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
 <button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
+<button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
+<label for="localDialogueLength">Replay <select id="localDialogueLength" title="Local dialogue replay interval"><option value="5">5s</option><option value="10" selected>10s</option><option value="15">15s</option><option value="20">20s</option></select></label>
 <label for="localPreviewRate">Speed <select id="localPreviewRate" title="Change playback speed on this device only">
 <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
 </select></label>
@@ -72,7 +74,7 @@ HTML = """
 </div>
 <p class="field-hint">Display adjustments only; the original file and TV picture are unchanged.</p>
 </details>
-<p class="field-hint local-preview-hint">Local only · focus the video for Space, ←/→, M, F and 0–9 shortcuts.</p>
+<p class="field-hint local-preview-hint">Local only · focus the video for Space/K, ←/→, M, F, R (replay dialogue) and 0–9 shortcuts.</p>
 </div></div>
 """
 
@@ -123,6 +125,7 @@ function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
 function syncControls(){
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
   controls.hidden=!active;back.disabled=forward.disabled=!seekable;
+  replay.disabled=!seekable||video.ended||!!video.error;
   picture.hidden=!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0);
   const index=playlist.findIndex(row=>row.id===source?.id);
   previous.disabled=!active||index<=0;
@@ -138,6 +141,7 @@ function syncControls(){
 }
 function seekLocal(seconds){
   if(!localReady()||!metadataReady||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(seconds))return;
+  endDialogue();
   try{video.currentTime=Math.max(0,Math.min(video.duration,seconds))}catch(_){}
 }
 rate.addEventListener("change",()=>{
@@ -160,9 +164,10 @@ root.addEventListener("keydown",event=>{
   if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
       event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
   const key=event.key.toLowerCase();
-  if(![" ","arrowleft","arrowright","m","f"].includes(key)&&!/^[0-9]$/.test(key))return;
+  if(![" ","k","arrowleft","arrowright","m","f","r"].includes(key)&&!/^[0-9]$/.test(key))return;
   event.preventDefault();event.stopPropagation();
-  if(key===" "){if(!event.repeat){if(video.paused)void video.play().catch(()=>{});else video.pause()}}
+  if(key===" "||key==="k"){if(!event.repeat){if(video.paused)void video.play().catch(()=>{});else video.pause()}}
+  else if(key==="r"){if(!event.repeat)replayDialogue()}
   else if(key==="arrowleft")seekLocal(video.currentTime-10);
   else if(key==="arrowright")seekLocal(video.currentTime+10);
   else if(key==="m"){if(!event.repeat)video.muted=!video.muted}
@@ -210,7 +215,7 @@ function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
 function clear(){
-  epoch++;if(request)request.abort();request=null;
+  endDialogue();epoch++;if(request)request.abort();request=null;
   wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedAttempted=false;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
@@ -264,7 +269,7 @@ async function attachMedia(url,position,token){
 }
 async function prepareLocal(generation,position){
   if(!source||!session||!running||preparedAttempted)return;
-  preparedAttempted=true;
+  endDialogue();preparedAttempted=true;
   const token=++epoch,selected=source,credential=session;
   if(request)request.abort();
   const controller=new AbortController();request=controller;
@@ -334,6 +339,48 @@ video.addEventListener("loadedmetadata",()=>{
 });
 video.addEventListener("play",()=>{if(localReady()&&!video.paused)wantsPlayback=true});
 function localTransportLive(){return localReady()&&!video.ended&&!video.error}
+// Dialogue replay is scoped to this media element and the source clock.
+const replay=document.getElementById("localDialogueReplay"),replayLength=document.getElementById("localDialogueLength");
+let dialogue=null;
+const captionTracks=()=>Array.from(video.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
+function dialogueOwns(d){return d&&d.token===epoch&&video.getAttribute("src")===d.src}
+function dialogueModes(d){return d.modes.every(([track,mode])=>track.mode===mode)}
+function endDialogue(restore=true){
+  const d=dialogue;dialogue=null;
+  if(!d)return;
+  if(restore&&dialogueOwns(d)&&d.track&&dialogueModes(d))d.track.mode=d.before;
+}
+function replayDialogue(){
+  if(!localTransportLive()||!metadataReady||video.seeking||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(video.currentTime)||video.currentTime<=0)return;
+  const seconds=Number(replayLength.value);
+  if(![5,10,15,20].includes(seconds))return;
+  endDialogue();
+  const end=Math.min(video.currentTime,video.duration),target=Math.max(0,end-seconds);
+  const tracks=captionTracks();
+  // Use only tracks the browser already exposes. Never acquire subtitles here.
+  const track=tracks.some(t=>t.mode==="showing")?null:tracks.find(t=>t.mode==="hidden")||(tracks.length===1?tracks[0]:null);
+  const before=track?.mode;
+  if(track)track.mode="showing";
+  dialogue={token:epoch,src:video.getAttribute("src"),track,before,end,target,pending:true,modes:tracks.map(t=>[t,t.mode])};
+  try{video.currentTime=target}catch(_){endDialogue();return}
+  note(track||tracks.some(t=>t.mode==="showing")?"Replaying dialogue · captions here · TV unchanged":"Replaying dialogue · no caption track selected · TV unchanged");
+}
+replay.addEventListener("click",replayDialogue);
+video.addEventListener("seeking",()=>{
+  if(dialogue&&(!dialogueOwns(dialogue)||!dialogue.pending||Math.abs(video.currentTime-dialogue.target)>.25))endDialogue();
+});
+video.addEventListener("seeked",()=>{
+  if(!dialogue)return;
+  if(!dialogueOwns(dialogue)||Math.abs(video.currentTime-dialogue.target)>.25)endDialogue();
+  else dialogue.pending=false;
+});
+video.addEventListener("timeupdate",()=>{
+  if(dialogue&&(!dialogueOwns(dialogue)||!dialogue.pending&&video.currentTime>=dialogue.end))endDialogue();
+});
+video.addEventListener("ended",()=>endDialogue());
+video.textTracks?.addEventListener("change",()=>{if(dialogue&&!dialogueModes(dialogue))endDialogue(false)});
+video.textTracks?.addEventListener("addtrack",()=>endDialogue());
+video.textTracks?.addEventListener("removetrack",()=>endDialogue());
 video.addEventListener("playing",()=>{
   if(localTransportLive()&&!video.paused&&!video.seeking)note("Playing here · TV unchanged");
 });
