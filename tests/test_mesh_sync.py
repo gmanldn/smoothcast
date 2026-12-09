@@ -472,3 +472,48 @@ def test_refused_push_timer_does_not_latch(monkeypatch):
     rep._schedule_push()
     assert rep._push_timer is not None
     rep.close()
+
+
+def test_matching_replication_digest_skips_rebuilding_wire_digest(monkeypatch):
+    w = settled(2, seed=27)
+    rep = w.running()[0].node.replicator
+    state = rep._state
+    digest = state.digest()
+    expected = mm.digest_hash(digest)
+    assert state.digest_hash() == expected
+    calls = []
+
+    def forbidden():
+        calls.append(1)
+        raise AssertionError("unchanged responder rebuilt its digest")
+
+    monkeypatch.setattr(state, "digest", forbidden)
+    for _ in range(20):
+        response = rep._on_sync("unused", {
+            "hello": rep.hello.wire(), "hash": expected,
+            "digest": sync._digest_wire(digest),
+        })
+        assert response["same"] is True
+    assert calls == []
+
+
+def test_replication_request_reuses_canonical_digest_hash(monkeypatch):
+    w = settled(2, seed=28)
+    rep = w.running()[0].node.replicator
+    state = rep._state
+    peer = w.running()[1]
+    link = rep._link(peer.node_id)
+    expected = mm.digest_hash(state.digest())
+    assert state.digest_hash() == expected
+    sent = []
+    monkeypatch.setattr(rep._rpc, "call", lambda *args: sent.append(args))
+
+    def forbidden(_digest):
+        raise AssertionError("unchanged requester rehashed its digest")
+
+    monkeypatch.setattr(mm, "digest_hash", forbidden)
+    rep._send_sync(link, peer.address)
+    assert len(sent) == 1
+    assert sent[0][1] == "sync"
+    assert sent[0][2]["hash"] == expected
+    assert sent[0][2]["digest"] == sync._digest_wire(state.digest())
