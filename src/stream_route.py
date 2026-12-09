@@ -297,7 +297,9 @@ def choose_stream_route(source: Source, destination: Destination,
     # budget is an explicit bound on paths that need a local staged copy.
     budget = measurements.disk_budget_bytes
     complete_fits = not budget or (source.size_bytes > 0 and source.size_bytes <= budget)
-    progressive_fits = not budget or buffer_bytes <= budget
+    # Progressive ingest retains the growing staged file, not just its startup
+    # buffer. A known budget must cover the complete object as well.
+    progressive_fits = complete_fits and (not budget or buffer_bytes <= budget)
     range_ok = source.range_supported and capabilities.range_supported
     eligible: list[Route] = []
     if playable:
