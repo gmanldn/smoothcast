@@ -542,7 +542,20 @@ def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
                     const v=document.querySelector('#localPreviewVideo');
                     return !v.paused && v.currentTime>=1 && v.videoWidth===160;
                 }""")
-                page.locator("#localPreviewRate").select_option("1.5")
+                # Advanced local options are deliberately collapsed by default.
+                options = page.locator("#localPlaybackOptions")
+                rate = page.locator("#localPreviewRate")
+                assert not options.evaluate("(el)=>el.open")
+                assert rate.is_hidden()
+                summary = options.locator("summary").first
+                if mode == "paused_zero":
+                    summary.click()
+                else:
+                    summary.press("Enter")
+                assert options.evaluate("(el)=>el.open")
+                assert rate.is_visible()
+                rate.select_option("1.5")
+                assert video.evaluate("(v)=>v.playbackRate") == 1.5
                 position = 0 if mode == "paused_zero" else 2
                 video.evaluate("(v,p)=>{v.pause();v.currentTime=p}", position)
                 page.wait_for_function("""p=>{
