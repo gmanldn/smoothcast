@@ -54,3 +54,18 @@ def test_mutation_verdict_requires_same_green_baseline_and_assertion():
     assert rm.verdict(0, passed, 1, {**failed, ("t", "x"): "invalid"}) == "invalid"
     assert rm.verdict(0, passed, 0, failed) == "invalid"
     assert rm.verdict(0, passed, 1, passed) == "invalid"
+
+@pytest.mark.parametrize("name,path,selector", [
+    ("mesh-idle-overpoll", "src/mesh_acquisition_activity.py",
+     "tests/test_mesh_acquisition_activity.py::test_confirmed_idle_peers_halve_status_rpc_traffic"),
+    ("mesh-digest-rehash", "src/mesh_state.py",
+     "tests/test_mesh_state.py::test_digest_hash_cost_is_once_per_unchanged_state"),
+    ("mesh-digest-stale", "src/mesh_state.py",
+     "tests/test_mesh_state.py::test_digest_hash_cache_tracks_authoritative_state_mutations"),
+])
+def test_mesh_performance_mutations_are_independently_selectable(name, path, selector):
+    selected, = rm.select_mutations([name])
+    assert selected.name == name
+    assert selected.path == path
+    assert selected.test == selector
+    assert selected.before != selected.after
