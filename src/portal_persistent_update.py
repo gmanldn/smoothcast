@@ -21,14 +21,14 @@ class PersistentStageRunner:
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
                  clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None,
-                 restart_required=None):
+                 restart_required=None, release_bounce=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         # Staging, verification and the release export run here, while the previous
         # generation still serves, so the restart window only switches (#4070).
         self._prepare, self._prepared, self._baseline = prepare, None, baseline
         self._settle, self._advance_lock = settle, threading.Lock()
-        self._restart_required = restart_required
+        self._restart_required, self._release_bounce = restart_required, release_bounce
         self._restart_proven_tip = None
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
@@ -183,15 +183,22 @@ class PersistentStageRunner:
             return self._refuse("uptime")
         if not update_admission.shared.reserve(self._casting):
             return self._refuse("admission_busy")
+        claimed = False
         try:
             if self._casting() or not self._preparation_current(tip, proof_key):
                 return self._refuse("admission_changed")
             if not self._bounce(tip):
                 return self._refuse("claim_refused")
+            claimed = True
             self._refuse.reason, self._restarting = None, True
             self._quit()
         except Exception:  # noqa: BLE001 - do not force an unsafe or failed bounce
             self._restarting = False
+            if claimed and self._release_bounce is not None:
+                try:
+                    self._release_bounce(tip)
+                except OSError as exc:
+                    update_admission.log_failure("update_release_claim", exc)
             return self._refuse("bounce_error")
         finally:
             if not self._restarting:
