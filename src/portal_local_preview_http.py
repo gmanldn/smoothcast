@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import threading
 
+import guest_messages
 import portal_media
 import portal_screens
 
@@ -95,6 +96,9 @@ def _prepared(handler, path, kind, query, *, head, write_headers):
         if state in {"verifying", "pending", "busy"}:
             handler._send(202, {"ok": True, "state": state, "generation": generation})
             return
+        if state == "storage":
+            # Capacity, not the media: keep the failure actionable and retryable (#5144).
+            raise portal_media.MediaError(507, guest_messages.NO_SPACE)
         raise portal_media.MediaError(409 if state == "stale" else 422,
                                       "Could not prepare local media")
     service = handler.server.local_renditions.get()

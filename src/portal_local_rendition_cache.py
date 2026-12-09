@@ -34,7 +34,7 @@ class RenditionCache:
     """One preparation at a time; reserve its entire worst-case disk budget."""
 
     def __init__(self, directory, *, budget=4 * 1024**3, job_bytes=worker.MAX_BYTES,
-                 max_entries=8, prepare=worker.prepare):
+                 max_entries=8, prepare=worker.prepare, disk_usage=shutil.disk_usage):
         if (type(budget) is not int or type(job_bytes) is not int
                 or not 2 * 1024**2 <= job_bytes <= worker.MAX_BYTES
                 or budget < job_bytes or type(max_entries) is not int or max_entries < 1):
@@ -46,6 +46,7 @@ class RenditionCache:
         self._root = Path(tempfile.mkdtemp(prefix="renditions-", dir=directory))
         self._budget, self._job_bytes, self._max_entries = budget, job_bytes, max_entries
         self._prepare = prepare
+        self._disk_usage = disk_usage
         self._lock = threading.Lock()
         self._entries = OrderedDict()
         self._failed = OrderedDict()
@@ -82,6 +83,13 @@ class RenditionCache:
         return (len(self._entries) < self._max_entries
                 and sum(e.size for e in self._entries.values()) + self._job_bytes <= self._budget)
 
+    def _storage_available(self):
+        """A storage failure may retry only once capacity is positively back (#5144)."""
+        try:
+            return self._disk_usage(self._root).free >= self._job_bytes + worker.MIN_FREE
+        except OSError:
+            return False
+
     def request(self, source, generation, digest, kind, *, retry=False, route=None):
         """Nonblocking admission for a verified source and server-selected profile.
 
@@ -103,8 +111,12 @@ class RenditionCache:
                     return "busy"
             if self._pending is not None:
                 return "pending" if self._pending == key else "busy"
-            if key in self._failed and not retry:
-                return "failed"
+            reason = self._failed.get(key)
+            if reason is not None and not retry:
+                if reason == "storage" and self._storage_available():
+                    del self._failed[key]  # capacity is back; allow this one attempt
+                else:
+                    return "storage" if reason == "storage" else "failed"
             if not self._room():
                 return "busy"
             self._failed.pop(key, None)
@@ -125,6 +137,7 @@ class RenditionCache:
     def _work(self, key, source, generation, kind, scope, route=None):
         path = None
         entry = None
+        failure = "media"
         def cancelled():
             return self._cancel.is_set() or scope.cancelled
 
@@ -141,7 +154,8 @@ class RenditionCache:
             size = path.stat().st_size
             if not cancelled() and 0 < size <= self._job_bytes and self._current(source, generation):
                 entry = _Entry(path, worker._generation(path), size)
-        except Exception:  # noqa: BLE001 - worker failure releases admission
+        except Exception as exc:  # noqa: BLE001 - worker failure releases admission
+            failure = "storage" if worker.storage_exhaustion(exc) else "media"
             if not cancelled():
                 error_log.log_throttled("local-rendition", "Local rendition preparation failed",
                                         code="runtime.background_job_failed")
@@ -153,7 +167,7 @@ class RenditionCache:
                     if path is not None and path.parent.parent == self._root:
                         shutil.rmtree(path.parent, ignore_errors=True)
                     if not self._closed:
-                        self._failed[key] = True
+                        self._failed[key] = failure
                         while len(self._failed) > self._max_entries:
                             self._failed.popitem(last=False)
                 self._pending = None

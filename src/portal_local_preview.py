@@ -230,8 +230,13 @@ async function descriptor(url,controller,credential){
   try{
     const reply=await fetch(url,{credentials:"same-origin",cache:"no-store",
       signal:controller.signal,headers:credential?{"X-CSRF-Token":credential}:{}});
-    return {status:reply.status,data:reply.ok?await reply.json():null};
+    return {status:reply.status,data:await reply.json().catch(()=>null)};
   }finally{clearTimeout(timer)}
+}
+function preparationFailure(status,data){
+  const message=data&&typeof data.error==="string"?data.error:"";
+  if(status===507)return message||"Not enough space on the SmoothCast computer. Free some space and try again.";
+  return status===409?"Local source changed. Retry.":"Could not prepare local media. Retry or choose another item.";
 }
 function waitPoll(ms,signal){
   return new Promise((resolve,reject)=>{
@@ -279,7 +284,7 @@ async function prepareLocal(generation,position){
       const {status,data}=await descriptor(url,controller,credential);
       if(token!==epoch)return;
       if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
-      if(status!==200&&status!==202)throw new Error(status===409?"Local source changed. Retry.":"Could not prepare local media. Retry or choose another item.");
+      if(status!==200&&status!==202)throw new Error(preparationFailure(status,data));
       if(!data?.ok||!validGeneration(data.generation)||(generation&&generation!==data.generation))
         throw new Error("Local source changed. Retry.");
       generation=data.generation;

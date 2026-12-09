@@ -1019,6 +1019,39 @@ def test_prepared_local_rendition_http_end_to_end(rig, tmp_path):
     assert {action for action, _ in rig.calls} <= {"status", "media_path"}
 
 
+def test_prepared_local_rendition_reports_storage_exhaustion(rig, tmp_path):
+    """A full host disk is reported as capacity, never as unreadable media (#5144)."""
+    import guest_messages
+    from portal_local_preview_http import Renditions
+    from portal_local_rendition_admission import RenditionAdmission
+    from portal_local_rendition_cache import RenditionCache
+
+    def prepare(*_args, **_kwargs):
+        raise portal_media.MediaError(507, guest_messages.NO_SPACE)
+
+    rig.server.local_renditions.close()
+    rig.server.local_renditions = Renditions(lambda: RenditionAdmission(
+        tmp_path / "renditions", cache_factory=lambda root: RenditionCache(
+            root, budget=2*1024**2, job_bytes=2*1024**2, prepare=prepare,
+            disk_usage=lambda _: SimpleNamespace(free=0))))
+    item = rig.add("original.avi", b"original media")
+    prepare_url = f"/api/media/{item}?preview=1&prepare=1"
+    cookie, csrf = rig.login()
+    status, doc = rig.json("GET", prepare_url, cookie=cookie, csrf=csrf)
+    assert status == 202 and doc["state"] == "verifying"
+    poll = prepare_url + "&generation=" + doc["generation"]
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, doc = rig.json("GET", poll, cookie=cookie, csrf=csrf)
+        if status != 202:
+            break
+        time.sleep(.01)
+    assert (status, doc) == (507, {"ok": False, "error": guest_messages.NO_SPACE})
+    # Still no room: the state stays actionable and no further encoder runs.
+    assert rig.json("GET", poll, cookie=cookie, csrf=csrf) == (507, doc)
+    assert {action for action, _ in rig.calls} <= {"status", "media_path"}
+
+
 @pytest.mark.parametrize("query", [
     "preview=1&preview=", "preview=1&prepare=", "preview=1&prepare=1&prepare=1",
     "preview=1&rendition=" + "a"*64, "preview=1&retry=1",

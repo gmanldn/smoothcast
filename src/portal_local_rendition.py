@@ -6,6 +6,7 @@ This module does not expose HTTP routes, control receivers or alter queues.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import tempfile
 import time
 
+import guest_messages
 import portal_media
 import portal_local_route
 import process_priority
@@ -24,6 +26,16 @@ MIN_FREE = 128 * 1024**2
 # File demuxers only; never auto-detect playlists, concat scripts or manifests.
 DEMUXERS = "mov,matroska,webm,avi,asf,mpegts,mpeg,flv,mp3,aac,flac,ogg,wav,aiff"
 PROFILE = "local-mp4-v1"
+# 507 Insufficient Storage: the host ran out of room, which is capacity and never
+# a media defect, so the browser can act on it rather than blame the file (#5144).
+STORAGE_STATUS = 507
+
+
+def storage_exhaustion(exc: BaseException) -> bool:
+    """Whether *exc* is positively a shortage of storage, not a media defect (#5144)."""
+    if isinstance(exc, portal_media.MediaError):
+        return exc.status == STORAGE_STATUS
+    return getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1))
 
 
 def rendition_key(content_sha256: str, kind: str, *, route=None) -> str:
@@ -131,7 +143,8 @@ def prepare(source: Path, directory: Path, kind: str, expected_generation: str, 
     if ffmpeg is None:
         raise portal_media.MediaError(503, "FFmpeg is unavailable")
     if shutil.disk_usage(directory).free < max_bytes + MIN_FREE:
-        raise portal_media.MediaError(503, "Not enough space for local preparation")
+        # Capacity is positively absent: report that, not an unavailable service.
+        raise portal_media.MediaError(STORAGE_STATUS, guest_messages.NO_SPACE)
     with portal_media.transcode_slot():
         # A unique private directory prevents overwriting an existing source
         # or following a pre-existing output symlink. Never publish a partial.
@@ -158,12 +171,17 @@ def prepare(source: Path, directory: Path, kind: str, expected_generation: str, 
             # near the limit conservatively rather than serve a clipped film.
             if (proc.returncode or cancelled() or not target.is_file() or target.is_symlink()
                     or not 0 < target.stat().st_size < max_bytes - 1024**2):
+                if not cancelled() and shutil.disk_usage(directory).free < MIN_FREE:
+                    # The encoder ran out of room, so the media is not at fault.
+                    raise portal_media.MediaError(STORAGE_STATUS, guest_messages.NO_SPACE)
                 raise portal_media.MediaError(422, "Could not prepare complete local media")
             if _generation(source) != expected_generation:
                 raise portal_media.MediaError(409, "Local media changed during preparation")
             success = True
             return target
-        except OSError:
+        except OSError as exc:
+            if storage_exhaustion(exc):
+                raise portal_media.MediaError(STORAGE_STATUS, guest_messages.NO_SPACE) from None
             raise portal_media.MediaError(503, "Local preparation unavailable") from None
         finally:
             if proc is not None:
