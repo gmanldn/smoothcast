@@ -360,7 +360,7 @@ def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subproc
     # Ignore user/system Git config so url.insteadOf cannot redirect origin (#3057).
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-               GIT_CONFIG_NOSYSTEM="1")
+               GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1")
     cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
     try:
         done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
@@ -1225,7 +1225,7 @@ def official_ancestor(stage_root: Path, stage: Path, tip: str, current: str, *, 
                 return managed_fetch.is_forward(tip, current)       # no Git on this machine (#1695)
             _git("merge-base", "--is-ancestor", tip, current, cwd=cache, timeout=15.0, run=run)
             return True
-        return managed_fetch.is_forward(tip, current)
+        return _archive_forward(Path(stage_root), tip, current, run=run)
     except (OSError, subprocess.SubprocessError, StageError):
         return False
 
@@ -1521,16 +1521,57 @@ def _lower(cmd: list[str]) -> tuple[list[str], dict]:
     return ([nice, "-n", "10", *cmd] if nice else cmd), {}
 
 
+def _cache_forward(cache: Path, installed_rev: str, tip: str, run) -> bool:
+    """Positive object-graph proof in the updater's private develop mirror."""
+    if cache.is_symlink() or not (cache / "HEAD").is_file():
+        return False
+    try:
+        if _git("rev-parse", "--is-bare-repository", cwd=cache, run=run) != "true":
+            return False
+        _git("merge-base", "--is-ancestor", tip, BRANCH, cwd=cache, timeout=15.0, run=run)
+        _git("merge-base", "--is-ancestor", installed_rev, tip, cwd=cache, timeout=15.0, run=run)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _archive_forward(stage_root: Path, installed_rev: str, tip: str, *, run) -> bool:
+    """Recover bounded REST ancestry failures without touching a user's checkout.
+
+    Exact commit ancestry is immutable. A previously fetched private mirror can
+    prove it without more API calls; an insufficient mirror is refreshed only
+    from the official origin. Failure of both mechanisms is still a refusal.
+    """
+    import managed_fetch
+
+    if not (_SHA.fullmatch(installed_rev or "") and _SHA.fullmatch(tip or "")):
+        return False
+    if installed_rev == tip:
+        return True
+    cache = stage_root / ".cache.git"
+    if _cache_forward(cache, installed_rev, tip, run):
+        return True
+    if managed_fetch.is_forward(installed_rev, tip):
+        return True
+    try:
+        cache = _sync_cache(stage_root, ORIGIN, run)
+        return _cache_forward(cache, installed_rev, tip, run)
+    except (OSError, subprocess.SubprocessError, StageError):
+        return False
+
+
 def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.run) -> bool:
-    """Never downgrade: the installed commit must be an ancestor of the candidate (unknown revision allowed)."""
+    """Never downgrade: use the isolated stage or official private history only."""
     if not installed_rev:
         return True
+    if not (_SHA.fullmatch(installed_rev) and _SHA.fullmatch(tip or "")):
+        return False
     import managed_fetch
     if managed_fetch.is_archive_stage(stage):
-        return managed_fetch.is_forward(installed_rev, tip)
+        return _archive_forward(Path(stage).parent, installed_rev, tip, run=run)
     try:
-        run(["git", "-C", str(stage), "merge-base", "--is-ancestor", installed_rev, tip],
-            capture_output=True, timeout=15, check=True)
+        _git("merge-base", "--is-ancestor", installed_rev, tip,
+             cwd=Path(stage), timeout=15.0, run=run)
         return True
     except (OSError, subprocess.SubprocessError):
         return False
