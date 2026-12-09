@@ -453,6 +453,22 @@ def test_stale_small_lane_capacity_falls_back_to_heavy_permit(tmp_path, monkeypa
     assert pb.run_micro(cmd, timeout=10, wait=1, root=tmp_path, slots=1).status == "ok"
 
 
+def test_lost_rss_accounting_mid_run_kills_the_capped_child_never_a_pass(tmp_path, monkeypatch):
+    _with_proc(monkeypatch, True)
+
+    def unavailable(pid):
+        raise OSError("procfs vanished")
+
+    monkeypatch.setattr(pb, "_tree_rss_mib", unavailable)
+    cmd = [sys.executable, "-c", "import time; time.sleep(30)"]
+    with pb.acquire(1, 0, tmp_path) as permit:
+        started = time.monotonic()
+        result = pb.run_bounded(cmd, timeout=30, permit=permit, rss_cap_mib=pb.MICRO_MIB)
+        assert time.monotonic() - started < 20  # the child is killed, not awaited
+    assert result.status == "memory-cap" and result.returncode is None
+    assert "accounting unavailable mid-run" in result.output
+
+
 def test_busy_micro_lane_tries_a_free_heavy_slot_once(tmp_path, monkeypatch):
     monkeypatch.setattr(pb, "tiny_slots", lambda *a, **k: 0)  # exercise the micro path itself
     monkeypatch.setattr(pb, "micro_slots", lambda *a, **k: 1)

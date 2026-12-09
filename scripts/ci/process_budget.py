@@ -583,8 +583,10 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, env={**temp_base.child_env(), PERMIT_HELD_ENV: "1"}, **flags)
         capped = threading.Event()
+        capped_detail: list[str] = []
         if rss_cap_mib is not None:
-            threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped), daemon=True).start()
+            threading.Thread(target=_watch_rss, args=(proc, rss_cap_mib, capped, capped_detail),
+                             daemon=True).start()
         try:
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -597,15 +599,32 @@ def run_bounded(cmd: list[str], *, timeout: float, wait: float = 60.0, slots: in
         if os.name == "posix":
             _kill_group(proc)
         if capped.is_set():
-            return Result("memory-cap", None, (out or "") + f"\nprocess tree exceeded {rss_cap_mib} MiB\n")
+            detail = capped_detail[0] if capped_detail else f"process tree exceeded {rss_cap_mib} MiB"
+            return Result("memory-cap", None, (out or "") + f"\n{detail}\n")
         return Result("ok" if proc.returncode == 0 else "failed", proc.returncode, out or "")
 
 
-def _watch_rss(proc: subprocess.Popen, cap_mib: int, capped: threading.Event) -> None:
+def _watch_rss(proc: subprocess.Popen, cap_mib: int, capped: threading.Event,
+               detail: list[str] | None = None) -> None:
+    """Kill the capped tree above *cap_mib*, or when accounting is lost mid-run.
+
+    A sampler failure must never escape this thread (pytest would report an
+    unhandled thread exception) and must never let a capped run pass unenforced.
+    """
+    def stop(reason: str) -> None:
+        if detail is not None:
+            detail.append(reason)
+        capped.set()
+        _kill_group(proc)
+
     while proc.poll() is None:
-        if _tree_rss_mib(proc.pid) > cap_mib:
-            capped.set()
-            _kill_group(proc)
+        try:
+            rss = _tree_rss_mib(proc.pid)
+        except (OSError, ValueError):
+            stop("RSS accounting unavailable mid-run; capped worker killed")
+            return
+        if rss > cap_mib:
+            stop(f"process tree exceeded {cap_mib} MiB")
             return
         time.sleep(MICRO_SAMPLE_SECONDS)
 
