@@ -284,3 +284,19 @@ def test_manual_admission_distinguishes_refused_executor_and_ineligible_state():
     assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=runtime) == "unavailable"
     assert pus.request_check(runner, {"state": "restarting"}, manual=True, runtime=runtime) == "ineligible"
     assert pus.request_check(runner, {"state": "checking"}, manual=True, runtime=runtime) == "in_progress"
+
+
+def test_restart_free_staged_candidate_does_not_raise_offline_restart_flag(monkeypatch):
+    import update_facts
+    from update_status import UpdateFacts
+    facts = UpdateFacts(running_commit="a" * 40, active_commit="a" * 40,
+                        candidate="b" * 40, staged_commit="b" * 40,
+                        checks_enabled=True, phase="staged", pinned=True,
+                        qualified=True, restart_scope="none")
+    from dataclasses import replace
+    monkeypatch.setattr(update_facts, "facts_for_preferences",
+                        lambda *a, **kw: replace(facts, playing=kw["playing"]))
+    for playing in (False, True):
+        status = pui.install_status({}, "/unused", playing=playing)
+        assert status["available"] and status["state"] == "settlement_pending"
+        assert status["restart_needed"] is False and status["tone"] == "info"

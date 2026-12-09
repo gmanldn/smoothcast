@@ -210,6 +210,13 @@ def describe(f: UpdateFacts) -> UpdateStatus:
             )
             return make("waiting_checks", "Verifying update",
                         detail, "check_now")
+        # A stage-time none verdict is display evidence, not activation authority.
+        # Do not ask the user to restart while the updater revalidates that proof.
+        if f.restart_scope == "none":
+            return make("settlement_pending", "Update staged · awaiting activation",
+                        "The staged build was classified as restart-free. "
+                        "The updater must confirm activation before it is reported as applied.",
+                        "check_now")
         if f.playing:
             return make("awaiting_idle", "Update ready · after playback",
                         "Verified and ready. Playback stays uninterrupted.", "restart_when_idle")
