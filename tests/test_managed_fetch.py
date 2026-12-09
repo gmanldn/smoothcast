@@ -119,6 +119,7 @@ def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypat
     monkeypatch.setattr(mf, "default_open", net)
     assert A.latest_tip(run=no_git) == TIP
     monkeypatch.setattr(A.subprocess, "run", no_git)
+    monkeypatch.setattr(A, "_sync_cache", no_git)
     stage = A.stage_installed(tmp_path, TIP)
     assert (stage / "sc.py").is_file()
     assert A.validate_staged(stage, TIP, OLD)
