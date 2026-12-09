@@ -532,12 +532,33 @@ def test_queue_title_drag_reorders_and_file_drop_selects_without_casting():
             rows = page.locator("#queue .queue-item")
             rows.nth(3).wait_for()
             before = rows.locator("strong").all_text_contents()
-            # Chromium starts an HTML5 drag only after intermediate pointer moves.
-            rows.nth(0).locator("strong[data-queue-drag]").hover()
+            # Use the real pointer gesture; the hover detail animation must
+            # not move the intended target once the native drag begins.
+            handle = rows.nth(0).locator("strong[data-queue-drag]")
+            target_handle = rows.nth(2).locator("strong[data-queue-drag]")
+            target_handle.scroll_into_view_if_needed()
+            handle.hover()
+            start = handle.bounding_box()
+            assert start is not None
+            x, y = start["x"] + start["width"] / 2, start["y"] + start["height"] / 2
             page.mouse.down()
-            target = rows.nth(2).bounding_box()
-            page.mouse.move(target["x"] + target["width"] / 2, target["y"] + target["height"] / 2, steps=8)
-            page.mouse.up()
+            try:
+                page.mouse.move(x + 12, y + 4, steps=4)
+                page.wait_for_function("document.querySelector('#queue').dataset.dragging === 'true'")
+                # Recompute after dragstart collapses hover-only details.
+                target_handle.scroll_into_view_if_needed()
+                target = target_handle.bounding_box()
+                assert target is not None
+                tx, ty = target["x"] + target["width"] / 2, target["y"] + target["height"] / 2
+                assert page.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.closest('[data-queue-id]')", [tx, ty])
+                page.mouse.move(tx, ty, steps=8)
+                # Chromium needs a subsequent move over the final target to
+                # deliver dragover consistently.
+                page.mouse.move(tx + 1, ty)
+                page.wait_for_function("!!document.querySelector('#queue .drag-target')")
+            finally:
+                page.mouse.up()
+            page.wait_for_function("document.querySelector('#queue').dataset.dragging !== 'true'")
             page.wait_for_function(
                 "(expected) => JSON.stringify([...document.querySelectorAll('#queue [data-queue-id] strong')].map(x=>x.textContent)) === JSON.stringify(expected)",
                 arg=[before[i] for i in (1, 2, 0, 3)])

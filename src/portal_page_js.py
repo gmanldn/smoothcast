@@ -487,6 +487,7 @@ queueElement.addEventListener("dragstart",event=>{
   const row=handle?.closest?.("[data-queue-id]");
   if(!row||queueBulkRemoving||!csrf||stalePage||!event.dataTransfer){event.preventDefault();return}
   queueDrag={id:row.dataset.queueId,revision:queueRevision};
+  queueElement.dataset.dragging="true";
   event.dataTransfer.effectAllowed="move";
   event.dataTransfer.setData("text/plain","SmoothCast queue item");
 });
@@ -501,11 +502,14 @@ queueElement.addEventListener("dragover",event=>{
 queueElement.addEventListener("dragleave",event=>{
   if(queueDropRow&&!queueDropRow.contains(event.relatedTarget))clearQueueDrop();
 });
-queueElement.addEventListener("dragend",()=>{queueDrag=null;clearQueueDrop()});
+function finishQueueDrag(){queueDrag=null;delete queueElement.dataset.dragging;clearQueueDrop()}
+// The original row may have been replaced by an authoritative queue update.
+// A document-level dragend releases the transient layout state in either case.
+document.addEventListener("dragend",finishQueueDrag);
 queueElement.addEventListener("drop",event=>{
   if(!queueDrag)return;
   event.preventDefault();
-  const drag=queueDrag;queueDrag=null;clearQueueDrop();
+  const drag=queueDrag;finishQueueDrag();
   const row=event.target?.closest?.("[data-queue-id]");
   if(!row||queueBulkRemoving)return;
   if(drag.revision!==queueRevision){
