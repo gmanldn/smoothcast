@@ -326,7 +326,14 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             assert page.locator("#localPreviewVideo").is_hidden()
             assert not page.locator("#localPreviewVideo").get_attribute("src")
             assert all("/api/action" not in url and "/api/screens" not in url for url in calls)
-            page.evaluate("scLocalPreview.update({...sample,external_view:true},'auth')")
+            before = len(calls)
+            page.evaluate("scLocalPreview.update({...sample,external_view:true,position:999},'auth')")
+            # The external stream itself remains unavailable; authorised queued media is independent.
+            assert page.locator("#localPreview").is_visible()
+            assert page.locator("#localPreviewPlay").is_enabled()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+            assert len(calls) == before
+            page.evaluate("scLocalPreview.update({...sample,external_view:true,queue:[]},'auth')")
             assert page.locator("#localPreview").is_hidden()
             page.evaluate("scLocalPreview.update(sample,'auth')")
             page.locator("#localPreviewPlay").click()
@@ -397,7 +404,17 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
                 }""", arg=item)
                 assert picker.input_value() == item
 
+            assert picker.is_visible() and picker.is_enabled()
+            before = len(calls)
+            picker.select_option("b")
+            assert len(calls) == before and video.is_hidden()
+            page.evaluate("""scLocalPreview.update({active:true,external_view:true,
+                queue_playing_id:'c',position:999,queue:rows},'auth')""")
+            assert picker.input_value() == "b"
             page.locator("#localPreviewPlay").click()
+            playing("b")
+            assert video.evaluate("(v)=>v.currentTime<1")
+            page.locator("#localPreviewPrevious").click()
             playing("a")
             assert page.locator("#localPreviewPrevious").is_disabled()
             page.locator("#localPreviewNext").click()
