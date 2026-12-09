@@ -88,10 +88,11 @@ def valid_slow_callbacks(value) -> bool:
 
 
 class _Timer:
-    __slots__ = ("cancelled",)
+    __slots__ = ("cancelled", "reservation")
 
-    def __init__(self) -> None:
+    def __init__(self, reservation: str | None = None) -> None:
         self.cancelled = False
+        self.reservation = reservation
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -107,9 +108,9 @@ class MeshLoop:
         self._lock = threading.Lock()
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
-        # One coalesced view publication may survive ordinary timer pressure.
-        # It still runs in ordinary deadline order, never the urgent lane.
-        self._publication_timer: _Timer | None = None
+        # Three fixed coalesced slots: publication, push, periodic repair.
+        # Same deadline order and execution budget as ordinary timers.
+        self._reserved_timers: dict[str, _Timer] = {}
         self._urgent: deque[tuple[float, Callable[[], None]]] = deque()
         self._completions: deque[tuple[float, Callable[[], None]]] = deque()
         # Fixed-size, process-generation counters; no dynamic callback identities.
@@ -140,25 +141,31 @@ class MeshLoop:
         return time.time()
 
     def call_later(self, delay: float, callback: Callable[[], None]) -> _Timer:
-        return self._schedule_timer(delay, callback, publication=False)
+        return self._schedule_timer(delay, callback)
 
     def call_later_publication(self, delay: float, callback: Callable[[], None]) -> _Timer:
         """Reserve one timer for this generation's sole view publisher."""
-        return self._schedule_timer(delay, callback, publication=True)
+        return self._schedule_timer(delay, callback, reservation="publication")
+
+    def call_later_replication_push(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        return self._schedule_timer(delay, callback, reservation="push")
+
+    def call_later_replication_repair(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        return self._schedule_timer(delay, callback, reservation="repair")
 
     def _schedule_timer(self, delay: float, callback: Callable[[], None], *,
-                        publication: bool) -> _Timer:
-        timer = _Timer()
+                        reservation: str | None = None) -> _Timer:
+        timer = _Timer(reservation)
         with self._lock:
             if self._closed or (self._thread is not None and not self._running):
                 timer.cancel()
                 return timer
-            reserved = self._publication_timer
-            active = reserved is not None and not reserved.cancelled
-            if publication and active:
+            held = self._reserved_timers.get(reservation) if reservation else None
+            if held is not None and not held.cancelled:
                 timer.cancel()
                 return timer
-            limit = MAX_PENDING_TIMERS + int(publication or active)
+            active = sum(not item.cancelled for item in self._reserved_timers.values())
+            limit = MAX_PENDING_TIMERS + active + int(reservation is not None)
             if len(self._heap) >= limit:
                 live = [e for e in self._heap if not e[2].cancelled]
                 self.timers_compacted += len(self._heap) - len(live)
@@ -173,8 +180,8 @@ class MeshLoop:
             # The loop itself will recompute the timeout before selecting again.
             wake = not self._heap or when < self._heap[0][0]
             heapq.heappush(self._heap, (when, next(self._counter), timer, callback))
-            if publication:
-                self._publication_timer = timer
+            if reservation is not None:
+                self._reserved_timers[reservation] = timer
         if wake and threading.current_thread() is not self._thread:
             self._wake()
         return timer
@@ -253,7 +260,7 @@ class MeshLoop:
             for _, _, timer, _ in self._heap:
                 timer.cancel()
             self._heap.clear()
-            self._publication_timer = None
+            self._reserved_timers.clear()
             self._urgent.clear()
             self._completions.clear()
         if self._scope is not None:
@@ -345,8 +352,9 @@ class MeshLoop:
                         if not self._heap or self._heap[0][0] > now:
                             break
                         _when, _n, timer, callback = heapq.heappop(self._heap)
-                        if timer is self._publication_timer:
-                            self._publication_timer = None
+                        if (timer.reservation is not None
+                                and self._reserved_timers.get(timer.reservation) is timer):
+                            del self._reserved_timers[timer.reservation]
                     if self._running and not timer.cancelled:
                         self._guard(callback, lane="normal", due=_when)
         finally:
