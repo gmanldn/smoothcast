@@ -190,6 +190,12 @@ numeric `IP:PORT` address, never a PIN) suited to an idle-TV slate; it keeps the
 numeric endpoint so a phone on a network that blocks mDNS can still join. It
 returns 503 when the QR/imaging libraries or a numeric address are unavailable.
 
+On a smart-TV browser that offers only a remote, the screen page has a **lean-back**
+mode: arrow keys move focus between the visible controls, **Enter** activates the
+focused button, **Escape** leaves full screen or clears focus, and **F** toggles full
+screen. Focus is always drawn, hidden views are skipped so no control is unreachable,
+and on wide screens the controls and their targets grow for viewing from a sofa.
+
 From the **Screens** card on any paired guest's dashboard, pick an item from the
 shared queue and press **Play**. Screens are independent targets: controlling
 one never stops, replaces or takes over the host's own Cast or DLNA playback.
