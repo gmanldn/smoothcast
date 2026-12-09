@@ -103,6 +103,10 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 }
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
+/* #4444: lean-back (10-foot) focus for TV browsers: an always-visible ring and larger
+   targets on wide screens, so a remote can drive /screen without a pointer. */
+body.sc-leanback :focus{outline:3px solid var(--focus);outline-offset:3px}
+@media(min-width:900px){body.sc-leanback button,body.sc-leanback .home-link{min-height:56px;font-size:1rem}body.sc-leanback #hud .title{font-size:1.35rem}}
 </style></head><body>
 <a class="home-link" id="homeLink" href="/" title="Back to the SmoothCast room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><span class="sc-version screen-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span>
 <div class="stage" id="loginView" hidden><form class="card" id="loginForm" autocomplete="off">
@@ -348,6 +352,38 @@ function wake(){const hud=$("hud"),tools=$("tools"),home=$("homeLink"),ver=$("sc
 document.addEventListener("pointermove",wake);document.addEventListener("keydown",e=>{wake();if(!e.repeat&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.target?.isContentEditable&&!["INPUT","TEXTAREA","SELECT","BUTTON"].includes(e.target?.tagName)&&(!$("slate").hidden||!$("player").hidden)&&(e.key==="f"||e.key==="F")){e.preventDefault();fullscreen()}});
 function fullscreen(){const el=document.documentElement;if(document.fullscreenElement){document.exitFullscreen()}else if(el.requestFullscreen){el.requestFullscreen().catch(()=>{})}}
 $("fsButton").addEventListener("click",e=>{e.stopPropagation();fullscreen()});$("fsSlate").addEventListener("click",fullscreen);
+// #4444: lean-back D-pad navigation for TV browsers. Arrow keys move focus across the
+// visible primary controls, Enter activates the focused control (native button/link
+// behaviour), and Escape exits fullscreen or clears focus. Hidden views are skipped so
+// no invisible control can trap the remote.
+document.body.classList.add("sc-leanback");
+function navControls(){
+  return [...document.querySelectorAll("a[href],button,input,select")]
+    .filter(el=>!el.disabled&&!el.hidden&&el.getClientRects().length>0
+      &&(el.classList.contains("home-link")||!!el.closest("#loginView,#startView,#slate,#tools,#hud,#player")));
+}
+function navStep(dir){
+  const list=navControls();
+  if(!list.length)return false;
+  const at=list.indexOf(document.activeElement);
+  const i=at<0?(dir>0?0:list.length-1):(at+dir+list.length)%list.length;
+  list[i].focus();
+  return true;
+}
+document.addEventListener("keydown",e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  const tag=e.target&&e.target.tagName;
+  if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT")return;
+  if(e.key==="ArrowRight"||e.key==="ArrowDown"){if(navStep(1))e.preventDefault()}
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){if(navStep(-1))e.preventDefault()}
+  else if(e.key==="Escape"){
+    if(document.fullscreenElement){document.exitFullscreen()}
+    else if(document.activeElement&&document.activeElement!==document.body){document.activeElement.blur()}
+    else{return}
+    e.preventDefault();
+  }
+  else if(e.key==="Enter"&&(!document.activeElement||document.activeElement===document.body)){if(navStep(1))e.preventDefault()}
+});
 $("startButton").addEventListener("click",begin);
 $("loginForm").addEventListener("submit",login);
 window.addEventListener("pagehide",()=>{if(screenId&&csrf)safe(()=>fetch(`/api/screens/${screenId}`,{method:"DELETE",credentials:"same-origin",keepalive:true,headers:{"X-CSRF-Token":csrf}}))});
