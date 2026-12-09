@@ -311,3 +311,61 @@ def test_refused_view_timer_does_not_strand_the_next_change():
     pub.changed()
     clock.advance(.2)
     assert pub.publications == 1
+
+
+@pytest.mark.parametrize("nodes", [2, 5, 20])
+def test_digest_hash_cost_is_once_per_unchanged_state(nodes, monkeypatch):
+    state, _ = make()
+    for index in range(nodes - 1):
+        peer = rec(f"{index + 100:032x}")
+        assert state.accept(peer, current_boot=BOOT1) is st.Accept.ACCEPTED
+    original = mm.digest_hash
+    expected = original(state.digest())
+    calls = []
+
+    def counted(digest):
+        calls.append(1)
+        return original(digest)
+
+    monkeypatch.setattr(mm, "digest_hash", counted)
+    for _ in range(600):
+        assert state.digest_hash() == expected
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("mutation", [
+    "own", "peer_add", "peer_rev", "peer_boot", "peer_drop", "rejected",
+])
+def test_digest_hash_cache_tracks_authoritative_state_mutations(mutation, monkeypatch):
+    state, _ = make()
+    peer = rec(A)
+    assert state.accept(peer, current_boot=BOOT1) is st.Accept.ACCEPTED
+    original = mm.digest_hash
+    calls = []
+
+    def counted(digest):
+        calls.append(1)
+        return original(digest)
+
+    monkeypatch.setattr(mm, "digest_hash", counted)
+    before = state.digest_hash()
+    if mutation == "own":
+        state.set_own(rec(ME, "e" * 32, 2, 50))
+    elif mutation == "peer_add":
+        assert state.accept(rec(B), current_boot=BOOT1) is st.Accept.ACCEPTED
+    elif mutation == "peer_rev":
+        assert state.accept(rec(A, rev=2), current_boot=BOOT1) is st.Accept.ACCEPTED
+    elif mutation == "peer_boot":
+        assert state.accept(rec(A, boot=BOOT2), current_boot=BOOT2) is st.Accept.ACCEPTED
+    elif mutation == "peer_drop":
+        assert state.drop(A)
+    else:
+        assert state.accept(peer, current_boot=BOOT1) is st.Accept.SAME
+        assert state.accept(rec(A, rev=0), current_boot=BOOT1) is st.Accept.STALE
+        assert state.accept(rec(A, boot=BOOT2), current_boot=BOOT1) is st.Accept.OLD_BOOT
+        assert not state.drop(B)
+    after = state.digest_hash()
+    assert after == original(state.digest())
+    assert (before == after) == (mutation == "rejected")
+    assert state.digest_hash() == after
+    assert len(calls) == (1 if mutation == "rejected" else 2)
