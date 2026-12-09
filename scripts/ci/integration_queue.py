@@ -35,13 +35,17 @@ LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
 MAX_LOAD_PER_CPU = 1.5
-# The queue only moves git objects and calls gh, so sustained CPU load must not starve it
-# forever (a host at load 40 never merged anything). After this many seconds of continuous
-# CPU stand-down the gate opens and stays open until the queue is empty (or load calms), so a
-# backlog drains instead of merging one ticket per cap. Memory and
-# disk gates are never bypassed.
-CPU_STARVATION_CAP = 600.0
-_cpu_since: list = [None]  # monotonic time the CPU gate first stood down, or None
+# The queue only moves git objects and calls gh, so a busy or memory-tight host must not starve
+# it forever (a host at load 40 never merged anything). After this many seconds of CPU *or*
+# memory stand-down the gate opens and stays open until the queue is empty, so a backlog drains
+# instead of merging one ticket per cap. A single calm sample does not re-arm the cap: only calm
+# lasting PRESSURE_CLEAR_GRACE does, which is what keeps the cap reachable on a host whose load
+# oscillates across the threshold. The temp-disk gate is never bypassed: publishing needs the
+# space, and a full disk is a durability problem rather than a transient busy host.
+PRESSURE_STARVATION_CAP = 600.0
+PRESSURE_CLEAR_GRACE = 60.0
+_pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood down, or None
+_clear_since: list = [None]     # monotonic time the host last looked calm, or None
 MIN_FREE_DISK_MIB = 1024
 BUSY_POLL, IDLE_POLL_MAX = 5, 60
 
@@ -618,11 +622,12 @@ def integrate(number, apply, holder=None):
     return True
 
 
-def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic) -> str:
-    """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
+def _host_pressure(meminfo="/proc/meminfo", load=None) -> str:
+    """A transient reason to stand down: low free memory or high load; else ''.
 
-    The worker only moves Git objects and calls gh, so it must never be the process that
-    pushes a busy laptop over the edge. Best effort and portable: a missing probe is ignored.
+    Both describe a busy host rather than the queue, so both are conditions the
+    starvation cap may eventually override. Best effort and portable: a missing
+    probe is ignored instead of being reported as pressure.
     """
     try:
         with open(meminfo, encoding="ascii") as handle:
@@ -636,16 +641,38 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic
     load = load if load is not None else getattr(os, "getloadavg", None)
     try:
         if load is not None and load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
-            now = clock()
-            if _cpu_since[0] is None:
-                _cpu_since[0] = now
-            if now - _cpu_since[0] < CPU_STARVATION_CAP:
-                return "CPU load is high"
-            print("proceeding despite load: starvation cap", flush=True)
-        else:
-            _cpu_since[0] = None
+            return "CPU load is high"
     except (OSError, AttributeError):
         pass
+    return ""
+
+
+def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic) -> str:
+    """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
+
+    The worker only moves git objects and calls gh, so it must never be the process that
+    pushes a busy laptop over the edge. Its two transient gates are bounded, though: once
+    memory or CPU pressure has delayed the queue for PRESSURE_STARVATION_CAP the gate opens
+    and says why, so a host that stays loaded - or whose load oscillates across the
+    threshold, where a single calm sample would otherwise re-arm the cap forever - cannot
+    starve the queue. Only calm lasting PRESSURE_CLEAR_GRACE re-arms it. A short temp disk
+    is never overridden.
+    """
+    reason = _host_pressure(meminfo, load)
+    if reason:
+        now = clock()
+        _clear_since[0] = None
+        if _pressure_since[0] is None:
+            _pressure_since[0] = now
+        if now - _pressure_since[0] < PRESSURE_STARVATION_CAP:
+            return reason
+        print(f"starvation cap reached: proceeding despite {reason}", flush=True)
+    else:
+        now = clock()
+        if _clear_since[0] is None:
+            _clear_since[0] = now
+        elif now - _clear_since[0] >= PRESSURE_CLEAR_GRACE:
+            _pressure_since[0] = None
     try:
         import shutil
         base = configured_temp()  # the same disk-backed base test runs use, not a hard-coded /tmp
@@ -766,7 +793,7 @@ def queued_numbers():
 def sweep(apply, limit, holder=None, rows=None):
     rows = queued_numbers() if rows is None else rows
     if not rows:
-        _cpu_since[0] = None  # nothing queued: re-arm the CPU starvation cap
+        _pressure_since[0] = None  # nothing queued: re-arm the starvation cap
     memo = conflicts_load()
     if any(key not in {str(n) for n in rows} for key in memo):
         conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
