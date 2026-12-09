@@ -107,6 +107,9 @@ class MeshLoop:
         self._lock = threading.Lock()
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
+        # One coalesced view publication may survive ordinary timer pressure.
+        # It still runs in ordinary deadline order, never the urgent lane.
+        self._publication_timer: _Timer | None = None
         self._urgent: deque[tuple[float, Callable[[], None]]] = deque()
         self._completions: deque[tuple[float, Callable[[], None]]] = deque()
         # Fixed-size, process-generation counters; no dynamic callback identities.
@@ -137,17 +140,31 @@ class MeshLoop:
         return time.time()
 
     def call_later(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        return self._schedule_timer(delay, callback, publication=False)
+
+    def call_later_publication(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        """Reserve one timer for this generation's sole view publisher."""
+        return self._schedule_timer(delay, callback, publication=True)
+
+    def _schedule_timer(self, delay: float, callback: Callable[[], None], *,
+                        publication: bool) -> _Timer:
         timer = _Timer()
         with self._lock:
             if self._closed or (self._thread is not None and not self._running):
                 timer.cancel()
                 return timer
-            if len(self._heap) >= MAX_PENDING_TIMERS:
+            reserved = self._publication_timer
+            active = reserved is not None and not reserved.cancelled
+            if publication and active:
+                timer.cancel()
+                return timer
+            limit = MAX_PENDING_TIMERS + int(publication or active)
+            if len(self._heap) >= limit:
                 live = [e for e in self._heap if not e[2].cancelled]
                 self.timers_compacted += len(self._heap) - len(live)
                 heapq.heapify(live)
                 self._heap[:] = live
-                if len(self._heap) >= MAX_PENDING_TIMERS:
+                if len(self._heap) >= limit:
                     self.timers_refused += 1
                     timer.cancel()
                     return timer
@@ -156,6 +173,8 @@ class MeshLoop:
             # The loop itself will recompute the timeout before selecting again.
             wake = not self._heap or when < self._heap[0][0]
             heapq.heappush(self._heap, (when, next(self._counter), timer, callback))
+            if publication:
+                self._publication_timer = timer
         if wake and threading.current_thread() is not self._thread:
             self._wake()
         return timer
@@ -234,6 +253,7 @@ class MeshLoop:
             for _, _, timer, _ in self._heap:
                 timer.cancel()
             self._heap.clear()
+            self._publication_timer = None
             self._urgent.clear()
             self._completions.clear()
         if self._scope is not None:
@@ -325,6 +345,8 @@ class MeshLoop:
                         if not self._heap or self._heap[0][0] > now:
                             break
                         _when, _n, timer, callback = heapq.heappop(self._heap)
+                        if timer is self._publication_timer:
+                            self._publication_timer = None
                     if self._running and not timer.cancelled:
                         self._guard(callback, lane="normal", due=_when)
         finally:
