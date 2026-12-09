@@ -409,7 +409,7 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
 
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
-@pytest.mark.parametrize("mode", ["unsupported_container", "unsupported_mime", "decode_error"])
+@pytest.mark.parametrize("mode", ["unsupported_container", "unsupported_mime", "decode_error", "paused_zero", "paused_seek"])
 def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
     import subprocess
     from playwright.sync_api import sync_playwright
@@ -450,7 +450,7 @@ def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
                     else:
                         request.fulfill(json={"ok": True, "generation": generation,
                                               "mime": "video/not-supported" if mode == "unsupported_mime" else "video/mp4"})
-                elif "&rendition=" in url:
+                elif "&rendition=" in url or ("&generation=" in url and mode.startswith("paused_")):
                     span = portal_media.parse_range(request.request.headers.get("range"), len(media))
                     if span is None:
                         request.fulfill(content_type="video/mp4", body=media,
@@ -467,14 +467,42 @@ def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
 
             page.route("**/*", route)
             page.goto("http://localhost/")
-            page.evaluate("""scLocalPreview.update({active:false,queue:[
-                {id:'sample',title:'Synthetic film',media_kind:'video'}]},'session')""")
+            page.evaluate("""mode=>scLocalPreview.update({
+                active:mode.startsWith('paused_'),queue_playing_id:'sample',position:1,
+                queue:[{id:'sample',title:'Synthetic film',media_kind:'video'}]},'session')""", mode)
             page.locator("#localPreviewPlay").click()
-            page.wait_for_function("""() => {
-                const v=document.querySelector('#localPreviewVideo');
-                return v.src.includes('&rendition=') && !v.paused && v.currentTime>0;
-            }""", timeout=15000)
             video = page.locator("#localPreviewVideo")
+            if mode.startswith("paused_"):
+                page.wait_for_function("""() => {
+                    const v=document.querySelector('#localPreviewVideo');
+                    return !v.paused && v.currentTime>=1 && v.videoWidth===160;
+                }""")
+                page.locator("#localPreviewRate").select_option("1.5")
+                position = 0 if mode == "paused_zero" else 2
+                video.evaluate("(v,p)=>{v.pause();v.currentTime=p}", position)
+                page.wait_for_function("""p=>{
+                    const v=document.querySelector('#localPreviewVideo');
+                    return v.paused&&!v.seeking&&Math.abs(v.currentTime-p)<.08 &&
+                        document.querySelector('#localPreviewStatus').textContent.includes('Paused');
+                }""", arg=position)
+                # Inject the media error after a genuine pause and seek; prepared
+                # delivery still uses a real decoder and actual media bytes.
+                video.evaluate("""v=>{
+                    Object.defineProperty(v,'error',{configurable:true,value:{code:3}});
+                    v.dispatchEvent(new Event('error'));delete v.error;
+                }""")
+                page.wait_for_function("""p=>{
+                    const v=document.querySelector('#localPreviewVideo');
+                    return v.src.includes('&rendition=') && v.readyState>=1 &&
+                        v.paused&&!v.seeking&&Math.abs(v.currentTime-p)<.08;
+                }""", arg=position, timeout=15000)
+                assert video.evaluate("(v)=>v.playbackRate") == 1.5
+                assert video.evaluate("(v)=>v.paused")
+            else:
+                page.wait_for_function("""() => {
+                    const v=document.querySelector('#localPreviewVideo');
+                    return v.src.includes('&rendition=') && !v.paused && v.currentTime>0;
+                }""", timeout=15000)
             assert video.evaluate("(v)=>v.videoWidth") == 160
             assert video.evaluate("(v)=>v.duration") == pytest.approx(4, abs=.2)
             video.evaluate("(v)=>{v.pause();v.currentTime=2}")
