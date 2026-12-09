@@ -187,3 +187,69 @@ BLOCK
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("BLOCK", block)
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_service_pending_update_rechecks_without_apply_or_reload():
+    """Exercise the served update IIFE, not a duplicate button state machine."""
+    js = portal_page_js.JS
+    start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
+    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    harness = r"""
+const assert=require("node:assert/strict");
+const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){this.click=fn},
+  setAttribute(){},removeAttribute(){}};
+const line={hidden:true,dataset:{}};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
+const window={addEventListener(){}},clientHeaders={};
+let csrf="paired",stalePage=false,now=100000,reloads=0,reads=0;
+Date.now=()=>now;
+const reloadForChangedBuild=()=>{reloads++;return false};
+let payload={ok:true,state:"deferred",can_start:true,needs_restart:false,auto_restart:true,
+  bounce_blocked:"settlement_pending",message:"Awaiting local settlement",home:{headline:"Update prepared"}};
+const fetch=async()=>{reads++;return {ok:true,json:async()=>payload}};
+const sent=[];
+const post=async(path,body)=>{sent.push([path,body]);return {ok:true,restarted:false}};
+const setInterval=()=>1,clearInterval=()=>{},showError=()=>{};
+BLOCK
+async function tick(){now+=5000;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  await tick();
+  assert.equal(btn.textContent,"Update pending — recheck");
+  assert.equal(btn.dataset.updateAction,"check");
+  assert.equal(btn.disabled,false);
+  assert.match(btn.title,/Awaiting local settlement/);
+  assert.equal(sent.length,0);
+  await btn.click();
+  assert.deepEqual(sent,[["/api/update",{action:"check"}]]);
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  await btn.click();
+  assert.equal(sent.length,1);
+  payload={...payload,needs_restart:true,bounce_blocked:"restart_unproven",
+    message:"Waiting for proof that a restart is safe"};
+  await tick();
+  assert.equal(btn.textContent,"Verifying update — recheck");
+  assert.equal(btn.dataset.updateAction,"check");
+  assert.equal(btn.disabled,false);
+  assert.match(btn.title,/Waiting for proof/);
+  payload={...payload,can_start:false};
+  await tick();
+  assert.equal(btn.textContent,"Verifying update");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateAction,undefined);
+  await btn.click();
+  assert.equal(sent.length,1);
+  payload={...payload,can_start:true,needs_restart:false,bounce_blocked:"settlement_pending"};
+  await tick();
+  assert.equal(btn.textContent,"Update pending — recheck");
+  payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check",headline:"Up to date",tone:"ok"}};
+  await tick();
+  assert.equal(btn.dataset.statusDetail,"Up to date");
+  assert.equal(btn.dataset.updateReady,undefined);
+  assert.equal(sent.length,1);
+  assert.ok(reads>=5);
+  assert.equal(reloads,reads); // only the existing build-identity observation, no rollover
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace("BLOCK", block)
+    subprocess.run(["node", "-e", harness], check=True, timeout=10)
