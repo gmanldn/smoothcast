@@ -538,3 +538,47 @@ def test_shutdown_under_load_cancels_every_scope_within_budget():
         time.sleep(0.01)
     assert not [t.name for t in threading.enumerate()
                 if t.ident not in baseline and t.is_alive() and t.name.startswith("sc-")]
+
+
+def test_update_checks_and_network_work_have_independent_capacity():
+    """Real executors: a saturated network cannot delay checks, or vice versa."""
+    import threading
+    from types import SimpleNamespace
+    import task_runtime
+    import portal_update_status as pus
+
+    assert task_runtime.LIMITS["update"] == 1
+    rt = task_runtime.Runtime(limits={"network": 1, "update": 1})
+    network_entered, network_release = threading.Event(), threading.Event()
+    update_entered, update_release = threading.Event(), threading.Event()
+    calls = []
+
+    def network_work(_scope):
+        network_entered.set()
+        network_release.wait(10)
+
+    def check():
+        calls.append("check")
+        update_entered.set()
+        update_release.wait(10)
+
+    runner = SimpleNamespace(check=check)
+    try:
+        network = rt.submit("network", rt.scope(), network_work)
+        assert network_entered.wait(3)
+        assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=rt) == "scheduled"
+        assert update_entered.wait(3), "shared network saturation starved update work"
+        assert pus.request_check(runner, {"state": "idle"}, manual=True, runtime=rt) == "in_progress"
+        assert calls == ["check"]
+        # The update is still running, but ordinary network work must proceed.
+        network_release.set()
+        network.result(3)
+        ordinary = rt.submit("network", rt.scope(), lambda _scope: "network ready")
+        assert ordinary.result(3) == "network ready"
+        assert not runner._portal_check_request[1].done()
+        update_release.set()
+        runner._portal_check_request[1].result(3)
+    finally:
+        network_release.set()
+        update_release.set()
+        assert rt.shutdown(budget=3)
