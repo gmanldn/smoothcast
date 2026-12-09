@@ -142,8 +142,7 @@ def _pytest(tree, test, report):
                PYTHONPATH=os.pathsep.join(str(tree / path) for path in ("src", "tests")))
     # Avoid inherited xdist/last-failed options and cached bytecode.
     proc = subprocess.run(
-        [sys.executable, str(tree / "scripts" / "ci" / "mutation_pytest.py"),
-         "-o", "addopts=", "-q", test,
+        [sys.executable, "-m", "scripts.ci.mutation_pytest", "-o", "addopts=", "-q", test,
          "--junitxml", str(report)], cwd=tree, env=env, timeout=180, check=False)
     return proc.returncode, evidence(report, test)
 
