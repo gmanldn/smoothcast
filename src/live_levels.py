@@ -1,0 +1,137 @@
+"""Live master-output level meters for the web Live pane (#5042). GTK-free.
+
+Turns the existing offline ``audio_monitor`` windows into a small, bounded
+payload the portal publishes on its status document: one pair of stereo levels
+plus a peak-hold mark and a clip latch. Pure and clock-injected so it is
+unit-testable; the caller drives it from the room tick, never from a hot
+playback thread. A missing meter is a normal answer, never a delay.
+"""
+from __future__ import annotations
+
+import time
+
+FLOOR_DB = -60.0
+PEAK_HOLD_S = 1.5   # how long the peak tick lingers before it decays to the level
+CLIP_HOLD_S = 2.5   # how long a clipped sample keeps the clip mark
+CLIP_DB = -1.0      # a peak at or above this counts as a clip
+STALE_S = 3.0       # no fresh window for this long -> honest "no data" (must exceed CLIP_HOLD_S)
+
+
+def _clamp(value: object, floor: float) -> float:
+    """One bounded dBFS value; NaN/clip/inf clamp into ``[floor, 0]``."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return floor
+    if number != number or number == float("-inf"):
+        return floor
+    return max(floor, min(0.0, number))
+
+
+class Meter:
+    """Peak-hold + clip latch over ``audio_monitor.LevelSample`` output levels.
+
+    Calendar-free: every method takes an explicit ``now`` (defaulting to the
+    injected clock) so a test can advance time deterministically.
+    """
+
+    def __init__(self, *, floor: float = FLOOR_DB, clock=time.monotonic) -> None:
+        self._floor = float(floor)
+        self._clock = clock
+        self._reset_state()
+
+    def _reset_state(self) -> None:
+        self._l = self._r = self._floor
+        self._peak_l = self._peak_r = self._floor
+        self._peak_at = 0.0
+        self._clip_at: float | None = None
+        self._updated: float | None = None
+
+    def update(self, sample: object, now: float | None = None) -> bool:
+        """Fold one analysed window in; False when there is nothing usable."""
+        if sample is None:
+            return False
+        moment = self._clock() if now is None else now
+        left = _clamp(getattr(sample, "out_l", self._floor), self._floor)
+        right = _clamp(getattr(sample, "out_r", self._floor), self._floor)
+        peak = _clamp(getattr(sample, "out_peak", max(left, right)), self._floor)
+        self._l, self._r = left, right
+        self._peak_l, self._peak_r = max(peak, left), max(peak, right)
+        self._peak_at = moment
+        if max(self._peak_l, self._peak_r) >= CLIP_DB:
+            self._clip_at = moment
+        self._updated = moment
+        return True
+
+    def reset(self) -> None:
+        self._reset_state()
+
+    def payload(self, now: float | None = None) -> dict | None:
+        """The bounded meter payload, or None when there is no fresh data."""
+        if self._updated is None:
+            return None
+        moment = self._clock() if now is None else now
+        if moment - self._updated > STALE_S:
+            return None  # a stale window must never look like a live level
+        holding = moment - self._peak_at <= PEAK_HOLD_S
+        return {
+            "l": round(self._l, 1),
+            "r": round(self._r, 1),
+            "peak_l": round(self._peak_l if holding else self._l, 1),
+            "peak_r": round(self._peak_r if holding else self._r, 1),
+            "clip": self._clip_at is not None and moment - self._clip_at <= CLIP_HOLD_S,
+            "floor": round(self._floor, 1),
+        }
+
+
+class Sampler:
+    """Own one injected monitor for the loaded media and feed the meter.
+
+    The monitor decodes the file in a bounded background pass and ``sample``
+    looks up the window covering the current playback position, so the meter
+    stays in step with playback without a fragile real-time tap. Identity is the
+    media path + chain + audio track + start offset; a change restarts it.
+    """
+
+    def __init__(self, meter: Meter, *, monitor_factory=None) -> None:
+        self.meter = meter
+        self._factory = monitor_factory
+        self.monitor = None
+        self._key: tuple | None = None
+
+    def ensure(self, path: object, chain: object, *, offset: float = 0.0,
+               audio_track_index: int = 0) -> bool:
+        """Start (or keep) the monitor for this exact source; False if it cannot."""
+        key = (str(path), tuple(chain or ()), int(audio_track_index), round(float(offset), 2))
+        if key == self._key and self.monitor is not None:
+            return True
+        self.stop()
+        if self._factory is None:
+            from audio_monitor import AudioMonitor
+            self._factory = AudioMonitor
+        try:
+            monitor = self._factory()
+            monitor.start(path, list(chain or []), offset=offset,
+                          audio_track_index=audio_track_index)
+        except (OSError, ValueError, RuntimeError):
+            self.monitor, self._key = None, None
+            return False
+        self.monitor, self._key = monitor, key
+        return True
+
+    def sample(self, position: object, now: float | None = None) -> bool:
+        """Fold the window at ``position`` into the meter; False when there is none."""
+        if self.monitor is None or isinstance(position, bool) or not isinstance(position, (int, float)):
+            return False
+        try:
+            return self.meter.update(self.monitor.sample_at(float(position)), now)
+        except (OSError, ValueError):
+            return False
+
+    def stop(self) -> None:
+        monitor, self.monitor, self._key = self.monitor, None, None
+        if monitor is not None:
+            try:
+                monitor.stop()
+            except (OSError, ValueError):
+                pass
