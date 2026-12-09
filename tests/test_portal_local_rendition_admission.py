@@ -177,3 +177,23 @@ def test_shutdown_cancels_hash_and_discards_late_receipt(tmp_path):
             assert hit is None
     finally:
         service.close()
+
+
+def test_runtime_admission_refusal_does_not_strand_verification(tmp_path, monkeypatch):
+    import task_runtime
+
+    args = fixture_source(tmp_path)
+    service = service_for(tmp_path / "cache")
+    runtime = task_runtime.Runtime()
+    assert runtime.shutdown()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(task_runtime, "shared", lambda: runtime)
+            assert service.request(*args) == "busy"
+            assert service.request(*args) == "busy"
+            with service.lease(*args) as hit:
+                assert hit is None
+        assert service.request(*args) == "verifying"
+        wait_for(service, args, "ready")
+    finally:
+        service.close()
