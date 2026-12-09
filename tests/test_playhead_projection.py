@@ -470,7 +470,7 @@ def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_external_view_freezes_buffering_and_projects_reported_rate():
     source = portal._HTML
-    view = source[source.index("function liveView("):source.index("function projectPosition(")]
+    view = source[source.index("function liveView("):source.index("function renderNowIdentity(")]
     scenario = r"""
 const assert=require("node:assert/strict");
 const raw={state:"EXTERNAL",external:{title:"Film",position:60,duration:600,rate:2,buffering:true}};
