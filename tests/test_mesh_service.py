@@ -874,7 +874,7 @@ def test_mesh_cleanup_survives_cancelled_scope_and_closed_runtime(monkeypatch, c
             owner, SimpleNamespace(close=remote_close),
             SimpleNamespace(close=entry_closed.set), SimpleNamespace(stop=stop), False)
         assert stopped.wait(2) and entry_closed.wait(2) and remote_closed.wait(2)
-        assert wait_for(lambda: any(name == "mesh-acquisition-stop" and isinstance(error, RuntimeError)
+        assert wait_for(lambda: any(name == "mesh-acquisition-stop" and error == "RuntimeError"
                                     for name, error in runtime.errors))
     finally:
         runtime.shutdown()
