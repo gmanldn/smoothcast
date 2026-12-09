@@ -6,9 +6,9 @@ Python 3.10+, Cast/DLNA. Route: `python3 scripts/agent_context.py route <task-or
 
 ## Transport and lifecycle (P0)
 
-Submit PRs to `develop`; never push it. Hosted: [connector](docs/agents/sandbox-network.md).
-`main`, tags and publication are owner-only. Never edit others' branches or
-force-push, except `--force-with-lease` when rebasing your own PR branch.
+Only `develop` receives agent changes; never push it. Hosted: [connector](docs/agents/sandbox-network.md).
+`main` is owner-controlled: never auto-promote, tag or publish main. Never edit
+others' branches or force-push, except `--force-with-lease` on your own PR branch.
 
 ```sh
 python3 scripts/agent.py start --worker-slot N  # stable unique slot 1–40
@@ -27,15 +27,15 @@ optional CI. Close only on demonstrated acceptance (`finish --defer-close`,
 ## Branch authority (#3829)
 
 Live updates follow official `develop` with local integrity, ancestry, health
-and rollback gates, not hosted qualification or `test` (CI-owned staging for
-`main`): [coordination](docs/COORDINATION.md).
+and rollback gates, not hosted qualification or `test`:
+[coordination](docs/COORDINATION.md).
 
 ## Version and journal (P0)
 
 SemVer: `src/version.py`. Serial coordinator alone allocates one PATCH per
 integrated ticket and merges source-only `sc-integration-ready` PRs (#3910).
-Builds identify SHA, date, mnemonic (`smoothcast --version`). MINOR/MAJOR
-and main are owner-directed.
+Builds identify Git commit SHA, date, mnemonic (`smoothcast --version`).
+MINOR/MAJOR are owner-directed.
 [Journal](docs/CHANGELOG.md).
 
 ## Clean installation (P0, owner #4595)
@@ -52,8 +52,8 @@ I/O, coalescing, no redundant polls. Preserve input, playback, ownership,
 privacy and consent; no fake readiness or weakened security. [UX](docs/agents/preferences.md#ux-and-orchestration) ·
 [Architecture](docs/agents/architecture.md).
 
-Elegance first: simplest coherent design, explicit ownership and bounded work;
-optimise measured bottlenecks, protect correctness and efficiency with tests.
+Elegance first: simplest coherent design, explicit ownership, bounded work;
+protect correctness and efficiency with tests.
 [Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
 
 Small PRs; skipped checks UNVERIFIED. `worddone` means integrated, not
