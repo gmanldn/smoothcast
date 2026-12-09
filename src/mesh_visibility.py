@@ -121,36 +121,54 @@ class LocalObserver:
         self.refreshes = 0
         self.source_calls = 0
         self.probes_started = 0
+        self._started = False
         self._closed = False
 
     def start(self) -> None:
+        if self._started or self._closed:
+            return
+        self._started = True
         self.refresh()
-        self._tick_timer = self._clock.call_later(self._tick_delay(), self._tick)
-        if self._prober is not None:
-            self._probe_timer = self._clock.call_later(
+        self._tick_timer = self._admit(self._tick_delay(), self._tick)
+        if self._prober is not None and self._probe_timer is None:
+            self._probe_timer = self._admit(
                 PROBE_INTERVAL_S * (0.5 + self._rng.random()), self._probe_round)
+
+    def _admit(self, delay: float, callback: Callable[[], None]) -> TimerHandle | None:
+        timer = self._clock.call_later(delay, callback)
+        # The production clock returns an already-cancelled handle on refusal.
+        # Do not mistake that handle for future work.
+        return None if getattr(timer, "cancelled", False) else timer
 
     def _tick_delay(self) -> float:
         return REFRESH_S * (0.8 + 0.4 * self._rng.random())
 
     def _tick(self) -> None:
         """Periodic refresh: ages cross the ready/stale/expiry thresholds on their own."""
+        if self._tick_timer is not None:
+            self._tick_timer.cancel()
+            self._tick_timer = None
         if self._closed:
             return
         self.refresh()
-        self._tick_timer = self._clock.call_later(self._tick_delay(), self._tick)
+        self._tick_timer = self._admit(self._tick_delay(), self._tick)
+        # If a previous probe timer was refused, recover it on the existing
+        # refresh cadence rather than adding another retry loop.
+        if self._prober is not None and self._probe_timer is None:
+            self._probe_timer = self._admit(PROBE_INTERVAL_S, self._probe_round)
 
     def close(self) -> None:
         self._closed = True
         for timer in (self._timer, self._probe_timer, self._tick_timer):
             if timer is not None:
                 timer.cancel()
+        self._timer = self._probe_timer = self._tick_timer = None
 
     def changed(self) -> None:
         """Discovery saw an arrival/departure: refresh soon (bursts coalesce)."""
         if self._closed or self._timer is not None:
             return
-        self._timer = self._clock.call_later(self._coalesce, self._coalesced)
+        self._timer = self._admit(self._coalesce, self._coalesced)
 
     # -- building the record sections --------------------------------------
     def observations(self) -> tuple[mm.TargetObservation, ...]:
@@ -192,7 +210,10 @@ class LocalObserver:
 
     def refresh(self) -> bool:
         """Recompute sections; publish only if something meaningful changed."""
-        self._timer = None
+        if self._timer is not None:
+            # A direct or periodic refresh subsumes the queued refresh.
+            self._timer.cancel()
+            self._timer = None
         if self._closed:
             return False
         targets, edges = self.observations(), self.edges()
@@ -219,6 +240,11 @@ class LocalObserver:
         return items
 
     def _probe_round(self) -> None:
+        if self._probe_timer is not None:
+            # Manual refresh replaces the existing cadence, not a second
+            # independent recurring chain.
+            self._probe_timer.cancel()
+            self._probe_timer = None
         if self._closed or self._prober is None:
             return
         # A bounded completion callback can be refused by the loop, or a
@@ -245,8 +271,11 @@ class LocalObserver:
                 self._probing[generation] = attempt
                 self.probes_started += 1
                 attempt.future = self._prober(item, self._probe_callback(item, generation, attempt))
-        self._probe_timer = self._clock.call_later(
+        self._probe_timer = self._admit(
             PROBE_INTERVAL_S * (0.8 + 0.4 * self._rng.random()), self._probe_round)
+        # The surviving cadence can repair the other after admission pressure.
+        if self._started and self._tick_timer is None:
+            self._tick_timer = self._admit(self._tick_delay(), self._tick)
 
     def _probe_callback(self, item: Discovered, generation: object,
                         attempt: _ProbeAttempt) -> Callable[[ProbeOutcome], None]:
