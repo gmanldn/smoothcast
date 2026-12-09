@@ -41,16 +41,18 @@ def test_available_headline_uses_candidate_label_then_target_version():
                            can_start=True)["headline"] == "SmoothCast is up to date"
 
 
-@pytest.mark.parametrize("scope,label,restarts", [
-    ("none", "Install update", False),
-    ("controls", "Install update and restart controls", True),
-    (None, "Install update and restart controls", True),
-    ("", "Install update and restart controls", True),
+@pytest.mark.parametrize("scope,action,label,restarts", [
+    # #1976: a determined no-restart scope is applied silently, so the page offers
+    # no control at all. "core" and unknown keep today's actionable "update".
+    ("none", None, "", False),
+    ("controls", "update", "Install update and restart controls", True),
+    (None, "update", "Install update and restart controls", True),
+    ("", "update", "Install update and restart controls", True),
 ])
-def test_install_action_wording_depends_on_restart_scope(scope, label, restarts):
+def test_install_action_wording_depends_on_restart_scope(scope, action, label, restarts):
     snap = {"state": "available", "restart_scope": scope}
     out = pus.home_status(snap, can_start=True)
-    assert (out["action"], out["action_label"], out["restarts"]) == ("update", label, restarts)
+    assert (out["action"], out["action_label"], out["restarts"]) == (action, label, restarts)
 
 
 def test_restart_flag_only_for_states_that_restart():

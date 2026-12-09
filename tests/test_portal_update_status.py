@@ -37,8 +37,15 @@ def test_restart_is_mentioned_only_when_one_is_needed():
     none = pus.home_status({"state": "available", "restart_scope": "none"}, can_start=True)
     core = pus.home_status({"state": "available", "restart_scope": "core"}, can_start=True)
     unknown = pus.home_status({"state": "available"}, can_start=True)
-    assert none["restarts"] is False and none["action_label"] == "Install update"
+    assert none["restarts"] is False and none["action_label"] == ""
+    # #1976: a determined "none" scope is applied in the background, so the page
+    # must offer no control at all - and say so truthfully.
+    assert none["action"] is None
+    assert "applies automatically" in none["detail"].lower()
+    assert "restart" not in none["headline"].lower()
     assert core["restarts"] is True and unknown["restarts"] is True
+    # core and unknown keep today's actionable button.
+    assert core["action"] == "update" and unknown["action"] == "update"
     assert pus.home_status({"state": "current"}, can_start=True)["restarts"] is False
 
 

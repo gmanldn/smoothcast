@@ -65,11 +65,17 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
         action_label = "Install update and restart controls" if restarts else "Install update"
     else:
         action_label = _ACTION_LABELS.get(action or "", "")
-    if not can_start:
+    # #1976: a candidate whose scope is determined "none" needs no restart, so the
+    # host applies it quietly and the page offers no control at all. Only an
+    # explicit "none" is silent; "core" and unknown keep today's action (#1973).
+    silent = state == "available" and snap.get("restart_scope") == "none"
+    if silent or not can_start:
         action, action_label = None, ""
     detail = _clean(snap.get("message"))
     if _same_words(detail, headline):
         detail = ""  # never say the same thing twice in one line
+    if silent and not detail:
+        detail = "Applies automatically; nothing is restarted."
     return {"state": state, "headline": headline, "detail": detail,
             "tone": tone, "action": action, "action_label": action_label,
             "restarts": bool(restarts and state in ("available", "updating", "restarting")),
