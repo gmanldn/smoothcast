@@ -42,6 +42,16 @@ guidance; the structured declaration and staged rollout remain authoritative.
 
 ## Review tripwires
 
+The serial coordinator also runs the trusted scanner automatically on the actual
+base/candidate pair before publication, at most once per pair per process
+(with bounded 128-entry cache and eight-second timeout). Inspect its journal:
+findings are review signals, not qualification. Missing/failed/timeout audits
+remain INCOMPLETE. This rollout adds no independent integration veto, does not
+execute candidate code and does not replace the existing lease, identity or
+qualification gates. Resolve signals with root-cause evidence; measure audit
+coverage and false positives before making particular rules mandatory (#5321).
+
+
 Use a cheap, source-bound audit before handoff when a native checkout is
 available:
 
