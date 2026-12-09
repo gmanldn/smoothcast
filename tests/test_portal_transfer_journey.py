@@ -500,3 +500,46 @@ async function uploadRequest(method,path){
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=restore+harness, text=True, check=True, timeout=30)
+
+
+def test_status_401_reconciles_cookie_without_masking_joined_room():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for headless browser contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("async function refresh()"):
+                    script.index("function initials(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",stalePage=false,busy=false,statusRequest=null,statusTimer=null;
+let statusFailures=0,rejoining=false,scheduled=0,stops=0,splashes=0,expired=0,probes=0;
+let result=true,dashboard={hidden:false};
+const document={hidden:false},$=id=>dashboard;
+const window={scBootShow(){splashes++}};
+const roomEvents={stop(){stops++}};
+const stale=[],notices=[];
+function scheduleRefresh(){scheduled++}
+function reloadForChangedBuild(){return false}
+function rejoinName(){return ""}  // PIN room: never a passwordless new login.
+function setRoomLive(live,why){stale.push(live)}
+function reportRoomInterruption(why,message){notices.push(message)}
+async function rejoinAfterRestart(saved){assert.equal(saved,"");probes++;return result}
+function expireSession(){expired++}
+const fetch=async()=>({status:401,ok:false,json:async()=>({error:"expired"})});
+"""
+    checks = r"""
+(async()=>{
+  await refresh();
+  assert.equal(probes,1);assert.equal(expired,0);assert.equal(splashes,0);
+  assert.equal(stops,1);assert.deepEqual(stale,[false]);assert.equal(statusFailures,1);
+  result=null;await refresh();
+  assert.equal(probes,2);assert.equal(expired,0);assert.equal(splashes,0);
+  assert.equal(notices.length,1);assert.equal(statusFailures,2);
+  result=false;await refresh();
+  assert.equal(expired,1);assert.equal(splashes,0);
+  assert.equal(scheduled,3);assert.equal(statusRequest,null);
+  dashboard.hidden=true;result=null;await refresh();
+  assert.equal(splashes,1);assert.equal(expired,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
