@@ -3195,6 +3195,7 @@ function updateUploadControls(){
   if(audio&&!batchFiles&&!pendingUpload)$("uploadQueue").checked=true;
   const resumeLabel=pendingUpload&&(pendingUpload.received===pendingUpload.size
     ?"Retry queue / playback request":`Resume ${pendingUpload.name} (${Math.floor(pendingUpload.received*100/pendingUpload.size)}%)`);
+  const card=$("uploadCard");if(card?.dataset)card.dataset.review=files.length||pendingUpload||batchFiles||uploading?"active":"idle";
   const summary=$("uploadSelectionSummary");
   if(summary){
     summary.textContent=invalid?("Cannot add "+invalid.name+": "+(invalid.size<=0?"the file is empty.":"choose a supported video or audio file.")+" Select files again; nothing has been sent."):files.length?files.length+" file"+(files.length===1?"":"s")+" selected · "+
@@ -3225,9 +3226,9 @@ function chooseQueueUpload(){
   $("videoFile").focus({preventScroll:true});
   return true;
 }
-$("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault()});
+$("homeUpload").addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click?.()});
 $("openUploadEntry").addEventListener("click",()=>{if(chooseQueueUpload())$("videoFile").click();});
-$("queueAddNext")?.addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault()});
+$("queueAddNext")?.addEventListener("click",event=>{if(!chooseQueueUpload())event.preventDefault();else if(!$("videoFile").files?.length)$("videoFile").click()});
 function recoverUnstartedCast(error){
   // A target fence can fail after confirmation but before the first upload
   // is created. Retain the file input, discard only the obsolete cast intent.
