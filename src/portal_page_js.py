@@ -3837,7 +3837,7 @@ function bindMediaSession(){
   const ms=navigator.mediaSession,state=()=>shortcutState||{};
   const set=(name,fn)=>{try{ms.setActionHandler(name,fn)}catch(_){}};
   // An external cast allows only what its receiver reports (#2076).
-  const ok=a=>{if(window.scLocalPreview?.active())return false;const s=state();return !s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false)};
+  const ok=a=>{if(!csrf||stalePage||!lockControlsOn()||window.scLocalPreview?.active())return false;const s=state();if(s.active===false||!["PLAYING","PAUSED","BUFFERING"].includes(s.state))return false;return !s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false)};
   set("play",()=>{if(ok("play_pause")&&state().state!=="PLAYING")act("play_pause")});
   set("pause",()=>{if(ok("play_pause")&&state().state==="PLAYING")act("play_pause")});
   set("nexttrack",()=>{if(ok("next"))act("next")});
@@ -3848,7 +3848,7 @@ function bindMediaSession(){
 }
 window.addEventListener("sc-local-preview-change",()=>{if(csrf&&!stalePage)syncMediaSession(shortcutState)});
 function mediaAudio(){
-  if(!MEDIA.audio){const a=new Audio("/silence.wav");a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
+  if(!MEDIA.audio){const a=new Audio();a.setAttribute("disableremoteplayback","");a.src="/silence.wav";a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
   return MEDIA.audio;
 }
 function syncMediaSession(s){
