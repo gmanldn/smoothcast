@@ -189,7 +189,8 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
-                    pickerUsable: document.querySelector('#videoFile').getBoundingClientRect().height >= 44 && document.querySelector('#uploadButton').getBoundingClientRect().height >= 44,
+                    idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).getClientRects().length),
+                    headingBold: Number(getComputedStyle(document.querySelector('#queueHeading')).fontWeight)>=800,
                     usable: links.every(a => {
                       const r = a.getBoundingClientRect();
                       return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
@@ -199,7 +200,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "helpClosed": True,
-                                  "pickerUsable": True, "usable": True, "ids": [
+                                  "idleReviewHidden": True, "headingBold": True, "usable": True, "ids": [
                                       "openUploadEntry", "queueAddNext", "openLinkAcquisition",
                                       "openFindEntry", "queueShareFolder"]}, layout
                 ann.page.locator("#openUploadEntry").focus()
@@ -257,6 +258,9 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
                     or (req.method == "PUT" and "/api/uploads/" in req.url) else None)
             guest.open("queuePanel")
             expect(page.locator("#uploadButton")).to_be_disabled()
+            expect(page.locator("#videoFile")).to_be_hidden()
+            expect(page.locator("#uploadQueue")).to_be_hidden()
+            expect(page.locator("#musicFolderPick")).to_be_hidden()
             original = list(room.app.queue)
             # The real toolbar opens the native chooser, and choosing is not uploading.
             with page.expect_file_chooser() as chosen:
@@ -264,7 +268,9 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4",
                                     "buffer": b"review only"})
             expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
+            expect(page.locator("#uploadSelectionSummary")).to_be_visible()
             expect(page.locator("#uploadButton")).to_be_enabled()
+            expect(page.locator("#uploadButton")).to_be_visible()
             expect(page.locator("#uploadQueue")).to_be_checked()
             page.locator("#uploadQueue").uncheck()
             expect(page.locator("#uploadButton")).to_have_text("Upload and cast")
