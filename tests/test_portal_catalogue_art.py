@@ -398,3 +398,83 @@ def test_cancelled_catalogue_fetch_never_publishes_positive_cache(tmp_path, monk
                        fetch=lambda _: {"results": [row()]}, fetch_image=image) is None
     assert not list(tmp_path.glob("*.art"))
 
+
+
+@pytest.mark.parametrize("primary", ["empty", "cdn_failed"])
+def test_darling_independent_commons_art_survives_storefront_or_cdn_failure(tmp_path, monkeypatch, primary):
+    import base64
+    import hashlib
+    from urllib.parse import quote
+
+    import catalogue_https
+    from external_identity import external_title_query
+    from portal_cover_cache import PreparedCoverCache
+    from wikimedia_duration import commons_image_url
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    query = external_title_query({"title": "Darling.1965.1080p.BluRay.x264.YIFY.mp4"})
+    assert query == ("film", "darling", 1965, 0)
+    file = "Darling_(1965_film).webp"
+    digest = hashlib.md5(file.encode(), usedforsecurity=False).hexdigest()
+    url = f"https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/{quote(file, safe='')}"
+    data = base64.b64decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQssqUtv+BiOh/AAA=")
+    assert commons_image_url(url, file) == url
+    assert art.image_url(url) is None  # Apple rows cannot bypass licence qualification.
+    assert art._approved_image_variant(url)
+    def claim(value):
+        return {"mainsnak": {"snaktype": "value", "datavalue": {"value": value}}}
+    film = {"labels": {"en": {"value": "Darling"}}, "claims": {
+        "P31": [claim({"id": "Q11424"})],
+        "P577": [claim({"time": "+1965-01-01T00:00:00Z", "precision": 9})],
+        "P18": [claim(file)],
+    }}
+    image_info = {"url": url, "width": 2, "height": 2, "size": len(data), "mime": "image/webp",
+                  "extmetadata": {"LicenseShortName": {"value": "Public domain"},
+                                   "AttributionRequired": {"value": "false"}}}
+    calls, images = [], []
+
+    def fetch(target):
+        calls.append(catalogue_https.endpoint(target)[0])
+        if "itunes.apple.com" in target:
+            if primary == "empty":
+                return {"results": []}
+            return {"results": [{**row(), "trackName": "Darling", "releaseDate": "1965-01-01"}]}
+        if "wbsearchentities" in target:
+            return {"search": [{"id": "Q1", "label": "Darling"}]}
+        if "wbgetentities" in target:
+            return {"entities": {"Q1": film}}
+        assert target.startswith("https://commons.wikimedia.org/")
+        return {"query": {"pages": {"1": {"ns": 6, "title": "File:" + file, "imageinfo": [image_info]}}}}
+
+    def fetch_image(target):
+        images.append(target)
+        assert art._approved_image_variant(target)
+        return data if target == url else None
+
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=fetch_image) == pc.Art(data, "image/webp")
+    assert calls[-3:] == ["www.wikidata.org", "www.wikidata.org", "commons.wikimedia.org"]
+    assert images[-1] == url
+    calls.clear()
+    images.clear()
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=fetch_image) == pc.Art(data, "image/webp")
+    assert not calls and not images
+
+    # Changing any licence, identity or byte-budget assertion must fail closed.
+    from wikimedia_duration import film_image_url
+    original = image_info.copy()
+    for invalid in (
+        {"extmetadata": {"LicenseShortName": {"value": "CC BY-SA"},
+                         "AttributionRequired": {"value": "true"}}},
+        {"url": "https://127.0.0.1/private.webp"},
+        {"width": 999999}, {"size": pc.MAX_ART_BYTES + 1}, {"mime": "text/html"},
+    ):
+        image_info.update(invalid)
+        assert film_image_url("darling", 1965, fetch, lambda: False) is None
+        image_info.clear()
+        image_info.update(original)
+    assert commons_image_url(url + "?secret=x") is None
+    assert commons_image_url(url.replace("/commons/", "/commons/thumb/")) is None
+    assert pc._sniff(data[:-1]) is None
+    assert pc._sniff(data[:8] + b"WAVE" + data[12:]) is None
