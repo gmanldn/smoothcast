@@ -1,37 +1,34 @@
 # Testing SmoothCast
 
-## Optional manual validation
+## Current workflow
 
-Ticket code is integrated through automatically completed PRs targeting
-`develop`; agents do not push directly to it. The push-triggered `Develop
-regression gate` runs the exact-SHA Linux, macOS and Windows test matrix plus
-Windows artifact qualification. Its `Exact-SHA regression verdict` job is the
-authoritative software gate; optional local tests do not replace it. The
-separate `Verify SmoothCast` workflow is manually dispatched and diagnostic.
-An untested, pending or failed commit must be labelled **unverified** or
-**failed**, never green. See [exact-head regression diagnostic](CI_HEAD_VERDICT.md).
-
-When validation is requested, use targeted headless checks first:
+Ticket source is submitted in a private `sc/issue-N-*` branch and PR to
+`develop`. Only the serial coordinator allocates the source-bound PATCH and
+merges. The cheap per-push checks are not the full hosted qualification:
+`qualify-test.yml` serially runs full regressions, Verify and browser journeys
+against an immutable exact SHA; CI alone advances `test`. Owner-only main.
+See [release flow](RELEASE_FLOW.md) and #4787 for the 2.7 freeze.
 
 ```sh
 python3 -m compileall -q src scripts setup tests
-python3 -m py_compile smoothcast
-ruff check src scripts setup tests smoothcast setup.py
+ruff check src scripts setup tests
 mypy
 python3 -m pytest -q tests/test_relevant_feature.py
-# Optional large/manual verification run:
+# Explicit full headless suite, within host resource limits:
 python3 -m pytest -q tests -n auto
 ```
 
-`python3 scripts/agent.py ship --skip-checks` publishes the ticket branch and
-requests automatic PR merge with optional local checks marked unverified;
-plain `ship` retains optional affected checks. PATCH and changelog bookkeeping
-runs on the private ticket branch before PR integration. PATCH allocation
-failure alone falls back to the unchanged valid version and does not block
-source integration.
-Never open or focus the real GUI, control a television, or treat green
-automated tests as physical-device qualification. See
-[agent testing safety](agents/testing.md).
+Use targeted headless checks; record unrun checks UNVERIFIED.
+`agent.py ship --skip-checks` does not waive identity, lease or integration
+guards. Never launch the real app, access live media or control real receivers.
+The normal runtime is GTK-free. References to retired GTK tooling below are
+historical test-development context, not launch instructions.
+
+Local batch certification reuses positive dependency-keyed evidence (#4790,
+#4935); partially completed, skipped or ambiguous results are not reusable
+passes. Hosted strict 2.7 qualification still runs its mandatory suites and
+requires exact-run evidence; never substitute cached booleans. See
+[agent safety](agents/testing.md).
 
 ## Google Cast protocol fake
 
