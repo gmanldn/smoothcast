@@ -215,3 +215,27 @@ CSS += r"""
  #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
 }
 """
+
+
+# Owner: one compact contribution workspace above the Queue, not a second bottom card.
+CSS += r"""
+#queuePanel #queueContribution{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 var(--sc-space-md);padding:0 0 var(--sc-space-sm);margin:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);background:transparent;min-width:0}
+#queuePanel #queueContribution>#uploadCard{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--sc-space-xs) var(--sc-space-md);padding:var(--sc-space-xs) 0;margin:0;border:0;min-width:0}
+#queuePanel #uploadCard>#videoFile{grid-column:1;width:100%;min-width:0}
+#queuePanel #uploadCard>#musicFolderImport{grid-column:2;min-width:0}
+#queuePanel #uploadCard>#musicFolderImport:has(#musicOrderReview:not([hidden])){grid-column:1/-1}
+#queuePanel #uploadCard>#uploadSelectionHint,#queuePanel #uploadCard>#uploadSelectionSummary,#queuePanel #uploadCard>#uploadStatus,#queuePanel #uploadCard>#queueTransferDiagnostics{grid-column:1/-1;margin:0;min-width:0}
+#queuePanel #uploadCard>#uploadStatus:empty{display:none}
+#queuePanel #uploadCard>.toggle{grid-column:1;margin:0;min-width:0}
+#queuePanel #uploadCard>.actions{grid-column:2;margin:0;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);justify-content:flex-end;min-width:0}
+#queuePanel #uploadCard>.actions>button{flex:0 1 auto;min-height:44px;width:auto;max-width:100%;white-space:normal}
+#queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueContribution>#queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
+#queuePanel #queueTransferDiagnostics>summary,#queuePanel #queueContribution>details>summary{min-height:44px;align-content:center;font-size:.85rem;color:var(--muted)}
+#queuePanel #queueContribution>details[open],#queuePanel #queueContribution>.queue-transfer-summary{grid-column:1/-1}
+@media(max-width:640px){
+ #queuePanel #queueContribution,#queuePanel #queueContribution>#uploadCard{grid-template-columns:minmax(0,1fr)}
+ #queuePanel #uploadCard>#musicFolderImport,#queuePanel #uploadCard>.actions{grid-column:1/-1}
+ #queuePanel #uploadCard>.actions{justify-content:flex-start}
+ #queuePanel #uploadCard>.actions>button{flex:1 1 auto}
+}
+"""

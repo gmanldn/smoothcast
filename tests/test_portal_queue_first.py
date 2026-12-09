@@ -29,7 +29,7 @@ def test_queue_is_first_and_links_remain_discoverable():
     # Home pane leads (now playing), then Up Next, then Find (#324).
     assert ids.index("homePanel") < ids.index("playback") < ids.index("queuePanel")
     assert ids.index("queuePanel") < ids.index("findPanel")
-    assert ids.index("queue") < ids.index("linkAcquisition")
+    assert ids.index("queueAddToolbar") < ids.index("linkAcquisition") < ids.index("queue")
     assert page.ids["queueHeading"]["tabindex"] == "-1"
     assert "disabled" not in page.ids["linkInput"]
     assert "disabled" in page.ids["linkSubmit"]
@@ -225,11 +225,14 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     page = Layout()
     page.feed(html)
     ids = list(page.ids)
-    assert ids.index("queue") < ids.index("queueManagement") < ids.index("queueContribution")
+    assert ids.index("queueAddToolbar") < ids.index("queueContribution") < ids.index("queue") < ids.index("queueManagement")
     assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
     assert ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queueHeading") < ids.index("queue")
     assert ids.index("queueContribution") < ids.index("uploadCard")
-    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary")
+    assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary") < ids.index("queueHelp") < ids.index("queue")
+    assert "open" not in page.ids["queueHelp"]
+    assert "How uploads and Play now work" not in html
+    assert 'class="upload-view-queue"' not in html
     for control in ("selectVisibleQueue", "clearQueueSelection", "moveSelectedEarlier",
                     "moveSelectedLater", "removeSelectedQueue", "clearQueue", "videoFile",
                     "uploadQueue", "uploadButton", "pauseUpload", "cancelUpload",

@@ -187,6 +187,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                   const links = [...toolbar.querySelectorAll('a')].filter(a => !a.hidden);
                   return {
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
+                    pickerUsable: document.querySelector('#videoFile').getBoundingClientRect().height >= 44 && document.querySelector('#uploadButton').getBoundingClientRect().height >= 44,
                     usable: links.every(a => {
                       const r = a.getBoundingClientRect();
                       return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
@@ -194,7 +197,8 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     count: links.length
                   };
                 }""")
-                assert layout == {"above": True, "usable": True, "count": 4}, layout
+                assert layout == {"above": True, "workspaceAbove": True, "helpClosed": True,
+                                  "pickerUsable": True, "usable": True, "count": 4}, layout
                 ann.page.locator("#openUploadEntry").focus()
                 assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
                 assert ann.page.evaluate(LAYOUT)["sideways"] == 0
