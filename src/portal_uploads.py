@@ -62,6 +62,7 @@ SWEEP_INTERVAL_SECONDS = 60 * 60
 _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
 _UPLOAD_META_SUFFIX = ".upload.json"
 _UPLOAD_META_VERSION = 1
+_STORAGE_META_VERSION = 2  # old readers must not recover this as a queue upload
 
 
 ANNOUNCE_TTL_SECONDS = 15 * 60
@@ -245,6 +246,7 @@ class _Upload:
     mp4_index_cursor: _Mp4IndexCursor = field(default_factory=_Mp4IndexCursor)
     keep_partial: bool = False
     queue_only: bool = False
+    storage_only: bool = False
     queue_reason: str = ""
     audio_only: bool = False
     recovered: bool = False
@@ -499,7 +501,7 @@ class UploadManager:
         with self._lock:
             return any(not upload.cancelled and (
                 upload.complete_path is None or upload.dispatch_pending
-                or (upload.cast_submitted and not upload.receipt_saved))
+                or ((upload.cast_submitted or upload.storage_only) and not upload.receipt_saved))
                 for upload in self._uploads.values())
 
     def pin_queue_paths(self, paths: list[str]) -> bool:
@@ -600,7 +602,7 @@ class UploadManager:
     def _write_metadata(self, upload: _Upload) -> None:
         """Atomically checkpoint only the fsynced offset and its owner-bound recipe."""
         metadata = {
-            "version": _UPLOAD_META_VERSION,
+            "version": _STORAGE_META_VERSION if upload.storage_only else _UPLOAD_META_VERSION,
             "id": upload.upload_id,
             "owner": upload.owner,
             "name": upload.name,
@@ -614,7 +616,10 @@ class UploadManager:
             "batch_index": upload.batch_index,
             "batch_total": upload.batch_total,
         }
-        if upload.cast_submitted and upload.media_catalogued:
+        if upload.storage_only:
+            if upload.media_catalogued and upload.directory_synced:
+                metadata["stored"] = True
+        elif upload.cast_submitted and upload.media_catalogued:
             metadata["accepted_queue"] = upload.dispatch_queue_only
         if upload.verified_stat is not None and upload.media_digest is not None:
             metadata["content"] = {"sha256": upload.media_digest,
@@ -646,7 +651,7 @@ class UploadManager:
                         or meta_info.st_size > 4096):
                     raise ValueError("unsafe upload metadata")
                 data = json.loads(meta_path.read_text(encoding="utf-8"))
-                if (not isinstance(data, dict) or data.get("version") != _UPLOAD_META_VERSION
+                if (not isinstance(data, dict) or data.get("version") not in {_UPLOAD_META_VERSION, _STORAGE_META_VERSION}
                         or data.get("id") != upload_id
                         or not isinstance(data.get("owner"), str)
                         or not re.fullmatch(r"[0-9a-f]{64}", data["owner"])):
@@ -668,12 +673,18 @@ class UploadManager:
                         or type(data.get("audio_only")) is not bool
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
+                storage_only = data["version"] == _STORAGE_META_VERSION
+                stored = data.get("stored", False)
+                if (type(stored) is not bool or (stored and not storage_only)
+                        or (storage_only and ("accepted_queue" in data or not data["queue_only"]))
+                        or (stored and committed != size)):
+                    raise ValueError("invalid storage receipt")
                 accepted = data.get("accepted_queue")
                 if "accepted_queue" in data:
                     if type(accepted) is not bool or committed != size:
                         raise ValueError("invalid delivery receipt")
                 partial = self.root / f"{upload_id}.partial"
-                if accepted is not None:
+                if accepted is not None or stored:
                     # A receipt records historical acceptance, not live playback.
                     # Keep its identity separate from resumable partial slots.
                     try:
@@ -693,10 +704,11 @@ class UploadManager:
                     receipt = _Upload(
                         upload_id, data["owner"], name, suffix, size, partial,
                         created_at=float(created_at), last_at=float(last_at),
-                        received=size, committed=size, queue_only=accepted,
+                        received=size, committed=size, queue_only=True if storage_only else accepted,
+                        storage_only=storage_only,
                         audio_only=audio_only, recovered=True, complete_path=final,
                         directory_synced=True, media_validated=True, media_catalogued=True,
-                        media_digest=record.digest, cast_submitted=True,
+                        media_digest=record.digest, cast_submitted=not storage_only,
                         dispatch_queue_only=accepted, receipt_saved=True,
                         verified_stat=_cached_content_stat(data.get("content"), record.digest,
                                                            final))
@@ -744,6 +756,7 @@ class UploadManager:
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
                     received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
+                    storage_only=storage_only,
                     recovered=True, complete_path=promoted,
                     recovered_final_digest=recovered_digest,
                     last_checkpoint=float(last_at),
@@ -1024,7 +1037,9 @@ class UploadManager:
                client: str = "", *, queue_only: bool = False,
                cast_target: str | None = None, batch: tuple[int, int] | None = None,
                supersede_pending: bool = False, rtt_ms: object = None,
-               throughput_bps: object = None) -> dict:
+               throughput_bps: object = None, storage_only: bool = False) -> dict:
+        if type(storage_only) is not bool or (storage_only and cast_target is not None):
+            raise UploadError(400, "Invalid storage-only upload intent")
         name, suffix, audio_only = _safe_name(name_value)
         if type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES:
             raise UploadError(413, "The selected file size is invalid or too large")
@@ -1038,7 +1053,7 @@ class UploadManager:
             # replace only an older, as-yet unsubmitted same-target reservation.
             now = self._clock()
             reservations = self._cast_reservations(now)
-            requested_queue = bool(queue_only or audio_only)
+            requested_queue = bool(storage_only or queue_only or audio_only)
             queue_only = bool(requested_queue or reservations)
             pending = [upload for upload in self._uploads.values()
                        if not upload.cancelled and upload.complete_path is None]
@@ -1082,7 +1097,7 @@ class UploadManager:
                              client=str(client or "")[:64], created_at=now, last_at=now,
                              last_progress=now,
                              last_checkpoint=now,
-                             queue_only=bool(queue_only or audio_only),
+                             queue_only=bool(queue_only or audio_only), storage_only=storage_only,
                              queue_reason="cast_lane_busy" if queue_only and not requested_queue else "",
                              audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None)
             if batch and 1 <= batch[0] <= batch[1] <= 500:
@@ -1119,7 +1134,8 @@ class UploadManager:
         return {"id": upload_id, "room_transfer_id": _room_transfer_id(upload_id),
                 "name": name, "size": size_value,
                 "received": 0, "chunk_size": negotiate_chunk_size(rtt_ms, throughput_bps),
-                "queue_only": upload.queue_only, "queue_reason": upload.queue_reason}
+                "queue_only": upload.queue_only, "queue_reason": upload.queue_reason,
+                **({"storage_only": True} if upload.storage_only else {})}
 
     def _get(self, owner: str, upload_id: str) -> _Upload:
         if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
@@ -1217,8 +1233,10 @@ class UploadManager:
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
                     "early_cast_state": upload.early_cast,
                     "receipt_saved": upload.receipt_saved,
-                    "dispatch_state": ("accepted" if upload.cast_submitted else
-                                       "pending" if upload.dispatch_pending else "not_submitted")}
+                    "dispatch_state": ("stored" if upload.storage_only and upload.receipt_saved else
+                                       "accepted" if upload.cast_submitted else
+                                       "pending" if upload.dispatch_pending else "not_submitted"),
+                    **({"storage_only": True} if upload.storage_only else {})}
 
     def _summary(self, upload: _Upload, now: float) -> dict:
         """Best-effort display only; never wait for a network chunk on GTK.
@@ -1302,7 +1320,7 @@ class UploadManager:
         rows = []
         with self._lock:
             for upload in reversed(self._uploads.values()):
-                if upload.cancelled or (upload.cast_submitted and upload.receipt_saved):
+                if upload.cancelled or upload.storage_only or (upload.cast_submitted and upload.receipt_saved):
                     continue
                 receipt_pending = upload.cast_submitted and not upload.receipt_saved
                 if now - upload.last_at > PARTIAL_TTL_SECONDS and not receipt_pending and not upload.dispatch_pending:
@@ -1565,11 +1583,13 @@ class UploadManager:
 
     @update_admission.shared.wrap(_update_draining)
     def finalize(self, owner: str, upload_id: str, *,
-                 queue_only: bool | None = None) -> tuple[Path, str, bool]:
+                 queue_only: bool | None = None, storage_only: bool = False) -> tuple[Path, str, bool]:
         upload = self._get(owner, upload_id)
         with upload.lock:
             if upload.cancelled:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
+            if type(storage_only) is not bool or storage_only != upload.storage_only:
+                raise UploadError(409, "Upload delivery intent does not match its reservation")
             intent = upload.queue_only or bool(queue_only)
             if intent and upload.early_cast in {"requested", "active"}:
                 # A progressive cast owns this source. Queue validation can
@@ -1718,6 +1738,10 @@ class UploadManager:
             if not upload.media_catalogued:
                 self._persist_media_record(upload, "published")
                 upload.media_catalogued = True
+            if upload.storage_only:
+                if not upload.receipt_saved:
+                    self._save_receipt(upload)
+                return upload.complete_path, upload.name, False
             # Keep the owner-bound checkpoint until acceptance is persisted.
             # A failed receipt write must retry the write, never the room action.
             if upload.cast_submitted and not upload.receipt_saved:
@@ -1746,6 +1770,8 @@ class UploadManager:
         with upload.lock:
             if upload.cancelled:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
+            if upload.storage_only:
+                raise UploadError(409, "Storage-only uploads cannot dispatch a room action")
             if upload.dispatch_pending:
                 upload.dispatch_pending = False
                 upload.cast_submitted = accepted
@@ -1760,6 +1786,7 @@ class UploadManager:
             if upload.cancelled:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
             if (upload.cast_submitted or upload.dispatch_pending
+                    or (upload.storage_only and upload.media_catalogued)
                     or upload.early_cast in {"requested", "active"}):
                 raise UploadError(409, "Casting has already been requested for this upload")
             try:
