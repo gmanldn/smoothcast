@@ -886,11 +886,14 @@ def test_storage_only_receipt_failure_remains_retryable(upload, monkeypatch):
         manager.finalize("owner", uid, storage_only=True)
     status = manager.status("owner", uid)
     assert not status["complete"] and not status["receipt_saved"]
+    assert manager.by_id(uid)["complete"] is False
+    assert manager.by_id(uid)["phase"] == "finalizing"
     assert manager.transfers_active()
     monkeypatch.setattr(manager, "_write_metadata", write)
     final, _, dispatch = manager.finalize("owner", uid, storage_only=True)
     assert final.read_bytes() == b"abc" and not dispatch
     assert manager.status("owner", uid)["complete"]
+    assert manager.by_id(uid)["complete"] is True
     assert not manager.transfers_active()
 
 
