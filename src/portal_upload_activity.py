@@ -2,10 +2,26 @@
 from __future__ import annotations
 
 import hashlib
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from portal_uploads import _Upload
+
+class _UploadSummary(Protocol):
+    """Structural display contract; no dependency on the upload engine."""
+    received: int
+    committed: int
+    size: int
+    complete_path: Path | None
+    media_catalogued: bool
+    keep_partial: bool
+    directory_synced: bool
+    storage_only: bool
+    receipt_saved: bool
+    early_cast: str
+    created_at: float
+    upload_id: str
+    name: str
+    client: str
 
 
 def _human_rate(value: int) -> str:
@@ -58,7 +74,7 @@ def _room_transfer_id(upload_id: str) -> str:
     return hashlib.sha256(("room-transfer:" + upload_id).encode()).hexdigest()[:24]
 
 
-def upload_summary(upload: _Upload, now: float) -> dict:
+def upload_summary(upload: _UploadSummary, now: float) -> dict:
     """Best-effort display only; never wait for a network chunk on GTK.
 
     The immutable file identity and published, fsynced offset are safe to
