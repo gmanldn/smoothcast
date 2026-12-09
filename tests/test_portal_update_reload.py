@@ -123,3 +123,51 @@ function reloadForChangedBuild(data){
   assert.equal(reloads,1);assert.equal(recovered,0);assert.equal(calls,3);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
+
+
+def test_concurrent_observers_reload_once_on_changed_build():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=["down","invalid","new"];let reconciled=0;
+  await Promise.all(Array.from({length:20},()=>scReloadWhenBack(()=>{reconciled++})));
+  assert.equal(calls,3);assert.equal(reloads,1);assert.equal(reconciled,0);
+  assert.equal(scReloadWhenBack.pending,null);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_concurrent_observers_reconcile_independently_and_release_single_flight():
+    _run(r"""
+function reloadForChangedBuild(){return false}
+(async()=>{
+  steps=["down","up","down","up"];const reconciled=[];
+  await Promise.all([scReloadWhenBack(()=>reconciled.push("header")),
+                     scReloadWhenBack(()=>reconciled.push("settings"))]);
+  assert.equal(calls,2);assert.equal(reloads,0);
+  assert.deepEqual(reconciled.sort(),["header","settings"]);
+  assert.equal(scReloadWhenBack.pending,null);
+  await scReloadWhenBack(()=>reconciled.push("next"));
+  assert.equal(calls,4);assert.equal(reconciled.length,3);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_failed_probes_back_off_and_observation_has_wall_clock_budget():
+    _run(r"""
+function reloadForChangedBuild(){return false}
+(async()=>{
+  let now=100000;const delays=[];Date.now=()=>now;
+  global.setTimeout=(f,ms)=>{delays.push(ms);now+=ms;return realSetTimeout(f,0)};
+  steps=Array(180).fill("down");let reconciled=0;
+  await scReloadWhenBack(()=>{reconciled++});
+  assert.deepEqual(delays.slice(0,5),[500,500,1000,2000,2000]);
+  assert.equal(calls,46);
+  assert.ok(now-100000>=90000&&now-100000<92000);
+  assert.equal(reconciled,1);assert.equal(reloads,0);
+  assert.equal(scReloadWhenBack.pending,null);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
