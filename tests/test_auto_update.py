@@ -1915,6 +1915,7 @@ def test_remote_discovery_does_not_use_callers_repository(tmp_path, monkeypatch)
     def run(cmd, **kwargs):
         isolated = Path(cmd[cmd.index("-C") + 1])
         assert isolated.is_dir() and isolated != checkout
+        assert Path(kwargs["cwd"]) == isolated
         assert "GIT_DIR" not in kwargs["env"]
         assert "GIT_WORK_TREE" not in kwargs["env"]
         assert A.ORIGIN in cmd
@@ -2652,6 +2653,11 @@ def test_git_stage_ancestry_ignores_dirty_invoking_repo_and_git_environment(tmp_
     assert A.validate_staged(stage, tip, old)
     assert not A.is_forward(stage, tip, old)
     assert not A.is_forward(stage, dev_head, tip)
+    # Even a temporary directory nested in the caller repo must not discover it.
+    nested = checkout / "temporary"
+    nested.mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        A._git("rev-parse", "--show-toplevel", cwd=nested)
     assert _git(checkout, "rev-parse", "HEAD").stdout.strip() == dev_head
     assert _git(checkout, "status", "--porcelain").stdout == before
     assert dirty.read_text(encoding="utf-8") == "# uncommitted developer work\n"
