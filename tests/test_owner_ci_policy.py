@@ -156,6 +156,24 @@ class OwnerCIPolicyTests(unittest.TestCase):
         release = triggers(workflow("package-release.yml"))
         self.assertIn("    tags: ['v*']", release)
 
+    def test_native_artifact_jobs_require_every_output_and_verify_checksums(self):
+        text = workflow("package.yml")
+        for job, end, files, checker in (
+            ("linux", "macos", ("smoothcast-linux.tar.gz",), "sha256sum -c"),
+            ("macos", "windows", ("smoothcast-darwin.tar.gz", "smoothcast-macos.dmg"),
+             "shasum -a 256 -c"),
+        ):
+            with self.subTest(job=job):
+                lane = text.split(f"\n  {job}:\n", 1)[1].split(f"\n  {end}:\n", 1)[0]
+                for filename in files:
+                    self.assertIn(f"test -s dist/{filename}\n", lane)
+                    self.assertIn(f"test -s dist/{filename}.sha256\n", lane)
+                    self.assertIn(f"{checker} {filename}.sha256", lane)
+                    self.assertIn(f"            dist/{filename}\n", lane)
+                    self.assertIn(f"            dist/{filename}.sha256\n", lane)
+                self.assertIn("if-no-files-found: error", lane)
+                self.assertNotIn("continue-on-error", lane)
+
     def test_weekly_codeql_is_not_per_commit(self):
         text = triggers(workflow("codeql.yml"))
         self.assertIn("  workflow_dispatch:", text)
