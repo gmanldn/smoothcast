@@ -120,7 +120,7 @@ def record_verdict(stage_root: Path, sha: str, qualified: bool, *, now: float | 
     _write_stage_state(stage_root, state)
 
 
-def _tree_manifest(root: Path) -> tuple[dict, str | None]:
+def _tree_manifest(root: Path, *, flat_install: bool = False) -> tuple[dict, str | None]:
     """Manifest of ordinary files under ``root`` for restart-scope comparison.
 
     Reuses ``install_location.IGNORED`` (bytecode caches, the venv/runtime, Git
@@ -132,6 +132,15 @@ def _tree_manifest(root: Path) -> tuple[dict, str | None]:
     import install_location
     import managed_generations as mg
     import stat as stat_module
+
+    # A flat installation can coexist with many immutable historical releases.
+    # Those generations and the supervisor's bookkeeping are not loaded source.
+    # Never exclude them from candidate/export or managed-generation validation.
+    flat_files = set()
+    if flat_install:
+        import managed_activation as ma
+        flat_files = {ma.ACTIVE, ma.JOURNAL, ma.LEASE, ma.MARKER,
+                      install_location.BOOT_SERVICE_MARKER}
 
     def excluded(name: str) -> bool:
         return name in install_location.IGNORED or name.endswith(".pyc")
@@ -147,14 +156,14 @@ def _tree_manifest(root: Path) -> tuple[dict, str | None]:
             rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
             kept = []
             for name in dirnames:
-                if excluded(name):
+                if excluded(name) or (flat_install and not rel_dir and name == "releases"):
                     continue
                 if (Path(dirpath) / name).is_symlink():
                     return {}, "unreadable"
                 kept.append(name)
             dirnames[:] = kept
             for name in filenames:
-                if excluded(name):
+                if excluded(name) or (not rel_dir and name in flat_files):
                     continue
                 relative = f"{rel_dir}/{name}" if rel_dir else name
                 path = Path(dirpath) / name
@@ -252,7 +261,8 @@ def scope_for_stage(installed: Path, stage: Path, *, loaded_commit: str | None =
               "scope_against": running_commit}
     if running_root is None or running_commit is None:
         return result
-    old_manifest, old_error = _tree_manifest(running_root)
+    old_manifest, old_error = _tree_manifest(
+        running_root, flat_install=running_root == Path(installed))
     if old_error is not None:
         result["reason"] = "oversized" if old_error == "oversized" else "unreadable_running_tree"
         return result
