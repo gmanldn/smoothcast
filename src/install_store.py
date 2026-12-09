@@ -134,6 +134,8 @@ def _connect(path: Path) -> sqlite3.Connection:
     try:
         connection.execute("PRAGMA busy_timeout=0")
         _enable_write_ahead_log(connection, deadline=deadline)
+        remaining = max(0, int((deadline - time.monotonic()) * 1000))
+        connection.execute(f"PRAGMA busy_timeout={remaining}")
         connection.execute("PRAGMA synchronous=NORMAL")
         remaining = max(0, int((deadline - time.monotonic()) * 1000))
         connection.execute(f"PRAGMA busy_timeout={remaining}")
