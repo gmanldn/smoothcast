@@ -278,9 +278,24 @@ class TransferHost:
         self.names: dict[str, str] = {}  # job -> sanitised display stem (optional, display only)
         self.coordinator, self.directory = coordinator, Path(directory)
         self._address_of, self._deliver, self._fetch = address_of, deliver, fetcher
+        self._collect_lock = threading.Lock()
+        self._collecting: set[str] = set()
 
     def collect(self, job_id: str) -> str:
         """Returns ``queued``, ``not_ready``, ``unavailable`` or ``failed``."""
+        # Do not let two collectors publish or delete the same destination.
+        # Hold only the admission lock here, never across network I/O.
+        with self._collect_lock:
+            if job_id in self._collecting:
+                return "not_ready"
+            self._collecting.add(job_id)
+        try:
+            return self._collect(job_id)
+        finally:
+            with self._collect_lock:
+                self._collecting.discard(job_id)
+
+    def _collect(self, job_id: str) -> str:
         ledger = self.coordinator.ledger
         job = ledger.jobs.get(job_id)
         if (job is None or job.state != "transfer" or job.enqueued or job.ambiguous
