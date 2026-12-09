@@ -227,7 +227,9 @@ def is_forward(installed: str | None, tip: str, opener=None, *, max_pages: int =
             return False
         except FetchError:
             return False
-        shas = [item.get("sha") for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return False  # an invalid API payload cannot prevent an independent proof
+        shas = [item.get("sha") for item in data if isinstance(item, dict)]
         if (len(shas) != len(data) or len(shas) > WALK_PAGE
                 or not all(isinstance(x, str) and _SHA.fullmatch(x) for x in shas)
                 or (page == 1 and (not shas or shas[0] != tip))):

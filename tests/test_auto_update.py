@@ -725,7 +725,7 @@ def test_pid_alive_sees_this_process_and_a_dead_one():
 
 
 def test_forward_only_guard_blocks_downgrade_and_allows_unknown(tmp_path):
-    ok = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)    # noqa: E731
+    ok = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")    # noqa: E731
     bad = lambda cmd, **kw: (_ for _ in ()).throw(subprocess.CalledProcessError(1, cmd))   # noqa: E731
     assert A.is_forward(tmp_path, None, TIP, run=bad)
     assert A.is_forward(tmp_path, "b" * 40, TIP, run=ok)
@@ -1915,6 +1915,7 @@ def test_remote_discovery_does_not_use_callers_repository(tmp_path, monkeypatch)
     def run(cmd, **kwargs):
         isolated = Path(cmd[cmd.index("-C") + 1])
         assert isolated.is_dir() and isolated != checkout
+        assert Path(kwargs["cwd"]) == isolated
         assert "GIT_DIR" not in kwargs["env"]
         assert "GIT_WORK_TREE" not in kwargs["env"]
         assert A.ORIGIN in cmd
@@ -2623,3 +2624,94 @@ def test_restart_scope_tree_matches_verified_launch_selection(tmp_path, monkeypa
     expected_tree = tmp_path if valid == "flat" else tmp_path / "releases" / expected
     assert A.selected_revision(tmp_path) == expected
     assert A._running_tree(tmp_path) == (expected_tree, expected)
+
+
+def test_git_stage_ancestry_ignores_dirty_invoking_repo_and_git_environment(tmp_path, monkeypatch):
+    stage, old = _candidate_repo(tmp_path)
+    (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 1\n", encoding="utf-8")
+    _git(stage, "add", "-A")
+    _git(stage, "commit", "-qm", "first version")
+    old = _git(stage, "rev-parse", "HEAD").stdout.strip()
+    (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 2\n", encoding="utf-8")
+    _git(stage, "add", "-A")
+    _git(stage, "commit", "-qm", "update")
+    tip = _git(stage, "rev-parse", "HEAD").stdout.strip()
+
+    developer_parent = tmp_path / "developer"
+    developer_parent.mkdir()
+    checkout, dev_head = _candidate_repo(developer_parent)
+    dirty = checkout / "src" / "cast_control.py"
+    dirty.write_text("# uncommitted developer work\n", encoding="utf-8")
+    before = _git(checkout, "status", "--porcelain").stdout
+    monkeypatch.chdir(checkout)
+    monkeypatch.setenv("GIT_DIR", str(checkout / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(checkout))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.bare")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+
+    assert A.validate_staged(stage, tip, old)
+    assert not A.is_forward(stage, tip, old)
+    assert not A.is_forward(stage, dev_head, tip)
+    # Even a temporary directory nested in the caller repo must not discover it.
+    nested = checkout / "temporary"
+    nested.mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        A._git("rev-parse", "--show-toplevel", cwd=nested)
+    assert _git(checkout, "rev-parse", "HEAD").stdout.strip() == dev_head
+    assert _git(checkout, "status", "--porcelain").stdout == before
+    assert dirty.read_text(encoding="utf-8") == "# uncommitted developer work\n"
+
+
+def test_archive_ancestry_recovers_using_only_private_official_history(tmp_path, monkeypatch):
+    import managed_fetch
+
+    repo, old = _candidate_repo(tmp_path)
+    (repo / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 2\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "forward")
+    tip = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-qb", "side", old)
+    (repo / "side.txt").write_text("not develop", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "diverged")
+    side = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "develop")
+
+    root = tmp_path / "updater-cache"
+    stage = root / tip[:12]
+    (stage / "src").mkdir(parents=True)
+    (stage / managed_fetch.MARKER).write_text(tip + "\n", encoding="ascii")
+    (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 2\n", encoding="utf-8")
+    mirror = root / ".cache.git"
+    syncs, rest = [], []
+
+    def sync(stage_root, origin, run):
+        assert stage_root == root and origin == A.ORIGIN
+        syncs.append(origin)
+        if not mirror.exists():
+            _git(repo, "clone", "--quiet", "--bare", str(repo), str(mirror))
+        return mirror
+
+    def api(base, candidate):
+        rest.append((base, candidate))
+        return False  # quota exhausted or bounded history incomplete
+
+    monkeypatch.setattr(A, "_sync_cache", sync)
+    monkeypatch.setattr(managed_fetch, "is_forward", api)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    assert A.validate_staged(stage, tip, old)
+    assert syncs == [A.ORIGIN] and rest == [(old, tip)]
+    # Immutable graph evidence is reused by later checks and the supervisor.
+    assert A.validate_staged(stage, tip, old)
+    assert A.official_ancestor(root, stage, old, tip)
+    assert syncs == [A.ORIGIN] and rest == [(old, tip)]
+    assert not A.is_forward(stage, tip, old)
+    assert not A.is_forward(stage, side, tip)
+    assert not A.official_ancestor(root, stage, old, side)  # off develop
+    assert not A.is_forward(stage, "junk", tip)
+    # Dirty developer files are never an input to the cache proof.
+    (repo / "src" / "version.py").write_text("dirty", encoding="utf-8")
+    assert A.validate_staged(stage, tip, old)
