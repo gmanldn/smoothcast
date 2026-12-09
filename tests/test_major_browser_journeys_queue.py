@@ -169,7 +169,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
             empty = ann.page.locator("#queue .empty")
             empty.wait_for()
             # The unified transfer workspace reworded the empty state (#4405).
-            assert "Queue is empty. Add media below." in empty.text_content()
+            assert "Queue is empty. Add media above." in empty.text_content()
             enabled = ann.page.evaluate(
                 "() => [...document.querySelectorAll('.queue-toolbar button')].filter(b => !b.disabled).map(b => b.id)")
             assert enabled == []
