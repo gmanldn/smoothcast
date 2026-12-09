@@ -183,11 +183,9 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
         runner = update_action.UnavailableRunner(channel, "Update this copy through its installer.")
     else:
         def busy():
-            # Another sender's cast may survive a core exit, but the live
-            # WebUI/observation session would not. Do not bounce it speculatively.
-            external = getattr(owner, "external", None)
-            return (owner.update_busy() or (external is not None and external.active())
-                    or room_transfers_active(hosted.server))
+            # External observation does not own receiver playback. Shutdown
+            # stops only the room owner's dispatched LOAD.
+            return owner.update_busy() or room_transfers_active(hosted.server)
 
         def quit_when_idle():
             if busy() or not owner.reserve_idle_update_shutdown():
