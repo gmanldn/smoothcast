@@ -79,6 +79,15 @@ BLOCK
   assert.equal(line.hidden,true);
   await btn.click();
   assert.equal(sent.length,1,"unauthorised clients cannot send update commands");
+  // #1976: a determined no-restart scope is applied silently, so even a guest is
+  // not asked to open the browser on the SmoothCast computer.
+  payload={ok:true,state:"available",can_start:false,home:{headline:"Update ready",restarts:false,action:null}};
+  now+=5001; healthyTick(); await new Promise(setImmediate);
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateAction,undefined);
+  assert.doesNotMatch(btn.title,/SmoothCast computer/);
+  assert.doesNotMatch(attributes["aria-label"]??"",/SmoothCast computer/);
   updateHttpOk=false; payload={ok:false}; now+=60001;
   window.updateTick(); await new Promise(setImmediate);
   assert.deepEqual(paths.slice(-2),["/api/update","/api/config"],"HTTP failure checks public build");
