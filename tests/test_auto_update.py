@@ -2676,3 +2676,45 @@ def test_flat_restart_proof_ignores_only_install_owned_history(tmp_path, monkeyp
     (candidate / "unexpected.py").write_bytes(b"x" * 2048)
     assert A._tree_manifest(stage)[1] == "oversized"
     assert not A.service_restart_proof(installed, stage, tip)
+
+
+def test_flat_restart_proof_with_history_above_real_change_count_limit(tmp_path, monkeypatch):
+    """gmini #4897: valid historical files are not changes to the live build."""
+    import checkout_refresh
+    import restart_scope
+    import version
+
+    old, tip = "a" * 40, "b" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "stage"
+    for root, value in ((installed, 1), (stage, 2)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "live.py").write_text(f"value = {value}\n", encoding="utf-8")
+    history = installed / "releases" / ("c" * 40) / "src"
+    history.mkdir(parents=True)
+    # Each file is tiny and valid; the real classifier count limit is exceeded.
+    for index in range(restart_scope.MAX_CHANGED_PATHS + 1):
+        (history / f"retired_{index}.py").write_bytes(b"x = 1\n")
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: old)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: tip)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+
+    before, before_error = A._tree_manifest(installed)
+    after, after_error = A._tree_manifest(stage)
+    assert before_error is None and after_error is None
+    original = restart_scope.classify(before, after, read_old=lambda _: None,
+                                      read_new=lambda _: None)
+    assert original.reason == "oversized"
+    assert original.total_changed == restart_scope.MAX_CHANGED_PATHS + 2
+
+    scope = A.scope_for_stage(installed, stage)
+    assert scope["reason"] == "loaded_path_changed"
+    assert scope["total_changed"] == 1
+    assert scope["core_paths"] == ["src/live.py"]
+    assert A.service_restart_proof(installed, stage, tip)
+
+    # Do not lower integrity standards for a genuinely oversized live diff.
+    # Move the history into an ordinary source namespace instead.
+    history.rename(installed / "src" / "retired")
+    assert A.scope_for_stage(installed, stage)["reason"] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
