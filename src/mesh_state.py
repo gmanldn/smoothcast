@@ -49,6 +49,7 @@ class MeshState:
         self._mesh_bytes = self._sizes[own.node_id]
         self._dead: OrderedDict[tuple[str, str], float] = OrderedDict()
         self.version = 0                    # bumps on every change
+        self._digest_hash_cache: tuple[int, str] | None = None
 
     # -- own record -----------------------------------------------------------
     @property
@@ -81,7 +82,11 @@ class MeshState:
         return mm.digest_of(self.records().values())
 
     def digest_hash(self) -> str:
-        return mm.digest_hash(self.digest())
+        cached = self._digest_hash_cache
+        if cached is None or cached[0] != self.version:
+            cached = (self.version, mm.digest_hash(self.digest()))
+            self._digest_hash_cache = cached
+        return cached[1]
 
     def newer_for(self, remote: Mapping[str, tuple[str, int]]) -> list[mm.NodeRecord]:
         """Records the holder of *remote* lacks or may hold an older version of.
