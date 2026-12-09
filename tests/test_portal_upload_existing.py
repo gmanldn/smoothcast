@@ -322,3 +322,35 @@ def test_checksum_worker_close_cancels_scope_without_waiting_for_hash(tmp_path, 
         release.set()
         uploads.close()
         runtime.shutdown(5)
+
+
+def test_exact_digest_lookup_requires_durable_owned_content(tmp_path):
+    import hashlib
+    from io import BytesIO
+
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    try:
+        owner = "owner"
+        uid = uploads.create(owner, "original.mkv", len(DATA))["id"]
+        digest = hashlib.sha256(DATA).hexdigest()
+        assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
+        uploads.append(owner, uid, f"bytes 0-{len(DATA) - 1}/{len(DATA)}",
+                       len(DATA), BytesIO(DATA))
+        final, _, dispatch = uploads.finalize(owner, uid, queue_only=False)
+        assert dispatch
+        assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
+        uploads.finish_dispatch(owner, uid, accepted=True)
+        match = uploads.find_existing_by_digest(owner, len(DATA), digest)
+        assert match == {"id": uid, "name": "original.mkv", "path": final,
+                         "sha256": digest, "size": len(DATA)}
+        assert final.read_bytes() == DATA
+        before = uploads.status(owner, uid)
+        assert uploads.find_existing_by_digest("another-owner", len(DATA), digest) is None
+        assert uploads.find_existing_by_digest(owner, len(DATA) + 1, digest) is None
+        assert uploads.find_existing_by_digest(owner, len(DATA), "0" * 64) is None
+        assert uploads.find_existing_by_digest(owner, len(DATA), "invalid") is None
+        assert uploads.status(owner, uid) == before
+        os.utime(final, ns=(1, 1))
+        assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
+    finally:
+        uploads.close()
