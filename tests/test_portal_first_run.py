@@ -116,7 +116,7 @@ assert.equal(card.hidden,true);
 shortcutState={...shortcutState,queue_total:0};tick();
 assert.equal(card.hidden,false);assert.equal(target.dataset.done,"1");assert.match(text(target),/Selected: Living room TV/);
 assert.doesNotMatch(text(target),/Ready to play/);
-shortcutState={...shortcutState,state_label:"Ready"};tick();assert.equal(health.textContent,"Connection: Ready.");
+shortcutState={...shortcutState,state_label:"Ready"};tick();assert.equal(health.hidden,true,"room playback label is not connection evidence");
 // Anything playing hides it.
 shortcutState={...shortcutState,active:true};tick();
 assert.equal(card.hidden,true);
