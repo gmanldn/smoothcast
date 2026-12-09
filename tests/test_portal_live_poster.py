@@ -768,3 +768,59 @@ def test_same_session_cover_rotation_drains_only_one_flight_and_fences_aba(timeo
             assert page.evaluate("requests.length") == 2
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("ready_after", [20_000, None])
+def test_slow_external_artwork_fallback_is_visible_or_exhausts_bounded_retry(ready_after):
+    """An actual decoded raster must replace the placeholder after slow fallback."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.evaluate("""async () => {
+                const canvas=document.createElement("canvas");
+                canvas.width=canvas.height=2;
+                const ctx=canvas.getContext("2d");
+                ctx.fillStyle="#ff0000";ctx.fillRect(0,0,2,2);
+                window.image=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+            }""")
+            page.clock.install()
+            page.evaluate("""ready => {
+                const begin=Date.now();
+                window.calls=[];
+                window.fetch=async (url,options)=>{
+                    calls.push([url,JSON.parse(options.body).cover_id,options.headers["X-CSRF-Token"]]);
+                    if(ready!==null&&Date.now()-begin>=ready)
+                        return new Response(image,{status:200,headers:{"Content-Type":"image/png"}});
+                    return new Response(JSON.stringify({ok:true,pending:true}),{status:202,
+                        headers:{"Content-Type":"application/json"}});
+                };
+                window.sample={active:true,title:"Darling",cover_year:1965,session_id:"s1",
+                    cover_id:"c".repeat(32),external_view:true};
+            }""", ready_after)
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.clock.run_for(15_000)
+            assert "Finding artwork" in page.locator(".lp-card span").text_content()
+            page.clock.run_for(20_000)
+            if ready_after is None:
+                assert page.locator("#livePoster").get_attribute("data-kind") == "placeholder"
+                assert "Finding artwork" not in page.locator(".lp-card span").text_content()
+                assert page.evaluate("calls.length") == poster.COVER_MAX_TRIES
+            else:
+                page.wait_for_function("document.querySelector('#livePoster').dataset.kind==='art'")
+                assert page.locator("#livePoster canvas.on").evaluate(
+                    "c => Array.from(c.getContext('2d').getImageData(0,0,1,1).data)") == [255, 0, 0, 255]
+                assert poster.MAX_TRIES < page.evaluate("calls.length") <= poster.COVER_MAX_TRIES
+            assert page.evaluate("calls.every(c=>c[0]==='/api/cover'&&c[1]==='c'.repeat(32)&&c[2]==='session')")
+            count = page.evaluate("calls.length")
+            page.clock.run_for(60_000)
+            assert page.evaluate("calls.length") == count
+        finally:
+            browser.close()
