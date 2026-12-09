@@ -114,10 +114,11 @@ root.addEventListener("keydown",event=>{
 },true);
 let source=null,session=null,request=null,epoch=0,running=false,startAt=0;
 let playlist=[],playlistKey="",removed=false;
+let nativeGeneration=null,preparedAttempted=false;
 function rowSource(row){
   if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
       ||!["video","audio"].includes(row.media_kind))return null;
-  return {id:row.id,title:String(row.title||"Queued media"),key:row.id,position:0};
+  return {id:row.id,title:String(row.title||"Queued media"),kind:row.media_kind,key:row.id,position:0};
 }
 function updatePlaylist(s){
   const seen=new Set();
@@ -152,7 +153,7 @@ function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
 function clear(){
   epoch++;if(request)request.abort();request=null;
-  const was=running;running=false;
+  const was=running;running=false;nativeGeneration=null;preparedAttempted=false;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
   if(was)changed();
@@ -164,32 +165,98 @@ function select(s){
   return {...row,key:JSON.stringify([row.id,s.active?s.session_id||"active":"idle"]),
           position:s.active&&Number.isFinite(s.position)?Math.max(0,s.position):0};
 }
+const validGeneration=value=>typeof value==="string"&&/^[0-9a-f]{64}$/.test(value);
+async function descriptor(url,controller,credential){
+  const timer=setTimeout(()=>controller.abort(),8000);
+  try{
+    const reply=await fetch(url,{credentials:"same-origin",cache:"no-store",
+      signal:controller.signal,headers:credential?{"X-CSRF-Token":credential}:{}});
+    return {status:reply.status,data:reply.ok?await reply.json():null};
+  }finally{clearTimeout(timer)}
+}
+function waitPoll(ms,signal){
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted){reject(new DOMException("Cancelled","AbortError"));return}
+    const finish=()=>{signal.removeEventListener("abort",abort);resolve()};
+    const timer=setTimeout(finish,ms);
+    const abort=()=>{clearTimeout(timer);reject(new DOMException("Cancelled","AbortError"))};
+    signal.addEventListener("abort",abort,{once:true});
+  });
+}
+function failLocal(err,token){
+  if(token!==epoch)return;
+  clear();note(err.name==="AbortError"?"Local playback request timed out. Retry.":err.message||"Local playback failed.");
+}
+async function attachMedia(url,position,token){
+  if(token!==epoch)return;
+  startAt=position;
+  video.hidden=false;video.src=url;syncControls();
+  note("Loading on this device…");
+  try{await video.play()}catch(err){
+    if(token===epoch&&!video.error)note("Press play in the local player to begin.");
+  }
+}
+async function prepareLocal(generation,position){
+  if(!source||!session||!running||preparedAttempted)return;
+  preparedAttempted=true;
+  const token=++epoch,selected=source,credential=session;
+  if(request)request.abort();
+  const controller=new AbortController();request=controller;
+  nativeGeneration=null;
+  if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
+  video.hidden=true;syncControls();
+  const base="/api/media/"+selected.id+"?preview=1";
+  const mime=selected.kind==="audio"?"audio/mp4":"video/mp4";
+  const deadline=performance.now()+17*60*1000;
+  let first=true;
+  try{
+    if(!video.canPlayType(mime))throw new Error("This browser cannot decode the available prepared format.");
+    note("Preparing compatible media · TV unchanged");
+    while(performance.now()<deadline){
+      const url=base+"&prepare=1"+(generation?"&generation="+generation:"")+(first?"&retry=1":"");
+      first=false;
+      const {status,data}=await descriptor(url,controller,credential);
+      if(token!==epoch)return;
+      if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
+      if(status!==200&&status!==202)throw new Error(status===409?"Local source changed. Retry.":"Could not prepare local media. Retry or choose another item.");
+      if(!data?.ok||!validGeneration(data.generation)||(generation&&generation!==data.generation))
+        throw new Error("Local source changed. Retry.");
+      generation=data.generation;
+      if(status===200){
+        if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
+          throw new Error("Invalid prepared media response.");
+        
+        await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition,position,token);
+        return;
+      }
+      if(!["verifying","pending","busy"].includes(data.state))throw new Error("Invalid preparation status.");
+      note(data.state==="verifying"?"Verifying media · TV unchanged":data.state==="busy"?"Waiting for a conversion slot · TV unchanged":"Preparing compatible media · TV unchanged");
+      await waitPoll(1500,controller.signal);
+    }
+    throw new Error("Local preparation timed out. Retry.");
+  }catch(err){failLocal(err,token)}
+  finally{if(request===controller)request=null}
+}
 async function begin(){
   if(!source||!session||running)return;
-  removed=false;
+  removed=false;preparedAttempted=false;nativeGeneration=null;
   const selected=source,token=++epoch,controller=new AbortController();
   request=controller;running=true;play.hidden=true;stop.hidden=false;changed();
   note("Opening local preview…");
   const url="/api/media/"+selected.id+"?preview=1";
-  const timer=setTimeout(()=>controller.abort(),8000);
   try{
-    const reply=await fetch(url,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
-    if(!reply.ok)throw new Error(reply.status===415?"This format needs conversion for local playback.":"Local media unavailable. Check the queue.");
-    const d=await reply.json();
+    const {status,data}=await descriptor(url,controller);
     if(token!==epoch)return;
     if(controller.signal.aborted)throw new DOMException("Timed out","AbortError");
-    clearTimeout(timer);
-    if(!d.ok||typeof d.generation!=="string"||!/^[0-9a-f]{64}$/.test(d.generation)
-        ||typeof d.mime!=="string"||!video.canPlayType(d.mime))throw new Error("This browser needs a converted preview for this media.");
-    startAt=selected.position;
-    video.hidden=false;video.src=url+"&generation="+d.generation;syncControls();
-    note("Loading on this device…");
-    try{await video.play()}catch(err){
-      if(token===epoch&&!video.error)note("Press play in the local player to begin.");
-    }
-  }catch(err){
-    if(token===epoch){clear();note(err.name==="AbortError"?"Local preview request timed out. Retry.":err.message||"Local preview failed.")}
-  }finally{clearTimeout(timer);if(request===controller)request=null}
+    if(status===415){void prepareLocal(null,selected.position);return}
+    if(status!==200)throw new Error("Local media unavailable. Check the queue.");
+    if(!data?.ok||!validGeneration(data.generation)||typeof data.mime!=="string")
+      throw new Error("Invalid local media response.");
+    if(!video.canPlayType(data.mime)){void prepareLocal(data.generation,selected.position);return}
+    nativeGeneration=data.generation;
+    await attachMedia(url+"&generation="+data.generation,selected.position,token);
+  }catch(err){failLocal(err,token)}
+  finally{if(request===controller)request=null}
 }
 video.addEventListener("loadedmetadata",()=>{
   if(!running||!video.hasAttribute("src"))return;
@@ -208,7 +275,11 @@ video.addEventListener("ended",()=>{
 });
 video.addEventListener("error",()=>{
   if(!running||!video.error||!video.hasAttribute("src"))return;
-  clear();note("Local playback unavailable. This browser may need a converted copy.");
+  if(!preparedAttempted&&nativeGeneration&&[3,4].includes(video.error.code)){
+    const position=Number.isFinite(video.currentTime)&&video.currentTime>0?video.currentTime:source.position;
+    void prepareLocal(nativeGeneration,position);return;
+  }
+  clear();note("Local playback unavailable. Retry or choose another item.");
 });
 play.addEventListener("click",()=>void begin());
 stop.addEventListener("click",()=>{clear();removed=false;ready();play.focus()});
