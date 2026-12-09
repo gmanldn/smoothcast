@@ -2626,6 +2626,101 @@ def test_restart_scope_tree_matches_verified_launch_selection(tmp_path, monkeypa
     assert A._running_tree(tmp_path) == (expected_tree, expected)
 
 
+@pytest.mark.parametrize("code_change", [False, True])
+def test_flat_restart_proof_ignores_only_install_owned_history(tmp_path, monkeypatch, code_change):
+    import checkout_refresh
+    import install_location
+    import managed_activation as ma
+    import managed_generations as mg
+    import version
+
+    old, tip = "a" * 40, "b" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "stage"
+    for root, patch in ((installed, 10), (stage, 11)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "version.py").write_text(
+            f"MAJOR = 2\nMINOR = 6\nPATCH = {patch}\n", encoding="utf-8")
+        (root / "src" / "live.py").write_text(
+            "value = 2\n" if root == stage and code_change else "value = 1\n",
+            encoding="utf-8")
+
+    historical = installed / "releases" / ("c" * 40) / "src"
+    historical.mkdir(parents=True)
+    (historical / "old.py").write_bytes(b"x" * 2048)
+    for name in (ma.ACTIVE, ma.JOURNAL, ma.LEASE, ma.MARKER,
+                 install_location.BOOT_SERVICE_MARKER):
+        (installed / name).write_text("install bookkeeping", encoding="utf-8")
+
+    monkeypatch.setattr(mg, "MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: old)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: tip)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+
+    assert A._tree_manifest(installed)[1] == "oversized"
+    scope = A.scope_for_stage(installed, stage)
+    assert scope["scope_against"] == old and scope["scope_for"] == tip
+    assert scope["reason"] == ("loaded_path_changed" if code_change else "non_loaded_only")
+    assert A.service_restart_proof(installed, stage, tip) is code_change
+
+    # Only the reserved top-level management namespace is excluded.
+    nested = installed / "src" / "releases"
+    nested.mkdir()
+    (nested / "live.py").write_bytes(b"x" * 2048)
+    assert A.scope_for_stage(installed, stage)["reason"] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+    (nested / "live.py").unlink()
+
+    # A candidate/export must still hash all its ordinary files.
+    candidate = stage / "releases"
+    candidate.mkdir()
+    (candidate / "unexpected.py").write_bytes(b"x" * 2048)
+    assert A._tree_manifest(stage)[1] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+
+
+def test_flat_restart_proof_with_history_above_real_change_count_limit(tmp_path, monkeypatch):
+    """gmini #4897: valid historical files are not changes to the live build."""
+    import checkout_refresh
+    import restart_scope
+    import version
+
+    old, tip = "a" * 40, "b" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "stage"
+    for root, value in ((installed, 1), (stage, 2)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "live.py").write_text(f"value = {value}\n", encoding="utf-8")
+    history = installed / "releases" / ("c" * 40) / "src"
+    history.mkdir(parents=True)
+    # Each file is tiny and valid; the real classifier count limit is exceeded.
+    for index in range(restart_scope.MAX_CHANGED_PATHS + 1):
+        (history / f"retired_{index}.py").write_bytes(b"x = 1\n")
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: old)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: tip)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+
+    before, before_error = A._tree_manifest(installed)
+    after, after_error = A._tree_manifest(stage)
+    assert before_error is None and after_error is None
+    original = restart_scope.classify(before, after, read_old=lambda _: None,
+                                      read_new=lambda _: None)
+    assert original.reason == "oversized"
+    assert original.total_changed == restart_scope.MAX_CHANGED_PATHS + 2
+
+    scope = A.scope_for_stage(installed, stage)
+    assert scope["reason"] == "loaded_path_changed"
+    assert scope["total_changed"] == 1
+    assert scope["core_paths"] == ["src/live.py"]
+    assert A.service_restart_proof(installed, stage, tip)
+
+    # Do not lower integrity standards for a genuinely oversized live diff.
+    # Move the history into an ordinary source namespace instead.
+    history.rename(installed / "src" / "retired")
+    assert A.scope_for_stage(installed, stage)["reason"] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+
+
 def test_git_stage_ancestry_ignores_dirty_invoking_repo_and_git_environment(tmp_path, monkeypatch):
     stage, old = _candidate_repo(tmp_path)
     (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 1\n", encoding="utf-8")

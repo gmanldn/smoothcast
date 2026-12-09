@@ -126,3 +126,89 @@ def test_live_proof_cannot_be_reused_after_candidate_changes(monkeypatch):
     runner.check()
     assert runner.snapshot()["bounce_blocked"] == "candidate_changed"
     assert runner.snapshot()["needs_restart"] is False
+
+
+@pytest.mark.parametrize("advisory", ["core", "none"])
+def test_flat_update_automatically_recovers_proof_and_requests_one_safe_restart(
+        tmp_path, monkeypatch, advisory):
+    """Exercise real manifest, selected identity, proof, preparation and claim.
+
+    No service or receiver is started. Only remote ancestry, health/export and
+    the final process-exit boundary are simulated.
+    """
+    import json
+    import managed_generations as mg
+    import version
+
+    installed, cache = tmp_path / "install", tmp_path / "cache"
+    stage = cache / TIP[:12]
+    for root, revision, value in ((installed, OLD, 1), (stage, TIP, 2)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / ".smoothcast-build").write_text(revision + "\n", encoding="ascii")
+        (root / "src" / "live.py").write_text(f"value = {value}\n", encoding="utf-8")
+    (cache / "staged.json").write_text(json.dumps({"commit": TIP}), encoding="utf-8")
+    history = installed / "releases" / ("d" * 40)
+    history.mkdir(parents=True)
+    (history / "retired.py").write_bytes(b"x" * 2048)
+    damaged = installed / "src" / "unreadable.py"
+    damaged.write_bytes(b"x" * 2048)
+    monkeypatch.setattr(mg, "MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    monkeypatch.setattr(update_admission, "prepare_refusal", update_admission.RefusalLog())
+    state = {"busy": False, "enabled": True, "health": False}
+    monkeypatch.setattr(updater, "setting_enabled", lambda _: state["enabled"])
+    monkeypatch.setattr(updater, "validate_staged",
+                        lambda path, tip, previous: (path, tip, previous) == (stage, TIP, OLD))
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: state["health"])
+    exports, exits = [], []
+    monkeypatch.setattr(updater, "prepare_generation",
+                        lambda root, path, tip, **kw: exports.append((root, path, tip)) or True)
+    monkeypatch.setattr(managed_activation, "verify_release",
+                        lambda root, tip: None)
+    now = [1000.0]
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": advisory})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: state["enabled"], clock=lambda: now[0],
+        baseline=lambda: updater.selected_revision(installed),
+        busy=lambda: state["busy"], settle=lambda _: False,
+        restart_required=lambda tip: updater.service_restart_proof(installed, stage, tip),
+        prepare=lambda tip: updater.prepare_service_candidate(installed, cache, tip),
+        bounce=lambda tip: updater.claim_service_bounce(installed, cache, tip),
+        quit_app=lambda: exits.append(TIP))
+    receipt = cache / "service-bounce.json"
+    now[0] += 121
+
+    # Actual oversized live source cannot supply proof; never blindly bounce.
+    runner.check()
+    assert runner.snapshot()["bounce_blocked"] == (
+        "restart_unproven" if advisory == "core" else "settlement_pending")
+    assert not exits and not exports and not receipt.exists()
+
+    # Remove the real obstruction; retained release must not prevent recovery.
+    damaged.unlink()
+    state["busy"] = True
+    runner.check()
+    assert runner.snapshot()["bounce_blocked"] == "prepare_busy"
+    assert not exits and not exports and not receipt.exists()
+    state["busy"] = False
+    runner.check()
+    assert runner.snapshot()["prepare_blocked"] == "health_probe"
+    assert not exits and not exports and not receipt.exists()
+
+    # Consent remains mandatory even after a positive proof.
+    state["enabled"], state["health"] = False, True
+    assert runner.check()["state"] == "paused"
+    assert not exits and not exports and not receipt.exists()
+    state["enabled"] = True
+    assert runner.check()["state"] == "restarting"
+    assert exports == [(installed, stage, TIP)] and exits == [TIP]
+    assert json.loads(receipt.read_text(encoding="utf-8"))["commit"] == TIP
+    prepared = json.loads((cache / updater.PREPARED_RECEIPT).read_text(encoding="utf-8"))
+    assert (prepared["from"], prepared["commit"]) == (OLD, TIP)
+    for _ in range(3):
+        assert runner.check()["state"] == "restarting"
+    assert exits == [TIP] and len(exports) == 1
+    assert version.RUNNING_REVISION == OLD  # only the supervisor may activate
