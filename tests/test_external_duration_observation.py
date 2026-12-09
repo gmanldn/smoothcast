@@ -125,6 +125,35 @@ def test_youtube_precedes_title_and_local_hints():
     assert external_display_duration({"title": "Example (runtime: 22 min)"}) == (1320.0, "estimate")
 
 
+def test_local_length_hint_is_finite_file_only():
+    """Only a file-like static stream's size and bit rate estimate a duration."""
+    size, rate = 800_000_000, 4_000_000            # 1600 s at 4 Mbit/s
+    file_like = {"stream_type": "BUFFERED", "content_type": "video/mp4",
+                 "size_bytes": size, "bitrate_bps": rate}
+    assert external_display_duration(file_like) == (1600.0, "estimate")
+    # Explicit LIVE is refused even with size and bit rate: never a finite estimate.
+    assert external_display_duration({**file_like, "stream_type": "LIVE"}) == (0.0, "live")
+    assert external_display_duration({"stream_type": "LIVE", "size_bytes": size,
+                                      "bitrate_bps": rate}) == (0.0, "live")
+    # An adaptive manifest's byte length is not an aggregate duration.
+    for ctype in ("application/vnd.apple.mpegurl", "application/x-mpegurl",
+                  "application/dash+xml", "APPLICATION/DASH+XML; charset=utf-8"):
+        assert external_display_duration({**file_like, "content_type": ctype}) == (0.0, "unknown")
+    # The canonical facts may arrive only inside media_metadata.
+    nested = {"stream_type": "BUFFERED",
+              "media_metadata": {"size_bytes": size, "bitrate_bps": rate}}
+    assert external_display_duration(nested) == (1600.0, "estimate")
+    # A top-level value is preferred; a missing or invalid one falls back to the nested copy.
+    assert external_display_duration({**nested, "size_bytes": 400_000_000}) == (800.0, "estimate")
+    assert external_display_duration({"stream_type": "BUFFERED", "size_bytes": True,
+                                      "media_metadata": {"size_bytes": size,
+                                                         "bitrate_bps": rate}}) == (1600.0, "estimate")
+    # An explicit runtime label still estimates a live stream.
+    assert external_display_duration({"title": "Example (runtime: 22 min)",
+                                      "stream_type": "LIVE", "size_bytes": size,
+                                      "bitrate_bps": rate}) == (1320.0, "estimate")
+
+
 def test_catalogue_runtime_matches_exact_identity_not_first_result():
     from link_acquisition import _title_duration_result
     calls = []
