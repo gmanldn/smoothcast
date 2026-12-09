@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,12 +43,17 @@ def build(dist: Path, *, system: str | None = None) -> Path:
         with temporary.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
-        os.replace(temporary, destination)
-        try:
-            checksum.write_text(f"{digest.hexdigest()}  {destination.name}\n", encoding="ascii")
-        except OSError:
-            destination.unlink(missing_ok=True)
-            raise
+        # Stage the sidecar before exposing either final output. A failed
+        # write must not leave a partial checksum that blocks a later retry.
+        with tempfile.TemporaryDirectory(prefix=".smoothcast-dmg-checksum-", dir=dist) as scratch:
+            staged_checksum = Path(scratch) / checksum.name
+            staged_checksum.write_text(f"{digest.hexdigest()}  {destination.name}\n", encoding="ascii")
+            os.replace(temporary, destination)
+            try:
+                os.replace(staged_checksum, checksum)
+            except OSError:
+                destination.unlink(missing_ok=True)
+                raise
         return destination
     finally:
         temporary.unlink(missing_ok=True)
