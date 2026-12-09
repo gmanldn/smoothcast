@@ -103,7 +103,7 @@ def _metadata_summary(metadata: object) -> dict:
         summary["releaseDate"] = release
     images = metadata.get("images")
     if isinstance(images, list):
-        from portal_cover_external import canonical_external_art
+        from external_art_policy import canonical_external_art
 
         candidates: list[dict[str, str]] = []
         seen = set()
