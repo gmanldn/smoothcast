@@ -31,7 +31,7 @@ SHAs stay unqualified and installers may use an older qualified ancestor.
 Version history is classified cumulatively from a green ancestor (or
 pre-coalescing anchor) and skipped runs cannot hide transitions. A routine PATCH
 needs only the lightweight identity verdict; a cumulative MINOR/MAJOR transition
-requires all three SHA-bound JUnit verdicts plus Windows artifact qualification.
+requires all three SHA-bound JUnit verdicts plus native package qualification.
 The hosted portable suite runs without PyGObject on all three platforms and
 reports GTK-dependent skips with a reason; no GTK lane exists. Manual
 Verify, packaging, physical receivers and owner-only main integration are separate.

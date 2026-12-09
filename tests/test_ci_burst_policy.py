@@ -64,7 +64,8 @@ class BurstCiWorkflowTests(unittest.TestCase):
                     # stay one group per ref.
                     self.assertRegex(
                         value,
-                        r"\$\{\{ inputs\.windows_only && github\.sha \|\| "
+                        r"\$\{\{ inputs\.qualification && format\('qualify-\{0\}', github\.run_id\) \|\| "
+                        r"inputs\.windows_only && github\.sha \|\| "
                         r"'standalone' \}\}$",
                     )
                 else:
