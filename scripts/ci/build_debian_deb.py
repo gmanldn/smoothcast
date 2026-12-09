@@ -34,6 +34,21 @@ def _validate_payload(payload: Path) -> None:
             raise ValueError(f"unsafe payload entry: {entry.name}")
 
 
+def _normalise_modes(root: Path) -> None:
+    """Apply package-owned modes only to the private staged copy, not the source."""
+    root.chmod(0o755)
+    for entry in root.rglob("*"):
+        mode = entry.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            continue
+        if stat.S_ISDIR(mode):
+            entry.chmod(0o755)
+        elif stat.S_ISREG(mode):
+            entry.chmod(0o755 if mode & 0o111 else 0o644)
+        else:
+            raise ValueError(f"unsafe staged entry: {entry.name}")
+
+
 def build(payload: Path, output: Path, *, version: str, dependencies: str,
           copyright_notice: Path, maintainer: str) -> Path:
     """Stage a native amd64 package without installing or modifying the source."""
@@ -78,6 +93,7 @@ def build(payload: Path, output: Path, *, version: str, dependencies: str,
         docs = root / "usr/share/doc/smoothcast"
         docs.mkdir(parents=True)
         shutil.copyfile(copyright_notice, docs / "copyright")
+        _normalise_modes(root)
         candidate = work / destination.name
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(candidate)],
                        check=True, capture_output=True, text=True, timeout=300)

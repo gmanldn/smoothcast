@@ -1,7 +1,9 @@
 """Native Debian package assembly tests using a synthetic frozen payload."""
+import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 
 import pytest
@@ -81,3 +83,34 @@ def test_refuses_missing_payload_executable(inputs):
     (inputs[0] / "SmoothCastCLI").unlink()
     with pytest.raises(ValueError, match="missing native executable"):
         assemble(inputs)
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o077])
+def test_package_modes_are_independent_of_builder_permissions(inputs, tmp_path, umask):
+    payload = inputs[0]
+    (payload / "SmoothCast").chmod(0o777)
+    nested = payload / "assets"
+    nested.mkdir(mode=0o777)
+    nested.chmod(0o777)
+    data = nested / "data.txt"
+    data.write_text("fixture", encoding="ascii")
+    data.chmod(0o666)
+    previous = os.umask(umask)
+    try:
+        result = assemble(inputs)
+    finally:
+        os.umask(previous)
+    extracted = tmp_path / "permissions"
+    subprocess.run(["dpkg-deb", "-x", str(result), str(extracted)], check=True)
+    for rel in ("usr", "usr/lib", "usr/lib/smoothcast", "usr/lib/smoothcast/assets",
+                "usr/bin", "usr/share/doc/smoothcast"):
+        assert stat.S_IMODE((extracted / rel).stat().st_mode) == 0o755
+    for rel in ("usr/lib/smoothcast/SmoothCast", "usr/bin/smoothcast"):
+        assert stat.S_IMODE((extracted / rel).stat().st_mode) == 0o755
+    assert stat.S_IMODE((extracted / "usr/lib/smoothcast/assets/data.txt").stat().st_mode) == 0o644
+    assert stat.S_IMODE((extracted / "usr/share/doc/smoothcast/copyright").stat().st_mode) == 0o644
+    assert (extracted / "usr/lib/smoothcast/alias").readlink() == Path("SmoothCast")
+    assert stat.S_IMODE(data.stat().st_mode) == 0o666
+    assert stat.S_IMODE((payload / "SmoothCast").stat().st_mode) == 0o777
+    listing = subprocess.check_output(["dpkg-deb", "--contents", str(result)], text=True)
+    assert all(row.split()[1] == "root/root" for row in listing.splitlines())
