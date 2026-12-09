@@ -62,7 +62,9 @@ const age=()=>elements.netLinkAge.textContent;
   const deadline=[...timers.values()][0];assert.equal(deadline.ms,8000);
   deadline.fn();await flush();assert.equal(requests[3].options.signal.aborted,true);
   assert.equal(timers.size,0);
-  now+=60000;await tick();assert.equal(requests.length,5);
+  // The obsolete response must not reset the established failure backoff.
+  now+=10000;await tick();assert.equal(requests.length,4);
+  now+=10000;await tick();assert.equal(requests.length,5);
   requests[4].resolve({ok:true,json:async()=>reading("192.0.2.2")});await flush();
   assert.equal(elements.netAddress.textContent,"192.0.2.2");
   assert.equal(age(),"Updated "+now);
