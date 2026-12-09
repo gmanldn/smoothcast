@@ -744,3 +744,39 @@ def test_hosted_repository_fingerprint_rejects_clean_filtered_checkout(tmp_path)
     assert _hosted_git(repo, "status", "--porcelain") == b""
     assert rc.hosted_repository_fingerprint(idx) is None
     assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
+
+
+def test_hosted_observations_require_verified_current_complete_pass():
+    from dataclasses import replace
+
+    row = rc.HostedObservation(
+        case="tests/test_a.py::test_a", input_key="a" * 64,
+        environment_key="b" * 64, selector_key="c" * 64, source_sha="d" * 40,
+        run_id=10, attempt=1, artifact_sha256="e" * 64,
+        completed_at=1000, outcome="passed", complete=True)
+
+    def lookup(rows, **overrides):
+        kwargs = dict(case=row.case, input_key=row.input_key,
+                      environment_key=row.environment_key, selector_key=row.selector_key,
+                      now=1100, verify=lambda observation: True)
+        kwargs.update(overrides)
+        return rc.reusable_hosted_observation(rows, **kwargs)
+
+    assert lookup([row]) == row
+    assert lookup([row], verify=lambda observation: False) is None
+    assert lookup([row], now=1000 + 7 * 24 * 60 * 60 + 1) is None
+    assert lookup([row], now=999) is None
+    assert lookup([row], input_key="f" * 64) is None
+    assert lookup([row], environment_key="f" * 64) is None
+    assert lookup([row], selector_key="f" * 64) is None
+    assert lookup([replace(row, complete=False)]) is None
+    assert lookup([replace(row, artifact_sha256="invalid")]) is None
+    for outcome in ("failed", "error", "skipped", "xfail", "incomplete"):
+        newer = replace(row, outcome=outcome, attempt=2, completed_at=1050)
+        assert lookup([row, newer]) is None
+        assert lookup([newer, row]) is None
+        assert lookup([row, newer], verify=lambda observation: observation == row) is None
+    assert lookup([row, replace(row, outcome="failed")]) is None
+    changed = replace(row, input_key="f" * 64, run_id=11, completed_at=1050)
+    assert lookup([changed, row]) is None
+    assert lookup([row, changed], input_key=changed.input_key) == changed
