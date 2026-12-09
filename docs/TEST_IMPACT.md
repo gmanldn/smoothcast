@@ -25,6 +25,21 @@ and duplicate CI. A bug fix normally warrants red/green evidence. Explain
 exceptions, not just N/A. Integration tests may be named under regression
 or smoke as appropriate. A passing test declaration is not proof of execution.
 
+## Red–green–mutate evidence
+
+Follow the [Granite cycle](GRANITE_1.md#contract--red--green--mutate--qualify).
+Use the existing PR narrative for acceptance oracle, tests-first revision (or
+specific exception), baseline red/green results and mutation names/results.
+Describe what each mutation is meant to break, whether it was killed,
+survived, invalid or not run, and any remaining protection gaps. A historical
+bug reintroduced as a mutant is particularly valuable. Retain useful mutants
+in the curated catalogue and select them with the existing `--only` flag.
+A survivor is not proof of a product defect; it is a test-quality concern
+unless the mutant is equivalent or outside the stated contract. Record why.
+
+No new receipt schema or integration admission rule is introduced by this
+guidance; the structured declaration and staged rollout remain authoritative.
+
 ## Version 1 format
 
 Put one JSON block with fence language `sc-test-impact-v1` in the source PR
