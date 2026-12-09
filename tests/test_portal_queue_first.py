@@ -227,7 +227,8 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     ids = list(page.ids)
     assert ids.index("queue") < ids.index("queueManagement") < ids.index("queueContribution")
     assert ids.index("queueManagement") < ids.index("queueMeshLink") < ids.index("queueFeedback")
-    assert ids.index("queueContribution") < ids.index("openUploadEntry") < ids.index("uploadCard")
+    assert ids.index("queueAddToolbar") < ids.index("openUploadEntry") < ids.index("queueHeading") < ids.index("queue")
+    assert ids.index("queueContribution") < ids.index("uploadCard")
     assert ids.index("uploadCard") < ids.index("linkAcquisition") < ids.index("queueTransferSummary")
     for control in ("selectVisibleQueue", "clearQueueSelection", "moveSelectedEarlier",
                     "moveSelectedLater", "removeSelectedQueue", "clearQueue", "videoFile",
@@ -238,6 +239,10 @@ def test_queue_workspace_consolidates_controls_without_losing_routes():
     assert page.ids["openUploadEntry"]["href"] == "#uploadCard"
     assert page.ids["openLinkAcquisition"]["href"] == "#linkAcquisition"
     assert page.ids["openFindEntry"]["href"] == "#findPanel"
+    assert page.ids["queueAddToolbar"]["aria-labelledby"] == "contributeHeading"
+    assert page.ids["queueShareFolder"]["aria-label"] == "Add a library folder as a mesh shared source"
+    for ident in ("openUploadEntry", "queueAddNext", "openLinkAcquisition", "openFindEntry", "queueShareFolder"):
+        assert page.ids[ident]["title"]
     assert "main:has(#dashboard:not([hidden])){width:100%;max-width:none;" in html
 
 
