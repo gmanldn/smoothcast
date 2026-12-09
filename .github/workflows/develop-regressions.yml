@@ -117,6 +117,9 @@ jobs:
     if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
+    # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
+    env:
+      SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
       matrix:
