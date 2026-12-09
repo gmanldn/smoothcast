@@ -19,7 +19,7 @@ CSS = """
 #localPreviewPlaylist label{min-height:44px}
 #localPicture{flex-basis:100%;min-width:0}
 #localPicture[hidden]{display:none}
-#localPicture summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:44px;display:flex;align-items:center}
+#localPicture summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:44px;line-height:28px;display:list-item}
 #localPicture .picture-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;align-items:center}
 #localPicture .picture-grid label{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center}
 #localPicture .picture-grid input[type=range]{grid-column:1/-1;width:100%;margin:0}
