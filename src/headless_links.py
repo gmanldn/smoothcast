@@ -114,8 +114,9 @@ class DaemonLinks:
         self._publish()
 
     def _publish(self) -> None:
-        server, provider = self.server, self.provider
+        server = self.server
         with self._lock:
+            provider = self.provider
             if self._closed or provider is None or server.link_jobs is not None:
                 return
             stopping = getattr(server, "stopping", None)
