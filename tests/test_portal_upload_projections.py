@@ -1,5 +1,5 @@
 """Failure-focused contracts for the upload display boundary (no I/O)."""
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -22,19 +22,21 @@ def upload(**fields):
     })
 
 
+@pytest.mark.parametrize("path_type", [Path, PurePosixPath, PureWindowsPath])
 @pytest.mark.parametrize("fields", [
     {"complete_path": None}, {"cancelled": True}, {"cast_submitted": False},
     {"receipt_saved": False}, {"media_catalogued": False},
     {"directory_synced": False}, {"committed": 99},
 ])
-def test_queue_receipts_require_every_durable_fact(fields):
+def test_queue_receipts_require_every_durable_fact(fields, path_type):
     from queue_metadata import portal_queue_id
-    key = portal_queue_id("/private/clip.mp4")
-    assert projection.room_queue_receipts([upload(**fields)], {key}) == {}
-    result = projection.room_queue_receipts([upload()], {key})
+    path = path_type("/private/clip.mp4")
+    key = portal_queue_id(str(path))
+    assert projection.room_queue_receipts([upload(**{"complete_path": path, **fields})], {key}) == {}
+    result = projection.room_queue_receipts([upload(complete_path=path)], {key})
     assert result == {key: {"stage": "ready", "size": 100, "received": 100,
                             "committed": 100, "kind": "video", "source": "Upload → room"}}
-    assert projection.room_queue_receipts([upload()], {"wrong"}) == {}
+    assert projection.room_queue_receipts([upload(complete_path=path)], {"wrong"}) == {}
 
 
 def test_storage_only_cannot_report_success_until_receipt_and_stays_private():
