@@ -11,6 +11,9 @@ from contextlib import contextmanager
 from pathlib import Path
 import threading
 
+import error_log
+import task_runtime
+
 import portal_local_rendition as worker
 from portal_local_rendition_cache import RenditionCache
 
@@ -59,30 +62,41 @@ class RenditionAdmission:
                 return "verifying" if self._pending == key else "busy"
             self._receipts.pop(key, None)
             self._pending = key
-            thread = threading.Thread(target=self._work, args=(key,),
-                                      name="sc-local-verify", daemon=True)
             try:
-                thread.start()
+                runtime = task_runtime.shared()
+                scope = runtime.scope(deadline=120.0)
+                thread = runtime.spawn_daemon("local-verify", scope,
+                                              lambda job_scope: self._work(key, job_scope),
+                                              run_after_cancel=True)
+                if thread is None:
+                    raise RuntimeError("runtime unavailable")
             except RuntimeError:
                 self._pending = None
                 return "busy"
             return "verifying"
 
-    def _work(self, key):
+    def _work(self, key, scope):
         source, generation, kind = key
         digest = None
+        def cancelled():
+            return self._cancel.is_set() or scope.cancelled
+
         try:
-            candidate = self._verify(source, generation, cancelled=self._cancel.is_set)
+            if cancelled():
+                return
+            candidate = self._verify(source, generation, cancelled=cancelled)
             worker.rendition_key(candidate, kind)  # strict full digest syntax
-            if RenditionCache._current(source, generation):
+            if not cancelled() and RenditionCache._current(source, generation):
                 digest = candidate
-        except Exception:  # noqa: BLE001 - worker failures release admission
-            pass
+        except Exception:  # noqa: BLE001 - worker failure releases admission
+            if not cancelled():
+                error_log.log_throttled("local-verify", "Local media verification failed",
+                                        code="runtime.background_job_failed")
         finally:
             with self._lock:
                 self._pending = None
                 if not self._closed:
-                    self._receipts[key] = digest
+                    self._receipts[key] = digest if not cancelled() else None
                     while len(self._receipts) > self._capacity:
                         self._receipts.popitem(last=False)
 
