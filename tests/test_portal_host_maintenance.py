@@ -156,13 +156,17 @@ def test_link_setup_is_host_only_single_flight_and_reports_without_paths(monkeyp
     hm.link_setup_response(guest)
     assert guest.errors[0][0] == 403 and not started
     host = _Handler()
+    refreshed = []
+    host.server.refresh_link_readiness = lambda: refreshed.append(True)
     hm.link_setup_response(host)
     assert host.sent == [(202, {"ok": True, "state": "running"})] and len(started) == 1
+    assert refreshed == []
     again = _Handler()
     hm.link_setup_response(again)
     assert again.errors[0][0] == 409 and len(started) == 1
     started[0](True, "Qualified search tools: curl.")
     assert hm.link_setup_status()["state"] == "ok"
+    assert refreshed == [True]
     hm._link.update(state="idle", message="")
 
 
