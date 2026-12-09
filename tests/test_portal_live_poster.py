@@ -304,6 +304,110 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             browser.close()
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_local_playlist_is_independent_of_receiver_and_queue_edits():
+    """Real audio playback, local navigation and autoplay; no receiver requests."""
+    import wave
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+    import portal_media
+
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\0\0" * 32000)
+    media = output.getvalue()
+    calls = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+
+            def route(request):
+                url = request.request.url
+                calls.append(url)
+                if url == "http://localhost/":
+                    request.fulfill(content_type="text/html", body=local.panel_html())
+                elif url.endswith("?preview=1") and "/api/media/" in url:
+                    request.fulfill(json={"ok": True, "generation": "a" * 64, "mime": "audio/wav"})
+                elif url.endswith("&generation=" + "a" * 64) and "/api/media/" in url:
+                    span = portal_media.parse_range(request.request.headers.get("range"), len(media))
+                    if span is None:
+                        request.fulfill(content_type="audio/wav", body=media,
+                                        headers={"Accept-Ranges": "bytes"})
+                    else:
+                        first, last = span
+                        request.fulfill(status=206, content_type="audio/wav", body=media[first:last + 1],
+                                        headers={"Accept-Ranges": "bytes",
+                                                 "Content-Range": f"bytes {first}-{last}/{len(media)}"})
+                else:
+                    request.abort()
+
+            page.route("**/*", route)
+            page.goto("http://localhost/")
+            page.evaluate("""() => {
+                window.rows=["a","b","c"].map(id=>({id,title:"Item "+id,media_kind:"audio"}));
+                window.sample={active:false,queue:rows};
+                scLocalPreview.update(sample,"auth");
+            }""")
+            video = page.locator("#localPreviewVideo")
+            picker = page.locator("#localPreviewItem")
+
+            def playing(item):
+                page.wait_for_function("""id=>{
+                    const v=document.querySelector('#localPreviewVideo');
+                    return v.getAttribute('src')?.includes('/api/media/'+id+'?') &&
+                        !v.paused && v.readyState>=2;
+                }""", arg=item)
+                assert picker.input_value() == item
+
+            page.locator("#localPreviewPlay").click()
+            playing("a")
+            assert page.locator("#localPreviewPrevious").is_disabled()
+            page.locator("#localPreviewNext").click()
+            playing("b")
+            page.locator("#localPreviewPrevious").click()
+            playing("a")
+            picker.select_option("b")
+            playing("b")
+            # Receiver changes do not reset an independent local source.
+            page.evaluate("""scLocalPreview.update({active:true,session_id:'tv-new',
+                queue_playing_id:'c',position:99,queue:rows},'auth')""")
+            playing("b")
+            # Reordering updates the next candidate, without reopening current media.
+            page.evaluate("""scLocalPreview.update({active:true,session_id:'tv-newer',
+                queue_playing_id:'a',queue:[rows[2],rows[1],rows[0]]},'auth')""")
+            playing("b")
+            video.evaluate("(v)=>{v.currentTime=v.duration-.15}")
+            playing("a")
+            assert page.locator("#localPreviewNext").is_disabled()
+            # With autoplay disabled, the browser stays at the end of this item.
+            page.locator("#localPreviewAutoplay").uncheck()
+            page.locator("#localPreviewPrevious").click()
+            playing("b")
+            video.evaluate("(v)=>{v.currentTime=v.duration-.15}")
+            page.wait_for_function("document.querySelector('#localPreviewVideo').ended")
+            assert picker.input_value() == "b"
+            assert "Finished here" in page.locator("#localPreviewStatus").inner_text()
+            # Removal must stop, clear the media URL, and stay visibly explained.
+            page.evaluate("scLocalPreview.update({active:false,queue:[rows[0],rows[2]]},'auth')")
+            assert video.is_hidden()
+            assert not video.get_attribute("src")
+            assert "removed" in page.locator("#localPreviewStatus").inner_text()
+            page.evaluate("scLocalPreview.update({active:false,queue:[rows[0],rows[2]]},'auth')")
+            assert "removed" in page.locator("#localPreviewStatus").inner_text()
+            page.locator("#localPreviewPlay").click()
+            playing("a")
+            page.evaluate("scLocalPreview.update(sample,null)")
+            assert video.is_hidden()
+            assert not video.get_attribute("src")
+            assert all(url == "http://localhost/" or "/api/media/" in url for url in calls)
+        finally:
+            browser.close()
+
+
 def test_local_preview_component_preserves_served_room_controller_script_boundary():
     """The security/upload Node harnesses execute the bare room script, not a component."""
     import portal

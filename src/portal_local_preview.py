@@ -13,6 +13,10 @@ CSS = """
 #localPreviewControls input[type=range]{width:clamp(80px,22vw,150px)}
 #localPreviewControls output{min-width:3ch;font-variant-numeric:tabular-nums}
 #localPreviewControls .local-preview-hint{flex-basis:100%;margin:0;font-size:.8rem}
+#localPreviewPlaylist{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#localPreviewPlaylist select{max-width:100%;min-width:0;flex:1 1 12rem}
+#localPreviewPlaylist input[type=checkbox]{min-height:0;width:18px;height:18px}
+#localPreviewPlaylist label{min-height:44px}
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
@@ -28,6 +32,12 @@ HTML = """
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
 </div>
 <div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
+<div id="localPreviewPlaylist" role="group" aria-label="Independent local playlist">
+<button id="localPreviewPrevious" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
+<select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
+<button id="localPreviewNext" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
+<label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
+</div>
 <button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
 <button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
 <label for="localPreviewRate">Speed <select id="localPreviewRate" title="Change playback speed on this device only">
@@ -48,12 +58,19 @@ const root=document.getElementById("localPreview"),video=document.getElementById
       controls=document.getElementById("localPreviewControls"),rate=document.getElementById("localPreviewRate"),
       mute=document.getElementById("localPreviewMute"),volume=document.getElementById("localPreviewVolume"),
       volumeText=document.getElementById("localPreviewVolumeText"),
-      back=document.getElementById("localPreviewBack"),forward=document.getElementById("localPreviewForward");
+      back=document.getElementById("localPreviewBack"),forward=document.getElementById("localPreviewForward"),
+      previous=document.getElementById("localPreviewPrevious"),nextItem=document.getElementById("localPreviewNext"),
+      picker=document.getElementById("localPreviewItem"),autoplay=document.getElementById("localPreviewAutoplay");
 const rates=new Set([.25,.5,.75,1,1.25,1.5,1.75,2]);
 function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
 function syncControls(){
   const active=localReady(),seekable=active&&Number.isFinite(video.duration)&&video.duration>0;
   controls.hidden=!active;back.disabled=forward.disabled=!seekable;
+  const index=playlist.findIndex(row=>row.id===source?.id);
+  previous.disabled=!active||index<=0;
+  nextItem.disabled=!active||index<0||index>=playlist.length-1;
+  picker.disabled=!active;
+  if(index>=0)picker.value=source.id;
   const speed=String(video.playbackRate);
   rate.value=rates.has(video.playbackRate)?speed:"";
   volume.value=String(Math.round(video.volume*100));
@@ -96,6 +113,40 @@ root.addEventListener("keydown",event=>{
   syncControls();
 },true);
 let source=null,session=null,request=null,epoch=0,running=false,startAt=0;
+let playlist=[],playlistKey="",removed=false;
+function rowSource(row){
+  if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
+      ||!["video","audio"].includes(row.media_kind))return null;
+  return {id:row.id,title:String(row.title||"Queued media"),key:row.id,position:0};
+}
+function updatePlaylist(s){
+  const seen=new Set();
+  playlist=[];
+  for(const row of Array.isArray(s?.queue)?s.queue:[]){
+    const item=rowSource(row);
+    if(item&&!seen.has(item.id)){seen.add(item.id);playlist.push(item)}
+  }
+  const key=JSON.stringify(playlist.map(item=>[item.id,item.title]));
+  if(key!==playlistKey){
+    playlistKey=key;picker.replaceChildren();
+    for(const item of playlist){
+      const option=document.createElement("option");
+      option.value=item.id;option.textContent=item.title;picker.append(option);
+    }
+  }
+}
+function chooseLocal(id){
+  const item=playlist.find(row=>row.id===id);
+  if(!session||!running||!item||item.id===source?.id)return;
+  clear();source={...item,position:0};removed=false;void begin();
+}
+function moveLocal(delta){
+  const index=playlist.findIndex(row=>row.id===source?.id);
+  if(index>=0&&playlist[index+delta])chooseLocal(playlist[index+delta].id);
+}
+previous.addEventListener("click",()=>moveLocal(-1));
+nextItem.addEventListener("click",()=>moveLocal(1));
+picker.addEventListener("change",()=>chooseLocal(picker.value));
 function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
@@ -108,16 +159,14 @@ function clear(){
 }
 function select(s){
   if(!s||s.external_view||s.external||s.state==="EXTERNAL"||s.preparing)return null;
-  const rows=Array.isArray(s.queue)?s.queue:[];
-  const row=s.active?rows.find(x=>x&&x.id===s.queue_playing_id):rows[0];
-  if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
-      ||!["video","audio"].includes(row.media_kind))return null;
-  return {id:row.id,title:String(row.title||"Queued media"),
-          key:JSON.stringify([row.id,s.active?s.session_id||"active":"idle"]),
+  const row=s.active?playlist.find(x=>x.id===s.queue_playing_id):playlist[0];
+  if(!row)return null;
+  return {...row,key:JSON.stringify([row.id,s.active?s.session_id||"active":"idle"]),
           position:s.active&&Number.isFinite(s.position)?Math.max(0,s.position):0};
 }
 async function begin(){
   if(!source||!session||running)return;
+  removed=false;
   const selected=source,token=++epoch,controller=new AbortController();
   request=controller;running=true;play.hidden=true;stop.hidden=false;changed();
   note("Opening local preview…");
@@ -151,22 +200,37 @@ video.addEventListener("loadedmetadata",()=>{
 });
 video.addEventListener("playing",()=>{if(running)note("Playing here · TV unchanged")});
 video.addEventListener("pause",()=>{if(running&&!video.ended)note("Paused here · drag the local timeline to inspect a frame")});
-video.addEventListener("ended",()=>{if(running)note("Finished here · TV unchanged")});
+video.addEventListener("ended",()=>{
+  if(!localReady()||!video.ended)return;
+  const index=playlist.findIndex(row=>row.id===source?.id);
+  if(autoplay.checked&&index>=0&&playlist[index+1])moveLocal(1);
+  else note("Finished here · TV unchanged");
+});
 video.addEventListener("error",()=>{
   if(!running||!video.error||!video.hasAttribute("src"))return;
   clear();note("Local playback unavailable. This browser may need a converted copy.");
 });
 play.addEventListener("click",()=>void begin());
-stop.addEventListener("click",()=>{clear();ready();play.focus()});
+stop.addEventListener("click",()=>{clear();removed=false;ready();play.focus()});
 window.addEventListener("pagehide",()=>clear());
 window.scLocalPreview={
   update(s,credential){
+    const changedSession=session!==credential;
+    if(changedSession){clear();source=null;session=credential;removed=false}
+    updatePlaylist(credential?s:null);
+    if(running){
+      const current=playlist.find(row=>row.id===source?.id);
+      if(current){source={...source,title:current.title};root.hidden=false;syncControls();return}
+      clear();removed=true;
+    }
     const next=credential?select(s):null;
-    if(session!==credential||source?.key!==next?.key){clear();session=credential;source=next;ready()}
+    if(source?.key!==next?.key){source=next;if(!removed)ready()}
     else source=next;
-    root.hidden=!source;
+    root.hidden=!source&&!removed;
+    play.disabled=!source;
+    if(removed)note("Local playback stopped: the current item was removed from the room queue.");
   },
-  reset(){clear();source=session=null;root.hidden=true;note("")},
+  reset(){clear();source=session=null;removed=false;updatePlaylist(null);root.hidden=true;note("")},
   active(){return running}
 };
 })();
