@@ -6,6 +6,8 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
 
+**Granite 1 (owner 9 Dec 2026):** [test-first quality contract](../GRANITE_1.md) applies to every change. Preserve regressions and performance budgets, add red/green cases before fixes, document test impact, mutate critical contracts, and smoke-test affected journeys. Never claim unexecuted evidence.
+
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
 Link behaviour to regressions (ideally red then green); run headless or record
 UNVERIFIED. PR integration is not qualification. One source-bound PATCH per
