@@ -708,10 +708,10 @@ function scheduleRefresh(){
   statusTimer=setTimeout(refresh,Math.max(delay,rateDelayUntil-Date.now()));
 }
 function makeRoomEvents(env){
-  let source=null,retry=null,watch=null,failures=0,last=0,healthy=false;
+  let source=null,retry=null,watch=null,failures=0,last=0,healthy=false,retryEpoch=0;
   const delays=[1000,2000,4000,8000,15000];
   function stop(){
-    env.clearTimeout(retry);retry=null;env.clearInterval(watch);watch=null;
+    retryEpoch++;env.clearTimeout(retry);retry=null;env.clearInterval(watch);watch=null;
     const previous=source;source=null;healthy=false;
     if(previous)previous.close();
   }
@@ -719,11 +719,15 @@ function makeRoomEvents(env){
     // Late callbacks from a closed connection cannot tear down its replacement.
     if(source!==es)return;
     stop();if(!env.canRun())return;
-    env.fallback();retry=env.setTimeout(start,delays[Math.min(failures++,4)]);
+    const epoch=retryEpoch;
+    retry=env.setTimeout(()=>{
+      if(epoch!==retryEpoch)return;
+      retry=null;start();
+    },delays[Math.min(failures++,4)]);
+    env.fallback();
   }
   function start(){
-    if(!env.EventSource||source||!env.canRun())return;
-    env.clearTimeout(retry);retry=null;
+    if(!env.EventSource||source||retry!==null||!env.canRun())return;
     const es=new env.EventSource("/api/events");source=es;last=env.now();
     es.addEventListener("state",e=>{
       if(source!==es||!env.canRun())return;
@@ -1682,7 +1686,9 @@ async function refresh(){
       // An already joined room retains its last snapshot and recovery controls.
       // Only initial entry, session recovery and build replacement own the splash.
       if($("dashboard").hidden)window.scBootShow?.();
-      roomEvents.stop();
+      // A failed fallback poll is not evidence that the independent event
+      // transport must be torn down. Its own watchdog owns reconnects.
+      roomEvents.start();
     }
   }finally{
     clearTimeout(deadline);
