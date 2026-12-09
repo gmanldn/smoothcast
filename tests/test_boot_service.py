@@ -423,3 +423,24 @@ def test_export_failure_means_no_receipt_so_no_bounce(world, monkeypatch, tmp_pa
     monkeypatch.setattr(updater, "prepare_generation", full)
     assert updater.prepare_service_candidate(root, stage_root, tip) is False
     assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+
+
+def test_boot_registration_retires_only_its_legacy_timer(world):
+    import auto_update
+    root, config, calls, run = world
+    auto_update.install_timer(root, home=config, python="py", enable=False)
+    boot_service.enable(root, config=config, run=run)
+    retire = ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"]
+    assert calls.count(retire) == 1
+    assert calls.index(retire) < calls.index(["systemctl", "--user", "enable", "--now", boot_service.UNIT])
+    assert auto_update.install_timer(root, home=config, run=run) == []
+    assert calls.count(retire) == 1
+
+
+def test_boot_registration_leaves_other_installations_timer_alone(world, tmp_path):
+    import auto_update
+    root, config, calls, run = world
+    other = tmp_path / "another-installation"
+    auto_update.install_timer(other, home=config, python="py", enable=False)
+    boot_service.enable(root, config=config, run=run)
+    assert ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"] not in calls
