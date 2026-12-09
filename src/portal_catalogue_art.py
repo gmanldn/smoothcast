@@ -39,10 +39,11 @@ def image_url(value):
     if (parts.netloc == "static.tvmaze.com"
             and re.fullmatch(r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/\d{1,10}/\d{1,12}\.jpg", parts.path)):
         return value
-    return None
+    from wikimedia_duration import commons_image_url
+    return commons_image_url(value)
 
 
-def catalogue_url(query, fetch, cancelled):
+def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
     """Exact film/year or unique series/episode only; never first result guesses."""
     kind, name, first, second = query
     if cancelled():
@@ -111,6 +112,8 @@ def catalogue_url(query, fetch, cancelled):
                 return None
             if urls:
                 return next(iter(urls)) if not cancelled() else None
+        if kind == "film" and film_fallback is not None and not cancelled():
+            return film_fallback(name, first, fetch, cancelled)
         return None
     if kind != "episode":
         return None
@@ -162,7 +165,7 @@ def _pinned_image(url, cancelled, deadline):
         conn.connect()
         sock = conn.sock
         sock.settimeout(catalogue_https._remaining(deadline, cancelled))
-        conn.request("GET", parts.path, headers={"Accept": "image/jpeg,image/png",
+        conn.request("GET", parts.path, headers={"Accept": "image/jpeg,image/png,image/webp",
                      "Accept-Encoding": "identity", "User-Agent": catalogue_https.USER_AGENT,
                      "Connection": "close"})
         with conn.getresponse() as response:
@@ -193,7 +196,7 @@ def _cache():
 
 
 def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=None):
-    """Run on the existing network lane, with a 12-second total budget."""
+    """Run on the existing network lane with a bounded total budget."""
     if cancelled() or not query or query[0] not in {"film", "episode", "programme"}:
         return None
     cache = cache if cache is not None else _cache()
@@ -218,37 +221,53 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
         isolated = bool(callable(verified) and verified("curl", curl))
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None
-        deadline = time.monotonic() + 12
+        from wikimedia_duration import film_image_url
+        deadline = time.monotonic() + (20 if query[0] == "film" else 12)
         def get(url):
             catalogue_https.endpoint(url)
-            end = min(deadline, time.monotonic() + 4)
+            end = min(deadline, time.monotonic() + (2 if url.startswith("https://itunes.apple.com/") else 3))
             if cancelled() or time.monotonic() >= end:
                 return None
             if isolated:
                 return json.loads(_archive_fetch(provider.launcher, curl, url,
-                                  catalogue_https.MAX_BYTES, cancelled, end))
+                                  catalogue_https.MAX_BYTES, cancelled, end,
+                                  **({"user_agent": catalogue_https.USER_AGENT} if url.startswith((
+                                      "https://www.wikidata.org/", "https://commons.wikimedia.org/")) else {})))
             return catalogue_https.shared_json(url, cancelled, end)
         def image(url):
             if not _approved_image_variant(url) or cancelled() or time.monotonic() >= deadline:
                 return None
             if isolated:
                 return _archive_fetch(provider.launcher, curl, url,
-                                      portal_cover.MAX_ART_BYTES, cancelled, deadline)
+                                      portal_cover.MAX_ART_BYTES, cancelled, deadline,
+                                      **({"user_agent": catalogue_https.USER_AGENT} if url.startswith(
+                                          "https://upload.wikimedia.org/") else {}))
             return _pinned_image(url, cancelled, deadline)
-        url = catalogue_url(query, fetch or get, cancelled)
+        metadata = fetch or get
+        url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url)
         if not url or cancelled():
             return None
-        for variant in _image_variants(url):
-            if cancelled() or time.monotonic() >= deadline:
-                return None
-            try:
-                data = (fetch_image or image)(variant)
-            except Exception:  # noqa: BLE001 - one failed rendition need not prevent fallback
-                continue
-            mime = portal_cover._sniff(data) if isinstance(data, bytes) and len(data) <= portal_cover.MAX_ART_BYTES else None
-            if mime and not cancelled():
-                cache._save(target, data)
-                return portal_cover.Art(data, mime) if not cancelled() else None
-        return None
+
+        def acquire(candidate):
+            for variant in _image_variants(candidate):
+                if cancelled() or time.monotonic() >= deadline:
+                    return None
+                try:
+                    data = (fetch_image or image)(variant)
+                except Exception:  # noqa: BLE001 - one failed rendition need not prevent fallback
+                    continue
+                mime = portal_cover._sniff(data) if isinstance(data, bytes) and len(data) <= portal_cover.MAX_ART_BYTES else None
+                if mime and not cancelled():
+                    cache._save(target, data)
+                    return portal_cover.Art(data, mime) if not cancelled() else None
+            return None
+
+        result = acquire(url)
+        if (result is None and query[0] == "film" and not cancelled()
+                and not url.startswith("https://upload.wikimedia.org/") and time.monotonic() < deadline):
+            alternative = film_image_url(query[1], query[2], metadata, cancelled)
+            if alternative:
+                result = acquire(alternative)
+        return result
     except Exception:  # noqa: BLE001 - optional metadata must never interrupt playback
         return None
