@@ -107,3 +107,58 @@ def test_real_h264_aac_probe_supports_lossless_route(tmp_path):
     assert route.choose(result, "video", supported={mime}).mode == "remux"
     source.write_bytes(b"replaced")
     assert probe.probe(source, generation) == {}
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+@pytest.mark.parametrize("name,kind,demux,codec,encoder,muxer", [
+    ("video.mpg", "video", "mpegvideo", "mpeg2video", "mpeg2video", "mpeg2video"),
+    ("video.m4v", "video", "m4v", "mpeg4", "mpeg4", "m4v"),
+    ("audio.aac", "audio", "loas", "aac_latm", "aac", "latm"),
+])
+def test_admitted_elementary_streams_probe_and_prepare(
+        tmp_path, name, kind, demux, codec, encoder, muxer):
+    import hashlib
+
+    source, output = tmp_path / name, tmp_path / "output.mp4"
+    signal = ("testsrc2=size=160x90:rate=25" if kind == "video"
+              else "sine=frequency=440:sample_rate=48000")
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", signal, "-t", "0.8",
+        "-c:v" if kind == "video" else "-c:a", encoder, "-f", muxer, str(source),
+    ], check=True, capture_output=True, timeout=20)
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    facts = json.loads(subprocess.check_output(probe.command("ffprobe", source), timeout=15))
+    assert facts["format"]["format_name"] == demux
+    assert facts["streams"][0]["codec_name"] == codec
+    subprocess.run(worker.command("ffmpeg", source, output, kind, 8 * 1024**2),
+                   check=True, capture_output=True, timeout=20)
+    result = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(output),
+    ], timeout=15))
+    assert result["streams"][0]["codec_name"] == ("h264" if kind == "video" else "aac")
+    assert .65 <= float(result["format"]["duration"]) <= 1.05
+    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(output), "-f", "null", "-"],
+                   check=True, capture_output=True, timeout=15)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+@pytest.mark.parametrize("manifest", [
+    "ffconcat version 1.0\nfile video.mpg\n",
+    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
+    "#EXTINF:0.8,\nvideo.mpg\n#EXT-X-ENDLIST\n",
+])
+def test_elementary_stream_support_does_not_admit_manifests(tmp_path, manifest):
+    source, output = tmp_path / "disguised.mpg", tmp_path / "output.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
+        "-t", "0.8", "-c:v", "mpeg2video", "-f", "mpeg2video", str(tmp_path / "video.mpg"),
+    ], check=True, capture_output=True, timeout=20)
+    source.write_text(manifest, encoding="utf-8")
+    assert subprocess.run(probe.command("ffprobe", source),
+                          capture_output=True, timeout=15).returncode != 0
+    assert subprocess.run(worker.command("ffmpeg", source, output, "video", 8 * 1024**2),
+                          capture_output=True, timeout=15).returncode != 0
+    assert not output.exists()
