@@ -269,3 +269,12 @@ def test_queue_adaptive_detail_has_all_contribution_routes():
         assert page.ids[ident]["href"] == target
     assert "hidden" in page.ids["queueShareFolder"]
     assert "open" not in page.ids["queueTransferDiagnostics"]
+
+
+def test_idle_queue_review_is_hidden_until_media_selection():
+    page = Layout()
+    page.feed(portal._HTML)
+    assert page.ids["uploadCard"]["data-review"] == "idle"
+    assert '#uploadCard[data-review="idle"]>:is(#videoFile,#uploadSelectionHint,#uploadSelectionSummary,.toggle,.actions){display:none}' in portal._HTML
+    assert "card.dataset.review=files.length||pendingUpload||batchFiles||uploading" in portal._HTML
+    assert 'document.querySelector("#queueHelp .help-body")' in portal._HTML
