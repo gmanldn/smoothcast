@@ -1,0 +1,67 @@
+"""Failure-focused contracts for the upload display boundary (no I/O)."""
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import portal_upload_activity as projection
+
+
+def upload(**fields):
+    return SimpleNamespace(**{
+        "upload_id": "private-resume-handle", "owner": "private-owner",
+        "name": "clip.mp4", "client": "private-client", "size": 100,
+        "created_at": 10.0, "last_at": 20.0, "received": 100,
+        "committed": 100, "complete_path": Path("/private/clip.mp4"),
+        "media_catalogued": True, "keep_partial": False,
+        "directory_synced": True, "storage_only": False,
+        "receipt_saved": True, "cast_submitted": True,
+        "cancelled": False, "early_cast": "idle", "dispatch_pending": False,
+        "audio_only": False, "queue_only": True, "batch_index": 0,
+        "batch_total": 0, **fields,
+    })
+
+
+@pytest.mark.parametrize("fields", [
+    {"complete_path": None}, {"cancelled": True}, {"cast_submitted": False},
+    {"receipt_saved": False}, {"media_catalogued": False},
+    {"directory_synced": False}, {"committed": 99},
+])
+def test_queue_receipts_require_every_durable_fact(fields):
+    from queue_metadata import portal_queue_id
+    key = portal_queue_id("/private/clip.mp4")
+    assert projection.room_queue_receipts([upload(**fields)], {key}) == {}
+    result = projection.room_queue_receipts([upload()], {key})
+    assert result == {key: {"stage": "ready", "size": 100, "received": 100,
+                            "committed": 100, "kind": "video", "source": "Upload → room"}}
+    assert projection.room_queue_receipts([upload()], {"wrong"}) == {}
+
+
+def test_storage_only_cannot_report_success_until_receipt_and_stays_private():
+    item = upload(storage_only=True, receipt_saved=False, cast_submitted=False)
+    assert projection.upload_summary(item, 20)["phase"] == "finalizing"
+    assert not projection.upload_summary(item, 20)["complete"]
+    assert projection.room_transfers([item], {}, 20, 100) == []
+    item.receipt_saved = True
+    assert projection.upload_summary(item, 20)["complete"]
+    assert projection.room_transfers([item], {}, 20, 100) == []
+
+
+def test_pending_receipt_survives_ttl_and_projection_hides_private_fields():
+    item = upload(receipt_saved=False, received=99)
+    rows = projection.room_transfers([item], {}, 500, 1)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["stage"] == "receipt_pending" and row["committed"] == 99
+    assert row["id"] == projection._room_transfer_id(item.upload_id)
+    assert not any(secret in repr(row) for secret in
+                   (item.upload_id, item.owner, item.client, str(item.complete_path)))
+
+
+def test_announced_rows_expire_and_room_projection_is_bounded():
+    waiting = {"name": "waiting.mp4", "size": 12, "audio": False, "queue": True}
+    expired = {"expired-owner": (19, [waiting]), "current-owner": (21, [waiting] * 50)}
+    rows = projection.room_transfers([], expired, 20, 100)
+    assert len(rows) == 24 and all(row["stage"] == "waiting" for row in rows)
+    assert len({row["id"] for row in rows}) == 24
+    assert "expired-owner" not in expired and "current-owner" in expired

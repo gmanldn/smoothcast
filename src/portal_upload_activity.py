@@ -1,5 +1,11 @@
-"""Pure LAN upload activity summaries for the desktop room card; split from ``portal_uploads``."""
+"""LAN upload activity and room projections; no file I/O or worker admission."""
 from __future__ import annotations
+
+import hashlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from portal_uploads import _Upload
 
 
 def _human_rate(value: int) -> str:
@@ -45,3 +51,127 @@ def stale_early_casts(casting: dict, *, now: float, busy: bool,
             continue
         stale.append(upload_id)
     return stale
+
+
+def _room_transfer_id(upload_id: str) -> str:
+    """Public correlation ID; never expose the private resumable-upload handle."""
+    return hashlib.sha256(("room-transfer:" + upload_id).encode()).hexdigest()[:24]
+
+
+def upload_summary(upload: _Upload, now: float) -> dict:
+    """Best-effort display only; never wait for a network chunk on GTK.
+
+    The immutable file identity and published, fsynced offset are safe to
+    sample independently. Capture the offset once so all displayed values
+    agree. Authoritative status, cancellation and mutations retain locks.
+    """
+    received = upload.received
+    committed = upload.committed
+    complete = (upload.complete_path is not None and upload.media_catalogued
+                and (upload.keep_partial or upload.directory_synced)
+                and (not upload.storage_only or upload.receipt_saved))
+    if complete:
+        phase = "complete"
+    elif upload.early_cast in {"requested", "active"}:
+        phase = "casting"
+    elif received >= upload.size:
+        phase = "finalizing"
+    else:
+        phase = "receiving"
+    elapsed = max(0.001, now - upload.created_at)
+    return {
+        "id": upload.upload_id, "name": upload.name, "size": upload.size,
+        "received": received, "committed": committed,
+        "complete": complete,
+        "client": upload.client, "phase": phase,
+        "percent": (100 * received // upload.size) if upload.size else 0,
+        "bytes_per_second": int(received / elapsed),
+    }
+
+
+def room_queue_receipts(uploads, queue_ids: set[str]) -> dict[str, dict]:
+    """Historical accepted, durable upload facts for exact queue identities.
+
+    No filesystem work, private upload handle, owner or path in the result.
+    The existing saved receipt is recovered on bounce; this is not a new
+    assertion that the underlying file is currently reachable.
+    """
+    if not queue_ids:
+        return {}
+    from queue_metadata import portal_queue_id
+    receipts = {}
+    for upload in uploads:
+        path = upload.complete_path
+        if (path is None or upload.cancelled or not upload.cast_submitted
+                or not upload.receipt_saved or not upload.media_catalogued
+                or not upload.directory_synced or upload.committed != upload.size):
+            continue
+        queue_id = portal_queue_id(str(path))
+        if queue_id in queue_ids:
+            receipts[queue_id] = {
+                "stage": "ready", "size": upload.size,
+                "received": upload.size, "committed": upload.committed,
+                "kind": "audio" if upload.audio_only else "video",
+                "source": "Upload → room",
+            }
+    return receipts
+
+
+def room_transfers(uploads, announced, now: float, partial_ttl: float) -> list[dict]:
+    """Authenticated room projection of submitted, not-yet-delivered media.
+
+    Never expose the upload handle, owner, IP, path or target consent token.
+    Read published offsets without waiting on a network writer's file lock.
+    Completed accepted actions belong to the actual queue/playback status.
+    """
+    rows = []
+    for upload in reversed(uploads):
+        if upload.cancelled or upload.storage_only or (upload.cast_submitted and upload.receipt_saved):
+            continue
+        receipt_pending = upload.cast_submitted and not upload.receipt_saved
+        if now - upload.last_at > partial_ttl and not receipt_pending and not upload.dispatch_pending:
+            continue
+        received = upload.received
+        if receipt_pending:
+            stage = "receipt_pending"
+        elif upload.dispatch_pending:
+            stage = "submitting"
+        elif upload.early_cast in {"requested", "active"} and received < upload.size:
+            stage = "buffering"
+        elif received >= upload.size:
+            stage = ("verifying" if not upload.directory_synced or not upload.media_catalogued
+                     else "awaiting_acceptance")
+        else:
+            stage = "receiving"
+        rows.append({
+            "id": _room_transfer_id(upload.upload_id),
+            "title": upload.name,
+            "media_kind": "audio" if upload.audio_only else "video",
+            "received": received,
+            "committed": min(received, upload.committed),
+            "size": upload.size,
+            "intent": "queue" if upload.queue_only else "cast",
+            "stage": stage,
+            **({"batch_index": upload.batch_index, "batch_total": upload.batch_total}
+               if upload.batch_total > 1 else {}),
+        })
+        if len(rows) >= 24:
+            break
+    rows = list(reversed(rows))
+    for owner_key, (expires, held) in list(announced.items()):
+        if expires < now:
+            announced.pop(owner_key, None)
+            continue
+        for index, row in enumerate(held):
+            if len(rows) >= 24:
+                break
+            rows.append({
+                "id": hashlib.sha256(f"room-wait:{owner_key}:{index}:{row['name']}".encode()).hexdigest()[:24],
+                "title": row["name"],
+                "media_kind": "audio" if row["audio"] else "video",
+                "received": 0,
+                "size": row["size"],
+                "intent": "queue" if (row["queue"] or row["audio"]) else "cast",
+                "stage": "waiting",
+            })
+    return rows
