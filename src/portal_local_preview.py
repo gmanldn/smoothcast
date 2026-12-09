@@ -85,7 +85,7 @@ root.addEventListener("keydown",event=>{
   if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
       event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
   const key=event.key.toLowerCase();
-  if(![" ","arrowleft","arrowright","m","f"].includes(key)&&!/^\\d$/.test(key))return;
+  if(![" ","arrowleft","arrowright","m","f"].includes(key)&&!/^[0-9]$/.test(key))return;
   event.preventDefault();event.stopPropagation();
   if(key===" "){if(!event.repeat){if(video.paused)void video.play().catch(()=>{});else video.pause()}}
   else if(key==="arrowleft")seekLocal(video.currentTime-10);
