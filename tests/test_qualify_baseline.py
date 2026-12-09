@@ -617,6 +617,9 @@ def test_strict_release_verdict_requires_each_named_job():
     assert set(qb.REQUIRED_JOBS) <= set(green)
     assert "Browser journeys (release evidence)" in green
     assert "Verify / Fake Cast reliability benchmark" in green
+    assert set(qb.PACKAGE_JOBS) <= set(green)
+    for platform in ("Linux", "macOS", "Windows UCRT64"):
+        assert any(job.endswith("PyInstaller / " + platform) for job in qb.PACKAGE_JOBS)
     assert qb.strict_required_failures(green) == []
     for job in green:
         missing = dict(green)
