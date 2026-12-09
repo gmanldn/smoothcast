@@ -146,13 +146,28 @@ def test_size_exactly_at_budget_fits():
     assert d.route == "must_complete_upload"
 
 
-def test_progressive_needs_startup_buffer_within_disk_budget():
+@pytest.mark.parametrize("budget", [1_000_000, 2_000_000, 3_000_000, 9_999_999])
+def test_progressive_needs_capacity_for_entire_staged_file(budget):
+    # Even a budget large enough for startup must fit the entire growing file.
     s = src(range_supported=False)
     c = cap(mesh_relay=False)
-    # startup buffer is 2_000_000 bytes; a 3 MB budget fits it but not the 10 MB file
-    assert plan(s=s, c=c, m=meas(disk_budget_bytes=3_000_000)).route == "progressive_ingest"
-    d = plan(s=s, c=c, m=meas(disk_budget_bytes=1_000_000))
-    assert (d.route, d.reasons) == ("refuse", ("no_feasible_route",))
+    d = plan(s=s, c=c, m=meas(disk_budget_bytes=budget))
+    assert (d.route, d.reasons, d.fallback) == ("refuse", ("no_feasible_route",), ())
+
+
+@pytest.mark.parametrize("budget", [0, 10_000_000, 10_000_001])
+def test_progressive_admitted_for_exact_fit_or_unmeasured_capacity(budget):
+    d = plan(s=src(range_supported=False), c=cap(mesh_relay=False),
+             m=meas(disk_budget_bytes=budget))
+    assert (d.route, d.required_buffer_bytes, d.fallback) == (
+        "progressive_ingest", 2_000_000, ("must_complete_upload",))
+
+
+@pytest.mark.parametrize("budget", [1_000_000, 3_000_000, 9_999_999])
+def test_insufficient_staging_capacity_excludes_only_staged_fallbacks(budget):
+    d = plan(m=meas(disk_budget_bytes=budget))
+    assert (d.route, d.fallback) == (
+        "direct_browser_range", ("direct_receiver_range", "mesh_range_relay"))
 
 
 def test_missing_if_range_adds_reason_before_route_reason():
