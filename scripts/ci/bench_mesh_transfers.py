@@ -816,7 +816,9 @@ def explain(report_path: Path) -> dict:
             "fallback": ("retried after injected disconnect"
                          if (summary.get("retransmitted") or 0) else "none used"),
             "invariants": run.get("invariants", []),
-            "regressions": run.get("baseline_regressions", [])})
+            "regressions": run.get("baseline_regressions", []),
+            "gate_failures": run.get("gate_failures", []),
+            "gate_coverage": run.get("gate_coverage", [])})
     return transfer_metrics.redact({"runs": runs, "machine": report.get("machine")})
 
 
@@ -841,6 +843,10 @@ def main() -> int:
                         help="publish each active-HLS segment this long after the previous one")
     parser.add_argument("--baseline", type=Path, help="compare against prior JSON report")
     parser.add_argument("--tolerance", type=float, default=.25)
+    parser.add_argument("--gate", action="store_true",
+                        help="apply the absolute latency/fairness gates (opt-in; see transfer_metrics)")
+    parser.add_argument("--trend", action="store_true",
+                        help="print one compact trend line per run to stderr for CI logs")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.explain:
@@ -915,12 +921,26 @@ def main() -> int:
             run["baseline_regressions"] = transfer_metrics.compare(old, run["summary"], args.tolerance) if old else []
             if old is None:
                 run["baseline_note"] = "no baseline run with the same size and configuration"
+    # Absolute gates are opt-in so the default smoke stays hardware-independent;
+    # the trend record is always emitted for CI logs and history (#573).
+    if args.gate:
+        for run in runs:
+            run["gate_failures"] = transfer_metrics.absolute_gate(run["summary"], run["size_label"])
+            run["gate_coverage"] = transfer_metrics.gate_coverage(run["summary"], run["size_label"])
+    report["gate"] = {"enabled": bool(args.gate), "fairness_min": transfer_metrics.FAIRNESS_MIN,
+                      "latency_p95_ms": dict(transfer_metrics.LATENCY_P95_MS)}
+    report["trend"] = [transfer_metrics.trend_line(run["scenario"], run["size_label"], run["summary"])
+                       for run in runs]
+    if args.trend:
+        for record in report["trend"]:
+            print("trend " + json.dumps(record, sort_keys=True), file=sys.stderr)
     output = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         args.output.write_text(output, encoding="utf-8")
     else:
         print(output, end="")
-    return int(any(run["invariants"] or run.get("baseline_regressions") for run in runs))
+    return int(any(run["invariants"] or run.get("baseline_regressions") or run.get("gate_failures")
+                   for run in runs))
 
 
 if __name__ == "__main__":

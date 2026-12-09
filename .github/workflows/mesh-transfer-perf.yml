@@ -37,7 +37,7 @@ jobs:
           --size "${{ github.event.inputs.size || '2m' }}"
           --rtt-ms "${{ github.event.inputs.rtt_ms || '1' }}"
           --bandwidth-mbps "${{ github.event.inputs.bandwidth_mbps || '100' }}"
-          --drop-first-upload --output mesh-transfer-report.json
+          --drop-first-upload --gate --trend --output mesh-transfer-report.json
       - name: Publish runner-labelled report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
