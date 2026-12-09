@@ -1125,8 +1125,16 @@ def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
         elapsed = now - stamp
         if 0 <= elapsed < (600 if previous.get("commit") == tip else 120):
             return False
-    write_private_json_atomic(receipt, {"commit": tip, "at": now})
+    write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid()})
     return True
+
+
+def release_unused_service_bounce(stage_root: Path, tip: str) -> None:
+    """Drop a claim only when this daemon could not request exit."""
+    receipt = stage_root / "service-bounce.json"
+    claimed = _read_json_object(receipt) or {}
+    if claimed.get("commit") == tip and claimed.get("pid") == os.getpid():
+        receipt.unlink(missing_ok=True)
 
 
 PREPARED_RECEIPT = "service-prepared.json"
