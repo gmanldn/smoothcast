@@ -239,3 +239,71 @@ def test_cancelled_large_artwork_never_retries(tmp_path, monkeypatch):
     assert art.resolve(FILM, None, lambda: bool(calls), cache=PreparedCoverCache(tmp_path),
                        fetch=lambda _: {"results": [row()]}, fetch_image=fetch_image) is None
     assert calls == [CANON]
+
+
+def test_almost_famous_bare_title_art_and_runtime_use_unique_release(tmp_path, monkeypatch):
+    from portal_cover_cache import PreparedCoverCache
+    from external_identity import external_title_query
+    from link_acquisition import _title_duration_result
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    query = external_title_query({"title": "Almost Famous"})
+    assert query == ("programme", "almost famous", 0, 0)
+    # Synthetic provider fixture, not a claim about the running stream's cut.
+    movie = {**row(), "trackName": "Almost Famous", "releaseDate": "2000-09-13",
+             "trackTimeMillis": 7320000}
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return [] if "tvmaze.com" in url else {"results": [movie]}
+
+    assert _title_duration_result(query, fetch, lambda: False) == 7320
+    cache = PreparedCoverCache(tmp_path)
+    assert art.resolve(query, None, lambda: False, cache=cache, fetch=fetch,
+                       fetch_image=lambda _: JPEG) == pc.Art(JPEG, "image/jpeg")
+    calls.clear()
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=lambda _: pytest.fail("cached")) == pc.Art(JPEG, "image/jpeg")
+    assert calls == []
+    for other in ({**movie, "releaseDate": "2024-01-01"},
+                  {**movie, "trackTimeMillis": 9600000},
+                  {**movie, "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")},
+                  {**movie, "releaseDate": None}):
+        assert art.catalogue_url(query, lambda url: [] if "tvmaze.com" in url else
+                                 {"results": [movie, other]}, lambda: False) is None
+    assert art.catalogue_url(query, lambda _: [{"show": {"name": "Almost Famous"}}],
+                             lambda: False) is None
+
+
+def test_almost_famous_bare_title_art_reaches_headless_cover_bridge(monkeypatch):
+    from headless_external import ExternalPlayback
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+
+    model = ExternalPlayback(cfg=lambda: {"external_title_duration_lookup": False,
+                                          "external_duration_lookup": False})
+    model.observe("TV", {"player_state": "PLAYING", "display_name": "Default Media Receiver",
+                         "app_id": "A123", "media_session_id": 1, "content_id": "opaque",
+                         "current_time": 10.0, "stream_type": "BUFFERED",
+                         "media_metadata": {"title": "Almost Famous"}}, ours=False)
+    host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+    jobs = []
+    bridge = pc.CoverBridge(lambda _: pytest.fail("wrong lane"))
+    host._portal = SimpleNamespace(server=SimpleNamespace(cover_bridge=bridge))
+    monkeypatch.setattr(host, "_preview_submit", lambda work, lane: jobs.append(work))
+
+    def resolve(query, provider, cancelled):
+        assert query == ("programme", "almost famous", 0, 0)
+        return pc.Art(JPEG, "image/jpeg")
+
+    monkeypatch.setattr(art, "resolve", resolve)
+    doc = {"external": model.snapshot()}
+    host._publish_preview(doc, None)
+    token = doc["cover_id"]
+    assert token and len(jobs) == 1
+    jobs.pop()()
+    assert bridge.request(token) == pc.Art(JPEG, "image/jpeg")
+    host.cfg["external_title_duration_lookup"] = False
+    host._publish_preview(doc, None)
+    assert doc["cover_id"] is None and not bridge.current(token)
