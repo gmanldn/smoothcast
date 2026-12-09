@@ -23,6 +23,9 @@ JS = r"""(function(){
       return;
     }
     if(d.state!=="restarting"&&!rolling)rolloverAttempted=false;
+    // Every branch whose control fires a manual check must acknowledge the click;
+    // one shared bounded window keeps the label honest after it ends (#3987).
+    const manualChecking=Date.now()<checkShown;
     const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
     {const id=d.display_identity||{},ver=typeof id.version==="string"&&id.version?id.version:null,rev=typeof id.revision==="string"&&/^[0-9a-f]{7,40}$/i.test(id.revision)?id.revision.slice(0,7):null;
       window.scNoteRecovery?.({version:ver?(ver.startsWith("v")?ver:"v"+ver):null,build:rev,update:d.state==="restarting"?"restarting":null,
@@ -49,10 +52,13 @@ JS = r"""(function(){
     // The installed supervisor already retries at idle. A host may request
     // a fresh check, but cannot bypass the playback/transfer fence here.
     else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
-      btn.hidden=false;btn.disabled=busy||!d.can_start;btn.dataset.updateReady="queued";
+      // "Update ready — recheck" still fires a manual check: without this window the
+      // label never changed, so a click looked like it did nothing (#3987).
+      btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.dataset.updateReady="queued";
       if(d.can_start)btn.dataset.updateAction="check";
       const detail=d.message||"Applies automatically when the room is ready";
-      name(d.can_start?"Update ready — recheck":"Update ready",detail);
+      name(manualChecking?"Checking updates…":(d.can_start?"Update ready — recheck":"Update ready"),
+           manualChecking?"Asking the host for a fresh check":detail);
       btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
       if(line)line.hidden=true;
     }
@@ -65,12 +71,8 @@ JS = r"""(function(){
       btn.hidden=false;btn.disabled=true;btn.textContent="Checking updates…";
     }
     else if(d.can_start&&h?.action==="check"){
-      // A manual check must be visibly acknowledged (#3987): hold the pending
-      // label for its bounded window, then reveal the settled result. Without
-      // this the label snapped straight back, so a click looked like a no-op.
-      const pending=Date.now()<checkShown;
-      btn.hidden=false;btn.disabled=busy||pending;
-      btn.textContent=pending?"Checking updates…":h.action_label||"Check for updates";btn.dataset.updateAction="check";
+      btn.hidden=false;btn.disabled=busy||manualChecking;
+      btn.textContent=manualChecking?"Checking updates…":h.action_label||"Check for updates";btn.dataset.updateAction="check";
     }
     else btn.hidden=true;
     // Move routine state and full diagnostic copy into the header control.
@@ -82,7 +84,7 @@ JS = r"""(function(){
     }
     if(d.state==="current"){
       const restart=runtimeStale||inst?.available&&inst.restart_needed;
-      const pending=!restart&&Date.now()<checkShown;
+      const pending=!restart&&manualChecking;
       btn.dataset.statusDetail=restart?"Restart needed":pending?"Checking…":tone==="warn"?"See details":"Up to date";
       btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
     }

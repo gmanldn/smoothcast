@@ -673,3 +673,43 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stderr
 
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_queued_recheck_acknowledges_the_click_instead_of_looking_dead():
+    """The prepared-update recheck must show it did something (#3987).
+
+    "Update ready — recheck" fires a real manual check, but the label used to be
+    re-set to the same words before the request could paint, so a click on the
+    control the host sees after every prepared update looked like a no-op.
+    """
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    script = r"""
+const base={ok:true,can_start:true,home:{state:"deferred",headline:"Update prepared",action:"check"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  const queued={state:"deferred",needs_restart:true,auto_restart:true};
+  await tick(queued);
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.dataset.updateReady,"queued");
+  assert.equal(btn.disabled,false);
+  // The click is acknowledged before the request resolves.
+  applied={ok:true};
+  const click=btn.click();
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  await click;
+  // Still a recheck command, never an apply, and the acknowledgement is held.
+  assert.deepEqual(sent,[{action:"check"}]);
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateReady,"queued");
+  // The queued label returns once the bounded window ends.
+  await tick(queued);
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.disabled,false);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
