@@ -61,10 +61,13 @@ class HeadlessPreviewMixin:
 
             policy = ExternalLookupSettings.from_config(self.cfg)
             title = external.get("title") or "External stream"
-            query = external_title_query({"title": title}) if policy.title else None
+            query = (external["catalogue_identity"] if "catalogue_identity" in external
+                     else external_title_query({"title": title})) if policy.title else None
             # YouTube thumbnails have their own consent gate; never search a film
             # catalogue using the title of an identified public video.
-            is_video = bool(url and url.startswith("https://i.ytimg.com/"))
+            acquisition = external.get("acquisition") or {}
+            is_video = bool((url and url.startswith("https://i.ytimg.com/"))
+                            or acquisition.get("youtube_id"))
             if is_video:
                 query = None
             if not (policy.video if is_video else policy.title):
@@ -77,6 +80,8 @@ class HeadlessPreviewMixin:
                 url = None
             if url or query:
                 display, year = portal_cover.parse_title(title)
+                if query and query[0] == "film":
+                    year = query[2]
                 cover = portal_cover.ExternalCover(url or "", display, year,
                                                   external.get("receiver") or "", query)
         preview = getattr(server, "preview_bridge", None)
