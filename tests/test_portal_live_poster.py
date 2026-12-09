@@ -450,7 +450,7 @@ def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
                     else:
                         request.fulfill(json={"ok": True, "generation": generation,
                                               "mime": "video/not-supported" if mode == "unsupported_mime" else "video/mp4"})
-                elif "&rendition=" in url:
+                elif "&rendition=" in url or ("&generation=" in url and mode.startswith("paused_")):
                     span = portal_media.parse_range(request.request.headers.get("range"), len(media))
                     if span is None:
                         request.fulfill(content_type="video/mp4", body=media,
@@ -461,7 +461,7 @@ def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
                                         headers={"Accept-Ranges": "bytes",
                                                  "Content-Range": f"bytes {first}-{last}/{len(media)}"})
                 elif "&generation=" in url:
-                    request.fulfill(content_type="video/mp4", body=media if mode.startswith("paused_") else b"not a valid video", headers={"Accept-Ranges": "bytes"})
+                    request.fulfill(content_type="video/mp4", body=b"not a valid video")
                 else:
                     request.abort()
 
