@@ -1,7 +1,7 @@
 # Agent testing and safety — never focus the user's desktop
 
-**Non-negotiable:** routine tests must not launch SmoothCast, steal focus, alter
-GNOME dock pins, discover/control the user's TV, or touch real media. Never use
+**Non-negotiable:** routine tests never launch SmoothCast, steal focus, alter
+GNOME pins, discover/control the user's TV or touch real media. Never use
 `gtk-launch`, `./smoothcast` (except `--version`), plain
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
@@ -25,12 +25,11 @@ fresh same-SHA runtime, failure recovery, exact live SHA, restore scheduler.
 Isolated Linux/macOS/Windows fixtures only; never clean the user's install.
 Mocks are not native proof.
 
-**Setup import boundary (#690):** run
+**Setup import boundary (#690):**
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
-after changing bootstrap or installed-service imports. The auto-update systemd
-unit sets its install root as `WorkingDirectory` and uses relative
-`PYTHONPATH=setup:src`; keep that boundary in the unit generator instead of
-adding `sys.path` mutations to setup modules.
+after bootstrap/installed-service import changes. Keep install-root
+`WorkingDirectory` and relative `PYTHONPATH=setup:src` in the auto-update
+systemd unit generator; no `sys.path` mutations in setup modules.
 
 `develop-regressions.yml` runs the portable suite on Linux, macOS and Windows
 for selected heads; GitHub keeps the newest pending run per ref, so superseded
@@ -98,8 +97,8 @@ never suppresses install failures. Offline tests in
 apt/sudo from pytest**; inspect the installer separately from playback on failure.
 
 
-**Per-feature test notes** (network diagnosis, installed artifact, preflight,
-screenshot, process identity, cache privacy): [TESTING.md](../TESTING.md#per-feature-test-notes).
+**Feature test notes** (network, installed artifact, preflight, screenshots,
+process identity, cache privacy): [TESTING.md](../TESTING.md#per-feature-test-notes).
 **No P0 waits on hardware:** acceptance uses fakes/loopback/emulation; real-device
 evidence is recorded UNVERIFIED and tracked only in #208, never blocking.
 
@@ -141,4 +140,4 @@ serve an **external room source** to a TV/speaker. Never stop, restart or starve
 
 [Live-node constraints](../TESTING.md#live-node-verification-and-host-constraints): staging policy, restart audit, earlyoom warning.
 
-A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).
+Queued PR "CONFLICTING" is expected; rebase only on coordinator request ([COORDINATION](../COORDINATION.md)).
