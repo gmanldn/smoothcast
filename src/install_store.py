@@ -144,7 +144,7 @@ def _connect(path: Path) -> sqlite3.Connection:
         # busy policy (including commit in rollback-journal mode).
         connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         return connection
-    except BaseException:
+    except BaseException:  # noqa: BLE001 - close partially opened connection even on interruption, then re-raise
         connection.close()
         raise
 

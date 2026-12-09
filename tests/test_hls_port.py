@@ -187,7 +187,7 @@ class PortHelperTests(unittest.TestCase):
         self.assertEqual(probe(mine), (True, IP, 4242))
         self.assertEqual(probe(None), (True, None, 4242))  # predates the root header
         foreign = probe(server.root_fingerprint(Path("/somewhere/else")))
-        self.assertEqual(foreign, (True, None, 4242))
+        self.assertEqual(foreign, (True, None, None))
         self.assertNotEqual(mine, server.root_fingerprint(Path("/somewhere/else")))
 
 
@@ -288,6 +288,19 @@ class PortSelectionTests(unittest.TestCase):
                 self.assertEqual(session.port, 8768)
                 command = popen.call_args.args[0]
                 self.assertEqual(command[command.index("--port") + 1], "8768")
+
+    def test_explicit_foreign_cache_root_never_reaches_pid_replacement(self):
+        # A recognised foreign listener must never reach PID replacement.
+        with (mock.patch.object(streamer, "_pid_is_ours", return_value=True) as owns,
+              mock.patch.object(streamer, "_terminate_pid") as terminate):
+            session, popen, error = self.start(open_ports={8767},
+                                               healthy={8767: (None, None)})
+        self.assertIsNone(error)
+        self.assertEqual(session.port, 8768)
+        owns.assert_not_called()
+        terminate.assert_not_called()
+        popen.assert_called_once()
+
 
     def test_every_port_taken_gives_a_clear_error_and_starts_nothing(self):
         everything = set(range(streamer.PORT, streamer.PORT + streamer.FALLBACK_PORTS))

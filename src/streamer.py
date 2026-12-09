@@ -1464,8 +1464,12 @@ def _server_probe(port: int = PORT, *, deadline: float | None = None
         bound = response.getheader("X-SmoothCast-Bind") if body == hls_server.HEALTH_BODY else None
         root = response.getheader("X-SmoothCast-Root")
         if root != hls_server.root_fingerprint(ROOT):
-            # Another profile's server (or one too old to say which cache it
-            # serves): never reuse it, it may serve a different directory.
+            # A foreign profile is neither reusable nor replaceable. Even an
+            # identical live server script may belong to another active room.
+            if root:
+                return True, None, None
+            # A legacy server has no root header: keep the existing verified
+            # process-identity replacement path, but never reuse its listener.
             bound = None
         return True, bound, int(pid) if pid.isdigit() else None
     except (OSError, ValueError, HTTPException):
@@ -1961,7 +1965,7 @@ class Session:
             if bound is not None and (bind_ip is None or bound == bind_ip):
                 self.port = port
                 return  # Verified compatible server left alive by keep-streaming.
-            if not _pid_is_ours(pid, "server"):
+            if pid is None or not _pid_is_ours(pid, "server"):
                 # Another SmoothCast install or profile serves here and we
                 # cannot prove ownership: never signal it, fall back instead.
                 busy.append(port)
