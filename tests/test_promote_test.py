@@ -125,7 +125,7 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert '--cadence' in text
     assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
     assert "recovery-dispatch:" not in text
-    assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark]" in text
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]" in text
     assert "-f continuation=true" in text
     assert text.count("group: smoothcast-test-promotion-writer") == 2
     assert text.count("queue: max") == 2
@@ -485,6 +485,20 @@ def test_incomplete_report_never_attempts_a_promotion_or_runs_on_idle_ticks():
     assert "exit 1" in report
     assert "cancel-in-progress: false" in text
 
+
+
+def test_outcome_record_is_separate_from_retry_marker_and_branch_writes():
+    text = workflow("qualify-test.yml")
+    record = text.split("\n  record-outcome:\n", 1)[1].split("\n  # A push", 1)[0]
+    assert "needs.plan.outputs.qualify == 'true'" in record
+    assert "needs.promote.result ==" not in record
+    assert "needs.promote.outputs.promoted" in record
+    assert "needs.promote.outputs.red_recorded" in record
+    assert "needs.report-incomplete.result" in record
+    assert "GITHUB_RUN_ATTEMPT" in record
+    assert "qualification-outcome-${{ github.sha }}-${{ github.run_attempt }}" in record
+    assert "SC_PATCH_TOKEN" not in record and "promote_test.py" not in record
+    assert "if-no-files-found: error" in record
 
 
 def test_promotion_red_receipt_is_only_written_after_successful_reporting():

@@ -61,7 +61,7 @@ installed-update prerequisites. See [details](UPDATE_ARCHITECTURE.md).
 
 Every pushed develop head runs [Develop regression gate](../.github/workflows/develop-regressions.yml).
 A cheap classify step checks the cumulative unqualified version history and
-classifies the same range. The full Linux/macOS/Windows suite and Windows artifact qualification
+classifies the same range. The full Linux/macOS/Windows suite and native package qualification
 run only within the scheduled qualification workflow. A per-push gate
 whose cumulative unqualified range changes MAJOR or MINOR records a deferred
 (non-green) deployment verdict, even if the tip is a PATCH. The protected
@@ -100,11 +100,14 @@ gates, delays or reverts a `develop` push:
   bulk delivery notices require actual test advancement. Browser-specific
   receipts are evaluated after browser evidence finishes. Strict 2.7 release
   qualification and atomic non-forced test fast-forward remain unchanged.
+  Each completed, admitted, non-cancelled attempt records its exact SHA, attempt,
+  lane results and promotion outputs in a separate outcome artifact. It never
+  authorises promotion or replaces the incomplete-attempt retry marker.
   GitHub event admission can lag the latest head; the continuation refreshes it
   between cycles, never substitutes a new SHA into an existing run.
 - **Every required lane runs.** During 2.6.x preparation and 2.7.x release qualification, strict exact-SHA qualification is forced by the workflow; the baseline-relative policy below is historical/general staging context and cannot override strict mode (#4787). The cycle forces the
   regression gate above for every release class (three-OS suite, version
-  history, Windows artifact) and the full
+  history, native Linux/macOS/Windows packages and Windows MSI/Wine lifecycle) and the full
   [Verify](../.github/workflows/verify.yml) lane. A skipped or cancelled lane
   never promotes. A failed lane promotes only when its JUnit failing test ids are
   a subset of `docs/test-baseline.json` at the current `test` tip, per job
