@@ -279,34 +279,40 @@ class MeshService:
         loop.start()
         loop.call_soon_threadsafe(self._start_components)
 
-    def _thread_prober(self, item: mv.Discovered, done: Callable[[mv.ProbeResult], None]) -> None:
-        """Run a bounded TCP probe in this service generation's task runtime."""
+    def _thread_prober(self, item: mv.Discovered,
+                       done: Callable[[mv.ProbeOutcome], None]) -> Future | None:
+        """Run a bounded TCP probe; retain terminal evidence if delivery is refused."""
         loop = self._loop
         runtime = self._probe_runtime
         if loop is None or runtime is None:
-            # The observer owns a probe slot until ``done`` fires; a stopped
-            # generation must release it rather than leaving it occupied.
-            done((False, None, "no_route"))
-            return
+            done(None)
+            return None
         scope = runtime.scope(deadline=mv.PROBE_TIMEOUT_S + 0.5)
 
-        def work(scope: task_runtime.Scope) -> None:
-            result: mv.ProbeResult = (False, None, "no_route")
+        def work(scope: task_runtime.Scope) -> mv.ProbeOutcome:
             try:
-                if item.probe is not None:
-                    result = mv.connect_probe(*item.probe)
-            except Exception:  # noqa: BLE001 - a failed probe reports no result
+                result = mv.connect_probe(*item.probe) if item.probe is not None else None
+            except Exception:  # noqa: BLE001 - unexpected failure is not reachability evidence
                 error_log.log_throttled("Mesh probe failed", "Mesh probe failed", code="network.mesh_cleanup_failed")
-            if not scope.cancelled and self._loop is loop:
-                def deliver() -> None:
-                    if not scope.cancelled and self._loop is loop and self.state == "running":
-                        done(result)
+                return None
+            return None if scope.cancelled else result
+
+        future = runtime.submit("network", scope, work)
+        if future is None:
+            done(None)
+            return None
+
+        def finished(completed: Future) -> None:
+            def deliver() -> None:
+                if self._loop is loop and self.state == "running":
+                    done(mv.probe_future_result(completed))
+            if self._loop is loop:
+                # On refusal the observer still owns the future and reaps it
+                # during its next existing probe round.
                 loop.call_soon_threadsafe(deliver)
 
-        if runtime.submit("network", scope, work) is None:
-            # Admission refused (runtime closed or scope cancelled). Release the
-            # observer's slot on this thread; no worker will ever call ``done``.
-            done((False, None, "no_route"))
+        future.add_done_callback(finished)
+        return future
 
     def _probe_round_now(self) -> None:
         """Run a probe round immediately (tests and the Refresh action)."""
