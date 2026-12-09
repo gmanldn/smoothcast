@@ -285,6 +285,10 @@ function nowPlayingTitle(title){const text=String(title||"");
   if(episode&&episode[1].includes(".")){const name=episode[4].slice(1).replace(/\./g," ");return episode[1].replace(/\./g," ")+" · S"+episode[2]+" E"+episode[3]+(name?" · "+name:"")}
   const film=/^(.+?)\.\(?((?:19|20)\d{2})\)?\.(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip|REPACK|PROPER|RERIP|UHD)(?:[.\s-]|$)/i.exec(text);
   if(film&&/^[^.\s]/.test(film[1]))return film[1].replace(/\./g," ")+" ("+film[2]+")";
+  // A bracketed technical tag is also release syntax; do not strip ordinary subtitles.
+  // The original sender label remains available in the tooltip and technical details.
+  const bracketed=/^(.+?)[ ._]+\(?((?:19|20)\d{2})\)?[ ._]+(?:\[(?:480p|576p|720p|1080p|2160p|4320p|4k|WEB[- ._]?DL|WEB[- ._]?Rip|Blu[- ._]?Ray|HDTV|DVDRip|HEVC|x26[45])\]|\((?:480p|576p|720p|1080p|2160p|4320p|4k|WEB[- ._]?DL|WEB[- ._]?Rip|Blu[- ._]?Ray|HDTV|DVDRip|HEVC|x26[45])\))(?:[.\s_-]|$)/i.exec(text);
+  if(bracketed&&!/[\/\\@]|:(?!\s)/.test(text)&&!/\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered|bootleg[ ._-]+cut)\b|[\[(]\s*bootleg\s*[\])]/i.test(text))return bracketed[1].replace(/[._]+/g," ").trim()+" ("+bracketed[2]+")";
   const release=/^(.+?)[ ._]+\(?((?:19|20)\d{2})\)?[ ._]+(?:\d{3,4}p|WEB(?:Rip|-DL)|HDTV|BluRay|BDRip|DVDRip|HDRip)(?:[.\s_-]|$)/i.exec(text);
   return release?release[1].replace(/[._]+/g," ").trim()+" ("+release[2]+")":text}
 // Live card view (#2076): an EXTERNAL cast (another app on the receiver) drives the same
