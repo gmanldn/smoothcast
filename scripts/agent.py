@@ -1993,7 +1993,9 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
-def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()) -> list[tuple[str, list[str]]]:
+def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
+                skip: list[str] = ()) -> list[tuple[str, list[str]]]:
+    """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
     py = [f for f in changed if f.endswith(".py") and (ROOT / f).exists()]
     steps: list[tuple[str, list[str]]] = []
     if py:
@@ -2001,8 +2003,9 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
         steps.append(("ruff", ["ruff", "check", *py]))
     if any(f in mypy_gated() for f in changed):
         steps.append(("mypy", ["mypy"]))
-    chosen = tests_for(changed, tests)
-    chosen += [t for t in extra if t not in chosen]
+    skipped = set(skip)
+    chosen = [t for t in tests_for(changed, tests) if t not in skipped]
+    chosen += [t for t in extra if t not in chosen and t not in skipped]
     if chosen:
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
@@ -3215,7 +3218,14 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
             if note:
                 print(f"  {note}")
-            for label, cmd in plan_checks(changed, tests, near):
+            selected = tests_for(changed, tests)
+            selected += [t for t in near if t not in selected]
+            proven, to_run, reuse_note = ship_impact.reuse(selected)
+            if reuse_note:
+                print(f"  {reuse_note}")
+            if proven and not to_run:
+                print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
+            for label, cmd in plan_checks(changed, tests, near, skip=proven):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd)
                 if res is None:
@@ -3229,6 +3239,12 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                     continue
                 print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} "
                       f"({time.time() - started:.1f}s)")
+                if res.returncode == 0 and label.startswith("pytest"):
+                    # run_headless_check runs every file in its own process, so an exit of
+                    # zero proves each one: remember them for the next slice (#4943).
+                    remembered = ship_impact.record_passes([t for t in cmd if _TEST_FILE.match(t)])
+                    if remembered:
+                        print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:
                     ids = failing_ids(res.stdout)
                     verdicts = (attribute_failures(ids, res.stdout)
