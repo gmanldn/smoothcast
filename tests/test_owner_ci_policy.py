@@ -48,6 +48,8 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor \"$candidate\" \"$GITHUB_SHA\"", text)
         self.assertIn('checked="$anchor"', text)
         self.assertIn('test "$WINDOWS_ARTIFACT" = success', text)
+        self.assertIn("windows_only: false\n      qualification: true", text)
+        self.assertIn("Native artifact qualification (Linux, macOS, Windows and Wine)", text)
         self.assertIn("if: always()", text)
         self.assertIn('test "$PORTABLE" = success', text)
         self.assertIn("needs: [classify, portable, windows-artifact]", text)
