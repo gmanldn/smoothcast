@@ -293,7 +293,9 @@ def test_restart_free_staged_candidate_does_not_raise_offline_restart_flag(monke
                         candidate="b" * 40, staged_commit="b" * 40,
                         checks_enabled=True, phase="staged", pinned=True,
                         qualified=True, restart_scope="none")
-    monkeypatch.setattr(update_facts, "facts_for_preferences", lambda *a, **kw: facts)
+    from dataclasses import replace
+    monkeypatch.setattr(update_facts, "facts_for_preferences",
+                        lambda *a, **kw: replace(facts, playing=kw["playing"]))
     for playing in (False, True):
         status = pui.install_status({}, "/unused", playing=playing)
         assert status["available"] and status["state"] == "settlement_pending"
