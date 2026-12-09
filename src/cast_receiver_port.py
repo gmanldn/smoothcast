@@ -59,6 +59,7 @@ class CastReceiverPort:
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
         self._load_cancel = threading.Event()
+        self._cancelled_load_stopped = False
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
 
     # -- connection -------------------------------------------------------
@@ -120,6 +121,7 @@ class CastReceiverPort:
         """The owner accepted a play whose LOAD runs on a worker: hold transport commands
         until it settles, so an immediate pause is ordered after the LOAD, not refused."""
         self._load_cancel.clear()
+        self._cancelled_load_stopped = False
         self._loaded.clear()
 
     def cancel_load(self) -> None:
@@ -181,6 +183,9 @@ class CastReceiverPort:
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
             if session is not None:
+                if cancel is not None and cancel.is_set():
+                    self._cancelled_load_stopped = (
+                        getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
             return False
         state = getattr(session, "state", None)
@@ -316,9 +321,11 @@ class CastReceiverPort:
         if self._load_cancel.is_set():
             # A cancelled LOAD may have reached the receiver before its
             # confirmation failed. The engine attempts exact-URL cleanup.
-            # Without a confirmed session, never send an additional blind STOP
-            # or claim shutdown succeeded.
-            return False
+            # Reuse only the actual owned STOP acknowledgement from this
+            # cancelled generation. Never send another blind STOP.
+            accepted = self._cancelled_load_stopped
+            self._cancelled_load_stopped = False
+            return accepted
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
