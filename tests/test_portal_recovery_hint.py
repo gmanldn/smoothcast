@@ -97,3 +97,63 @@ def test_recovery_hint_is_throttled_private_and_drives_the_strip_in_node():
     script = HARNESS + BLOCK + SCENARIO.replace("__RECOVERY_TAIL__", "let statusFailures=1;"+tail)
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout
+
+
+NOTICE_SCENARIO = r"""
+let stalePage=false,statusFailures=1;
+const errors=[];
+function showError(id,message){errors.push([id,message])}
+$("dashboard").hidden=false;
+window.scBootPending=()=>false;
+// Short loss must not raise a global notice or replace the room.
+reportRoomInterruption("","temporary");
+assert.equal($("recoveryStrip").hidden,true);
+assert.deepEqual(errors,[]);
+const first=timers.at(-1);
+assert.equal(first[0],now+6000);
+now+=4000;
+reportRoomInterruption("busy","retrying");
+assert.equal(timers.at(-1),first,"repeat failure must not extend the grace period");
+statusFailures=0;
+renderRecoveryStrip(true);
+now=first[0];first[1]();
+assert.equal($("recoveryStrip").hidden,true);
+assert.deepEqual(errors,[]);
+// A real outage escalates at the deadline with the latest known reason.
+statusFailures=1;
+reportRoomInterruption("","unreachable");
+const second=timers.at(-1);
+now+=4000;reportRoomInterruption("busy","host busy");
+now=second[0];second[1]();
+assert.equal($("recoveryStrip").hidden,false);
+assert.match($("recoveryLine").textContent,/^Updates are busy/);
+assert.deepEqual(errors,[["errorDash","host busy"]]);
+renderRecoveryStrip(true);
+// A delayed callback must never publish into another authenticated room.
+reportRoomInterruption("","old session");
+const old=timers.at(-1);csrf="replacement";
+now=old[0];old[1]();
+assert.equal($("recoveryStrip").hidden,true);
+assert.equal(errors.length,1);
+// A stale-page reload fence is not bypassed by a pending notification.
+reportRoomInterruption("","old build");
+const build=timers.at(-1);stalePage=true;
+now=build[0];build[1]();
+assert.equal($("recoveryStrip").hidden,true);
+assert.equal(errors.length,1);
+stalePage=false;
+// Initial connection still shows recovery help immediately.
+$("dashboard").hidden=true;
+reportRoomInterruption("","initial connection");
+assert.equal($("recoveryStrip").hidden,false);
+assert.equal($("recoveryStrip").parentNode,$("scBoot"));
+assert.deepEqual(errors.at(-1),["errorDash","initial connection"]);
+console.log("ok");
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_short_mesh_handoff_is_silent_but_sustained_failure_is_visible():
+    result = subprocess.run(["node", "-e", HARNESS + BLOCK + NOTICE_SCENARIO],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout
