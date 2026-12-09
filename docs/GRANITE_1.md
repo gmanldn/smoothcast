@@ -47,6 +47,39 @@ regressions are engineering aspirations, never unsupported claims.
    and closure under the existing rules. Do not hold a lease waiting for
    optional CI. No change to release authority.
 
+## Preserve our engineering knowledge
+
+Owner directive, 9 December 2026: human product judgement and agent implementation
+work in tandem. Challenge decisions (including existing ones) with specific
+evidence and a better alternative; do not silently override owner decisions.
+Dogfooding is an input to engineering, not a substitute for a regression test.
+Treat even small UX irritations as opportunities to make quality cumulative.
+
+- For a material architectural or product-contract decision, record its owner,
+  date, issue, context, chosen design, alternatives rejected and why, affected
+  invariants, trade-offs, migration/rollback and named verification. Extend the
+  existing authoritative subsystem document or decision issue rather than
+  duplicating the same contract in a new document. Superseding decisions link
+  the old decision and explicitly identify what changed and what must remain.
+- At handover, record exact source SHA, evidence actually run, preserved
+  behaviour, outstanding checks, intentional exceptions and next action.
+  Repository documents, issues and executable tests are authoritative;
+  conversation summaries are useful context, not engineering evidence.
+- For every defect or feature, consider whether the underlying design can be
+  simplified. Record concrete technical debt with impact, ownership and
+  acceptance; retire it in bounded slices rather than letting it silently
+  accumulate. Do not equate lines changed, tokens consumed or feature counts
+  with quality. Measure user-visible latency, resource use and reliability.
+- For Live and other primary journeys, review the actual interaction, wording,
+  focus order, responsive geometry and recovery states, not only component
+  existence. Preserve explicit local/device ownership and consent. Compare
+  competing designs against observable outcomes, not unverified superiority.
+- Use the [test-impact declaration preflight](TEST_IMPACT.md) to structure
+  test decisions. The test policy and the validation of evidence are different
+  from qualification. The preflight is initially opt-in for rollout; the
+  existing serial coordinator, identity checks, rolling activation and exact-SHA
+  promotion rules are unchanged.
+
 ## The one-way ratchet
 
 Never delete, weaken, skip, xfail, silently relax a limit, shrink a coverage
