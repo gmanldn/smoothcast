@@ -317,9 +317,12 @@ class Replicator:
                       if not link.inflight and link.timer is None
                       and (link.want_sync or link.want_push) and link.next_ok <= now),
                      key=lambda link: (link.next_ok, link.node_id))
-        for link in due[:MAX_RECOVERED_LINKS_PER_REPAIR]:
+        recovered = due[:MAX_RECOVERED_LINKS_PER_REPAIR]
+        for link in recovered:
             self._pump(link)
-        peers = self._membership.members()
+        recovered_ids = {link.node_id for link in recovered}
+        peers = [member for member in self._membership.members()
+                 if member.node_id not in recovered_ids]
         if peers:
             member = self._rng.choice(peers)
             link = self._link(member.node_id)
