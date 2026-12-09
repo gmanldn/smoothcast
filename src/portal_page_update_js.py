@@ -173,7 +173,7 @@ JS = r"""(function(){
         if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand()}
         const s=await post("/api/update",{action:"stash_update",confirmed:true});
         if(s?.ok!==true||s.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
-        btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
+        btn.textContent="Restarting…";btn.title=s.message||"Restarting SmoothCast…";
         rollOver();return;
       }
       let d=await post("/api/update",{});
@@ -181,7 +181,7 @@ JS = r"""(function(){
       if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
       if(d?.ok!==true||d.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
       btn.textContent="Restarting…";
-      showError("errorDash",d.message||"Restarting SmoothCast…");
+      btn.title=d.message||"Restarting SmoothCast…";
       rollOver();
     }catch(e){
       showError("errorDash",e.message);
