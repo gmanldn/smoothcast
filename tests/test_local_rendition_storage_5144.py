@@ -135,15 +135,27 @@ def test_storage_failure_is_reported_and_retried_only_when_capacity_returns(tmp_
     try:
         assert cache.request(*args) == "pending"
         wait_for(cache, args, "storage")
-        for _ in range(3):
-            assert cache.request(*args) == "storage"
+        for free in (0, LIMIT + worker.MIN_FREE - 1):
+            capacity["free"] = free
+            for _ in range(3):
+                assert cache.request(*args) == "storage"
+                assert cache.request(*args, retry=True) == "storage"
+
+        def unavailable(_path):
+            raise OSError("capacity unavailable")
+
+        original_disk_usage = cache._disk_usage
+        cache._disk_usage = unavailable
+        assert cache.request(*args) == "storage"
+        assert cache.request(*args, retry=True) == "storage"
+        cache._disk_usage = original_disk_usage
         assert len(calls) == 1                  # still full: no repeated encoder work
         with cache.lease(*args) as hit:
             assert hit is None                  # never reported as a completed rendition
         assert not list(cache._root.iterdir())  # no partial survives the failure
 
         capacity["free"] = worker.MAX_BYTES * 2
-        assert cache.request(*args) == "pending"
+        assert cache.request(*args, retry=True) == "pending"
         wait_for(cache, args, "ready")
         assert len(calls) == 2
         with cache.lease(*args) as hit:
@@ -282,3 +294,33 @@ def test_local_preview_script_is_valid_javascript():
     result = subprocess.run(["node", "--check", "-"], input=preview.SCRIPT,
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("blocked", ["room", "worker"])
+def test_storage_failure_survives_deferred_admission(tmp_path, monkeypatch, blocked):
+    import portal_local_rendition_cache as cache_module
+
+    args = source(tmp_path, "one.avi", b"original")
+    capacity = {"free": LIMIT + worker.MIN_FREE}
+    cache = RenditionCache(
+        tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+        prepare=lambda *a, **kw: pytest.fail("unexpected preparation"),
+        disk_usage=lambda _: SimpleNamespace(free=capacity["free"]))
+    key = worker.rendition_key(args[2], args[3])
+    try:
+        with cache._lock:
+            cache._failed[key] = "storage"
+        if blocked == "room":
+            monkeypatch.setattr(cache, "_room", lambda: False)
+        else:
+            runtime = SimpleNamespace(scope=lambda **kw: object(),
+                                      spawn_daemon=lambda *a, **kw: None)
+            monkeypatch.setattr(cache_module.task_runtime, "shared", lambda: runtime)
+        assert cache.request(*args) == "busy"
+        assert cache._pending is None
+        assert cache._failed.get(key) == "storage"
+        capacity["free"] = 0
+        assert cache.request(*args, retry=True) == "storage"
+        assert cache._failed.get(key) == "storage"
+    finally:
+        cache.close()
