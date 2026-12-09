@@ -236,8 +236,9 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     why = []
     total = 0
     tier = next((t for t in TIER_SCORE if t in labels), None)
-    total += TIER_SCORE.get(tier, 150)
-    why.append(tier or "untiered")
+    release_p0 = tier is None and {"P0", "release-2.8.0"} <= labels
+    total += TIER_SCORE.get(tier, TIER_SCORE["next"] if release_p0 else 150)
+    why.append(tier or ("untiered release P0" if release_p0 else "untiered"))
     total += PRIORITY_SCORE.get(issue["priority"], 10)
     why.append(issue["priority"])
     if "agent-ready" in labels:
@@ -670,7 +671,10 @@ def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set
                 raise td.DigestError("invalid issue number in open issue response")
             open_numbers.add(number)
             labels = {v.get("name") for v in row.get("labels") or [] if isinstance(v, dict)}
-            if tiers & labels:
+            # Explicit deferral still wins; an untiered release P0 must not
+            # disappear merely because it lacks a second scheduling label.
+            release_p0 = {"P0", "release-2.8.0"} <= labels and not labels & TIER_SCORE.keys()
+            if tiers & labels or (release_p0 and "next" in tiers):
                 candidates[number] = row
         if len(rows) < 100:
             return candidates, open_numbers
@@ -728,7 +732,7 @@ def advisory_issue_pool(tiers: set[str]) -> tuple[dict, set]:
     if not common:
         return all_open_issue_pool(tiers)
     directory = (ROOT / common).resolve() / "sc-fleet-snapshot"
-    key = f"v1:{REPO}:{ISSUE_REPO}:{','.join(sorted(tiers))}"
+    key = f"v2:{REPO}:{ISSUE_REPO}:{','.join(sorted(tiers))}"
     try:
         return agent_snapshot.backlog(directory, key, lambda: all_open_issue_pool(tiers))
     except agent_snapshot.SnapshotBusy as exc:
@@ -1092,14 +1096,17 @@ def worker_lanes(candidates: list, *, allow_overlap: bool = False) -> list[list]
     # work first and reserve one discovery slot; overlap is safe in worktrees.
     if allow_overlap:
         capacity = WORKER_SLOTS - bool(unknown and len(lanes) < WORKER_SLOTS)
-        for candidate in window:
-            if len(lanes) >= capacity:
-                break
-            files = lease_paths(candidate[3])
-            if files and candidate[1] not in selected:
-                lanes.append([candidate])
-                scopes.append(files)
-                selected.add(candidate[1])
+        remaining = [(candidate, lease_paths(candidate[3])) for candidate in window
+                     if candidate[1] not in selected and lease_paths(candidate[3])]
+        while remaining and len(lanes) < capacity:
+            # Prefer fewer potentially conflicting workers; stable input order
+            # breaks ties by existing ticket rank, never by arbitrary path order.
+            index = min(range(len(remaining)), key=lambda i: sum(
+                bool(remaining[i][1] & scope) for scope in scopes))
+            candidate, files = remaining.pop(index)
+            lanes.append([candidate])
+            scopes.append(files)
+            selected.add(candidate[1])
     for candidate in window:
         if candidate[1] in selected:
             continue
@@ -1147,7 +1154,11 @@ def cmd_fleet(a: argparse.Namespace) -> int:
         queue = lanes[slot - 1]
         _, n, issue, files, _ = queue[0]
         fallback = ", ".join(f"#{c[1]}" for c in queue[1:4]) or "rescan"
-        shared = " (scope discovery only)" if not files else ""
+        primary_scope = lease_paths(files)
+        shared = " (scope discovery only)" if not primary_scope else (
+            " (shared scope; coordinate before editing)" if any(
+                other != slot - 1 and primary_scope & lease_paths(lane[0][3])
+                for other, lane in enumerate(lanes)) else "")
         unlock = f"; unlocks {pressure[n]}" if n in pressure else ""
         print(f"  slot {slot:02}: #{n} {td.display_title(issue['title'])[:70]}{shared}"
               f"; scope={', '.join(sorted(files)[:3]) or 'unknown'}; fallback={fallback}{unlock}")
