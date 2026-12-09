@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import random
-from typing import Any
+from typing import Any, Callable
 
 import mesh_beacon as mb
 import mesh_membership as mem
@@ -40,6 +40,7 @@ from mesh_state import Accept, MeshState, ViewPublisher
 
 MAX_REPLY_BYTES = 100 * 1024
 MAX_SYNC_ROUNDS = 16
+MAX_RECOVERED_LINKS_PER_REPAIR = 4
 
 
 @dataclass
@@ -100,8 +101,12 @@ def _wire_records(records: list[mm.NodeRecord], budget: int) -> tuple[list[dict[
 class Replicator:
     def __init__(self, *, clock: Clock, rpc: RpcRouter, rng: random.Random,
                  beacon: mb.Beacon, membership: mem.Membership, state: MeshState,
-                 publisher: ViewPublisher, config: SyncConfig | None = None) -> None:
+                 publisher: ViewPublisher, config: SyncConfig | None = None,
+                 schedule_push: Callable[[float, Callable[[], None]], TimerHandle] | None = None,
+                 schedule_repair: Callable[[float, Callable[[], None]], TimerHandle] | None = None) -> None:
         self._clock = clock
+        self._schedule_push_timer = schedule_push or clock.call_later
+        self._schedule_repair_timer = schedule_repair or clock.call_later
         self._rpc = rpc
         self._rng = rng
         self._beacon = beacon
@@ -236,9 +241,13 @@ class Replicator:
             return
         now = self._clock.monotonic()
         if now < link.next_ok:
-            if link.timer is None:
-                link.timer = self._clock.call_later(link.next_ok - now + 0.002,
-                                                     lambda: self._wake(link))
+            if link.timer is None and (link.want_sync or link.want_push):
+                timer = self._clock.call_later(link.next_ok - now + 0.002,
+                                                lambda: self._wake(link))
+                # An unadmitted wake must not block future attempts. Periodic
+                # repair also recovers due links without external activity.
+                if not getattr(timer, "cancelled", False):
+                    link.timer = timer
             return
         address = self._address(link.node_id)
         if address is None:
@@ -276,11 +285,15 @@ class Replicator:
         if self._push_timer is not None or self._closed:
             return
         low, high = self.config.push_delay_s
-        self._push_timer = self._clock.call_later(
+        timer = self._schedule_push_timer(
             low + (high - low) * self._rng.random(), self._push_all)
+        if not getattr(timer, "cancelled", False):
+            self._push_timer = timer
 
     def _push_all(self) -> None:
         self._push_timer = None
+        if self._closed:
+            return
         for member in self._membership.members():
             link = self._link(member.node_id)
             link.want_push = True
@@ -288,14 +301,28 @@ class Replicator:
 
     def _schedule_repair(self) -> None:
         low, high = self.config.repair_s
-        self._repair_timer = self._clock.call_later(
+        timer = self._schedule_repair_timer(
             low + (high - low) * self._rng.random(), self._repair)
+        self._repair_timer = None if getattr(timer, "cancelled", False) else timer
 
     def _repair(self) -> None:
+        self._repair_timer = None
         if self._closed:
             return
         self.refresh_incarnation()
-        peers = self._membership.members()
+        now = self._clock.monotonic()
+        # Only pending due links with no wake handle need recovery. Bound the
+        # burst and prefer oldest deadlines so repeated failures cannot hog it.
+        due = sorted((link for link in self._links.values()
+                      if not link.inflight and link.timer is None
+                      and (link.want_sync or link.want_push) and link.next_ok <= now),
+                     key=lambda link: (link.next_ok, link.node_id))
+        recovered = due[:MAX_RECOVERED_LINKS_PER_REPAIR]
+        for link in recovered:
+            self._pump(link)
+        recovered_ids = {link.node_id for link in recovered}
+        peers = [member for member in self._membership.members()
+                 if member.node_id not in recovered_ids]
         if peers:
             member = self._rng.choice(peers)
             link = self._link(member.node_id)
