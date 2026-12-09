@@ -170,6 +170,27 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
             empty.wait_for()
             # The unified transfer workspace reworded the empty state (#4405).
             assert "Queue is empty. Add media above." in empty.text_content()
+            # The five routes stay ahead of the queue and usable at every width.
+            for width in (320, 768, 1280):
+                ann.page.set_viewport_size({"width": width, "height": 900})
+                layout = ann.page.evaluate("""() => {
+                  const toolbar = document.querySelector('#queueAddToolbar');
+                  const queue = document.querySelector('#queue');
+                  const links = [...toolbar.querySelectorAll('a')].filter(a => !a.hidden);
+                  return {
+                    above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    usable: links.every(a => {
+                      const r = a.getBoundingClientRect();
+                      return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
+                    }),
+                    count: links.length
+                  };
+                }""")
+                assert layout == {"above": True, "usable": True, "count": 4}, layout
+                ann.page.locator("#openUploadEntry").focus()
+                assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
+                assert ann.page.evaluate(LAYOUT)["sideways"] == 0
+            ann.page.set_viewport_size({"width": 320, "height": 800})
             enabled = ann.page.evaluate(
                 "() => [...document.querySelectorAll('.queue-toolbar button')].filter(b => !b.disabled).map(b => b.id)")
             assert enabled == []
