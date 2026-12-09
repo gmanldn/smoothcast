@@ -142,3 +142,48 @@ def test_rejected_local_artwork_admission_is_not_pending(tmp_path, monkeypatch):
     token = bridge.publish(cover)
     assert bridge.request(token) is False
     assert bridge.publish(None) is None and not bridge.current(token)
+
+
+@pytest.mark.parametrize("metadata,content,expected", [
+    ({"title": "Around the World in 80 Days", "metadataType": 1,
+      "releaseDate": "1956-10-17"}, "opaque",
+     ("film", "around the world in 80 days", 1956, 0)),
+    ({"title": "Episode title", "seriesTitle": "Example", "season": 2, "episode": 3},
+     "opaque", ("episode", "example", 2, 3)),
+    ({"title": "Around the World in 80 Days (1956)", "metadataType": 1,
+      "releaseDate": "2004-06-16"}, "opaque", None),
+    ({"title": "Around the World in 80 Days (1956)"},
+     "https://www.youtube.com/watch?v=abcdefghijk", None),
+])
+def test_real_external_snapshot_preserves_qualified_art_identity(monkeypatch, metadata, content, expected):
+    from headless_external import ExternalPlayback
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+
+    model = ExternalPlayback(cfg=lambda: {"external_title_duration_lookup": False,
+                                         "external_duration_lookup": False})
+    model.observe("TV", {"player_state": "PLAYING", "display_name": "Default Media Receiver",
+                         "app_id": "A123", "media_session_id": 1,
+                         "content_id": content, "current_time": 10.0,
+                         "stream_type": "BUFFERED", "media_metadata": metadata}, ours=False)
+    external = model.snapshot()
+    assert external["catalogue_identity"] == expected
+    host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+    jobs, seen = [], []
+    bridge = pc.CoverBridge(lambda work: pytest.fail("wrong lane"))
+    host._portal = SimpleNamespace(server=SimpleNamespace(cover_bridge=bridge))
+    monkeypatch.setattr(host, "_preview_submit", lambda work, lane: jobs.append(work))
+    def resolve(query, provider, cancelled):
+        seen.append(query)
+        return pc.Art(JPEG, "image/jpeg")
+    monkeypatch.setattr(art, "resolve", resolve)
+    doc = {"external": external}
+    host._publish_preview(doc, None)
+    if expected is None:
+        assert doc["cover_id"] is None and not jobs and not seen
+    else:
+        assert doc["cover_id"] and len(jobs) == 1
+        jobs.pop()()
+        assert seen == [expected] and bridge.request(doc["cover_id"]) == pc.Art(JPEG, "image/jpeg")
+        if expected[0] == "film":
+            assert doc["cover_year"] == 1956
