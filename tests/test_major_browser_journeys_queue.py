@@ -194,11 +194,14 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                       const r = a.getBoundingClientRect();
                       return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
                     }),
-                    count: links.length
+                    ids: links.map(a => a.id)
                   };
                 }""")
+                # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "helpClosed": True,
-                                  "pickerUsable": True, "usable": True, "count": 4}, layout
+                                  "pickerUsable": True, "usable": True, "ids": [
+                                      "openUploadEntry", "queueAddNext", "openLinkAcquisition",
+                                      "openFindEntry", "queueShareFolder"]}, layout
                 ann.page.locator("#openUploadEntry").focus()
                 assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
                 assert ann.page.evaluate(LAYOUT)["sideways"] == 0
@@ -278,7 +281,7 @@ def test_compact_queue_contribution_preserves_review_and_navigation():
             for ident, child in (("queueHelp", ".help-body"),
                                  ("queueTransferDiagnostics", "#transferJourney")):
                 detail = page.locator("#" + ident)
-                expect(detail).not_to_have_attribute("open", "")
+                assert not detail.evaluate("el => el.open")
                 summary = detail.locator("summary").first
                 summary.press("Enter")
                 expect(detail.locator(child)).to_be_visible()
