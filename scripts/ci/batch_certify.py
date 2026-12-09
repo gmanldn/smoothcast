@@ -68,6 +68,34 @@ def failing_ids(output: str, chunk: list[str]) -> list[str]:
     return ids
 
 
+def positive_cache_files(report: Path, group: list[str], output: str) -> list[str]:
+    """Only whole selected files with explicit positive case evidence are reusable."""
+    import closure_evidence as ce
+
+    try:
+        cases = ce.load_report(report)
+    except ce.EvidenceError as exc:
+        raise Incomplete("successful pytest exit lacks readable case evidence") from exc
+    modules = {path[:-3].replace("/", "."): path for path in group}
+    outcomes = {path: [] for path in group}
+    seen = set()
+    for cls, name, outcome in cases:
+        matches = [path for module, path in modules.items()
+                   if cls == module or cls.startswith(module + ".")]
+        if len(matches) != 1 or (cls, name) in seen:
+            raise Incomplete("ambiguous or unexpected JUnit case identity")
+        seen.add((cls, name))
+        outcomes[matches[0]].append(outcome)
+    if any(not values for values in outcomes.values()):
+        raise Incomplete("JUnit lacks a selected test file")
+    if any(value in ("failure", "error") for values in outcomes.values() for value in values):
+        raise Incomplete("successful pytest exit contradicts JUnit outcomes")
+    # A partial selection can never justify reusing the entire file.
+    if re.search(r"\b[1-9][0-9]* deselected\b", output):
+        return []
+    return [path for path, values in outcomes.items() if all(v == "passed" for v in values)]
+
+
 def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 600.0,
                   wait: float = 600.0, files_per_run: int = 8):
     """Sharded pytest runner. ``timeout`` bounds each pytest process's execution only; the
@@ -77,14 +105,21 @@ def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: floa
         pending = [files[k:k + files_per_run] for k in range(0, len(files), files_per_run)]
         while pending:
             group = pending.pop(0)
-            cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
-            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
-            if res.status in ("timeout", "budget-wait"):
-                return f"{res.status}: {res.output[-200:]}"
-            if res.status == "ok" and res.returncode == 0:
-                if run.on_pass:
-                    run.on_pass(group)
-                continue
+            with tempfile.TemporaryDirectory(prefix="sc-batch-junit-") as tmp:
+                report = Path(tmp) / "results.xml"
+                cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                       "--junitxml", str(report), *group]
+                res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
+                if res.status in ("timeout", "budget-wait"):
+                    return f"{res.status}: {res.output[-200:]}"
+                if res.status == "ok" and res.returncode == 0:
+                    try:
+                        proven = positive_cache_files(report, group, res.output)
+                    except Incomplete as exc:
+                        return str(exc)
+                    if run.on_pass and proven:
+                        run.on_pass(proven)
+                    continue
             failed = failing_ids(res.output, group)
             # Interrupted collection, internal errors, no tests and ambiguous
             # failures cannot establish a pass or a bisectable test failure.
