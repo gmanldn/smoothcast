@@ -1227,7 +1227,8 @@ class UploadManager:
                     "received": upload.received, "committed": upload.committed,
                     "chunk_size": CHUNK_SIZE,
                     "complete": (upload.complete_path is not None and upload.directory_synced
-                                 and upload.media_catalogued),
+                                 and upload.media_catalogued
+                                 and (not upload.storage_only or upload.receipt_saved)),
                     "queue_only": (upload.dispatch_queue_only is True if upload.cast_submitted
                                    else upload.queue_only), "queue_reason": upload.queue_reason,
                     "ready_to_cast": upload.early_cast in {"requested", "active"},
@@ -1785,8 +1786,9 @@ class UploadManager:
         with upload.lock:
             if upload.cancelled:
                 raise UploadError(404, "Upload not found. Choose the file again.", code="upload.not_found")
+            if upload.storage_only and upload.media_catalogued:
+                raise UploadError(409, "Storage is already committed; use media management to remove it")
             if (upload.cast_submitted or upload.dispatch_pending
-                    or (upload.storage_only and upload.media_catalogued)
                     or upload.early_cast in {"requested", "active"}):
                 raise UploadError(409, "Casting has already been requested for this upload")
             try:
