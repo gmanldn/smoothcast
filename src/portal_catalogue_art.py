@@ -39,8 +39,7 @@ def image_url(value):
     if (parts.netloc == "static.tvmaze.com"
             and re.fullmatch(r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/\d{1,10}/\d{1,12}\.jpg", parts.path)):
         return value
-    from wikimedia_duration import commons_image_url
-    return commons_image_url(value)
+    return None
 
 
 def catalogue_url(query, fetch, cancelled, *, film_fallback=None):
@@ -151,8 +150,10 @@ def _image_variants(url):
 
 
 def _approved_image_variant(url):
+    from wikimedia_duration import commons_image_url
     canonical = image_url(url)
-    return canonical is not None and url in _image_variants(canonical)
+    return (canonical is not None and url in _image_variants(canonical)) or (
+        isinstance(url, str) and commons_image_url(url) == url)
 
 
 def _pinned_image(url, cancelled, deadline):
