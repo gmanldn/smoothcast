@@ -872,8 +872,8 @@ def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float
             wikidata = url.startswith("https://www.wikidata.org/w/api.php?")
             request_deadline = min(deadline, time.monotonic() + (4 if wikidata else 2))
             if not isolated:
-                from catalogue_https import fetch_json
-                return fetch_json(url, cancelled, request_deadline)
+                from catalogue_https import shared_json
+                return shared_json(url, cancelled, request_deadline)
             options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
                        if wikidata else {})
             raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
