@@ -288,23 +288,34 @@ def test_probe_rejection_releases_observer_slot(tmp_path, monkeypatch):
         def shutdown(self, **_kw):
             return True
 
-    monkeypatch.setattr(service, "_probe_runtime", ClosedRuntime())
-    delivered, called = [], threading.Event()
-    service._thread_prober(
-        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
-        lambda value: (delivered.append(value), called.set()))
-    assert called.wait(1.0)
-    assert delivered == [(False, None, "no_route")]
-    service.stop()
+    try:
+        # Restore the real runtime before stopping the service, even on failure.
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "_probe_runtime", ClosedRuntime())
+            delivered, called = [], threading.Event()
+            future = service._thread_prober(
+                mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+                lambda value: (delivered.append(value), called.set()))
+            assert future is None
+            assert called.wait(1.0)
+            # Admission refusal is not evidence of a failed network connection (#5147).
+            assert delivered == [None]
+    finally:
+        service.stop()
 
 
 def test_probe_without_runtime_delivers_immediately(tmp_path):
     service = make(tmp_path, "probe-idle")
-    delivered = []
-    service._thread_prober(
-        mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
-        delivered.append)
-    assert delivered == [(False, None, "no_route")]
+    try:
+        delivered = []
+        future = service._thread_prober(
+            mv.Discovered("probe", "cast", "Probe", time.monotonic(), probe=(LOOP, 8009)),
+            delivered.append)
+        assert future is None
+        # No probe ran; completion releases the slot without poisoning reachability.
+        assert delivered == [None]
+    finally:
+        service.stop()
 
 
 def test_startup_failures_are_contained(tmp_path):
