@@ -11,34 +11,42 @@ from __future__ import annotations
 
 SCRIPT = r"""
 async function scReloadWhenBack(gaveUp){
-  let down=false;
-  for(let i=0;i<180;i++){
-    await new Promise(r=>setTimeout(r,500));
+  // Header and Settings can observe the same restart concurrently. Only one
+  // operation may probe the recovering host or request a page replacement.
+  if(!scReloadWhenBack.pending){
+    scReloadWhenBack.pending=observeUpdateReturn().finally(()=>{scReloadWhenBack.pending=null});
+  }
+  const reconcile=await scReloadWhenBack.pending;
+  if(reconcile&&typeof gaveUp==="function")gaveUp();
+}
+async function observeUpdateReturn(){
+  let down=false,failures=0;
+  const started=Date.now();
+  for(let i=0;i<180&&Date.now()-started<90000;i++){
+    await new Promise(r=>setTimeout(r,Math.min(2000,500*2**Math.max(0,failures-1))));
     try{
       const options={credentials:"same-origin",cache:"no-store"};
       if(typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function")options.signal=AbortSignal.timeout(1500);
       const response=await fetch("/api/session",options);
-      if(!response.ok&&response.status!==401){down=true;continue}
+      if(!response.ok&&response.status!==401){down=true;failures=Math.min(3,failures+1);continue}
       if(typeof reloadForChangedBuild==="function"){
         let data=null;
         try{data=await response.json()}catch(_){}
-        if(reloadForChangedBuild(data))return;
-        // A transient network error or a rolled-back restart is not a new
-        // page generation. Resume the existing page once its build is proven.
-        if(down&&typeof data?.build==="string"&&data.build&&Number.isInteger(data.client_schema)){
-          if(gaveUp)gaveUp();
-          return;
-        }
-        // An error or truncated response is not proof of a recovered build.
-        if(down)continue;
+        if(reloadForChangedBuild(data))return false;
+        // Same-build recovery never needs a page replacement; all interested
+        // controls reconcile from this one observation.
+        if(down&&typeof data?.build==="string"&&data.build&&Number.isInteger(data.client_schema))return true;
+        if(down){failures=Math.min(3,failures+1);continue}
       }
       if(down){
-        if(typeof window!=="undefined"&&window.scReloadAfterUpdate)return window.scReloadAfterUpdate();
-        return location.reload();
+        if(typeof window!=="undefined"&&window.scReloadAfterUpdate)window.scReloadAfterUpdate();
+        else location.reload();
+        return false;
       }
-    }catch(_){down=true}
+      failures=0;
+    }catch(_){down=true;failures=Math.min(3,failures+1)}
     if(!down&&i>=41)break;
   }
-  if(gaveUp)gaveUp();
+  return true;
 }
 """
