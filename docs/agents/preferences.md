@@ -5,6 +5,11 @@
 Owner directive (24 November 2026): user experience is paramount. Sophisticated
 plumbing must remain elegant, fast and largely invisible to the user.
 
+- **Competitive-grade design (owner, 9 December 2026):** professional polish,
+  intuitive interaction, predictable behaviour and efficient architecture
+  are standing requirements, not optional enhancements. Judge improvements
+  against observable outcomes, not claims of superiority. Follow the
+  [Granite engineering standard](../GRANITE_1.md#competitive-grade-engineering-is-non-negotiable).
 - **Flagship Live experience (owner, 9 December 2026):** Live is the first
   impression for new users and a primary product-quality acceptance surface.
   Prefer one intuitive media-first journey, unmistakably distinct local and
