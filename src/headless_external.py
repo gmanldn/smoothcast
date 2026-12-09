@@ -372,7 +372,7 @@ class ExternalPlayback:
         base = self.provider()
         local = callable(getattr(self.indexer(), "search_rows", None))
         if not ((enabled and callable(getattr(base, "youtube_duration", None)))
-                or (title_enabled and callable(getattr(base, "title_duration", None))) or local
+                or title_enabled or local
                 or self.duration_cache is not None):
             if self._observer is not None:
                 self._observer.reset()
@@ -438,6 +438,10 @@ class ExternalPlayback:
             view = {
                 "title": title or None,
                 "acquisition": _acquisition_identity(info),
+                # Preserve the structured edition/episode, including an explicit
+                # miss. Display text is not a substitute for receiver metadata.
+                "catalogue_identity": (None if playback_state.external_video_identity(info)
+                                       else playback_state.external_title_query(info)),
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
@@ -460,6 +464,8 @@ class ExternalPlayback:
                 # Explicitly paired sender clock, not cast elapsed or receiver seek authority.
                 duration = source["duration"]
                 view.update(title=source["title"] or title or None,
+                            catalogue_identity=playback_state.external_title_query(
+                                {"title": source["title"] or title}),
                             position=source["position"], duration=duration,
                             duration_label=(playback_state.external_length_label({"duration": duration})
                                             if duration else "Source length unknown"),

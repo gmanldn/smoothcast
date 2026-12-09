@@ -193,3 +193,31 @@ def test_external_numbered_film_resolves_length_and_reuses_durable_cache(tmp_pat
                              "media_session_id": 18, "content_id": "other-film"}, ours=False)
     _drain(jobs)
     assert restarted.snapshot()["duration"] is None
+
+
+def test_title_lookup_without_provider_cache_or_index_respects_consent(monkeypatch):
+    import link_acquisition
+
+    calls, jobs = [], []
+    def lookup(query, cancelled, **kwargs):
+        assert not cancelled()
+        calls.append(query)
+        return REGRESSION_RUNTIME
+    monkeypatch.setattr(link_acquisition, "catalogue_title_duration", lookup)
+
+    def submit(work, *, done):
+        jobs.append((work, done))
+        return True
+
+    config = {"external_title_duration_lookup": False, "external_duration_lookup": False}
+    model = ExternalPlayback(cfg=lambda: config, submit=submit)
+    assert model.duration_cache is None
+    model.observe("tv", REGRESSION_SAMPLE, ours=False)
+    assert model.snapshot()["duration"] is None and not jobs and not calls
+    config["external_title_duration_lookup"] = True
+    model.observe("tv", REGRESSION_SAMPLE, ours=False)
+    _drain(jobs)
+    assert calls == [REGRESSION_QUERY]
+    assert model.snapshot()["duration"] == REGRESSION_RUNTIME
+    assert model.snapshot()["duration_provenance"] == "provider"
+    assert not model.snapshot()["can_seek"]
