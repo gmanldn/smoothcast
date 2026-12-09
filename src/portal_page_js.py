@@ -253,7 +253,7 @@ async function rejoinAfterRestart(saved){
 }
 function expireSession(){
   stopPlayhead();playhead=null;transportRollback=null;
-  csrf="";forgetLiveSnapshot();
+  csrf="";forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
   resetProfileEdit();
   resetRoomNameEdit();
@@ -1603,7 +1603,7 @@ function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":
 // One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
 function renderRecoveryStrip(live,why){
   const strip=$("recoveryStrip");if(!strip)return;
-  if(live){if(!strip.hidden)strip.hidden=true;return}
+  if(live){cancelRecoveryNotice();if(!strip.hidden)strip.hidden=true;return}
   // The startup splash is hidden after joining. Reuse the same strip and
   // listeners outside the pane selector, immediately before the dashboard.
   // During initial connection/rejoin it belongs back inside the splash.
@@ -1621,6 +1621,31 @@ function renderRecoveryStrip(live,why){
   const link=$("recoveryDirect"),direct=scRecovery.direct_url,show=!!direct&&direct!==location.origin+"/";
   if(link){link.hidden=!show;if(show&&link.getAttribute("href")!==direct)link.setAttribute("href",direct)}
   strip.hidden=false;
+}
+// A mesh control-plane handoff may miss a poll without losing the room.
+// Coalesce its visible warning, not the safety fence or actual retry.
+let recoveryNoticeTimer=null,recoveryNoticeEpoch=0,recoveryNoticeReason="",recoveryNoticeError="";
+function cancelRecoveryNotice(){
+  recoveryNoticeEpoch++;clearTimeout(recoveryNoticeTimer);recoveryNoticeTimer=null;
+  recoveryNoticeReason=recoveryNoticeError="";
+}
+function reportRoomInterruption(why,message){
+  recoveryNoticeReason=why;recoveryNoticeError=message;
+  const strip=$("recoveryStrip"),dashboard=$("dashboard");
+  const joined=!!lastRoomStatusAt&&dashboard&&!dashboard.hidden&&!window.scBootPending?.();
+  const publish=()=>{
+    renderRecoveryStrip(false,recoveryNoticeReason);
+    showError("errorDash",recoveryNoticeError);
+  };
+  if(!joined||!strip||!strip.hidden){cancelRecoveryNotice();recoveryNoticeReason=why;recoveryNoticeError=message;publish();return}
+  if(recoveryNoticeTimer!==null)return;
+  const epoch=++recoveryNoticeEpoch,session=csrf;
+  recoveryNoticeTimer=setTimeout(()=>{
+    if(epoch!==recoveryNoticeEpoch)return;
+    recoveryNoticeTimer=null;
+    if(!csrf||csrf!==session||stalePage||dashboard.hidden||!statusFailures)return;
+    publish();
+  },6000);
 }
 $("recoveryRetry")?.addEventListener("click",()=>{void refresh()});
 async function refresh(){
@@ -1651,8 +1676,9 @@ async function refresh(){
   }catch(err){
     if(!busy&&!document.hidden&&controller.signal.reason!=="superseded"){
       statusFailures=Math.min(statusFailures+1,4);
-      setRoomLive(false,Date.now()<rateDelayUntil?"busy":"");renderRecoveryStrip(false,Date.now()<rateDelayUntil?"busy":"");
-      showError("errorDash",err.name==="AbortError"?"Room update timed out. Retrying…":(err instanceof TypeError||err.message==="Connection lost")?OFFLINE_COPY:err.message);
+      const why=Date.now()<rateDelayUntil?"busy":"";
+      setRoomLive(false,why);
+      reportRoomInterruption(why,err.name==="AbortError"?"Room update timed out. Retrying…":(err instanceof TypeError||err.message==="Connection lost")?OFFLINE_COPY:err.message);
       // An already joined room retains its last snapshot and recovery controls.
       // Only initial entry, session recovery and build replacement own the splash.
       if($("dashboard").hidden)window.scBootShow?.();
