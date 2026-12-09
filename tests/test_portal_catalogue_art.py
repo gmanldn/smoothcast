@@ -504,3 +504,36 @@ def test_darling_independent_commons_art_survives_storefront_or_cdn_failure(tmp_
     assert commons_image_url(url.replace("/commons/", "/commons/thumb/")) is None
     assert pc._sniff(data[:-1]) is None
     assert pc._sniff(data[:8] + b"WAVE" + data[12:]) is None
+
+
+def test_webp_admission_rejects_oversized_animated_and_inconsistent_rasters():
+    import base64
+
+    # Actual encoder-generated VP8, VP8L and extended alpha WebP images.
+    lossless = base64.b64decode("UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ/Y/+ByKi/wEA")
+    lossy = base64.b64decode("UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=")
+    alpha = base64.b64decode("UklGRl4AAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAAZGRkZGRkAFZQOCAwAAAA0AEAnQEqAwACAAFAJiWgAnS6AfgAA7AA/vLrf/zYFc1z7/f/0uD9Lg/S4P/SkAAA")
+    for image in (lossless, lossy, alpha):
+        assert pc._sniff(image) == "image/webp"
+
+    def replace(image, offset, value):
+        return image[:offset] + value + image[offset + len(value):]
+
+    def append_chunk(image, tag, payload):
+        result = image + tag + len(payload).to_bytes(4, "little") + payload
+        if len(payload) & 1:
+            result += b"\0"
+        return replace(result, 4, (len(result) - 8).to_bytes(4, "little"))
+
+    for invalid in (
+        replace(lossless, 21, (0x3FFF | (0x3FFF << 14)).to_bytes(4, "little")),
+        replace(lossy, 26, (4097).to_bytes(2, "little")),
+        replace(alpha, 20, b"\x12"),  # animated extended canvas
+        replace(alpha, 24, b"\x03\0\0"),  # mismatched canvas/image dimensions
+        append_chunk(alpha, b"ANMF", b"frame"),
+        append_chunk(lossy, b"VP8 ", lossy[20:]),
+        replace(lossless, 16, (65535).to_bytes(4, "little")),
+        lossless[:-1],
+        replace(lossless, len(lossless) - 1, b"\xff"),  # invalid RIFF padding
+    ):
+        assert pc._sniff(invalid) is None
