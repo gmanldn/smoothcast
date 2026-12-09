@@ -184,3 +184,60 @@ assert.equal(observed.length,5,"stale snapshots cannot roll back live mesh activ
 assert.deepEqual(acquisitions,[4],"stale snapshots cannot roll back acquisition identity");
 """
     subprocess.run(["node", "-"], input=harness + functions + scenario, text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_fallback_polls_do_not_cancel_or_accelerate_the_sse_retry():
+    run(r"""
+const ev=makeRoomEvents(env);
+ev.start();sources[0].emit({state:{n:1}});sources[0].onerror();
+for(let attempt=0;attempt<4;attempt++){
+  const [[id,timer]]=[...timers.entries()];
+  const count=sources.length;
+  // Both successful and failed HTTP fallback polls request start, not stop.
+  for(let poll=0;poll<20;poll++)ev.start();
+  assert.equal(sources.length,count);
+  assert.equal(timers.size,1);
+  assert.equal(timers.get(id),timer);
+  assert.equal(timer.ms,[1000,2000,4000,8000][attempt]);
+  timers.delete(id);timer.f();
+  assert.equal(sources.length,count+1);
+  sources.at(-1).onerror();
+}
+const [[id,timer]]=[...timers.entries()];
+timers.delete(id);timer.f();
+sources.at(-1).emit({state:{n:2}});
+assert.equal(ev.healthy(),true);
+const count=sources.length;
+for(let poll=0;poll<20;poll++)ev.start();
+assert.equal(sources.length,count);
+assert.equal(timers.size,0);
+""")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_cancelled_sse_retry_cannot_reopen_after_session_or_tab_transition():
+    run(r"""
+const ev=makeRoomEvents(env);
+ev.start();sources[0].onerror();
+const old=[...timers.values()][0].f;
+ev.stop();assert.equal(timers.size,0);
+ev.start();sources.at(-1).onerror();
+const [[id,current]]=[...timers.entries()];
+old();
+assert.equal(sources.length,2);
+assert.equal(timers.size,1);
+assert.equal(timers.get(id),current);
+timers.delete(id);current.f();
+assert.equal(sources.length,3);
+sources.at(-1).emit({state:{n:3}});
+assert.equal(ev.healthy(),true);
+""")
+
+
+def test_failed_status_poll_preserves_sse_but_auth_failure_still_stops_it():
+    js=portal._HTML.split("async function refresh(){",1)[1].split("function initials",1)[0]
+    failure=js.split("}catch(err){",1)[1].split("}finally{",1)[0]
+    assert "roomEvents.start()" in failure
+    assert "roomEvents.stop()" not in failure
+    assert "roomEvents.stop();" in js.split("if(r.status===401){",1)[1].split("if(r.status===429)",1)[0]
