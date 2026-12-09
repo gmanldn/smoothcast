@@ -225,6 +225,18 @@ MUTATIONS = (
              "\"committed\": min(received, upload.committed),",
              "\"committed\": upload.committed,",
              "tests/test_upload_receipt_contract.py::test_pending_receipt_outlives_ttl_without_leaking_private_identity"),
+    Mutation("mesh-progress-trust-contradictory-total", "src/mesh_acquisition_assignment.py",
+             "job.total = total if total >= job.received else 0", "job.total = total",
+             "tests/test_mesh_progress_contract.py::test_late_report_cannot_contradict_accepted_bytes"),
+    Mutation("mesh-progress-reject-exact-total", "src/mesh_acquisition_assignment.py",
+             "total >= job.received", "total > job.received",
+             "tests/test_mesh_progress_contract.py::test_late_report_cannot_contradict_accepted_bytes"),
+    Mutation("mesh-progress-regress-received", "src/mesh_acquisition_assignment.py",
+             "job.received = max(job.received, received)", "job.received = received",
+             "tests/test_mesh_progress_contract.py::test_late_report_cannot_contradict_accepted_bytes"),
+    Mutation("mesh-progress-fabricate-total", "src/mesh_acquisition_assignment.py",
+             "job.total = total if total >= job.received else 0", "job.total = max(total, job.received)",
+             "tests/test_mesh_progress_contract.py::test_late_report_cannot_contradict_accepted_bytes"),
 )
 
 
