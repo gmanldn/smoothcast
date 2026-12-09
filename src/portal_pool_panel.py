@@ -15,6 +15,13 @@ def panel_html() -> str:
 
 _PANEL = r"""
 <style>
+#mediaPanel #smartUploadBox{display:grid;gap:var(--sc-space-sm);padding:var(--sc-space-md,12px);margin:var(--sc-space-sm) 0;border:1px solid var(--accent);border-radius:var(--sc-radius-md);background:var(--input);min-width:0}
+#mediaPanel #smartUploadBox h3,#mediaPanel #smartUploadBox p{margin:0;overflow-wrap:anywhere}
+#mediaPanel #smartUploadBox .smart-upload-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm)}
+#mediaPanel #smartUploadBox button,#mediaPanel #smartUploadFiles{min-height:44px;min-width:44px;max-width:100%;box-sizing:border-box}
+#mediaPanel #smartUploadFiles{flex:1 1 14rem;width:100%;margin:0}
+#mediaPanel #smartUploadProgress{width:100%;height:8px;accent-color:var(--accent)}
+#mediaPanel #smartUploadBox [hidden]{display:none!important}
 #mediaPanel .media-nodes{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
 #mediaPanel .media-nodes:empty{display:none}
 #mediaPanel .media-node{display:flex;align-items:center;gap:8px;padding:7px 12px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--input);font-size:.84rem;min-width:0}
@@ -69,6 +76,14 @@ _PANEL = r"""
 </style>
 <section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
+<div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
+<p class="field-hint">Select or drop video and audio files. Verify and store on this SmoothCast computer without changing the queue or TV.</p>
+<div class="smart-upload-actions"><input id="smartUploadFiles" type="file" multiple accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" aria-label="Choose media files for Smart Upload" title="Choose files for verified storage without playback.">
+<button type="button" id="smartUploadStart" disabled title="Identify, transfer and verify the selected media without queueing or casting.">Smart Upload</button>
+<button type="button" id="smartUploadPause" class="secondary" hidden title="Pause this transfer; resume from the host's saved position.">Pause</button>
+<button type="button" id="smartUploadForget" class="secondary" hidden title="Forget this selection; incomplete host bytes remain subject to retention.">Forget selection</button></div>
+<progress id="smartUploadProgress" max="100" value="0" aria-label="Smart Upload received percentage"></progress>
+<p id="smartUploadStatus" class="field-hint" role="status" aria-live="polite">Choose video or audio files to store without playing.</p></div>
 <div id="mediaAsks" aria-live="polite"></div>
 <div id="mediaNodes" class="media-nodes" role="list" aria-label="Computers sharing media"></div>
 <div class="media-bar"><div class="media-tabs" role="tablist" aria-label="Media type">
@@ -322,6 +337,7 @@ _PANEL = r"""
     // Availability changes as computers come and go; keep the first page honest.
     timer=setInterval(()=>{if(visible()&&!document.hidden&&more.hidden&&loaded.length<=120)load(false)},20000);
   }
+  window.addEventListener("sc-smart-upload-stored",()=>{pages.clear();if(visible())load(false)});
   new MutationObserver(sync).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   sync();
 })();
