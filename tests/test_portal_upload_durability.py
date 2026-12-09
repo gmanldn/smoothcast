@@ -797,3 +797,78 @@ def test_queue_upload_receipts_follow_exact_identity_across_restart(tmp_path, mo
         assert second.room_queue_receipts({ident, other}) == {ident: expected}
     finally:
         second.close()
+
+
+def test_storage_only_intent_survives_restart_and_never_dispatches(tmp_path, monkeypatch):
+    import streamer
+
+    monkeypatch.setattr(streamer, "ffprobe", lambda path: SimpleNamespace(
+        duration=20.0, audio_streams=[], has_video=True, is_audio_only=False))
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 1)
+    first = portal_uploads.UploadManager(tmp_path, clock=lambda: 1.0)
+    try:
+        reservation = first.create("owner", "film.mkv", 6, storage_only=True)
+        uid = reservation["id"]
+        assert reservation["storage_only"] is True
+        first.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+        assert first.transfers_active()
+    finally:
+        first.close()
+    recovered = portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0)
+    try:
+        status = recovered.status("owner", uid)
+        assert status["storage_only"] and status["committed"] == 3
+        assert not status["ready_to_cast"]
+        with pytest.raises(portal_uploads.UploadError):
+            recovered.status("other-owner", uid)
+        recovered.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+        with pytest.raises(portal_uploads.UploadError, match="intent"):
+            recovered.finalize("owner", uid, queue_only=True)
+        final, _, dispatch = recovered.finalize("owner", uid, storage_only=True)
+        assert final.read_bytes() == b"abcdef" and not dispatch
+        assert recovered.status("owner", uid)["dispatch_state"] == "stored"
+        assert recovered.status("owner", uid)["receipt_saved"]
+        assert not recovered.transfers_active()
+        with pytest.raises(portal_uploads.UploadError, match="cannot dispatch"):
+            recovered.finish_dispatch("owner", uid, accepted=True)
+        with pytest.raises(portal_uploads.UploadError, match="committed"):
+            recovered.cancel("owner", uid)
+    finally:
+        recovered.close()
+    restarted = portal_uploads.UploadManager(tmp_path, clock=lambda: 3.0)
+    try:
+        assert restarted.status("owner", uid)["dispatch_state"] == "stored"
+        assert restarted.finalize("owner", uid, storage_only=True) == (final, "film.mkv", False)
+        assert not restarted.transfers_active()
+        with pytest.raises(portal_uploads.UploadError, match="intent"):
+            restarted.finalize("owner", uid)
+    finally:
+        restarted.close()
+
+
+def test_storage_only_receipt_failure_remains_retryable(upload, monkeypatch):
+    import streamer
+
+    manager, _ = upload
+    monkeypatch.setattr(streamer, "ffprobe", lambda path: SimpleNamespace(
+        duration=20.0, audio_streams=[], has_video=True, is_audio_only=False))
+    uid = manager.create("owner", "film.mkv", 3, storage_only=True)["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    write = manager._write_metadata
+
+    def fail_receipt(item):
+        if item.media_catalogued:
+            raise OSError("receipt unavailable")
+        write(item)
+
+    monkeypatch.setattr(manager, "_write_metadata", fail_receipt)
+    with pytest.raises(portal_uploads.UploadError, match="receipt"):
+        manager.finalize("owner", uid, storage_only=True)
+    status = manager.status("owner", uid)
+    assert not status["complete"] and not status["receipt_saved"]
+    assert manager.transfers_active()
+    monkeypatch.setattr(manager, "_write_metadata", write)
+    final, _, dispatch = manager.finalize("owner", uid, storage_only=True)
+    assert final.read_bytes() == b"abc" and not dispatch
+    assert manager.status("owner", uid)["complete"]
+    assert not manager.transfers_active()
