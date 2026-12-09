@@ -297,8 +297,9 @@ class Beacon:
         self._peers: dict[str, _Peer] = {}
         self._buckets: OrderedDict[str, _Bucket] = OrderedDict()
         self._nonces: OrderedDict[str, float] = OrderedDict()
-        self._timers: list[TimerHandle] = []
+        self._timers: dict[Callable[[], None], TimerHandle] = {}
         self._burst_timers: list[TimerHandle] = []
+        self._burst_generation = 0
         self._welcomed: dict[str, float] = {}
         self._contacted: dict[str, float] = {}
         self._dup_reported: dict[str, float] = {}
@@ -327,12 +328,14 @@ class Beacon:
                 self._send_multicast("goodbye")
             for peer in self._unicast_peers():
                 self._send_unicast(peer.address, "goodbye")
-        for timer in self._timers + self._burst_timers:
+        for timer in list(self._timers.values()) + self._burst_timers:
             timer.cancel()
         if self._local_dirty is not None:
             self._local_dirty.cancel()
         self._timers.clear()
         self._burst_timers.clear()
+        self._local_dirty = None
+        self._burst_generation += 1
         self._transport.set_datagram_handler(None)
         self._transport.close()
 
@@ -345,7 +348,9 @@ class Beacon:
         if incarnation is not None:
             self.local.incarnation = incarnation
         if self._started and not self._closed and self._local_dirty is None:
-            self._local_dirty = self._clock.call_later(0.02, self._flush_local)
+            timer = self._clock.call_later(0.02, self._flush_local)
+            if not getattr(timer, "cancelled", False):
+                self._local_dirty = timer
 
     def _flush_local(self) -> None:
         self._local_dirty = None
@@ -358,12 +363,14 @@ class Beacon:
             self.local.incarnation += 1
             self._burst()
             self._contact_seeds(force=True)
+            self._ensure_periodic()
 
     def notify_address_changed(self) -> None:
         """The interface address changed: peers must learn the new source."""
         if self._started and not self._closed:
             self._burst()
             self._contact_seeds(force=True)
+            self._ensure_periodic()
 
     def contact(self, address: str) -> None:
         """Hint from another discovery source (mDNS, user entry): say hello."""
@@ -392,23 +399,56 @@ class Beacon:
         return base * (1.0 - spread + 2.0 * spread * self._rng.random())
 
     def _schedule(self, delay: float, callback: Callable[[], None]) -> None:
-        self._timers.append(self._clock.call_later(delay, callback))
-        if len(self._timers) > 64:                       # drop handles that fired
-            self._timers = self._timers[-32:]
+        if self._closed or callback in self._timers:
+            return
+
+        def fire() -> None:
+            if self._closed or self._timers.get(callback) is not timer:
+                return
+            del self._timers[callback]
+            callback()
+
+        timer = self._clock.call_later(delay, fire)
+        if not getattr(timer, "cancelled", False):
+            self._timers[callback] = timer
+
+    def _ensure_periodic(self) -> None:
+        # Recover a refused chain on a surviving cadence or explicit wake.
+        # Do not retry in a loop or create a second pending timer.
+        if self._closed or not self._started:
+            return
+        if self._heartbeat_tick not in self._timers:
+            self._schedule(self._jittered(self.config.heartbeat_s), self._heartbeat_tick)
+        if self._seed_tick not in self._timers:
+            self._schedule(self.config.seed_retry_s, self._seed_tick)
+        if self._housekeeping not in self._timers:
+            self._schedule(10.0, self._housekeeping)
 
     def _burst(self) -> None:
         for timer in self._burst_timers:
             timer.cancel()
+        self._burst_generation += 1
+        generation = self._burst_generation
+
+        def announce() -> None:
+            if not self._closed and generation == self._burst_generation:
+                self._send_multicast("hello")
+
         self._burst_timers = [
-            self._clock.call_later(self._jittered(offset) if offset else 0.0,
-                                   lambda: self._send_multicast("hello"))
+            self._clock.call_later(self._jittered(offset) if offset else 0.0, announce)
             for offset in self.config.burst_offsets_s]
 
     def _heartbeat_tick(self) -> None:
         if self._closed:
             return
-        self._send_heartbeat()
-        self._schedule(self._jittered(self.config.heartbeat_s), self._heartbeat_tick)
+        # The periodic heartbeat already announces the newest revision.
+        if self._local_dirty is not None:
+            self._local_dirty.cancel()
+            self._local_dirty = None
+        try:
+            self._send_heartbeat()
+        finally:
+            self._ensure_periodic()
 
     def _send_heartbeat(self) -> None:
         self._send_multicast("heartbeat")
@@ -425,8 +465,10 @@ class Beacon:
     def _seed_tick(self) -> None:
         if self._closed:
             return
-        self._contact_seeds(force=False)
-        self._schedule(self.config.seed_retry_s, self._seed_tick)
+        try:
+            self._contact_seeds(force=False)
+        finally:
+            self._ensure_periodic()
 
     def _contact_seeds(self, *, force: bool) -> None:
         """Unicast HELLO to seeds we have not heard from (or to all when forced)."""
@@ -446,7 +488,7 @@ class Beacon:
             for key, stamp in list(table.items()):
                 if now - stamp > 60.0:
                     del table[key]
-        self._schedule(10.0, self._housekeeping)
+        self._ensure_periodic()
 
     # -- sending ------------------------------------------------------------
     def _message(self, kind: str, *, echo: str = "", hints: bool = False) -> bytes:
