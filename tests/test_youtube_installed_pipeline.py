@@ -81,11 +81,17 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
     home = tmp_path / "home"
     home.mkdir()
     prefix = home / "smoothcast" / ".venv"
-    venv.EnvBuilder(with_pip=False).create(prefix)
+    # Keep the copied-interpreter case in the controlled lane. Native Linux
+    # installations use symlinks (python -m venv); exercise that exact layout.
+    venv.EnvBuilder(with_pip=False, symlinks=native).create(prefix)
     python = prefix / "bin" / "python"
-    library = Path(subprocess.check_output(
-        [str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
-        text=True, timeout=10).strip())
+    runtime_prefix, base_prefix, purelib = subprocess.check_output(
+        [str(python), "-c",
+         "import sys, sysconfig; print(sys.prefix); print(sys.base_prefix); "
+         "print(sysconfig.get_path('purelib'))"],
+        text=True, timeout=10).splitlines()
+    assert Path(runtime_prefix) == prefix and runtime_prefix != base_prefix
+    library = Path(purelib)
     (library / "fixture_youtube.py").write_text("VERSION = 'fixture-1'\n", encoding="utf-8")
     tool = prefix / "bin" / "yt-dlp"
     tool.write_text(f"#!{python}\n" + FIXTURE, encoding="utf-8")
@@ -96,8 +102,8 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         part for part in os.environ.get("PATH", "").split(os.pathsep)
         if part and part != str(python.parent)))
     monkeypatch.setattr(sys, "executable", str(python))
-    monkeypatch.setattr(sys, "prefix", str(prefix))
-    monkeypatch.setattr(sys, "base_prefix", str(Path(python).resolve().parent.parent))
+    monkeypatch.setattr(sys, "prefix", runtime_prefix)
+    monkeypatch.setattr(sys, "base_prefix", base_prefix)
     wrapper = tmp_path / "launcher"
     monkeypatch.setattr(link_provision, "wrapper_path", lambda: wrapper)
     monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "qualification.json")
