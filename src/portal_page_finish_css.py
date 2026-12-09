@@ -231,6 +231,10 @@ CSS += r"""
 #queuePanel #uploadCard>.actions>button{flex:0 1 auto;min-height:44px;width:auto;max-width:100%;white-space:normal}
 #queuePanel #queueTransferDiagnostics,#queuePanel #queueContribution>#linkAcquisition,#queuePanel #queueContribution>#queueHelp{margin:0;padding:0;min-width:0;border:0;background:transparent;box-shadow:none}
 #queuePanel #queueTransferDiagnostics>summary,#queuePanel #queueContribution>details>summary{min-height:44px;align-content:center;font-size:.85rem;color:var(--muted)}
+#queuePanel #queueContribution details summary{min-height:44px;align-content:center;overflow-wrap:anywhere}
+#queuePanel #queueContribution :is(p,dd,li,summary,button){min-width:0;overflow-wrap:anywhere}
+#queuePanel #queueContribution #musicFolderPick{min-height:44px;max-width:100%;white-space:normal}
+#queuePanel #queueContribution #transferEvents{max-width:100%;overflow:auto}
 #queuePanel #queueContribution>details[open],#queuePanel #queueContribution>.queue-transfer-summary{grid-column:1/-1}
 @media(max-width:640px){
  #queuePanel #queueContribution,#queuePanel #queueContribution>#uploadCard{grid-template-columns:minmax(0,1fr)}
