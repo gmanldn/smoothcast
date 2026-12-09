@@ -62,8 +62,8 @@ def _runtime(value):
     return seconds if math.isfinite(seconds) and 0 < seconds <= 7 * 86400 else None
 
 
-def film_duration(name, year, fetch, cancelled):
-    """Return a unique identified film's unambiguous runtime, otherwise None."""
+def _film_claims(name, year, fetch, cancelled):
+    """Resolve one exact film work, independently of any enrichment field."""
     if (not isinstance(name, str) or not 1 <= len(name) <= 200
             or (year is not None and (type(year) is not int or not 1920 <= year <= 2049))
             or cancelled()):
@@ -118,6 +118,41 @@ def film_duration(name, year, fetch, cancelled):
         # differ. Require an explicitly documented year on the same entity.
         if year is not None and year not in years:
             continue
-        durations = {_runtime(v) for v in _values(claims, "P2047")}
-        matches.append(next(iter(durations)) if len(durations) == 1 else None)
+        matches.append(claims)
     return matches[0] if len(matches) == 1 and not cancelled() else None
+
+
+def film_duration(name, year, fetch, cancelled):
+    """Return a unique identified film's unambiguous runtime, otherwise None."""
+    claims = _film_claims(name, year, fetch, cancelled)
+    if claims is None or cancelled():
+        return None
+    durations = {_runtime(v) for v in _values(claims, "P2047")}
+    return next(iter(durations)) if len(durations) == 1 else None
+
+
+def film_imdb_id(name, year, fetch, cancelled):
+    """Cross-ID from Wikidata only; never scrape IMDb or infer a bare-title ID."""
+    if type(year) is not int:
+        return None
+    claims = _film_claims(name, year, fetch, cancelled)
+    if claims is None or cancelled():
+        return None
+    rows = claims.get("P345", [])
+    if not isinstance(rows, list):
+        return None
+    ids = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        if row.get("rank") == "deprecated":
+            continue
+        snak = row.get("mainsnak")
+        if not isinstance(snak, dict) or snak.get("snaktype") != "value":
+            return None
+        data = snak.get("datavalue")
+        value = data.get("value") if isinstance(data, dict) else None
+        if not isinstance(value, str) or not re.fullmatch(r"tt[0-9]{7,10}", value):
+            return None
+        ids.add(value)
+    return next(iter(ids)) if len(ids) == 1 and not cancelled() else None
