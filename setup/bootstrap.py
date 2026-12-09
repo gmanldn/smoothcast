@@ -840,8 +840,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
             try:       # best effort: self-update every ~10 min while the node runs (#626)
                 deferred_timer = os.environ.get("SMOOTHCAST_CLEAN_MAINTENANCE") == "1"
-                auto_update.install_timer(ROOT, enable=not deferred_timer)
-                if deferred_timer:
+                written = auto_update.install_timer(ROOT, enable=not deferred_timer)
+                if written == []:
+                    say("Automatic updates: managed by the registered boot service; legacy timer not needed.")
+                elif deferred_timer:
                     say("Automatic update timer prepared; clean installer will start it after live build verification.")
                 else:
                     say("Automatic updates: checking develop about every 30 seconds after each completed check; switches only when playback and transfers are safe.")
