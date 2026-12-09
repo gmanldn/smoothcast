@@ -729,7 +729,7 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
 
     page = external_page.page
     expect(page.locator("#livePoster")).to_have_attribute("data-external", "true")
-    for width, height_limit in ((320, 64), (820, 104), (1600, 104)):
+    for width, width_limit in ((320, 240), (820, 360), (1600, 360)):
         page.set_viewport_size({"width": width, "height": 900})
         geometry = page.evaluate("""() => {
           const p=document.querySelector('#livePoster'), r=p.getBoundingClientRect();
@@ -738,9 +738,14 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
             return {weight:Number(s.fontWeight), border:parseFloat(s.borderTopWidth),
                     style:s.borderTopStyle, height:a.getBoundingClientRect().height};
           });
-          return {w:r.width,h:r.height,nav,overflow:document.documentElement.scrollWidth-innerWidth};
+          const overview=p.closest(".np-overview").getBoundingClientRect();
+          const title=document.querySelector("#title").getBoundingClientRect();
+          return {w:r.width,h:r.height,nav,overflow:document.documentElement.scrollWidth-innerWidth,
+            centerError:Math.abs((r.left+r.right-overview.left-overview.right)/2),
+            leads:r.bottom<=title.top};
         }""")
-        assert 0 < geometry["h"] <= height_limit, geometry
+        assert 0 < geometry["w"] <= width_limit and geometry["w"] >= width_limit - 2, geometry
+        assert geometry["centerError"] <= 2 and geometry["leads"], geometry
         assert abs(geometry["w"] / geometry["h"] - 16 / 9) < .05, geometry
         assert geometry["overflow"] <= 0, geometry
         assert len(geometry["nav"]) >= 8
