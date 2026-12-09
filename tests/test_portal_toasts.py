@@ -30,3 +30,96 @@ def test_panel_is_accessible_bounded_and_never_uses_os_notifications():
 
 def test_page_serves_the_toast_region():
     assert 'id="toastRegion"' in portal._HTML
+
+
+def test_toast_interaction_and_burst_lifecycle():
+    """Execute the emitted script with deterministic timers and focus events."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js unavailable")
+    script = t.panel_html().split('<script type="text/javascript">', 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let seq=0,now=0,observe;
+const timers=new Map();
+const setTimeout=(fn,ms)=>{timers.set(++seq,{fn,at:now+ms});return seq};
+const clearTimeout=id=>timers.delete(id);
+function advance(ms){
+  const until=now+ms;
+  while(true){
+    const due=[...timers].filter(([,t])=>t.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];
+    if(!due)break;
+    now=due[1].at;timers.delete(due[0]);due[1].fn();
+  }
+  now=until;
+}
+class Element{
+  constructor(){this.children=[];this.dataset={};this.handlers={};this.textContent="";this.parent=null}
+  append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n)}}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null}}
+  get firstElementChild(){return this.children[0]}
+  setAttribute(){}
+  addEventListener(name,fn){this.handlers[name]=fn}
+  emit(name,event={}){this.handlers[name]?.(event)}
+  contains(node){return node===this||this.children.some(n=>n.contains(node))}
+}
+const state=new Element(),region=new Element();
+const document={getElementById:id=>id==="state"?state:region,createElement:()=>new Element()};
+class MutationObserver{constructor(fn){observe=fn}observe(){}}
+function change(label){state.textContent=label;observe()}
+"""
+    scenario = r"""
+change("Playing");change("Playback error");
+const protectedToast=region.children[0],close=protectedToast.children[1];
+assert.equal(timers.size,1);
+protectedToast.emit("focusin");
+advance(8000);
+assert.equal(region.children[0],protectedToast,"do not remove keyboard-focused toast");
+assert.equal(timers.size,0);
+protectedToast.emit("pointerenter");
+protectedToast.emit("focusout",{relatedTarget:null});
+advance(8000);assert.equal(region.children[0],protectedToast,"hover still protects");
+protectedToast.emit("pointerleave");
+assert.equal(timers.size,1);
+protectedToast.emit("focusin");
+assert.equal(timers.size,0);
+// New arrivals evict the oldest unprotected notification, not the focus owner.
+for(let i=0;i<20;i++){change("Playing");change("Receiver offline")}
+assert.equal(region.children.length,3);
+assert.equal(region.children[0],protectedToast);
+assert.equal(timers.size,2,"one timer per unprotected toast");
+close.emit("click");
+assert.equal(region.children.length,2);
+assert.equal(timers.size,2);
+const next=region.children[0];
+next.children[1].emit("click");
+assert.equal(timers.size,1,"manual dismissal cancels timer");
+advance(7000);
+assert.equal(region.children.length,0);assert.equal(timers.size,0);
+change("Playing");change("Playback error");
+const resumed=region.children[0];
+resumed.emit("focusin");advance(2000);
+resumed.emit("focusout",{relatedTarget:resumed.children[1]});
+advance(8000);assert.equal(region.children[0],resumed,"internal focus move is not departure");
+resumed.emit("focusout",{relatedTarget:null});
+advance(6999);assert.equal(region.children[0],resumed);
+advance(1);assert.equal(region.children.length,0);
+assert.equal(timers.size,0);
+// With every slot interaction-protected, keep the hard cap.
+for(let i=0;i<3;i++){change("Playing");change("Playback error");region.children.at(-1).emit("pointerenter")}
+const saturated=region.children.slice();
+change("Playing");change("Receiver offline");
+assert.equal(region.children.length,3);
+for(let i=0;i<3;i++)assert.equal(region.children[i],saturated[i]);
+assert.equal(timers.size,0);
+for(const toast of saturated)toast.emit("pointerleave");
+assert.equal(timers.size,3);
+advance(7000);assert.equal(region.children.length,0);
+assert.equal(timers.size,0);
+"""
+    subprocess.run(["node", "-"], input=harness + script + scenario,
+                   text=True, check=True, timeout=10)
