@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 import sys
 
@@ -24,6 +25,30 @@ def _repo(tmp_path: Path) -> Path:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
     return tmp_path
+
+
+def _git_repo(tmp_path: Path) -> Path:
+    repo = _repo(tmp_path)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    return repo
+
+
+def test_proven_unchanged_files_are_reused_and_a_changed_dependency_reruns(tmp_path):
+    """Ship reuses a pass only while its complete key - file, imports and context - holds."""
+    repo = _git_repo(tmp_path)
+    assert si.record_passes(["tests/test_leaf.py", "src/leaf.py"], root=repo) == 1  # tests only
+    proven, run, note = si.reuse(["tests/test_leaf.py"], root=repo)
+    assert proven == ["tests/test_leaf.py"] and run == [] and "already proven" in note
+    (repo / "src" / "leaf.py").write_text("X = 2\n")  # a dependency edit invalidates the pass
+    assert si.reuse(["tests/test_leaf.py"], root=repo) == ([], ["tests/test_leaf.py"], "")
+
+
+def test_without_a_shared_cache_every_selected_file_still_runs(tmp_path):
+    """An unindexed tree fails open to a full run, never to a skip."""
+    repo = _repo(tmp_path)
+    assert si.record_passes(["tests/test_leaf.py"], root=repo) == 0
+    assert si.reuse(["tests/test_leaf.py"], root=repo) == ([], ["tests/test_leaf.py"], "")
+    assert si.reuse([], root=repo) == ([], [], "")
 
 
 def test_ship_runs_depth_one_and_defers_the_rest_durably(tmp_path):
