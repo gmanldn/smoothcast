@@ -414,3 +414,61 @@ def test_obsolete_replication_callbacks_cannot_touch_replacement_link(
     assert b.node_id in rep.agreements
     assert len(calls) == 3 and calls[2][:2] == (
         membership.member(b.node_id).endpoint, "push")
+
+
+def test_refused_replication_backoff_recovers_on_periodic_repair(monkeypatch):
+    w = settled(2)
+    a, b = w.running()
+    rep = a.node.replicator
+    link = rep._links[b.node_id]
+    calls = []
+    class Refused:
+        cancelled = True
+
+    # Exercise actual backoff/pending flags with a single refused timer.
+    if link.timer is not None:
+        link.timer.cancel()
+        link.timer = None
+    link.inflight = False
+    link.want_sync = True
+    link.want_push = False
+    link.next_ok = rep._clock.monotonic() + .2
+    with monkeypatch.context() as patch:
+        patch.setattr(rep._clock, "call_later", lambda *_: Refused())
+        rep._pump(link)
+    assert link.timer is None and link.want_sync and not link.inflight
+    # Move only the deadline; the scheduled repair remains the recovery path.
+    link.next_ok = rep._clock.monotonic()
+    monkeypatch.setattr(rep._rpc, "call",
+                        lambda address, kind, body, callback, timeout:
+                        calls.append((address, kind, callback)))
+    if rep._repair_timer is not None:
+        rep._repair_timer.cancel()
+    rep._repair()
+    assert len(calls) == 1 and calls[0][:2] == (
+        rep._membership.member(b.node_id).endpoint, "sync")
+    assert link.inflight
+    assert rep._repair_timer is not None
+    rep.close()
+    rep._push_all()
+    rep._repair()
+    assert len(calls) == 1
+
+
+def test_refused_push_timer_does_not_latch(monkeypatch):
+    w = settled(2)
+    rep = w.running()[0].node.replicator
+    if rep._push_timer is not None:
+        rep._push_timer.cancel()
+        rep._push_timer = None
+
+    class Refused:
+        cancelled = True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rep, "_schedule_push_timer", lambda *_: Refused())
+        rep._schedule_push()
+        assert rep._push_timer is None
+    rep._schedule_push()
+    assert rep._push_timer is not None
+    rep.close()
