@@ -247,10 +247,15 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
         card = page.locator("#playback").bounding_box()
         transport = page.locator('#playback [data-action="play_pause"]').bounding_box()
         assert preview and 100 < preview["width"] <= 400, preview
-        assert min(card["width"] - 40, 240 if width <= 480 else 300) <= preview["width"], (preview, card)
         assert abs(preview["height"] - preview["width"] * 9 / 16) <= 2, preview
-        assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
-        assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
+        if width >= 768:
+            assert preview["width"] <= 288, preview
+            assert preview["x"] + preview["width"] <= title["x"] + 1, (preview, title)
+            assert title["y"] < preview["y"] + preview["height"], (preview, title)
+        else:
+            assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
+            assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
+            assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
         assert transport and transport["y"] + transport["height"] <= 850, transport
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
@@ -749,10 +754,15 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
           const title=document.querySelector("#title").getBoundingClientRect();
           return {w:r.width,h:r.height,nav,overflow:document.documentElement.scrollWidth-innerWidth,
             centerError:Math.abs((r.left+r.right-overview.left-overview.right)/2),
-            leads:r.bottom<=title.top};
+            leads:r.bottom<=title.top,beside:r.right<=title.left+1};
         }""")
-        assert 0 < geometry["w"] <= width_limit and geometry["w"] >= width_limit - 2, geometry
-        assert geometry["centerError"] <= 2 and geometry["leads"], geometry
+        assert 0 < geometry["w"] <= 400, geometry
+        if width >= 768:
+            # #5291 compact Live: the poster sits beside the description, not centred above it.
+            assert geometry["w"] <= 288 and geometry["beside"], geometry
+        else:
+            assert width_limit - 2 <= geometry["w"] <= width_limit, geometry
+            assert geometry["centerError"] <= 2 and geometry["leads"], geometry
         assert abs(geometry["w"] / geometry["h"] - 16 / 9) < .05, geometry
         assert geometry["overflow"] <= 0, geometry
         assert len(geometry["nav"]) >= 8
