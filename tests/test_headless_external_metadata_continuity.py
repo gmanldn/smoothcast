@@ -146,7 +146,18 @@ def test_external_numbered_film_resolves_length_and_reuses_durable_cache(tmp_pat
             assert not cancelled()
             self.calls.append(query)
             assert query == REGRESSION_QUERY
-            return REGRESSION_RUNTIME
+            from link_acquisition import _title_duration_result
+
+            def fetch(url):
+                assert url.startswith("https://itunes.apple.com/search?")
+                return {"results": [
+                    {"kind": "feature-movie", "trackName": "Around the World in 80 Days",
+                     "releaseDate": "2004-06-16", "trackTimeMillis": 7200000},
+                    {"kind": "feature-movie", "trackName": "Around the World in 80 Days",
+                     "releaseDate": "1956-10-17", "trackTimeMillis": REGRESSION_RUNTIME * 1000},
+                ]}
+
+            return _title_duration_result(query, fetch, cancelled)
 
     assert external_title_query(REGRESSION_SAMPLE) == REGRESSION_QUERY
     path = tmp_path / "owner-regression.sqlite3"
