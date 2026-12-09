@@ -18,6 +18,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable
+from concurrent.futures import Future
 from dataclasses import dataclass
 import random
 import socket
@@ -54,7 +55,22 @@ class Discovered:
 
 
 ProbeResult = tuple[bool, int | None, str]            # ok, rtt_ms, failure reason
-Prober = Callable[[Discovered, Callable[[ProbeResult], None]], None]
+ProbeOutcome = ProbeResult | None  # None: no usable observation, not a failed connection
+Prober = Callable[[Discovered, Callable[[ProbeOutcome], None]], Future | None]
+
+
+@dataclass
+class _ProbeAttempt:
+    item: Discovered
+    future: Future | None = None
+
+
+def probe_future_result(future: Future) -> ProbeOutcome:
+    """Only called after terminal completion; cancellation is not reachability evidence."""
+    try:
+        return future.result()
+    except Exception:  # noqa: BLE001 - failed or cancelled task has no usable observation
+        return None
 
 
 def connect_probe(address: str, port: int, timeout: float = PROBE_TIMEOUT_S) -> ProbeResult:
@@ -98,7 +114,7 @@ class LocalObserver:
         self._tick_timer: TimerHandle | None = None
         self._edges: dict[str, mm.EdgeObservation] = {}
         self._probe_endpoints: dict[str, tuple[tuple[str, int], object]] = {}
-        self._probing: set[object] = set()
+        self._probing: dict[object, _ProbeAttempt] = {}
         self._probe_after = ""
         self._unreachable: set[str] = set()
         self._last: tuple[Any, ...] = ()
@@ -205,6 +221,13 @@ class LocalObserver:
     def _probe_round(self) -> None:
         if self._closed or self._prober is None:
             return
+        # A bounded completion callback can be refused by the loop, or a
+        # worker can expire before starting. Reap terminal futures on the
+        # existing probe cadence, never release a slot for still-running I/O.
+        for generation, attempt in tuple(self._probing.items()):
+            if attempt.future is not None and attempt.future.done():
+                self._probed(attempt.item, generation, attempt,
+                             probe_future_result(attempt.future))
         slots = PROBE_CONCURRENCY - len(self._probing)
         if slots > 0:
             items = self._inventory(self._clock.monotonic())
@@ -217,21 +240,28 @@ class LocalObserver:
             for receiver_id in (ids[start:] + ids[:start])[:slots]:
                 self._probe_after = receiver_id
                 generation = eligible[receiver_id]
-                self._probing.add(generation)
-                self.probes_started += 1
                 item = items[receiver_id]
-                self._prober(item, self._probe_callback(item, generation))
+                attempt = _ProbeAttempt(item)
+                self._probing[generation] = attempt
+                self.probes_started += 1
+                attempt.future = self._prober(item, self._probe_callback(item, generation, attempt))
         self._probe_timer = self._clock.call_later(
             PROBE_INTERVAL_S * (0.8 + 0.4 * self._rng.random()), self._probe_round)
 
-    def _probe_callback(self, item: Discovered, generation: object) -> Callable[[ProbeResult], None]:
-        def done(result: ProbeResult) -> None:
-            self._probed(item, generation, result)
+    def _probe_callback(self, item: Discovered, generation: object,
+                        attempt: _ProbeAttempt) -> Callable[[ProbeOutcome], None]:
+        def done(result: ProbeOutcome) -> None:
+            self._probed(item, generation, attempt, result)
         return done
 
-    def _probed(self, item: Discovered, generation: object, result: ProbeResult) -> None:
-        self._probing.discard(generation)
-        if self._closed:
+    def _probed(self, item: Discovered, generation: object, attempt: _ProbeAttempt,
+                result: ProbeOutcome) -> None:
+        # A duplicate delivery from a prior round cannot free a newer attempt
+        # against the same endpoint, nor overwrite its reachability evidence.
+        if self._probing.get(generation) is not attempt:
+            return
+        del self._probing[generation]
+        if self._closed or result is None:
             return
         # The earlier socket still counts toward concurrency while in flight,
         # but its completion must not change a replacement endpoint's state.
