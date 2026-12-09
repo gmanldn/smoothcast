@@ -4,6 +4,8 @@
 `sc/issue-N-*` branch with a PR to `develop`. Never check out, commit to or
 push to `develop`.
 
+`develop` is the only active development line; `main` is release-only.
+
 ## Granite 1 — mandatory for every change
 
 Follow [Granite 1](../GRANITE_1.md): before coding, state preserved behaviour and acceptance; add or identify tests. Before shipping, declare test impact, evidence, unverified checks and intentional test replacements.
