@@ -487,7 +487,7 @@ class FakeCastReceiver:
                      else f"{type(exc).__name__} while fetching media")
             with self._lock:
                 self._media_state = "IDLE"
-                self.media_fetch_errors.append(error)
+                self.media_fetch_errors.append(f"{error}; {fetcher.failure_context()}")
             self._send(client, request, NS_MEDIA, {
                 "type": "LOAD_FAILED",
                 "itemId": 1,
