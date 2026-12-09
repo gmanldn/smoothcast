@@ -24,7 +24,7 @@ import sys
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
-SCAN_DIRS = ("src", "scripts", "setup", "tests")
+SCAN_DIRS = ("src", "scripts", "setup", "tests", "fakecast")
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv", "build", "dist"}
 CACHE_VERSION = 1
 FULL_TRIGGERS = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini")
@@ -157,6 +157,8 @@ def _parse(path: Path) -> dict | None:
 
 
 def _walk(root: Path):
+    if (root / "conftest.py").is_file():
+        yield "conftest.py"
     for top in SCAN_DIRS:
         for dirpath, dirnames, filenames in os.walk(root / top):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
@@ -204,6 +206,11 @@ class Index:
             for dep in deps:
                 self._rdeps.setdefault(dep, set()).add(rel)
         self._reach: dict[str, set[str]] = {}
+        # Pytest loads conftest implicitly. Its helper imports are shared inputs
+        # too, even when a test file never mentions them directly.
+        self.shared = {rel for rel in records if Path(rel).name == "conftest.py"}
+        for rel in tuple(self.shared):
+            self.shared.update(self.dependencies(rel))
 
     def dependencies(self, rel: str) -> set[str]:
         """Every repo file reachable from *rel* through imports (transitive, excludes itself)."""
@@ -279,6 +286,8 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
         print(f"WARNING: impact_select cannot parse {', '.join(idx.broken[:5])}; selecting the FULL suite "
               "(unresolved conflict markers or a syntax error?)", file=sys.stderr)
         return Selection(idx.tests, True, f"fail-closed: cannot parse {idx.broken[0]}")
+    if idx.shared.intersection(changed):
+        return Selection(idx.tests, True, "fail-closed: shared fixture dependency changed")
     stamp = stamp_only and changed == ["src/version.py"]
     if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
         changed = [f for f in VERSION_SCRIPTS if f in idx.records]

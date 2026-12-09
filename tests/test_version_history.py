@@ -211,6 +211,31 @@ class TicketPatchHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
             guard.check_integrated_tip(jumped)
 
+    def test_unallocated_merges_require_a_new_versioned_tip(self):
+        # #4849: two source-only merges left the public tip at the same
+        # version. Preserve their history, but never qualify either as a tip.
+        main = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.commit(2, "valid allocation")
+        for index in range(2):
+            branch = f"unallocated-{index}"
+            self.git("checkout", "-qb", branch)
+            self.commit(2, f"source only {index}", extra=True)
+            self.git("checkout", "-q", main)
+            self.git("merge", "--no-ff", "-qm", f"unallocated merge {index}", branch)
+            with self.assertRaisesRegex(guard.VersionHistoryError, "must advance exactly one"):
+                guard.check_integrated_tip(self.git("rev-parse", "HEAD"))
+
+        # A fresh coordinator allocation, not a history waiver, restores
+        # qualification of the cumulative range and the newly integrated tip.
+        self.git("checkout", "-qb", "recovery")
+        self.commit(2, "release regression coverage", extra=True)
+        self.commit(3, "version allocation")
+        self.git("checkout", "-q", main)
+        self.git("merge", "--no-ff", "-qm", "integrate recovery", "recovery")
+        tip = self.git("rev-parse", "HEAD")
+        self.assertEqual(guard.check_range(self.base, tip), 8)
+        guard.check_integrated_tip(tip)
+
     def test_integrated_merge_inherits_exact_pr_version(self):
         main = self.git("rev-parse", "--abbrev-ref", "HEAD")
         self.git("checkout", "-qb", "candidate")

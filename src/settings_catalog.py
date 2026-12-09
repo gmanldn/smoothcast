@@ -217,7 +217,10 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "title": "Subtitle source",
         "description": "Off, automatic sidecar/MKV, external file, or embedded MKV text.",
         "kind": "choice", "default": "auto",
-        "choices": (("Off", "off"), ("Automatic", "auto"), ("Embedded text", "embedded")),
+        # The shared desktop choices (#54), never a divergent subset: a saved
+        # ``pick`` (external file chosen in Folders) used to validate against this
+        # list, fail, and fall back to the default, so Settings showed "Automatic"
+        # for a setting that was really on "Choose a file…".
         "apply_timing": "Applies to the next cast or encoder restart.",
     },
     "external_duration_lookup": {

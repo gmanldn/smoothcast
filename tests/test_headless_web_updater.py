@@ -31,6 +31,22 @@ def test_attach_installed_daemon_and_fence_shutdown(monkeypatch, tmp_path):
     assert owner.handle("queue.add", {"media": "/m/a.wav"})["reason"] == "closing"
 
 
+def test_update_runner_facade_reexports_the_canonical_classes():
+    """#4307: the facade briefly shadowed its own imports with stale copies.
+
+    Splitting the retry/idle wrappers into their own modules (Refs #4123) left the
+    old class bodies behind in ``portal_update_runner``, so the local definitions
+    silently shadowed the imported ones and the daemon wired the wrong type. Class
+    identity, not the printed name, is the contract; a name check would pass.
+    """
+    import portal_persistent_update
+    import update_runner_wrappers
+
+    assert portal_update_runner.PersistentStageRunner is portal_persistent_update.PersistentStageRunner
+    assert portal_update_runner.IdleDaemonRunner is update_runner_wrappers.IdleDaemonRunner
+    assert portal_update_runner.RetryableInitRunner is update_runner_wrappers.RetryableInitRunner
+
+
 def test_daemon_update_reservation_refuses_busy_owner():
     owner = headless_owner.HeadlessOwner()
     owner._load_idle.clear()
@@ -254,8 +270,7 @@ def test_persistent_update_bounces_at_most_once_per_two_minutes_of_uptime(monkey
     assert calls == ["b" * 40, "quit"]
 
 
-def test_external_cast_blocks_automatic_webui_bounce(monkeypatch, tmp_path):
-    import pytest
+def test_external_cast_allows_automatic_webui_bounce(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "linux")
     owner = headless_owner.HeadlessOwner()
     hosted = SimpleNamespace(host=SimpleNamespace(cfg={}), server=SimpleNamespace())
@@ -270,15 +285,11 @@ def test_external_cast_blocks_automatic_webui_bounce(monkeypatch, tmp_path):
     assert not args["busy"]()
     owner.external.observe("TV", {"player_state": "PLAYING", "current_time": 12,
                                    "duration": 90}, ours=False)
-    assert args["busy"]()
-    with pytest.raises(RuntimeError, match="Playback started"):
-        args["quit_app"]()
-    assert not stop.is_set()
-    assert not owner.update_busy()  # no owned session, no spurious shutdown reservation
-    owner.external.clear()
+    assert owner.external.active()
     assert not args["busy"]()
     args["quit_app"]()
     assert stop.is_set()
+    assert owner.external.active()
 
 
 def _wired_persistent_runner(monkeypatch, tmp_path, *, server=None, prepare=None, min_uptime=0):
@@ -309,9 +320,6 @@ def test_active_cast_is_never_bounced_by_the_update_path(monkeypatch, tmp_path):
     owner, stop, bounced, runner = _wired_persistent_runner(monkeypatch, tmp_path, server=server)
     sources = {
         "owned load or playback": (lambda: owner._load_idle.clear(), lambda: owner._load_idle.set()),
-        "external cast": (lambda: owner.external.observe(
-            "TV", {"player_state": "PLAYING", "current_time": 12, "duration": 90}, ours=False),
-            lambda: owner.external.clear()),
         "room transfer": (lambda: transfers.__setitem__(0, True), lambda: transfers.__setitem__(0, False)),
     }
     for name, (begin, end) in sources.items():
@@ -324,6 +332,18 @@ def test_active_cast_is_never_bounced_by_the_update_path(monkeypatch, tmp_path):
         end()
     assert runner.check()["state"] == "restarting"  # only once idle
     assert bounced == ["c" * 40] and stop.is_set()
+
+
+def test_background_check_restarts_with_external_playback_still_active(monkeypatch, tmp_path):
+    owner, stop, bounced, runner = _wired_persistent_runner(monkeypatch, tmp_path)
+    owner.external.observe("TV", {"player_state": "PLAYING", "current_time": 12,
+                                   "duration": 90}, ours=False)
+
+    assert owner.external.active()
+    assert runner.check()["state"] == "restarting"
+    assert bounced == ["c" * 40] and stop.is_set()
+    assert owner.stop_for_shutdown(timeout=0)
+    assert owner.external.active()
 
 
 def test_unreadable_busy_probe_counts_as_casting(monkeypatch):

@@ -738,3 +738,47 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
         assert all(n["weight"] >= 700 and n["border"] >= 1 and n["style"] == "solid"
                    and n["height"] >= 44 for n in geometry["nav"]), geometry
         expect(page.locator("#uploadCastNow")).to_be_visible()
+
+
+def test_owner_external_film_length_appears_without_manual_refresh(external_page, tmp_path):
+    from headless_external import ExternalPlayback
+    from media_knowledge import MediaKnowledge
+    from playwright.sync_api import expect
+    from test_headless_external_metadata_continuity import (
+        REGRESSION_FILENAME, REGRESSION_QUERY, REGRESSION_RUNTIME, REGRESSION_SAMPLE,
+    )
+
+    page, room = external_page.page, external_page.room
+    jobs = []
+    cache = MediaKnowledge(tmp_path / "owner-film.sqlite3")
+
+    class Catalogue:
+        def title_duration(self, query, cancelled):
+            assert not cancelled()
+            assert query == REGRESSION_QUERY
+            return REGRESSION_RUNTIME
+
+    provider = Catalogue()
+    model = ExternalPlayback(provider=lambda: provider,
+                             submit=lambda work, done: jobs.append((work, done)) or True)
+    model.duration_cache = cache
+    room.external_sample = model
+    page.evaluate("window.ownerRuntimeDocument = document.querySelector('#playback')")
+    model.observe("Living Room TV", REGRESSION_SAMPLE, ours=False)
+    expect(page.locator("#duration")).to_have_text("Length unknown", timeout=15000)
+    assert REGRESSION_FILENAME in model.snapshot()["title"]
+    while jobs:
+        work, done = jobs.pop(0)
+        work()
+        done()
+    # No refresh(), page.reload(), navigation or direct DOM update.
+    expect(page.locator("#duration")).to_have_text("3:00:00 (estimated)", timeout=15000)
+    assert float(page.locator("#progress").get_attribute("max")) == REGRESSION_RUNTIME
+    first = _seconds(page.locator("#elapsed").text_content())
+    assert first >= 4383
+    page.wait_for_function(
+        "(first) => document.getElementById('elapsed').textContent.split(':').map(Number).reduce((a,b)=>a*60+b,0)>first",
+        arg=first)
+    assert page.locator("#seek").is_hidden()
+    assert page.evaluate("window.ownerRuntimeDocument === document.querySelector('#playback')")
+    assert not room.actions

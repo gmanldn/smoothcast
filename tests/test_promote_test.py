@@ -268,6 +268,24 @@ def test_mark_refuses_unrelated_ranges_and_bounds_each_run(monkeypatch, capsys):
     assert "1 ticket(s) over the 2-per-run limit" in capsys.readouterr().out
 
 
+def test_verify_portable_matrix_has_attributed_worker_timeout_and_preserves_coverage():
+    verify = workflow("verify.yml")
+    job = verify.split("    name: Portable regressions (Python ", 1)[1].split(
+        "\n  portable-tests-native:", 1)[0]
+    assert "'pytest-timeout>=2.3,<3'" in job
+    assert "python scripts/ci/native_watchdog_probe.py" in job
+    assert "timeout-minutes: 35" in job
+    assert job.count("timeout-minutes: 28") == 2
+    commands = [line for line in job.splitlines() if "run: python -m pytest -q tests" in line]
+    assert len(commands) == 2
+    for command in commands:
+        assert "-n auto --timeout=180 --timeout-method=thread --max-worker-restart=8" in command
+        assert "--junitxml=verify-results.xml" in command
+    assert "--cov=src --cov-report=term --cov-fail-under=38" in commands[1]
+    assert 'coverage report --include="src/settings_catalog.py" --fail-under=97' in job
+    assert "if: always()" in job
+
+
 def test_green_runs_mark_covered_tickets_with_the_owner_token_and_never_turn_red():
     text = workflow("qualify-test.yml")
     plan = text.split("\n  plan:\n", 1)[1].split("\n  regressions:\n", 1)[0]
@@ -647,3 +665,22 @@ def test_partial_receipt_scope_does_not_require_green_sibling_lanes(monkeypatch,
         return [4]
     monkeypatch.setattr(pt, "scope_reported_failures", scope)
     assert pt.scoped_tickets(args, "a" * 40, "b" * 40, [4, 5])[0] == [4]
+
+
+@pytest.mark.parametrize("branch, count, expected", [
+    ("feature", 2, True), ("develop", 2, False), ("feature", 3, None), (None, 2, None),
+])
+def test_admission_fallback_requires_complete_workflow_listing(branch, count, expected):
+    def get(path):
+        if "?branch=develop&" in path:
+            return {"total_count": 2, "workflow_runs": []}
+        assert path.endswith("?status=in_progress&per_page=100")
+        return {"total_count": count, "workflow_runs": [
+            {"id": 2, "head_branch": "develop"}, {"id": 3, "head_branch": branch},
+        ]}
+
+    if expected is None:
+        with pytest.raises(pt.PromoteError, match="active qualification history truncated"):
+            pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)
+    else:
+        assert pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)[0] is expected

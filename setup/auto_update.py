@@ -184,20 +184,13 @@ def _tree_manifest(root: Path) -> tuple[dict, str | None]:
 
 
 def _running_tree(installed: Path) -> tuple[Path | None, str | None]:
-    """The running build's file root and exact commit; flat installs use the tree root."""
-    import managed_activation
+    """Use the same verified generation selection as the update baseline."""
     installed = Path(installed)
-    try:
-        active = managed_activation.read_active(installed)
-    except Exception:  # noqa: BLE001 - unreadable managed state is not a baseline
-        active = {}
-    commit = active.get("current") if isinstance(active, dict) else None
-    # A newer manual install shadows the generation: the launcher runs the flat tree (#3106).
-    if (isinstance(commit, str) and _SHA.fullmatch(commit)
-            and not managed_activation.generation_shadowed(installed)):
-        release = installed / "releases" / commit
-        if release.is_dir() and not release.is_symlink():
-            return release, commit
+    # An existing current directory is not proof of a launchable generation.
+    # Match the selector's verified current/previous/flat fallback (#4862).
+    commit = managed_running_commit(installed)
+    if isinstance(commit, str) and _SHA.fullmatch(commit):
+        return installed / "releases" / commit, commit
     try:
         import checkout_refresh
         revision = checkout_refresh.installed_revision(installed)

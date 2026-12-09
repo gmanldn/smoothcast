@@ -113,12 +113,14 @@ class CoverBridge:
         self._result: tuple[str, Art | None] | None = None
         self._attempts = 0
         self._retry_at = 0.0
+        self._admission_rejected = False
 
     def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None,
                 retry_after: float = 0.0) -> str | None:
         with self._lock:
             if cover == self._cover:
-                if (cover is None or retry_after <= 0 or self._result is None
+                if (cover is None or (retry_after <= 0 and not self._admission_rejected)
+                        or self._result is None
                         or self._result[1] is not None or self._attempts >= 3
                         or time.monotonic() < self._retry_at):
                     return self._token
@@ -129,14 +131,19 @@ class CoverBridge:
             self._cover = cover
             self._token = secrets.token_hex(16) if cover is not None else None
             self._result = None
+            self._admission_rejected = False
             token = self._token
         if cover is not None:
             try:
                 (start or self._start)(lambda: self._lookup(token, cover, resolve))
             except Exception:  # noqa: BLE001 - rejected work must not break status
                 with self._lock:
-                    if token == self._token:
+                    if token == self._token and self._result is None:
                         self._result = (token, None)
+                        self._admission_rejected = True
+                        # A local scheduler refusal is not a completed artwork miss.
+                        # Keep the external policy's longer retry interval intact.
+                        self._retry_at = max(self._retry_at, time.monotonic() + 2.0)
         return token
 
     def _lookup(self, token: str, cover: Cover | ExternalCover, resolve=None) -> None:

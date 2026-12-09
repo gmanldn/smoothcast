@@ -633,3 +633,43 @@ const fetch=async path=>{
     result = subprocess.run(["node", "-"], input=prefix + _block() + script,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_manual_check_is_visibly_acknowledged_then_shows_the_result():
+    """Clicking "Check for updates" must not look like a no-op (#3987).
+
+    When the host is already current the label used to snap straight back with
+    no visible change, so a click appeared to do nothing. The pending label now
+    holds for its bounded window and the settled result is shown beneath it.
+    """
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    script = r"""
+const base={ok:true,can_start:true,home:{state:"current",headline:"Up to date",action:"check"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  // Up to date and idle: the control invites a check and is clickable.
+  await tick({state:"current"});
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.disabled,false);
+  // The click is acknowledged before the request (and its refresh) can answer.
+  applied={ok:true};
+  const click=btn.click();
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  await click;
+  assert.deepEqual(sent,[{action:"check"}]);
+  // The settled result stays visible instead of snapping back to the idle label.
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.statusDetail,"Checking…");
+  // Only once the bounded window ends does the control return to its idle label.
+  await tick({state:"current"});
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.disabled,false);
+  assert.equal(btn.dataset.statusDetail,"Up to date");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+

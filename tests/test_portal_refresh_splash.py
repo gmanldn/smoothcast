@@ -239,7 +239,7 @@ const line={hidden:true,dataset:{},textContent:""};
 const badge={textContent:"",setAttribute(){}};
 const document={getElementById:id=>id==="scVersion"?badge:null};
 const window={};
-let busy=false,stashFiles=[],timer=0,checkUntil=0;
+let busy=false,stashFiles=[],timer=0,checkUntil=0,checkShown=0;
 let rolling=false,rolloverAttempted=true;
 function rollOver(){}
 """
