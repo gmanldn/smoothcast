@@ -47,6 +47,53 @@ regressions are engineering aspirations, never unsupported claims.
    and closure under the existing rules. Do not hold a lease waiting for
    optional CI. No change to release authority.
 
+## Contract → red → green → mutate → qualify
+
+Owner directive, 9 December 2026. Establish what good looks like before
+choosing its implementation. The acceptance oracle must be independent
+of the production code it is intended to protect. For a new feature,
+define observable behaviour, negative outcomes, measurable budgets and
+preserved contracts; for a visual change, define the interaction, layout,
+responsive states and accessibility expectations before changing styling.
+
+1. **Contract:** record acceptance and preserved behaviour in the existing
+   ticket; identify how an independent observer can distinguish correct
+   from incorrect behaviour. Challenge an unclear or unsound requirement.
+2. **Red:** write and preferably commit the contract tests before the
+   implementation. Run them on the original source. A genuine regression
+   should fail on the intended assertion, not on missing infrastructure.
+   Existing sufficient coverage or an already-correct baseline is a
+   legitimate exception; record it. Never manufacture a red result.
+3. **Green:** implement the smallest coherent change, run the same tests
+   without relaxing their oracle, and run adjacent preserved-behaviour
+   checks. Refactor only while the contract remains protected.
+4. **Mutate:** on a green baseline, deliberately reintroduce a realistic
+   defect or remove a critical guard in a disposable worktree. Require the
+   same selected cases and an assertion failure attributable to the changed
+   behaviour. A surviving non-equivalent mutation means a protection gap:
+   strengthen the oracle, not the production code merely to kill a mutant.
+   Skips, collection errors, timeouts, crashes and missing evidence are
+   invalid, not kills. Record equivalent or low-value mutants separately.
+5. **Restore and qualify:** restore original source, retain the new tests
+   and useful curated mutation, confirm the clean tree's green evidence
+   (rerun after restoration if integrity or test state is uncertain), and
+   submit the source-bound declaration. A source test is not qualification
+   of the integrated candidate.
+
+Use this order for behavioural work, with risk-weighted mutation selection:
+critical ownership, authorisation, durability, playback, recovery and
+historical regression fences should have realistic negative controls.
+For ordinary low-risk changes, explain why a mutation adds no useful
+coverage. Keep the sequence within the existing ticket and CI/CD protocol;
+no parallel gate, duplicate full regression run or blanket mutation quota.
+Do not delay an otherwise safe integration merely to run unrelated mutants.
+Missing evidence is UNVERIFIED, and existing mandatory gates remain binding.
+The existing runner can execute focused native evidence for reviewed merged
+source when needed; never confuse this with release qualification.
+
+**Define good. Prove the failure. Implement good. Try to break good.
+Protect it forever.**
+
 ## Context discipline: quality must compound
 
 Owner directive, 9 December 2026. High development velocity is valuable only

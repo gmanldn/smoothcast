@@ -20,7 +20,10 @@ For each affected behaviour, choose one disposition and name the relevant test c
 
 For bug fixes, identify the original failure and regression reproducer. Record whether the same assertion failed before and passed after. For unchanged tests, explain why they already cover the affected behaviour. For nonbehavioural changes, explain why testing is not applicable.
 
-- Critical mutation or smoke evidence (or why not applicable):
+- Contract and independent acceptance oracle:
+- Tests-first revision and baseline red/green evidence (or concrete exception):
+- Critical mutation names, expected broken behaviour, verdicts and surviving gaps (or why not applicable):
+- Smoke evidence (or why not applicable):
 - Performance budget and operation-count evidence (or why not applicable):
 
 ## Verification evidence

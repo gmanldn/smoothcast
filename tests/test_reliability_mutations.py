@@ -101,3 +101,14 @@ def test_real_pytest_evidence_rejects_unexpected_xfail_passes(tmp_path, monkeypa
     assert rm.verdict(0, baseline, code, evidence) == expected_verdict
     if expected_verdict == "invalid":
         assert rm.verdict(code, evidence, 1, dict.fromkeys(evidence, "assertion")) == "invalid"
+
+
+@pytest.mark.parametrize("name", ["screen-odd-dimensions", "screen-width-cap"])
+def test_screen_geometry_mutations_target_the_decoded_output_contract(name):
+    mutation, = rm.select_mutations([name])
+    assert mutation.path == "src/portal_media.py"
+    assert mutation.test == (
+        "tests/test_screen_transcode_output.py::test_fragmented_mp4_decodes_odd_and_even_sources")
+    source = (Path(__file__).resolve().parents[1] / mutation.path).read_text(encoding="utf-8")
+    assert source.count(mutation.before) == 1
+    assert rm.mutated(source, mutation) != source

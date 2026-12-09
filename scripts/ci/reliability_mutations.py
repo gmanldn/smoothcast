@@ -69,6 +69,14 @@ MUTATIONS = (
              "if cached is None or cached[0] != self.version:",
              "if cached is None:",
              "tests/test_mesh_state.py::test_digest_hash_cache_tracks_authoritative_state_mutations"),
+    Mutation("screen-odd-dimensions", "src/portal_media.py",
+             "BROWSER_VIDEO_SCALE = \"scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'\"",
+             "BROWSER_VIDEO_SCALE = \"scale='min(1280,iw)':-2\"",
+             "tests/test_screen_transcode_output.py::test_fragmented_mp4_decodes_odd_and_even_sources"),
+    Mutation("screen-width-cap", "src/portal_media.py",
+             "BROWSER_VIDEO_SCALE = \"scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'\"",
+             "BROWSER_VIDEO_SCALE = \"scale='max(2,trunc(iw/2)*2)':'max(2,round(ih*ow/iw/2)*2)'\"",
+             "tests/test_screen_transcode_output.py::test_fragmented_mp4_decodes_odd_and_even_sources"),
 )
 
 
