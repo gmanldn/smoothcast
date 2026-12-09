@@ -11,12 +11,23 @@ import time
 import weakref
 
 
+def _write_diagnostic(message, **kwargs) -> bool:
+    """Keep diagnostic failures out of restart decisions; expose the outcome."""
+    try:
+        import error_log
+        error_log.log(message, **kwargs)
+    except Exception:  # noqa: BLE001 - the logging backend itself may be unavailable
+        return False
+    return True
+
+
 class Admission:
     def __init__(self):
         self._lock = threading.Lock()
         self._active = 0
         self._reserved = False
         self._probes = []
+        self.diagnostic_failed = False
 
     def register_probe(self, probe):
         with self._lock:
@@ -55,12 +66,9 @@ class Admission:
                         all(probe() is False for probe in probes if probe is not None))
             return admitted
         except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
-            try:
-                import error_log
-                error_log.log("Update admission could not read activity; treating the room as busy",
-                              exc_info=True, code="runtime.background_job_failed")
-            except Exception:  # noqa: BLE001 - diagnostics cannot strand the admission fence
-                pass
+            self.diagnostic_failed = not _write_diagnostic(
+                "Update admission could not read activity; treating the room as busy",
+                exc_info=True, code="runtime.background_job_failed")
             return False
         finally:
             if not admitted:
@@ -82,17 +90,15 @@ class RefusalLog:
 
     def __init__(self, clock=time.monotonic, label="bounce"):
         self.reason, self._clock, self._logged, self._label = None, clock, {}, label
+        self.diagnostic_failed = False
 
     def __call__(self, reason: str) -> bool:
         self.reason = reason
         now, last = self._clock(), self._logged.get(reason)
         if last is None or now - last >= self.INTERVAL_S:
             self._logged[reason] = now
-            import error_log
-            try:
-                error_log.log(f"Update {self._label} deferred: reason={reason}")
-            except OSError:
-                pass  # the log file is unavailable; the decision and status are unaffected
+            self.diagnostic_failed = not _write_diagnostic(
+                f"Update {self._label} deferred: reason={reason}")
         return False
 
 
