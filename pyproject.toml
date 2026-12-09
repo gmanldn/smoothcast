@@ -267,6 +267,7 @@ py-modules = [
     "library_index_v2",
     "library_replication",
     "library_runtime",
+    "library_runtime_match",
     "lifecycle_core",
     "link_acquisition",
     "link_add",
