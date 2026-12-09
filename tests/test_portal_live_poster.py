@@ -51,6 +51,41 @@ def test_cover_retry_budget_is_available_to_the_browser_harness():
     assert 0 < poster.MAX_TRIES < poster.COVER_MAX_TRIES <= 12
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_external_webp_art_decodes_to_visible_live_canvas():
+    import base64
+    from playwright.sync_api import sync_playwright
+
+    image = base64.b64decode("UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ/Y/+ByKi/wEA")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.evaluate("""bytes => {
+                window.coverCalls=[];
+                window.fetch=async (url,options)=>{
+                    coverCalls.push([url,JSON.parse(options.body).cover_id,
+                                     options.headers["X-CSRF-Token"]]);
+                    return new Response(new Uint8Array(bytes),{
+                        status:200,headers:{"Content-Type":"image/webp"}});
+                };
+            }""", list(image))
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("""scLivePoster.update({active:true,title:"Darling",cover_year:1965,
+                session_id:"film",external_view:true,cover_id:"a".repeat(32)},"session",{})""")
+            page.wait_for_function("document.querySelector('#livePoster').dataset.kind==='art'")
+            canvas = page.locator("#livePoster canvas.on")
+            assert canvas.evaluate("c=>[c.width,c.height]") == [2, 2]
+            assert canvas.evaluate("c=>Array.from(c.getContext('2d').getImageData(0,0,1,1).data)") == [255, 0, 0, 255]
+            assert page.locator(".lp-card").evaluate("c=>c.hidden")
+            assert page.evaluate("coverCalls") == [["/api/cover", "a" * 32, "session"]]
+        finally:
+            browser.close()
+
+
 def _jpeg(width=64, height=36) -> bytes:
     from PIL import Image
 
