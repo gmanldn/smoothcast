@@ -105,7 +105,7 @@ def _metadata_summary(metadata: object) -> dict:
     if isinstance(images, list):
         from portal_cover_external import canonical_external_art
 
-        candidates = []
+        candidates: list[dict[str, str]] = []
         seen = set()
         for image in images[:8]:
             url = image.get("url") if isinstance(image, dict) else None
