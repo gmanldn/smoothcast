@@ -277,3 +277,23 @@ def test_failed_settlement_rechecks_candidate_before_proof(monkeypatch):
         bounce=lambda _: pytest.fail("candidate changed"),
         quit_app=lambda: pytest.fail("candidate changed"))
     assert runner.check()["bounce_blocked"] == "candidate_changed"
+
+
+def test_failed_settlement_diagnostic_cannot_block_verified_idle_restart(monkeypatch):
+    import error_log
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "core"})
+    exits = []
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("diagnostic or settlement unavailable")
+
+    monkeypatch.setattr(error_log, "log_throttled", unavailable)
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: False,
+        baseline=lambda: OLD, settle=unavailable,
+        restart_required=lambda _: True, prepare=lambda _: True,
+        bounce=lambda _: True, quit_app=lambda: exits.append(TIP))
+    assert runner.check()["state"] == "restarting"
+    assert exits == [TIP]
