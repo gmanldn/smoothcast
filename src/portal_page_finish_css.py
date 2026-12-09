@@ -131,6 +131,7 @@ CSS += r"""
 #queuePanel #queue>.queue-item.pinned progress{height:6px;margin:0}
 #queuePanel #queue>.queue-item:focus-visible{outline:2px solid var(--focus)}
 #queuePanel #linkJobs>li:is([data-link-job-stage="pending"],[data-link-job-stage="resolving"],[data-link-job-stage="downloading"],[data-link-job-stage="verifying"],[data-link-job-stage="queueing"]){display:none}
+@media(max-width:560px){#queuePanel .queue-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){#queuePanel #queue>.queue-item>.queue-row-inspect{transition:none}}
 """
 
