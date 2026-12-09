@@ -879,3 +879,53 @@ def test_slow_external_artwork_fallback_is_visible_or_exhausts_bounded_retry(rea
             assert page.evaluate("calls.length") == count
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_metadata_enrichment_preserves_retry_and_painted_cover():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.evaluate("""async () => {
+                const canvas=document.createElement('canvas');canvas.width=canvas.height=2;
+                const ctx=canvas.getContext('2d');ctx.fillStyle='#ff0000';ctx.fillRect(0,0,2,2);
+                window.image=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+            }""")
+            page.clock.install()
+            page.evaluate("""() => {
+                window.calls=[];window.ready=false;
+                window.fetch=async (url,options)=>{
+                    calls.push(JSON.parse(options.body).cover_id);
+                    if(ready)return new Response(image,{status:200,headers:{'Content-Type':'image/png'}});
+                    return {status:202,json:async()=>({ok:true,pending:true})};
+                };
+                window.sample={active:true,title:'Darling',session_id:'s1',
+                    cover_id:'c'.repeat(32),external_view:true};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.wait_for_function("calls.length===1&&!scLivePoster._debug().cover")
+            page.evaluate("scLivePoster.update({...sample,cover_year:1965},'session',{})")
+            assert page.evaluate("calls.length") == 1  # do not skip the existing backoff
+            page.evaluate("ready=true")
+            page.clock.run_for(1000)
+            page.wait_for_function("document.querySelector('#livePoster').dataset.kind==='art'")
+            assert page.evaluate("calls.length") == 2
+            page.evaluate("scLivePoster.update({...sample,cover_year:1965,cover_title:'Darling (1965)'},'session',{})")
+            assert page.locator('#livePoster').get_attribute('data-kind') == 'art'
+            assert page.locator('#livePoster').get_attribute('aria-label') == 'Cover art for Darling (1965)'
+            assert page.locator('#livePoster canvas.on').evaluate(
+                "c => Array.from(c.getContext('2d').getImageData(0,0,1,1).data)") == [255, 0, 0, 255]
+            assert page.evaluate("calls.length") == 2
+            # Credential renewal must not reuse a previous session's pixels.
+            page.evaluate("ready=false;scLivePoster.update(sample,'new-session',{})")
+            assert page.locator('#livePoster').get_attribute('data-kind') == 'placeholder'
+            assert page.evaluate("calls.length") == 3
+        finally:
+            browser.close()
