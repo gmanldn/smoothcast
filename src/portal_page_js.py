@@ -75,7 +75,7 @@ async function post(path,body){
   const joining=path==="/api/login";
   const updating=path==="/api/update";
   const updateSession=updating?csrf:null;
-  const controller=joining||updating||["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
+  const controller=joining||updating||["/api/action","/api/profile","/api/room/rename","/api/settings","/api/uploads/target"].includes(path)?new AbortController():null;
   const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:updating?20000:10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
@@ -2337,6 +2337,17 @@ document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
   button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
 });
 
+// Only a deliberate device-play action may request this confirmation.
+async function confirmDeviceTarget(session){
+  if(!session||csrf!==session||stalePage||statusFailures>0)return null;
+  const target=await post("/api/uploads/target",{});
+  if(csrf!==session||stalePage||statusFailures>0)return null;
+  if(typeof target?.receiver!=="string"||!target.receiver.trim()||!(/^[0-9a-f]{64}$/.test(target.target_id||"")))
+    throw Error("No reachable playback device. Choose a TV or speaker first.");
+  const warning=target.active?" This replaces current playback.":" This may wake the TV or switch its input to Chromecast.";
+  if(!window.confirm("Play this media on "+target.receiver+"?"+warning))return null;
+  return csrf===session&&!stalePage&&statusFailures===0?target.target_id:null;
+}
 async function act(action,value,extra={}){
   if(!csrf||stalePage){showError("errorDash","Reconnect to control this room");return}
   // #317: while room updates are failing, discard the control; never replay it after recovery.
@@ -2346,6 +2357,7 @@ async function act(action,value,extra={}){
   if(queueEdit&&extra.queue_revision===undefined){
     extra={...extra,queue_revision:queueRevision};
   }
+  if(busy&&action==="queue_play"){showError("errorDash","Finish the current command before choosing Play to Device.");return}
   if(busy&&!queueEdit){
     // Stop supersedes waiting playback changes, not unrelated queue edits.
     if(action==="stop")for(const [key,pending] of pendingControls){
@@ -2373,6 +2385,11 @@ async function act(action,value,extra={}){
   if(!queueEdit)statusRequest?.abort("superseded");
   try{
     const body={action,...extra};
+    if(action==="queue_play"){
+      const session=csrf,target=await confirmDeviceTarget(session);
+      if(!target||pendingControls.has("stop:")){showError("errorDash","Device playback not requested.");return}
+      body.cast_target=target;
+    }
     if(queueEdit){
       body.queue_revision=extra.queue_revision;
       body.queue_command_id="q"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36);
@@ -2410,6 +2427,10 @@ async function act(action,value,extra={}){
     }
   }
 }
+window.addEventListener("sc-play-to-device",event=>{
+  const id=event.detail?.id;
+  if(typeof id==="string"&&queueState.some(row=>row.id===id))void act("queue_play",undefined,{id});
+});
 function confirmClearQueue(){
   const count=queueState.length;
   if(!count)return false;
@@ -3026,7 +3047,9 @@ function syncMediaSession(s){
       play.disabled=true;feedback.textContent="Submitting request…";
       const session=csrf;
       try{
-        const d=await post("/api/action",{action:"play_key",key:it.id,queue_revision:queueRevision,
+        const target=await confirmDeviceTarget(session);
+        if(!target){feedback.textContent="Device playback not requested.";return}
+        const d=await post("/api/action",{action:"play_key",cast_target:target,key:it.id,queue_revision:queueRevision,
           queue_command_id:"pk"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
         if(csrf!==session)return;
         feedback.textContent=d.message||"Playback requested; waiting for the room receiver.";

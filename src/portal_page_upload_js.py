@@ -368,7 +368,8 @@ async function probeAlreadyHave(file,session){
 // Redeem through the authorised queue/play actions (the host verifies bytes before promotion).
 async function redeemAlreadyHave(hit,queueOnly,session){
   try{
-    const reply=await post("/api/action",{action:queueOnly?"queue_add_key":"play_key",key:hit.key,queue_revision:queueRevision,
+    if(!session||csrf!==session||(!queueOnly&&!/^[0-9a-f]{64}$/.test(batchCastTarget||"")))return false;
+    const reply=await post("/api/action",{action:queueOnly?"queue_add_key":"play_key",...(!queueOnly?{cast_target:batchCastTarget}:{}),key:hit.key,queue_revision:queueRevision,
       queue_command_id:"uh"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
     return csrf===session&&!!reply&&reply.ok!==false;
   }catch(_){return false}
@@ -385,7 +386,7 @@ function probeMediaDuration(file,timeoutMs=4000){
       resolve(typeof value==="number"&&Number.isFinite(value)&&value>0?value:null)};
     try{
       const type=String(file&&file.type||""),audio=type.startsWith("audio/")||/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(String(file&&file.name||""));
-      el=document.createElement(audio?"audio":"video");el.preload="metadata";el.muted=true;
+      el=document.createElement(audio?"audio":"video");el.setAttribute("disableremoteplayback","");el.preload="metadata";el.muted=true;
       el.onloadedmetadata=()=>finish(el.duration);el.onerror=()=>finish(null);
       timer=setTimeout(()=>finish(null),timeoutMs);
       url=URL.createObjectURL(file);el.src=url;
