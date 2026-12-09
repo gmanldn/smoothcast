@@ -8,6 +8,12 @@ the user's live X11/Wayland display or desktop DBus.
 
 **Granite 1 (owner 9 Dec 2026):** follow the [test-first contract](../GRANITE_1.md) on every change: red/green tests, preserve regressions and budgets, declare test impact, mutate critical contracts, smoke-test affected journeys. Unexecuted checks are UNVERIFIED.
 
+**Test selection and evidence:** [test-impact preflight and decision matrix](../TEST_IMPACT.md).
+Name unit/regression/mutation/smoke dispositions for each affected component.
+Reuse dependency-keyed positive evidence where the existing rules allow it;
+never reuse stale or negative results as passes. The initial validator is
+preflight only, not a new mandatory CI job.
+
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
 Link behaviour to regressions (ideally red then green); run headless or record
 UNVERIFIED. PR integration is not qualification. One source-bound PATCH per
