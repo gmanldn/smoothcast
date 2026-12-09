@@ -247,6 +247,7 @@ class _Upload:
     keep_partial: bool = False
     queue_only: bool = False
     storage_only: bool = False
+    expected_sha256: str | None = None
     queue_reason: str = ""
     audio_only: bool = False
     recovered: bool = False
@@ -617,6 +618,7 @@ class UploadManager:
             "batch_total": upload.batch_total,
         }
         if upload.storage_only:
+            metadata["expected_sha256"] = upload.expected_sha256
             if upload.media_catalogued and upload.directory_synced:
                 metadata["stored"] = True
         elif upload.cast_submitted and upload.media_catalogued:
@@ -675,6 +677,11 @@ class UploadManager:
                     raise ValueError("invalid upload metadata fields")
                 storage_only = data["version"] == _STORAGE_META_VERSION
                 stored = data.get("stored", False)
+                expected = data.get("expected_sha256")
+                if (storage_only and (not isinstance(expected, str)
+                                      or not re.fullmatch(r"[0-9a-f]{64}", expected))
+                        or (not storage_only and expected is not None)):
+                    raise ValueError("invalid upload checksum intent")
                 if (type(stored) is not bool or (stored and not storage_only)
                         or (storage_only and ("accepted_queue" in data or not data["queue_only"]))
                         or (stored and committed != size)):
@@ -693,7 +700,8 @@ class UploadManager:
                         continue
                     if (record is None or record.state != "published"
                             or (record.location_key, record.display_name, record.byte_length)
-                            != (upload_id, name, size)):
+                            != (upload_id, name, size)
+                            or (storage_only and record.digest != expected)):
                         continue
                     final = self.root / f"{upload_id}{suffix}"
                     if not final.exists():
@@ -705,7 +713,7 @@ class UploadManager:
                         upload_id, data["owner"], name, suffix, size, partial,
                         created_at=float(created_at), last_at=float(last_at),
                         received=size, committed=size, queue_only=True if storage_only else accepted,
-                        storage_only=storage_only,
+                        storage_only=storage_only, expected_sha256=expected,
                         audio_only=audio_only, recovered=True, complete_path=final,
                         directory_synced=True, media_validated=True, media_catalogued=True,
                         media_digest=record.digest, cast_submitted=not storage_only,
@@ -756,7 +764,7 @@ class UploadManager:
                     created_at=float(created_at), last_at=float(last_at), last_progress=float(last_at),
                     received=committed,
                     committed=committed, queue_only=True, audio_only=audio_only,
-                    storage_only=storage_only,
+                    storage_only=storage_only, expected_sha256=expected,
                     recovered=True, complete_path=promoted,
                     recovered_final_digest=recovered_digest,
                     last_checkpoint=float(last_at),
@@ -1037,9 +1045,14 @@ class UploadManager:
                client: str = "", *, queue_only: bool = False,
                cast_target: str | None = None, batch: tuple[int, int] | None = None,
                supersede_pending: bool = False, rtt_ms: object = None,
-               throughput_bps: object = None, storage_only: bool = False) -> dict:
+               throughput_bps: object = None, storage_only: bool = False,
+               expected_sha256: str | None = None) -> dict:
         if type(storage_only) is not bool or (storage_only and cast_target is not None):
             raise UploadError(400, "Invalid storage-only upload intent")
+        if (storage_only and (not isinstance(expected_sha256, str)
+                              or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256))
+                or (not storage_only and expected_sha256 is not None)):
+            raise UploadError(400, "Storage-only uploads require an exact SHA-256")
         name, suffix, audio_only = _safe_name(name_value)
         if type(size_value) is not int or not 0 < size_value <= MAX_UPLOAD_BYTES:
             raise UploadError(413, "The selected file size is invalid or too large")
@@ -1098,6 +1111,7 @@ class UploadManager:
                              last_progress=now,
                              last_checkpoint=now,
                              queue_only=bool(queue_only or audio_only), storage_only=storage_only,
+                             expected_sha256=expected_sha256,
                              queue_reason="cast_lane_busy" if queue_only and not requested_queue else "",
                              audio_only=audio_only, cast_target=cast_target if not (queue_only or audio_only) else None)
             if batch and 1 <= batch[0] <= batch[1] <= 500:
@@ -1611,7 +1625,8 @@ class UploadManager:
                     digest, length = media_catalogue.MediaCatalogue.digest_file(upload.complete_path)
                 except (OSError, ValueError) as exc:
                     raise UploadError(409, "Recovered upload could not be verified") from exc
-                if (digest, length) != (upload.recovered_final_digest, upload.size):
+                if ((digest, length) != (upload.recovered_final_digest, upload.size)
+                        or (upload.storage_only and digest != upload.expected_sha256)):
                     raise UploadError(409, "Recovered upload checksum does not match")
                 upload.media_digest = digest
                 upload.recovered_final_digest = None
@@ -1651,11 +1666,15 @@ class UploadManager:
                         raise UploadError(409, "The completed upload could not be verified") from exc
                     if length != upload.size:
                         raise UploadError(409, "The completed upload size did not match")
+                    if upload.storage_only and digest != upload.expected_sha256:
+                        raise UploadError(409, "Uploaded bytes do not match the reserved SHA-256")
                     upload.media_digest = digest
                     try:
                         upload.verified_stat = _content_stat(upload.partial_path)
                     except (OSError, ValueError):
                         upload.verified_stat = None
+                if upload.storage_only and upload.media_digest != upload.expected_sha256:
+                    raise UploadError(409, "Uploaded bytes do not match the reserved SHA-256")
                 self._persist_media_record(upload, "verified")
                 if upload.keep_partial:
                     # A progressive cast may still be reading this exact path
@@ -1736,6 +1755,22 @@ class UploadManager:
                     )
                     raise UploadError(422, message)
                 upload.media_validated = True
+            if upload.storage_only:
+                # A historical receipt is not proof that the current bytes still match.
+                try:
+                    current = _content_stat(upload.complete_path)
+                    if current != upload.verified_stat:
+                        digest, length = media_catalogue.MediaCatalogue.digest_file(upload.complete_path)
+                        if ((digest, length) != (upload.expected_sha256, upload.size)
+                                or _content_stat(upload.complete_path) != current):
+                            raise UploadError(409, "Stored bytes no longer match the reserved SHA-256")
+                        upload.verified_stat = current
+                    if upload.media_digest != upload.expected_sha256:
+                        raise UploadError(409, "Stored bytes do not match the reserved SHA-256")
+                except (OSError, ValueError) as exc:
+                    if isinstance(exc, UploadError):
+                        raise
+                    raise UploadError(409, "Stored bytes could not be verified") from exc
             if not upload.media_catalogued:
                 self._persist_media_record(upload, "published")
                 upload.media_catalogued = True
