@@ -31,17 +31,18 @@ FAKE_DOM = r"""
 const assert=require("node:assert/strict");
 class El{constructor(id){this.id=id;this.textContent="";this.hidden=false;this.title="";this.value=0;this.max=1;this.disabled=false;
   this.dataset={};this.attrs={};const c=new Set();this.classList={add:x=>c.add(x),remove:x=>c.delete(x),contains:x=>c.has(x)}}
+  replaceChildren(...nodes){this.children=nodes;this.textContent=nodes.map(n=>n.textContent).join("")}
   setAttribute(k,v){this.attrs[k]=String(v)}getAttribute(k){return k in this.attrs?this.attrs[k]:null}}
 const els={};const $=id=>els[id]||(els[id]=new El(id));
 const buttons=["previous","play_pause","next","stop"].map(a=>{const b=new El(a);b.dataset.action=a;return b});
 const posterCalls=[];
 globalThis.window={scLivePoster:{update:(...a)=>posterCalls.push(a)}};
-globalThis.document={querySelector:sel=>buttons.find(b=>sel.includes('"'+b.dataset.action+'"'))||null,
+globalThis.document={createElement:tag=>new El(tag),querySelector:sel=>buttons.find(b=>sel.includes('"'+b.dataset.action+'"'))||null,
   querySelectorAll:sel=>sel==="[data-action]"?buttons:[]};
 const LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
 """
 
-LIFTED = ("clock", "nowPlayingTitle", "mediaKindLabel", "monitorText", "playbackToggleCopy", "upNextStart",
+LIFTED = ("clock", "nowPlayingTitle", "renderNowIdentity", "mediaKindLabel", "monitorText", "playbackToggleCopy", "upNextStart",
           "renderPlaybackToggle", "liveSnapshotOf", "readLiveSnapshot", "paintLiveSnapshot",
           "clearLiveSnapshotMarker")
 
