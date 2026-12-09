@@ -84,7 +84,7 @@ function seekLocal(seconds){
 }
 rate.addEventListener("change",()=>{
   const value=Number(rate.value);
-  if(localReady()&&rates.has(value)){try{video.playbackRate=value}catch(_){}}
+  if(localReady()&&rates.has(value)){try{video.defaultPlaybackRate=value;video.playbackRate=value}catch(_){}}
   syncControls();
 });
 volume.addEventListener("input",()=>{
@@ -114,7 +114,7 @@ root.addEventListener("keydown",event=>{
 },true);
 let source=null,session=null,request=null,epoch=0,running=false,startAt=0;
 let playlist=[],playlistKey="",removed=false;
-let nativeGeneration=null,preparedAttempted=false;
+let nativeGeneration=null,preparedAttempted=false,wantsPlayback=false,metadataReady=false;
 function rowSource(row){
   if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
       ||!["video","audio"].includes(row.media_kind))return null;
@@ -153,6 +153,7 @@ function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
 function clear(){
   epoch++;if(request)request.abort();request=null;
+  wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedAttempted=false;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
@@ -189,9 +190,11 @@ function failLocal(err,token){
 }
 async function attachMedia(url,position,token){
   if(token!==epoch)return;
-  startAt=position;
+  startAt=position;metadataReady=false;
+  video.preload=wantsPlayback?"auto":"metadata";
   video.hidden=false;video.src=url;syncControls();
   note("Loading on this device…");
+  if(!wantsPlayback)return;
   try{await video.play()}catch(err){
     if(token===epoch&&!video.error)note("Press play in the local player to begin.");
   }
@@ -202,7 +205,7 @@ async function prepareLocal(generation,position){
   const token=++epoch,selected=source,credential=session;
   if(request)request.abort();
   const controller=new AbortController();request=controller;
-  nativeGeneration=null;
+  nativeGeneration=null;metadataReady=false;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;syncControls();
   const base="/api/media/"+selected.id+"?preview=1";
@@ -238,7 +241,7 @@ async function prepareLocal(generation,position){
 }
 async function begin(){
   if(!source||!session||running)return;
-  removed=false;preparedAttempted=false;nativeGeneration=null;
+  removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
   const selected=source,token=++epoch,controller=new AbortController();
   request=controller;running=true;play.hidden=true;stop.hidden=false;changed();
   note("Opening local preview…");
@@ -259,13 +262,20 @@ async function begin(){
 }
 video.addEventListener("loadedmetadata",()=>{
   if(!running||!video.hasAttribute("src"))return;
+  metadataReady=true;
   if(startAt>0&&Number.isFinite(video.duration)){
     try{video.currentTime=Math.min(startAt,Math.max(0,video.duration-.05))}catch(_){}
   }
   startAt=0;syncControls();
+  if(!wantsPlayback)note("Paused here · drag the local timeline to inspect a frame");
 });
-video.addEventListener("playing",()=>{if(running)note("Playing here · TV unchanged")});
-video.addEventListener("pause",()=>{if(running&&!video.ended)note("Paused here · drag the local timeline to inspect a frame")});
+video.addEventListener("play",()=>{if(localReady()&&!video.paused)wantsPlayback=true});
+video.addEventListener("playing",()=>{if(localReady()&&!video.paused)note("Playing here · TV unchanged")});
+video.addEventListener("pause",()=>{
+  if(localReady()&&video.paused&&!video.ended&&!video.error){
+    wantsPlayback=false;note("Paused here · drag the local timeline to inspect a frame");
+  }
+});
 video.addEventListener("ended",()=>{
   if(!localReady()||!video.ended)return;
   const index=playlist.findIndex(row=>row.id===source?.id);
@@ -275,7 +285,7 @@ video.addEventListener("ended",()=>{
 video.addEventListener("error",()=>{
   if(!running||!video.error||!video.hasAttribute("src"))return;
   if(!preparedAttempted&&nativeGeneration&&[3,4].includes(video.error.code)){
-    const position=Number.isFinite(video.currentTime)&&video.currentTime>0?video.currentTime:source.position;
+    const position=metadataReady&&Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):startAt;
     void prepareLocal(nativeGeneration,position);return;
   }
   clear();note("Local playback unavailable. Retry or choose another item.");
