@@ -367,7 +367,7 @@ class Replicator:
         link.inflight = True
         self.stats.syncs += 1
         digest = self._state.digest()
-        body = {"hello": self.hello.wire(), "hash": mm.digest_hash(digest),
+        body = {"hello": self.hello.wire(), "hash": self._state.digest_hash(),
                 "digest": _digest_wire(digest)}
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
@@ -460,9 +460,9 @@ class Replicator:
             self._agree(body)
         except pp.PeerCompatibilityError:
             return self._refused()
-        mine = self._state.digest()
-        if body.get("hash") == mm.digest_hash(mine):
+        if body.get("hash") == self._state.digest_hash():
             return {"same": True, "hello": self.hello.wire()}
+        mine = self._state.digest()
         try:
             remote = mm.parse_digest(body.get("digest", {}))
         except mm.MeshModelError:
