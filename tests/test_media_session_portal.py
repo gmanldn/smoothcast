@@ -37,7 +37,7 @@ const act=(a,v)=>calls.push([a,v]);
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
 global.MediaMetadata=function(o){Object.assign(this,o)};
 const played=[];
-global.Audio=function(src){this.src=src;this.paused=true;this.setAttribute=()=>{};
+global.Audio=function(src){this.src=src;this.paused=true;this.attrs={};this.setAttribute=(k,v)=>{this.attrs[k]=v};
   this.play=()=>{this.paused=false;played.push(src);return Promise.resolve()};this.pause=()=>{this.paused=true}};
 // Node 22+ has a read-only built-in global.navigator accessor; replace it
 // explicitly rather than relying on an ignored assignment.
@@ -203,3 +203,27 @@ const out={denied,calls};
 """)
     assert out["denied"] == []
     assert out["calls"] == [["play_pause", None], ["seek", 25], ["play_pause", None]]
+
+
+def test_silent_audio_is_local_and_retired_media_handlers_cannot_cast():
+    out = run("""
+shortcutState={state:"PLAYING",active:true,title:"Room film",position:20,duration:100};
+syncMediaSession(shortcutState);
+const remoteDisabled=Object.hasOwn(MEDIA.audio.attrs,"disableremoteplayback");
+function press(){handlers.play();handlers.pause();handlers.nexttrack();
+  handlers.previoustrack();handlers.seekto({seekTime:10});}
+for(const state of ["IDLE","FINISHED","OFFLINE","UNKNOWN"]){
+  shortcutState={state,active:false};press();
+}
+shortcutState={state:"PAUSED",active:true,title:"Room film"};
+csrf="";press();csrf="test-csrf";
+stalePage=true;press();stalePage=false;
+store.sc_lockscreen="0";press();delete store.sc_lockscreen;
+previewActive=true;press();previewActive=false;
+const denied=calls.slice();
+handlers.play();
+const out={remoteDisabled,denied,calls};
+""")
+    assert out["remoteDisabled"] is True
+    assert out["denied"] == []
+    assert out["calls"] == [["play_pause", None]]
