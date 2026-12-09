@@ -46,6 +46,12 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_local_dialogue_replay.py",
     "tests/test_portal_rich_identity.py",
     "tests/test_local_metadata_readiness.py",
+    "tests/test_dialogue_ownership.py",
+    "tests/test_local_control_layout.py",
+    "tests/test_first_run_local_journey.py",
+    "tests/test_local_control_churn.py",
+    "tests/test_pwa_offline.py",
+    "tests/test_web_journey_daemon.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
