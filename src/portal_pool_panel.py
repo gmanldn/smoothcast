@@ -15,13 +15,14 @@ def panel_html() -> str:
 
 _PANEL = r"""
 <style>
-#mediaPanel .media-nodes{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#mediaPanel .media-nodes{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
+#mediaPanel .media-nodes:empty{display:none}
 #mediaPanel .media-node{display:flex;align-items:center;gap:8px;padding:7px 12px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--input);font-size:.84rem;min-width:0}
 #mediaPanel .media-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem}
 #mediaPanel .media-node span{color:var(--muted);white-space:nowrap}
 #mediaPanel .media-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
 #mediaPanel .media-node.away .media-dot{background:transparent;border:2px solid var(--dim)}
-#mediaPanel .media-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:14px 0 6px}
+#mediaPanel .media-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
 @media(min-width:760px){#mediaPanel .media-bar{grid-template-columns:auto minmax(0,1fr);align-items:center}}
 #mediaPanel .media-tabs{display:flex;gap:2px;padding:4px;border:var(--hair);border-radius:var(--sc-radius-md);background:var(--input);overflow-x:auto;scrollbar-width:none}
 #mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
@@ -30,8 +31,8 @@ _PANEL = r"""
 #mediaPanel .media-tabs button[aria-selected="true"] .n{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
 @media(max-width:480px){#mediaPanel .media-tabs button{padding:0 8px;gap:5px;font-size:.88rem}}
 #mediaPanel #mediaSearch{min-height:48px;margin:0}
-#mediaPanel .media-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:8px 0}
-#mediaPanel .media-filters label{display:grid;gap:4px;flex:1 1 9rem;min-width:0;font-size:.78rem;color:var(--muted)}
+#mediaPanel .media-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:var(--sc-space-sm);align-items:end;margin:var(--sc-space-sm) 0}
+#mediaPanel .media-filters label{display:grid;gap:var(--sc-space-xs);min-width:0;font-size:.78rem;color:var(--muted)}
 #mediaPanel .media-filters select{width:100%;min-height:44px;margin:0}
 #mediaPanel .media-columns,#mediaPanel .media-item{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,1.1fr) minmax(0,1.25fr) minmax(0,1.35fr);gap:8px;align-items:center}
 #mediaPanel .media-columns{padding:8px;color:var(--muted);font-size:.76rem;font-weight:650;border-bottom:var(--hair)}
@@ -66,25 +67,25 @@ _PANEL = r"""
 @media(prefers-reduced-motion:no-preference){#mediaPanel .media-item{animation:mediain .18s ease-out both}}
 @keyframes mediain{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 </style>
-<section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted"></span></div>
-<p class="section-desc">All shared libraries and upload history across the room. <a id="mediaBrowseFolders" href="#libraries">Browse by folder</a></p>
+<section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
+<p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
 <div id="mediaAsks" aria-live="polite"></div>
 <div id="mediaNodes" class="media-nodes" role="list" aria-label="Computers sharing media"></div>
 <div class="media-bar"><div class="media-tabs" role="tablist" aria-label="Media type">
-<button type="button" role="tab" id="mediaTabVideo" data-kind="video" aria-selected="true" aria-controls="mediaList">Video <span class="n" id="mediaCountVideo">0</span></button>
-<button type="button" role="tab" id="mediaTabMusic" data-kind="music" aria-selected="false" aria-controls="mediaList" tabindex="-1">Music <span class="n" id="mediaCountMusic">0</span></button>
-<button type="button" role="tab" id="mediaTabPictures" data-kind="pictures" aria-selected="false" aria-controls="mediaList" tabindex="-1">Pictures <span class="n" id="mediaCountPictures">0</span></button>
-<button type="button" role="tab" id="mediaTabOther" data-kind="other" aria-selected="false" aria-controls="mediaList" tabindex="-1">Other <span class="n" id="mediaCountOther">0</span></button>
-</div><input id="mediaSearch" type="search" placeholder="Filter this list by title" aria-label="Filter media by title" autocomplete="off" maxlength="80" enterkeyhint="search"></div>
+<button type="button" role="tab" id="mediaTabVideo" title="Show films and videos matching the current catalogue search." data-kind="video" aria-selected="true" aria-controls="mediaList">Video <span class="n" id="mediaCountVideo">0</span></button>
+<button type="button" role="tab" id="mediaTabMusic" title="Show music matching the current catalogue search." data-kind="music" aria-selected="false" aria-controls="mediaList" tabindex="-1">Music <span class="n" id="mediaCountMusic">0</span></button>
+<button type="button" role="tab" id="mediaTabPictures" title="Show known picture uploads matching the current search." data-kind="pictures" aria-selected="false" aria-controls="mediaList" tabindex="-1">Pictures <span class="n" id="mediaCountPictures">0</span></button>
+<button type="button" role="tab" id="mediaTabOther" title="Show other known media matching the current search." data-kind="other" aria-selected="false" aria-controls="mediaList" tabindex="-1">Other <span class="n" id="mediaCountOther">0</span></button>
+</div><input id="mediaSearch" type="search" placeholder="Search media by title" aria-label="Filter media by title" title="Search the catalogue by title across media types; counts update to match." autocomplete="off" maxlength="80" enterkeyhint="search"></div>
 <div class="media-filters">
-<label>Sort loaded files<select id="mediaSort"><option value="title">Title A–Z</option><option value="title-desc">Title Z–A</option><option value="size-desc">Largest first</option><option value="size">Smallest first</option><option value="duration-desc">Longest first</option><option value="duration">Shortest first</option><option value="from">Source A–Z</option></select></label>
-<label>Availability<select id="mediaAvailability"><option value="all">All states</option><option value="ready">Available now</option><option value="unavailable">Unavailable</option><option value="receiving">Receiving</option></select></label>
-<label>Source<select id="mediaSource"><option value="all">All sources</option><option value="shared">Uploads</option><option value="library">Shared libraries</option></select></label>
+<label>Sort loaded files<select id="mediaSort" title="Sort files already loaded in this list. Show more to include additional files."><option value="title">Title A–Z</option><option value="title-desc">Title Z–A</option><option value="size-desc">Largest first</option><option value="size">Smallest first</option><option value="duration-desc">Longest first</option><option value="duration">Shortest first</option><option value="from">Source A–Z</option></select></label>
+<label>Availability<select id="mediaAvailability" title="Filter loaded files by current availability or transfer state."><option value="all">All states</option><option value="ready">Available now</option><option value="unavailable">Unavailable</option><option value="receiving">Receiving</option></select></label>
+<label>Source<select id="mediaSource" title="Filter loaded files by uploads or shared library sources."><option value="all">All sources</option><option value="shared">Uploads</option><option value="library">Shared libraries</option></select></label>
 </div>
 <p id="mediaStatus" class="field-hint" role="status" aria-live="polite">Open this pane to load the pool.</p>
 <div class="media-columns" aria-hidden="true"><span>Title</span><span>Size</span><span>Duration</span><span>Source</span><span>Availability</span><span>Action</span></div>
 <ul id="mediaList" role="tabpanel" aria-labelledby="mediaTabVideo" tabindex="-1"></ul>
-<button id="mediaMore" class="secondary" type="button" hidden>Show more</button>
+<button id="mediaMore" class="secondary" type="button" hidden title="Load the next page without clearing the current list or filters.">Show more</button>
 <template id="mediaGlyphVideo"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg></template><template id="mediaGlyphMusic"><svg viewBox="0 0 24 24" focusable="false"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></template><template id="mediaGlyphPictures"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 17 5-4 4 3 3-2 4 3"/></svg></template><template id="mediaGlyphOther"><svg viewBox="0 0 24 24" focusable="false"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></template>
 <details class="help"><summary>What do the dimmed items mean?</summary><div class="help-body"><p>A dimmed item is known to the room but cannot play right now. Either the computer that holds it is away, the upload never finished, or the file is no longer stored on this computer.</p><p><strong>Ask again</strong> sends a request to the person who shared it; they see it in their browser the next time they are in the room, and nothing is taken from their device without them choosing the file. <strong>Request when back</strong> marks a library item so it stands out, ready to pull, when its computer returns. SmoothCast never downloads in the background.</p><p>Shared libraries hold video and music today, so Pictures and Other fill only when something of that kind has been shared.</p></div></details>
 </section>
@@ -126,21 +127,21 @@ _PANEL = r"""
     const b=el("button","tiny secondary");b.type="button";
     if(item.source==="shared"){
       if(item.state==="ready"){
-        b.className="tiny";b.textContent="Add to Up Next";b.setAttribute("aria-label","Add "+item.title+" to Up Next");
+        b.className="tiny";b.textContent="Add to Up Next";b.title="Add this available upload to the waiting queue without replacing current playback.";b.setAttribute("aria-label","Add "+item.title+" to Up Next");
         b.addEventListener("click",()=>act(b,{action:"play",id:item.id},()=>{b.textContent="Added"}));
       }else if(item.state==="receiving"){return null}
       else if(item.mine){
-        b.textContent="Send it again";b.setAttribute("aria-label","Choose "+item.title+" on this device to send it again");
+        b.textContent="Send it again";b.title="Open file selection to resend this missing upload; nothing is read until you choose a file.";b.setAttribute("aria-label","Choose "+item.title+" on this device to send it again");
         b.addEventListener("click",()=>{location.hash="#uploadCard"});
       }else{
-        b.textContent=item.asked_by?"Asked · ask again":"Ask "+item.from+" again";
+        b.textContent=item.asked_by?"Asked · ask again":"Ask "+item.from+" again";b.title="Ask the original sharer to choose and resend the missing file.";
         b.setAttribute("aria-label","Ask "+item.from+" to send "+item.title+" again");
         b.addEventListener("click",()=>act(b,{action:"ask",id:item.id}));
       }
       return b;
     }
     if(item.state==="ready"){
-      b.className="tiny";b.textContent=item.wanted_by&&!item.local?"Back online · pull now":"Add to Up Next";
+      b.className="tiny";b.textContent=item.wanted_by&&!item.local?"Back online · pull now":"Add to Up Next";b.title="Request this library file for Up Next; a remote copy may need to transfer first.";
       b.setAttribute("aria-label","Add "+item.title+" to Up Next");
       b.addEventListener("click",async()=>{
         if(b.disabled)return;
@@ -158,17 +159,17 @@ _PANEL = r"""
       return b;
     }
     if(item.wanted_by){
-      b.textContent="Requested · cancel";b.setAttribute("aria-label","Cancel the request for "+item.title);
+      b.textContent="Requested · cancel";b.title="Remove your pending request without removing the media from its library.";b.setAttribute("aria-label","Cancel the request for "+item.title);
       b.addEventListener("click",()=>act(b,{action:"unwant",id:item.id}));
     }else{
-      b.textContent="Request when back";b.setAttribute("aria-label","Request "+item.title+" when "+item.from+" is back");
+      b.textContent="Request when back";b.title="Mark this file for attention when its source returns; does not start a background download.";b.setAttribute("aria-label","Request "+item.title+" when "+item.from+" is back");
       b.addEventListener("click",()=>act(b,{action:"want",id:item.id}));
     }
     return b;
   }
   function cell(label,value,cls="media-cell"){
     const node=el("span",cls);
-    node.setAttribute("aria-label",label+": "+value);
+    node.setAttribute("aria-label",label+": "+value);node.title=label+": "+value;
     node.append(el("span","media-label",label+": "),document.createTextNode(value));
     return node;
   }
@@ -185,7 +186,7 @@ _PANEL = r"""
     const note=item.wanted_by&&playable&&!item.local?"Back online · requested by "+item.wanted_by:
       item.wanted_by?"Requested by "+item.wanted_by+" · waiting for "+item.from:
       item.asked_by?item.note+" · asked for by "+item.asked_by:item.note;
-    row.append(cell("Availability",(playable?"":"Unavailable · ")+note,"media-state"));
+    row.append(cell("Availability",(playable?"":item.state==="receiving"?"Receiving · ":"Unavailable · ")+note,"media-state"));
     const button=action(item);if(button)foot.append(button);
     row.append(foot);return row;
   }
@@ -229,7 +230,7 @@ _PANEL = r"""
       const row=el("div","media-ask");
       row.append(el("p","",ask.by+" would like “"+ask.title+"” again. Choose the file on this device to send it."));
       const buttons=el("div"),send=el("button","tiny","Choose the file"),no=el("button","tiny secondary","Not now");
-      send.type=no.type="button";
+      send.type=no.type="button";send.title="Open file selection to respond to this request.";no.title="Dismiss this request without sending a file.";
       send.addEventListener("click",()=>{location.hash="#uploadCard"});
       no.addEventListener("click",()=>act(no,{action:"dismiss",id:ask.id}));
       buttons.append(send,no);row.append(buttons);return row;

@@ -116,6 +116,15 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert pane["tabs"] == ["Video 5,000", "Music 3,000", "Pictures 0", "Other 0"], pane["tabs"]
             assert pane["sideways"] == 0
             assert pane["small"] == [], f"controls under 44 px: {pane['small'][:4]}"
+            # Every visible catalogue action explains its actual effect.
+            missing = page.evaluate("""() => [...document.querySelectorAll(
+              '#mediaPanel button,#mediaPanel input,#mediaPanel select,#mediaPanel a'
+            )].filter(el => !el.hidden && el.offsetParent !== null && !el.title.trim())
+              .map(el => el.id || el.textContent.trim())""")
+            assert missing == [], missing
+            assert "already loaded" in page.locator("#mediaSort").get_attribute("title")
+            assert "without replacing" in page.locator("#mediaList button").first.get_attribute("title") or (
+                "Up Next" in page.locator("#mediaList button").first.get_attribute("title"))
 
             page.locator("#mediaTabVideo").focus()
             page.keyboard.press("ArrowRight")
@@ -124,6 +133,9 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             assert page.evaluate("() => document.activeElement.id") == "mediaTabMusic"
             pane = page.evaluate(PANE)
             assert pane["selected"] == "mediaTabMusic"
+            assert "does not start a background download" in page.locator(
+                '#mediaList button[aria-label="Request Track 00000 when Den PC is back"]'
+            ).get_attribute("title")
             assert "Request Track 00000 when Den PC is back" in page.evaluate(
                 "() => [...document.querySelectorAll('#mediaList button')].map(b => b.getAttribute('aria-label')).join('|')")
             assert pane["small"] == [], f"controls under 44 px on the Music tab: {pane['small'][:4]}"
