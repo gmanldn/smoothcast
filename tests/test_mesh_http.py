@@ -144,6 +144,59 @@ def test_connection_admission_happens_before_worker_creation(monkeypatch):
         server.server_close()
 
 
+def test_one_source_cannot_hold_every_connection_slot(monkeypatch):
+    """A single LAN source must never occupy the whole admission pool (#4008)."""
+    admitted, rejected = [], []
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request",
+                        lambda self, request, address: admitted.append((request, address)))
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request_thread",
+                        lambda self, request, address: None)
+    server = mesh_http._Server(("127.0.0.1", 0), mesh_http.BaseHTTPRequestHandler)
+    monkeypatch.setattr(server, "_reject_busy", rejected.append)
+    cap = mesh_http.MAX_CONCURRENT // 2
+    slow, other = ("10.0.0.9", 41000), ("10.0.0.10", 41001)
+    try:
+        # One address, many ephemeral ports, still only half of the slots.
+        for n in range(cap + 1):
+            server.process_request(n, slow)
+        assert len(admitted) == cap and len(rejected) == 1
+        # Another source is admitted while the greedy one is saturated.
+        server.process_request("other", other)
+        assert admitted[-1] == ("other", other) and len(rejected) == 1
+        # Releasing one of its connections frees exactly its share again.
+        server.process_request_thread(admitted[0][0], slow)
+        server.process_request("retry", slow)
+        assert admitted[-1] == ("retry", slow) and len(rejected) == 1
+    finally:
+        server.server_close()
+
+
+def test_connection_slot_cap_is_released_when_connections_close(monkeypatch):
+    """A saturated source's share is released with its connections (#4008)."""
+    admitted, rejected = [], []
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request",
+                        lambda self, request, address: admitted.append((request, address)))
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request_thread",
+                        lambda self, request, address: None)
+    server = mesh_http._Server(("127.0.0.1", 0), mesh_http.BaseHTTPRequestHandler)
+    monkeypatch.setattr(server, "_reject_busy", rejected.append)
+    cap = mesh_http.MAX_CONCURRENT // 2
+    source = ("10.0.0.9", 41000)
+    try:
+        for n in range(cap):
+            server.process_request(n, source)
+        assert server._source_open["10.0.0.9"] == cap
+        for request, address in list(admitted):
+            server.process_request_thread(request, address)
+        # Every charge returns: no residue, so the address holds a full share again.
+        assert server._source_open == {}
+        for n in range(cap):
+            server.process_request(n, source)
+        assert len(admitted) == 2 * cap and not rejected
+    finally:
+        server.server_close()
+
+
 def test_connection_overload_returns_bounded_retryable_http_response():
     server = mesh_http._Server(("127.0.0.1", 0), mesh_http.BaseHTTPRequestHandler)
     client, request = socket.socketpair()

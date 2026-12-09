@@ -1056,3 +1056,25 @@ def test_secondary_harvest_drops_queued_read_after_observer_retired(tmp_path):
     done()
     assert model.duration_cache.title_duration(("film", "retired film", 2020, 0)) is None
     assert not jobs and port.released == 1
+
+
+def test_receiver_artwork_retains_later_approved_cdn_candidate():
+    from pychromecast_backend import _metadata_summary
+    from portal_cover_external import external_art_url
+
+    canonical = "https://image.tmdb.org/t/p/w500/abc123.jpg"
+    metadata = {"images": [
+        {"url": "https://example.com/unknown.jpg"},
+        {"url": "https://image.tmdb.org/t/p/original/abc123.jpg?token=private"},
+        {"url": canonical},
+        {"url": "https://other.example.com/private.jpg"},
+        {"url": "https://image.tmdb.org.evil.example/t/p/w500/evil.jpg"},
+    ]}
+    summary = _metadata_summary(metadata)
+    assert summary["images"] == [
+        {"url": "https://example.com/unknown.jpg"}, {"url": canonical}]
+    assert external_art_url({"media_metadata": summary}) == canonical
+
+    # Do not walk arbitrarily long receiver-provided image lists.
+    summary = _metadata_summary({"images": [None] * 8 + [{"url": canonical}]})
+    assert "images" not in summary
