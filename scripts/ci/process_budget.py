@@ -65,6 +65,39 @@ TINY_MIB = 96
 TINY_MAX = 4
 
 
+# Advisory wakeups for threads in this process only. Filesystem tickets and
+# kernel locks remain the sole authority, including after another process dies.
+_local_changed = threading.Condition()
+_local_generation = 0
+
+
+def _reset_local_wakeups():
+    global _local_changed, _local_generation
+    _local_changed = threading.Condition()
+    _local_generation = 0
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_local_wakeups)
+
+
+def _local_snapshot():
+    with _local_changed:
+        return _local_generation
+
+
+def _notify_local_change():
+    global _local_generation
+    with _local_changed:
+        _local_generation += 1
+        _local_changed.notify_all()
+
+
+def _wait_local_change(generation, timeout):
+    with _local_changed:
+        _local_changed.wait_for(lambda: _local_generation != generation, timeout)
+
+
 class BudgetWaitExceeded(TimeoutError):
     """No permit became free inside the bounded wait."""
 
@@ -244,6 +277,9 @@ class Permit:
         return tuple(index for _, index in self._handles)
 
     def release(self) -> None:
+        self._release(notify=True)
+
+    def _release(self, *, notify: bool) -> None:
         handles, self._handles = self._handles, []
         # Closing every file releases its kernel lock even if explicit unlock fails.
         error = None
@@ -252,6 +288,8 @@ class Permit:
                 _unlock(handle)
             except OSError as exc:
                 error = exc
+        if handles and notify:
+            _notify_local_change()
         if error is not None:
             raise error
 
@@ -379,6 +417,7 @@ class _Ticket:
                     _unlock(self.handle)
                 except OSError:
                     pass
+            _notify_local_change()
 
 
 def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None,
@@ -429,11 +468,14 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
                       *, queue: Path | None = None, first: int = 0) -> Permit:
     delay = POLL_SECONDS
     while True:
+        # Snapshot before the authoritative checks: a release between checking
+        # and waiting must not be lost. Other processes still use polling.
+        generation = _local_snapshot()
         if not ticket.is_head(queue or root):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait (queued)")
-            time.sleep(min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
+            _wait_local_change(generation, min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
             continue
         reservation = None
         complete = False
@@ -457,12 +499,14 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
                     return reservation
         finally:
             if reservation is not None and not complete:
-                reservation.release()
+                # A speculative partial acquisition never made capacity available
+                # to callers. Avoid waking ourselves and other waiters in a loop.
+                reservation._release(notify=False)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait")
         # Desynchronise dozens of agents and avoid a constant open/flock storm.
-        time.sleep(min(remaining, random.uniform(delay / 2, delay)))
+        _wait_local_change(generation, min(remaining, random.uniform(delay / 2, delay)))
         delay = min(MAX_POLL_SECONDS, delay * 1.5)
 
 
