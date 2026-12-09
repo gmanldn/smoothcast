@@ -682,6 +682,9 @@ def _hosted_commit(repo):
 
 def test_hosted_repository_fingerprint_tracks_assets_and_collection(tmp_path):
     repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
     _hosted_git(repo, "init")
     asset = repo / "src" / "player.js"
     asset.write_bytes(b"const player = 1;\n")
@@ -717,6 +720,9 @@ def test_hosted_repository_fingerprint_tracks_assets_and_collection(tmp_path):
 
 def test_hosted_repository_fingerprint_rejects_dirty_stale_or_hidden_inputs(tmp_path):
     repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
     assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
     _hosted_git(repo, "init")
     _hosted_commit(repo)
@@ -739,6 +745,9 @@ def test_hosted_repository_fingerprint_rejects_dirty_stale_or_hidden_inputs(tmp_
 
 def test_hosted_repository_fingerprint_rejects_clean_filtered_checkout(tmp_path):
     repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
     _hosted_git(repo, "init")
     (repo / ".gitattributes").write_bytes(b"*.py text eol=crlf\n")
     # Write canonical LF bytes, commit, then request the actual CRLF checkout.
