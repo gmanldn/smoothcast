@@ -684,3 +684,43 @@ def test_admission_fallback_requires_complete_workflow_listing(branch, count, ex
             pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)
     else:
         assert pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)[0] is expected
+
+
+def test_mark_parallel_reads_serial_writes_and_bounded_prefetch(monkeypatch, capsys):
+    import threading
+
+    sha, previous = "1" * 40, "2" * 40
+    monkeypatch.setattr(pt, "is_ancestor", lambda *_: True)
+    monkeypatch.setattr(pt, "git", lambda *a: "MAJOR = 2\nMINOR = 6\nPATCH = 810\n"
+                        if a[0] == "show" else "Refs #1 #2 #3 #4 #5 #6 #7 #8")
+    barrier = threading.Barrier(4, timeout=5)
+    owner = threading.get_ident()
+    reads, writes = [], []
+
+    def api(path, method="GET", payload=None, ok_missing=False):
+        number = int(path.split("/issues/")[1].split("/")[0])
+        if method == "POST":
+            assert threading.get_ident() == owner
+            writes.append(number)
+            return {}
+        assert threading.get_ident() != owner
+        if "/comments" in path:
+            return []
+        reads.append(number)
+        if number <= 4:
+            barrier.wait()
+        if number == 1:
+            return {"state": "closed"}
+        if number == 2:
+            raise pt.PromoteError("read refused")
+        return {"state": "open"}
+
+    monkeypatch.setattr(pt, "api", api)
+    code = pt.main(["mark", "--from", previous, "--sha", sha, "--run-url", "RUN",
+                    "--limit", "4"])
+    assert code == 1
+    assert writes == [3, 4, 5, 6]
+    assert sorted(reads) == [1, 2, 3, 4, 5, 6]
+    out = capsys.readouterr().out
+    assert "could not mark #2" in out
+    assert "2 ticket(s) over the 4-per-run limit" in out
