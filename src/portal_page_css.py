@@ -34,6 +34,10 @@ nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);margin:var(--sc-space-md)
 .queue-item.now{border-left:4px solid var(--accent);padding-left:10px}
 @media(max-width:480px){.queue-item{grid-template-columns:minmax(0,1fr)}.queue-actions{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+/* #4445: the Settings "Reduce motion" toggle sets this attribute before first
+   paint, so an explicit per-browser choice calms the splash, level meters and
+   playhead without changing the operating system setting. */
+html[data-sc-reduce-motion] *,html[data-sc-reduce-motion] *::before,html[data-sc-reduce-motion] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}@media(max-width:480px){main{padding:var(--sc-space-md)}section{padding:15px}}
 
 /* Guest-first room layout: semantic tokens, progressive disclosure and touch-safe help. */
