@@ -274,7 +274,7 @@ let applied=0,scheduled=0;
 const document={hidden:false};
 const roomEvents={start(){}};
 function scheduleRefresh(){scheduled++}
-function renderRecoveryStrip(){}  // refresh() only calls it from its failure path, not run here
+function reportRoomInterruption(){throw Error("successful refresh must not report an interruption")}
 function applyStatus(d){assert.equal(d.state.queue_revision,17);applied++;return true}
 const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:17}})});
 """
@@ -524,6 +524,8 @@ function setRoomLive(live,why){stale.push(live)}
 function reportRoomInterruption(why,message){notices.push(message)}
 async function rejoinAfterRestart(saved){assert.equal(saved,"");probes++;return result}
 function expireSession(){expired++}
+function applyStatus(){throw Error("401 response must not apply a room snapshot")}
+function retryAfterSeconds(){throw Error("401 response must not enter rate-limit handling")}
 const fetch=async()=>({status:401,ok:false,json:async()=>({error:"expired"})});
 """
     checks = r"""
