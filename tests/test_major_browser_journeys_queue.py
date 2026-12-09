@@ -169,6 +169,8 @@ def test_the_playing_item_is_marked_never_restarted_and_removing_it_keeps_playba
 
 
 def test_empty_up_next_explains_itself_and_disables_bulk_actions():
+    from playwright.sync_api import expect
+
     room = Room([])
     try:
         with chromium() as browser:
@@ -189,7 +191,8 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
-                    idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).getClientRects().length),
+                    // Closed <details> descendants can retain layout boxes without being visible.
+                    idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
                     headingBold: Number(getComputedStyle(document.querySelector('#queueHeading')).fontWeight)>=800,
                     usable: links.every(a => {
                       const r = a.getBoundingClientRect();
@@ -203,6 +206,15 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                                   "idleReviewHidden": True, "headingBold": True, "usable": True, "ids": [
                                       "openUploadEntry", "queueAddNext", "openLinkAcquisition",
                                       "openFindEntry", "queueShareFolder"]}, layout
+                # Positive and negative visibility controls: the music-folder route
+                # must be reachable by keyboard, then disappear again on closure.
+                folder = ann.page.locator("#musicFolderPick")
+                help_summary = ann.page.locator("#queueHelp > summary")
+                expect(folder).to_be_hidden()
+                help_summary.press("Enter")
+                expect(folder).to_be_visible()
+                help_summary.press("Enter")
+                expect(folder).to_be_hidden()
                 ann.page.locator("#openUploadEntry").focus()
                 assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
                 assert ann.page.evaluate(LAYOUT)["sideways"] == 0
