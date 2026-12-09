@@ -882,8 +882,14 @@ class CommandProvider:
                 raw = ""
         self.launcher = (str(raw) if raw and Path(raw).is_absolute()
                          and Path(raw).is_file() and os.access(raw, os.X_OK) else "")
-        self.tools = {kind: shutil.which(tool) for kind, tool in
-                      (("youtube", "yt-dlp"), ("magnet", "aria2c"))}
+        # The service starts an installed interpreter directly, not via venv
+        # activation. Its PATH need not contain the installed console scripts.
+        youtube = None
+        if (sys.platform.startswith("linux") and sys.prefix != sys.base_prefix
+                and not os.environ.get("SMOOTHCAST_LINK_SANDBOX")):
+            youtube = shutil.which(str(Path(sys.executable).parent / "yt-dlp"))
+        self.tools = {"youtube": youtube or shutil.which("yt-dlp"),
+                      "magnet": shutil.which("aria2c")}
         self.probe = media_tools.find_media_tool("ffprobe")
         self.archive_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
