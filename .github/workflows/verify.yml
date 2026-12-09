@@ -416,6 +416,9 @@ jobs:
     # #4857: use the proven native worker watchdog and preserve time for
     # publishing attributed failure evidence rather than cancelling a hung job.
     timeout-minutes: 35
+    # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
+    env:
+      SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
       matrix:
