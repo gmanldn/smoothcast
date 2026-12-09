@@ -150,8 +150,11 @@ def _tree_manifest(root: Path, *, flat_install: bool = False) -> tuple[dict, str
         return {}, "unreadable"
     manifest: dict[str, dict] = {}
     total = 0
+    def traversal_failed(exc: OSError) -> None:
+        raise exc  # os.walk otherwise silently omits unreadable directories
+
     try:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=traversal_failed):
             rel_dir = os.path.relpath(dirpath, root)
             rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
             kept = []
@@ -1075,6 +1078,18 @@ def service_stage_root() -> Path:
     return paths.cache_dir() / "pnode-staged-develop"
 
 
+def _restart_proof_refusal(reason: str) -> bool:
+    """Report fixed local proof failures; never turn a diagnostic into authority."""
+    try:
+        import error_log
+        error_log.log_throttled("update.restart_proof." + reason,
+                                "Update restart proof unavailable: reason=" + reason,
+                                code="app.update_scope_failed")
+    except Exception:  # noqa: BLE001 - diagnostics cannot change a refusal
+        pass
+    return False
+
+
 def service_restart_proof(installed: Path, stage: Path, tip: str) -> bool:
     """Positive code-change proof against the actual live service, not its selection.
 
@@ -1085,20 +1100,30 @@ def service_restart_proof(installed: Path, stage: Path, tip: str) -> bool:
 
     baseline = selected_revision(installed)
     loaded = version.RUNNING_REVISION
-    if not baseline or not loaded or loaded == tip:
+    if not baseline or not loaded:
+        return _restart_proof_refusal("missing_baseline")
+    if loaded == tip:
         return False
     if baseline == loaded:
         scope = scope_for_stage(installed, stage)
     else:
         identity = _silent_primary(installed, include_self=True)
         if identity is None or identity[0] != os.getpid() or identity[2] != loaded:
-            return False
+            return _restart_proof_refusal("primary_unverified")
         scope = scope_for_stage(installed, stage, loaded_commit=loaded)
         if _silent_primary(installed, include_self=True) != identity:
-            return False
-    return (scope.get("scope_for") == tip and scope.get("scope_against") == loaded
-            and selected_revision(installed) == baseline
-            and scope.get("scope") == "core" and scope.get("reason") == "loaded_path_changed")
+            return _restart_proof_refusal("primary_changed")
+    if (scope.get("scope_for") != tip or scope.get("scope_against") != loaded
+            or selected_revision(installed) != baseline):
+        return _restart_proof_refusal("candidate_changed")
+    reason = scope.get("reason")
+    if scope.get("scope") == "core" and reason == "loaded_path_changed":
+        return True
+    if scope.get("scope") == "none" and reason in ("identical", "non_loaded_only"):
+        return False  # a verified equivalent candidate is not a failed restart proof
+    return _restart_proof_refusal(reason if reason in (
+        "no_baseline", "unreadable_running_tree", "unreadable_stage", "oversized",
+        "invalid_manifest", "unreadable_version") else "unknown_scope")
 
 
 def _selected_restart_recovery(installed: Path, stage_root: Path, tip: str) -> bool:
