@@ -109,6 +109,10 @@ jobs:
           node --version
           python3 tests/test_portal_refresh_splash.py
 
+      - name: Early architectural ratchets (feedback only)
+        if: inputs.full != true
+        run: python3 scripts/ci/fast_ratchets.py
+
   portable:
     name: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' && 'Native macOS advisory (2.7.0)' || format('Regression suite ({0})', matrix.os) }}
     needs: classify
