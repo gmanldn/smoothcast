@@ -227,6 +227,36 @@ def test_persistent_update_bounces_only_after_idle_admission(monkeypatch):
     gate.release()
 
 
+def test_failed_exit_releases_only_unused_restart_claim(monkeypatch):
+    import update_admission
+
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    tip = "c" * 40
+    inner = SimpleNamespace(tip=tip, check=lambda: None, snapshot=lambda: {"state": "available"})
+    claims = set()
+    attempts = []
+
+    def claim(revision):
+        if revision in claims:
+            return False
+        claims.add(revision)
+        return True
+
+    def quit_app():
+        attempts.append("exit")
+        if len(attempts) == 1:
+            raise RuntimeError("Transfer started at the final fence")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: False, quit_app=quit_app,
+        bounce=claim, release_bounce=claims.remove, min_uptime=0)
+    assert runner.check()["state"] == "deferred"
+    assert not claims
+    assert runner.check()["state"] == "restarting"
+    assert claims == {tip}
+    assert attempts == ["exit", "exit"]
+
+
 def test_persistent_update_failed_exit_releases_admission(monkeypatch):
     import update_admission
 
