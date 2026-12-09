@@ -29,11 +29,29 @@ def test_each_category_has_tab_count_and_glyph(html, kind):
 
 
 def test_only_first_tab_selected_and_tabbable(html):
-    markup = html.split("</style>", 1)[1].split("<script>", 1)[0]
-    assert markup.count('aria-selected="true"') == 1
-    assert 'id="mediaTabVideo" data-kind="video" aria-selected="true"' in html
-    tabs = re.findall(r'<button[^>]*role="tab"[^>]*>', markup)
-    assert len(tabs) == 4 and sum('tabindex="-1"' in t for t in tabs) == 3
+    from html.parser import HTMLParser
+
+    class Tabs(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.tabs = []
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "button" and attributes.get("role") == "tab":
+                assert len(attributes) == len(attrs), "duplicate tab attributes"
+                self.tabs.append(attributes)
+
+    parser = Tabs()
+    parser.feed(html.split("</style>", 1)[1].split("<script>", 1)[0])
+    assert [tab["id"] for tab in parser.tabs] == [
+        "mediaTabVideo", "mediaTabMusic", "mediaTabPictures", "mediaTabOther"]
+    for index, (tab, kind) in enumerate(zip(parser.tabs, ("video", "music", "pictures", "other"))):
+        assert tab["data-kind"] == kind
+        assert tab["type"] == "button" and tab["aria-controls"] == "mediaList"
+        assert tab["aria-selected"] == ("true" if index == 0 else "false")
+        assert tab.get("tabindex", "0") == ("0" if index == 0 else "-1")
+        assert tab.get("title", "").strip()
 
 
 def test_no_external_assets(html):
