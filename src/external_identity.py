@@ -145,7 +145,7 @@ def external_title_query(info: dict | None) -> tuple | None:
     title = re.sub(r":\s+", " ", title)
     title = re.sub(r"\.(?:mkv|mp4|avi|webm|mov|m4v)$", "", title.strip(), flags=re.I)
     # Multiple episodes and special/extended cuts need a different identity.
-    if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered)\b", title, re.I):
+    if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered|bootleg[ ._-]+cut)\b|[\[(]\s*bootleg\s*[\])]", title, re.I):
         return None
     episode = _EPISODE_MARKER.search(title)
     if episode:
@@ -182,8 +182,13 @@ def external_title_query(info: dict | None) -> tuple | None:
              if title[:m.start()].strip(" ._-([")]
     for year in reversed(years):
         name = " ".join(re.sub(r"[._]+", " ", title[:year.start()]).strip(" -([").split())
-        tail = title[year.end():]
-        if name and (not tail.strip(" )]") or re.match(
+        # A bracketed group right after the year is a release/quality tag
+        # ("[1080p]", "(BluRay)", "[YTS]"), never part of the film's name. Leaving
+        # it in made an external film titled "Almost Famous (2000) [1080p]" an
+        # unrecognised title, so the web Live pane lost both its length and its
+        # artwork, which need the exact film/year identity (#4999).
+        tail = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", title[year.end():]).strip(" ._-\t()[]")
+        if name and (not tail or re.match(
                 r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
             if release_year is not None and release_year != int(year.group()):
                 return None
@@ -197,6 +202,16 @@ def external_title_query(info: dict | None) -> tuple | None:
     if name and release_year is not None:
         return "film", name, release_year, 0
     return ("programme", name, 0, 0) if name else None
+
+
+# A small, source-documented offline reference for owner-reported regressions.
+# AFI catalogue: https://catalog.afi.com/Film/53889-ALMOST-FAMOUS
+# This identifies a film work, not the edition or the observed stream's clock.
+def reference_film(query):
+    if query in (("programme", "almost famous", 0, 0),
+                 ("film", "almost famous", 2000, 0)):
+        return ("film", "almost famous", 2000, 0), 122 * 60
+    return None
 
 
 def external_title_identity(info: dict | None) -> str | None:

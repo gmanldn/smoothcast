@@ -267,7 +267,6 @@ def test_almost_famous_bare_title_art_and_runtime_use_unique_release(tmp_path, m
                        fetch=fetch, fetch_image=lambda _: pytest.fail("cached")) == pc.Art(JPEG, "image/jpeg")
     assert calls == []
     for other in ({**movie, "releaseDate": "2024-01-01"},
-                  {**movie, "trackTimeMillis": 9600000},
                   {**movie, "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")},
                   {**movie, "releaseDate": None}):
         assert art.catalogue_url(query, lambda url: [] if "tvmaze.com" in url else
@@ -307,3 +306,27 @@ def test_almost_famous_bare_title_art_reaches_headless_cover_bridge(monkeypatch)
     host.cfg["external_title_duration_lookup"] = False
     host._publish_preview(doc, None)
     assert doc["cover_id"] is None and not bridge.current(token)
+
+
+@pytest.mark.parametrize("runtime", [None, 9720000])
+def test_bare_film_art_independent_of_runtime(runtime):
+    movie = {**row(), "trackName": "Almost Famous", "releaseDate": "2000-09-13",
+             "trackTimeMillis": 7320000}
+    def fetch(url):
+        return [] if "tvmaze.com" in url else {"results": [movie, {**movie, "trackTimeMillis": runtime}]}
+    assert art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: False) == CANON
+
+
+@pytest.mark.parametrize("failure", [None, OSError("offline"), TimeoutError("TV timeout")])
+def test_documented_film_art_survives_tv_catalogue_outage(failure):
+    movie = {**row(), "trackName": "Almost Famous", "releaseDate": "2000-09-13"}
+    def fetch(url):
+        if "tvmaze.com" in url:
+            if isinstance(failure, Exception):
+                raise failure
+            return None
+        return {"results": [{**movie, "releaseDate": "2024-01-01",
+                              "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")}, movie]}
+    assert art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: False) == CANON
+    assert art.catalogue_url(("programme", "unverified title", 0, 0), fetch, lambda: False) is None
+    assert art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: True) is None

@@ -37,9 +37,9 @@ MUTATIONS = (
              "if len(releases) > 1 or len(candidates) > 1:",
              "if len(candidates) > 1:",
              "tests/test_media_knowledge.py::test_bare_title_success_is_persisted_and_remakes_rejected"),
-    Mutation("artwork-conflicting-cut", "src/portal_catalogue_art.py",
-             "if len(runtimes) != 1 or any(r.get(\"trackTimeMillis\") not in runtimes for r in matches):",
-             "if not runtimes:",
+    Mutation("artwork-conflicting-poster", "src/portal_catalogue_art.py",
+             "return next(iter(urls)) if len(urls) == 1 else None",
+             "return next(iter(urls)) if urls else None",
              "tests/test_portal_catalogue_art.py::test_almost_famous_bare_title_art_and_runtime_use_unique_release"),
 )
 
