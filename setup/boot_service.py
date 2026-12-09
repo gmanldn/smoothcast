@@ -99,6 +99,30 @@ def _write_unit(path: Path, content: str) -> None:
             name.unlink(missing_ok=True)
 
 
+def _retire_legacy_timer(root: Path, config: Path | None, run) -> None:
+    """Disable only the recognised updater timer for this installation."""
+    from auto_update import _unit_path, _unit_quote
+
+    directory = unit_path(config).parent
+    timer = directory / "smoothcast-update.timer"
+    service = directory / "smoothcast-update.service"
+    if any(path.is_symlink() or not path.is_file() for path in (timer, service)):
+        return
+    timer_text = timer.read_text(encoding="utf-8").splitlines()
+    service_text = service.read_text(encoding="utf-8").splitlines()
+    if (not any(line.startswith("Description=Check for a newer SmoothCast develop build")
+                for line in timer_text)
+            or any(line.startswith("Unit=") and line != "Unit=smoothcast-update.service"
+                   for line in timer_text)
+            or f"WorkingDirectory={_unit_path(root)}" not in service_text
+            or not any(line.startswith("ExecStart=") and
+                       line.endswith(f" {_unit_quote(root / 'setup/auto_update.py')} --run")
+                       for line in service_text)):
+        return
+    # Stop scheduling only. Never stop the core or an in-flight updater.
+    _call(run, "systemctl", "--user", "disable", "--now", "smoothcast-update.timer")
+
+
 def enable(root: Path, *, config: Path | None = None, python: str | None = None,
            run=subprocess.run) -> None:
     root = root.resolve()
@@ -125,6 +149,7 @@ def enable(root: Path, *, config: Path | None = None, python: str | None = None,
     # Never start under the registration lock. Keep the maintenance fence on
     # failure, so a half-installed service cannot race an updater.
     _call(run, "systemctl", "--user", "daemon-reload")
+    _retire_legacy_timer(root, config, run)
     _call(run, "systemctl", "--user", "enable", "--now", UNIT)
     _call(run, "systemctl", "--user", "is-enabled", "--quiet", UNIT)
     _call(run, "systemctl", "--user", "is-active", "--quiet", UNIT)
