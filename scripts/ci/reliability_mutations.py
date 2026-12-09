@@ -57,6 +57,18 @@ MUTATIONS = (
     Mutation("update-unknown-peer-idle", "src/update_admission.py",
              "probe() is False", "not probe()",
              "tests/test_update_admission.py::test_only_explicit_false_allows_idle_reservation"),
+    Mutation("mesh-idle-overpoll", "src/mesh_acquisition_activity.py",
+             "row.due = now + (REPEAT_SECONDS if row.rows else IDLE_REPEAT_SECONDS)",
+             "row.due = now + REPEAT_SECONDS",
+             "tests/test_mesh_acquisition_activity.py::test_confirmed_idle_peers_halve_status_rpc_traffic"),
+    Mutation("mesh-digest-rehash", "src/mesh_state.py",
+             "if cached is None or cached[0] != self.version:",
+             "if True:",
+             "tests/test_mesh_state.py::test_digest_hash_cost_is_once_per_unchanged_state"),
+    Mutation("mesh-digest-stale", "src/mesh_state.py",
+             "if cached is None or cached[0] != self.version:",
+             "if cached is None:",
+             "tests/test_mesh_state.py::test_digest_hash_cache_tracks_authoritative_state_mutations"),
 )
 
 
