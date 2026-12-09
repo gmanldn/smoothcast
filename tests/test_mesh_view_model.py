@@ -206,7 +206,7 @@ assert.equal($("meshRoomQueue").textContent,"2 waiting items");
 assert.equal($("meshRoomStreams").textContent,"1 reported active receiver stream");
 assert.equal(elements.meshStreamList.children[0].children[2].value,30);
 assert.equal(elements.meshStreamList.children[0].children[2].max,120);
-assert.equal(elements.meshStreamList.children[0].children[3].textContent,"0:30 / 2:00");
+assert.equal(elements.meshStreamList.children[0].children[3].textContent,"0:30 / 2:00 · Awaiting fresh report");
 window.scRenderMeshRoom({});
 assert.equal($("meshRoomQueue").textContent,"Queue status unavailable");
 assert.equal($("meshRoomStreams").textContent,"Receiver activity unavailable");
