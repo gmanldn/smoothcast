@@ -122,3 +122,51 @@ def test_screen_page_uses_shared_web_tokens():
     assert "--sc-radius-lg:" in html and "--sc-font-family:" in html
     assert "var(--sc-radius-lg)" in html and "var(--sc-radius-md)" in html
     assert "/*TOKENS*/" not in html
+
+
+def test_screen_honours_persisted_reduce_motion_before_paint_and_across_tabs():
+    import shutil
+    import subprocess
+
+    import pytest
+    import portal_reduce_motion as motion
+
+    html = portal_screen_page.screen_page().decode()
+    marker = '<script id="scScreenMotion">'
+    assert marker in html and html.index(marker) < html.index("<style>")
+    assert f"html[{motion.ATTRIBUTE}] .bars i,html[{motion.ATTRIBUTE}] .dot{{animation:none}}" in html
+    assert (f"html[{motion.ATTRIBUTE}] #hud,html[{motion.ATTRIBUTE}] #tools,"
+            f"html[{motion.ATTRIBUTE}] .home-link,html[{motion.ATTRIBUTE}] .screen-version"
+            "{transition:none}") in html
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    script = html.split(marker, 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let preference="1",denied=false,reads=0;
+const attrs=new Set(),handlers={};
+const localStorage={getItem(key){assert.equal(key,"__KEY__");reads++;
+  if(denied)throw Error("denied");return preference}};
+const document={documentElement:{setAttribute(key,value){attrs.add(key)},
+  removeAttribute(key){attrs.delete(key)}}};
+const window={addEventListener(name,fn){handlers[name]=fn}};
+const attr="__ATTR__";
+const update=(key,area=localStorage)=>handlers.storage({key,storageArea:area});
+""".replace("__KEY__", motion.PREFERENCE_KEY).replace("__ATTR__", motion.ATTRIBUTE)
+    checks = r"""
+assert.equal(attrs.has(attr),true);
+preference="0";update("__KEY__");assert.equal(attrs.has(attr),false);
+preference="1";update("other");assert.equal(attrs.has(attr),false);
+update("__KEY__",{});assert.equal(attrs.has(attr),false);
+update("__KEY__");assert.equal(attrs.has(attr),true);
+denied=true;update("__KEY__");assert.equal(attrs.has(attr),true);
+denied=false;preference="invalid";update("__KEY__");assert.equal(attrs.has(attr),false);
+preference="1";update("__KEY__");assert.equal(attrs.has(attr),true);
+preference=null;update(null);assert.equal(attrs.has(attr),false);
+assert.equal(reads,7);
+""".replace("__KEY__", motion.PREFERENCE_KEY)
+    subprocess.run(["node", "-"], input=harness + script + checks, text=True, check=True, timeout=10)
+    # An unavailable storage API must not stop the standalone page boot.
+    denied = harness.replace('denied=false', 'denied=true')
+    subprocess.run(["node", "-"], input=denied + script + "\nassert.equal(attrs.size,0);",
+                   text=True, check=True, timeout=10)
