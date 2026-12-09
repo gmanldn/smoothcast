@@ -243,7 +243,9 @@ async function rejoinAfterRestart(saved){
     if(reloadForChangedBuild(info))return true;
     if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);return true}
     if(probe.status!==401||typeof info?.stream_epoch!=="string"){csrf=held;return null}
-    if(info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
+    // A valid cookie can survive a control-plane transition even in a PIN room.
+    // A new login, however, is only allowed by the existing open-room rule.
+    if(PIN_REQUIRED||!saved||!roomSnapshotEpoch||info.stream_epoch===roomSnapshotEpoch){csrf=held;return false}
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
@@ -1664,13 +1666,18 @@ async function refresh(){
     if(controller.signal.aborted)return;
     if(r.status===401){
       if(reloadForChangedBuild(d))return;
-      const saved=rejoinName();
-      if(saved){
-        window.scBootShow?.();roomEvents.stop();
+      if(!rejoining){
+        // Confirm the existing cookie against the session authority before
+        // destroying a joined room, regardless of its PIN policy.
+        const saved=rejoinName();
+        roomEvents.stop();
+        statusFailures=Math.min(statusFailures+1,4);
+        setRoomLive(false,"");
+        if($("dashboard").hidden)window.scBootShow?.();
         const recovered=await rejoinAfterRestart(saved);
         if(recovered===false)expireSession();
-        else if(recovered===null)statusFailures=Math.min(statusFailures+1,4);
-      }else if(!rejoining)expireSession();
+        else if(recovered===null)reportRoomInterruption("","Checking room access. Reconnecting automatically…");
+      }
       return;
     }
     if(r.status===429){const seconds=retryAfterSeconds(r);rateDelayUntil=Date.now()+seconds*1000;throw Error("Room updates are busy. Retrying in "+seconds+" s…")}

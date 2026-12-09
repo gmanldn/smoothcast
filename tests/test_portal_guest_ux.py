@@ -408,12 +408,16 @@ const assert=require("node:assert/strict");
 let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false,storage={sc_name:"Gill"};
 const localStorage={getItem:k=>storage[k]??null,setItem:(k,v)=>{storage[k]=v}};
 const elements={};const $=id=>elements[id]||(elements[id]={hidden:true,value:"",textContent:""});
-const entered=[];let probeEpoch="bbbb",probeOk=false,loginBody=null;
+const entered=[];let probeEpoch="bbbb",probeOk=false,loginBody=null,probeStatus=401,probeFailure=false;
 function enterRoom(d){csrf=d.csrf;entered.push(d.participant.name)}
 function matchingBuild(){return true}
 async function post(path,body){loginBody=[path,body];return {csrf:"new",participant:{name:body.name}}}
 function reloadForChangedBuild(){return false}
-async function fetchSession(){return {response:{ok:probeOk,status:probeOk?200:401},data:{stream_epoch:probeEpoch}}}
+async function fetchSession(){
+  if(probeFailure)throw Error("offline");
+  return {response:{ok:probeOk,status:probeOk?200:probeStatus},data:probeOk?
+    {ok:true,csrf:"retained",participant:{name:"Gill"},stream_epoch:probeEpoch}:{stream_epoch:probeEpoch}};
+}
 """
     scenario = r"""
 (async()=>{
@@ -427,8 +431,23 @@ async function fetchSession(){return {response:{ok:probeOk,status:probeOk?200:40
   assert.equal(csrf,"old");assert.deepEqual(entered,[]);
   probeEpoch="bbbb";PIN_REQUIRED=true;
   assert.equal(rejoinName(),"","a PIN room never rejoins silently");
+  loginBody=null;entered.length=0;probeOk=true;
+  assert.equal(await rejoinAfterRestart(""),true,"PIN room can resume an existing valid cookie");
+  assert.equal(csrf,"retained");assert.deepEqual(entered,["Gill"]);assert.equal(loginBody,null);
+  probeOk=false;csrf="old";entered.length=0;
+  assert.equal(await rejoinAfterRestart("Gill"),false,"PIN room never silently logs in again");
+  assert.equal(loginBody,null);assert.equal(csrf,"old");
+  probeStatus=503;
+  assert.equal(await rejoinAfterRestart(""),null,"transient server failure is not an expiry");
+  assert.equal(csrf,"old");
+  probeFailure=true;
+  assert.equal(await rejoinAfterRestart(""),null,"transport failure is not an expiry");
+  assert.equal(csrf,"old");assert.equal(rejoining,false);
+  probeFailure=false;probeStatus=401;
   PIN_REQUIRED=false;storage.sc_name="";
   assert.equal(rejoinName(),"","no saved name: nothing to rejoin with");
+  assert.equal(await rejoinAfterRestart(""),false);
+  assert.equal(loginBody,null);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + _fn("rejoinName") + _fn("rejoinAfterRestart", "async function") + scenario,
