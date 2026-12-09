@@ -1266,7 +1266,7 @@ def test_web_skip_thirty_buttons_are_wired_to_fenced_seek():
 
 def test_empty_states_tell_new_guests_what_to_do_next():
     source = portal._page().decode("utf-8")
-    up_next = "Queue is empty. Add media below."
+    up_next = "Queue is empty. Add media above."
     # The static markup and the JS renderer must agree so the text never flickers.
     assert source.count(up_next) == 2
     assert "Nothing in Up Next yet" not in source

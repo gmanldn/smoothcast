@@ -190,12 +190,13 @@ jobs:
           retention-days: 30
 
   windows-artifact:
-    name: Windows artifact qualification (native and Wine)
+    name: Native artifact qualification (Linux, macOS, Windows and Wine)
     needs: classify
     if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     uses: ./.github/workflows/package.yml
     with:
-      windows_only: true
+      windows_only: false
+      qualification: true
 
   verdict:
     # A PATCH-class push passes by owner policy (29 Nov 2026) without running any
@@ -240,6 +241,6 @@ jobs:
           else
             echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
+          echo "Native packages (Linux, macOS, Windows + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
           test "$WINDOWS_ARTIFACT" = success

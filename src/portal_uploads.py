@@ -916,6 +916,44 @@ class UploadManager:
                     "audio_only": upload.audio_only}
         return None
 
+    def find_existing_by_digest(self, owner: str, size: object, sha256: object) -> dict | None:
+        """Find an owned, durably published exact-byte copy, without room actions.
+
+        The caller must compute the incoming file's full SHA-256, not a
+        filename or sample. A receipt alone does not establish current bytes.
+        Only the existing verified stat identity may authorise a hit; a
+        missing identity schedules the existing bounded verification worker.
+        """
+        if (not isinstance(owner, str) or not owner or type(size) is not int
+                or not 0 < size <= MAX_UPLOAD_BYTES or not isinstance(sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", sha256)):
+            return None
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        with self._lock:
+            candidates = [row for row in self._uploads.values()
+                          if row.size == size and hmac.compare_digest(row.owner, owner_key)]
+        for upload in candidates:
+            with upload.lock:
+                if (upload.cancelled or upload.complete_path is None
+                        or not upload.directory_synced or not upload.media_catalogued
+                        or not upload.receipt_saved or upload.committed != upload.size
+                        or upload.dispatch_pending or upload.verify_failed
+                        or upload.recovered_final_digest is not None
+                        or not upload.media_digest
+                        or not hmac.compare_digest(upload.media_digest, sha256)):
+                    continue
+                path, verified = upload.complete_path, upload.verified_stat
+                if verified is not None:
+                    try:
+                        if _content_stat(path) == verified:
+                            return {"id": upload.upload_id, "name": upload.name,
+                                    "path": path, "sha256": sha256, "size": size}
+                    except (OSError, ValueError):
+                        continue
+            if verified is None:
+                self._schedule_verify(upload.upload_id)
+        return None
+
     def cast_lane_busy(self) -> bool:
         """Whether another upload holds the exclusive Play now lane (as in ``create``)."""
         with self._lock:
