@@ -124,9 +124,14 @@ class PersistentStageRunner:
             return self._refuse("no_candidate")
         if not self._ready_tip(tip):
             return False
+        settlement_failed = False
         try:
             if self._settle is not None and self._settle(tip) is True:
                 return True
+        except Exception as exc:  # noqa: BLE001 - settlement is not restart authority
+            settlement_failed = True
+            update_admission.log_failure("update_settle", exc)
+        try:
             if not self._ready_tip(tip):
                 return self._refuse("candidate_changed")
             advisory_none = self.runner.snapshot().get("restart_scope") == "none"
@@ -134,6 +139,8 @@ class PersistentStageRunner:
             # Advisory classification must not veto fresh proof against the
             # actual live generation. No positive proof: preserve the fence.
             if self._restart_required is None:
+                if settlement_failed:
+                    return self._refuse("restart_unproven")
                 if advisory_none:
                     return self._refuse("settlement_pending")
             elif self._restart_required(tip) is not True:

@@ -266,3 +266,48 @@ def test_no_restart_scope_never_promises_or_arms_restart():
     result = runner.apply()
     assert result["armed"] is False and result["restarted"] is False
     assert "without restarting" in result["message"]
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("unreadable_running_tree", "unreadable_running_tree"),
+    ("unreadable_stage", "unreadable_stage"),
+    ("oversized", "oversized"),
+    ("invalid_manifest", "invalid_manifest"),
+    ("non_loaded_only", None),
+    ("identical", None),
+    ("loaded_path_changed", None),
+    ("/private/path", "unknown_scope"),
+])
+def test_restart_proof_reports_bounded_diagnostics_without_changing_authority(
+        monkeypatch, tmp_path, reason, expected):
+    import error_log
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "selected_revision", lambda _: OLD)
+    monkeypatch.setattr(updater, "scope_for_stage", lambda *a, **kw: {
+        "scope_for": TIP, "scope_against": OLD,
+        "scope": "none" if reason in ("identical", "non_loaded_only") else "core",
+        "reason": reason})
+    logged = []
+    monkeypatch.setattr(error_log, "log_throttled",
+                        lambda key, message, **kw: logged.append((key, message, kw)))
+    assert updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP) is (
+        reason == "loaded_path_changed")
+    if expected is None:
+        assert logged == []
+    else:
+        assert len(logged) == 1
+        assert logged[0][2]["code"] == "app.update_scope_failed"
+        assert logged[0][1].endswith("reason=" + expected)
+        assert "/private/path" not in repr(logged)
+
+
+def test_restart_proof_diagnostic_failure_cannot_authorise_restart(monkeypatch, tmp_path):
+    import error_log
+    import version
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "selected_revision", lambda _: OLD)
+    monkeypatch.setattr(updater, "scope_for_stage", lambda *a, **kw: {
+        "scope_for": TIP, "scope_against": OLD, "scope": "core", "reason": "unreadable_stage"})
+    monkeypatch.setattr(error_log, "log_throttled", _raise(OSError("log unavailable")))
+    assert not updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
