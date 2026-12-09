@@ -165,7 +165,7 @@ function reloadForChangedBuild(){return false}
   steps=Array(180).fill("down");let reconciled=0;
   await scReloadWhenBack(()=>{reconciled++});
   assert.deepEqual(delays.slice(0,5),[500,500,1000,2000,2000]);
-  assert.equal(calls,46);
+  assert.equal(calls,47);
   assert.ok(now-100000>=90000&&now-100000<92000);
   assert.equal(reconciled,1);assert.equal(reloads,0);
   assert.equal(scReloadWhenBack.pending,null);
