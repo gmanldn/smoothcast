@@ -814,6 +814,18 @@ def test_storage_only_intent_survives_restart_and_never_dispatches(tmp_path, mon
         assert reservation["storage_only"] is True
         first.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
         assert first.transfers_active()
+        partial = tmp_path / f"{uid}.storage-partial"
+        sidecar = tmp_path / f"{uid}.storage.json"
+        assert partial.read_bytes() == b"abc"
+        assert sidecar.is_file()
+        assert not (tmp_path / f"{uid}.partial").exists()
+        assert not (tmp_path / f"{uid}.upload.json").exists()
+        # These are the discovery globs used by the deployed legacy reader
+        # and expiry sweep. Neither may mistake storage-only data for a
+        # queue upload or remove its checkpoint as an unknown version.
+        assert not list(tmp_path.glob("*.upload.json"))
+        assert not list(tmp_path.glob("*.partial"))
+        assert not list(tmp_path.glob(".*.upload.json-*.tmp"))
     finally:
         first.close()
     recovered = portal_uploads.UploadManager(tmp_path, clock=lambda: 2.0)
@@ -831,6 +843,11 @@ def test_storage_only_intent_survives_restart_and_never_dispatches(tmp_path, mon
         assert recovered.status("owner", uid)["dispatch_state"] == "stored"
         assert recovered.status("owner", uid)["receipt_saved"]
         assert not recovered.transfers_active()
+        assert (tmp_path / f"{uid}.storage.json").is_file()
+        assert not list(tmp_path.glob("*.upload.json"))
+        # The older completed-file sweep pins verified/published catalogue
+        # entries by their unchanged opaque location key.
+        assert uid in recovered._catalogue_pins()
         with pytest.raises(portal_uploads.UploadError, match="cannot dispatch"):
             recovered.finish_dispatch("owner", uid, accepted=True)
         with pytest.raises(portal_uploads.UploadError, match="committed"):
@@ -908,3 +925,43 @@ def test_storage_only_replay_refuses_changed_stored_bytes(upload, monkeypatch):
     os.utime(final, ns=(1, 1))
     with pytest.raises(portal_uploads.UploadError, match="SHA-256"):
         manager.finalize("owner", uid, storage_only=True)
+
+
+def test_storage_only_cancel_removes_isolated_checkpoint_and_partial(tmp_path):
+    manager = portal_uploads.UploadManager(tmp_path)
+    try:
+        uid = manager.create("owner", "film.mkv", 3, storage_only=True,
+                             expected_sha256=hashlib.sha256(b"abc").hexdigest())["id"]
+        assert (tmp_path / f"{uid}.storage.json").is_file()
+        assert (tmp_path / f"{uid}.storage-partial").is_file()
+        manager.cancel("owner", uid)
+        assert not (tmp_path / f"{uid}.storage.json").exists()
+        assert not (tmp_path / f"{uid}.storage-partial").exists()
+        assert not manager.transfers_active()
+    finally:
+        manager.close()
+
+
+def test_storage_sidecar_version_cannot_be_recovered_as_queue(tmp_path):
+    import json
+
+    manager = portal_uploads.UploadManager(tmp_path)
+    try:
+        uid = manager.create("owner", "film.mkv", 3, storage_only=True,
+                             expected_sha256=hashlib.sha256(b"abc").hexdigest())["id"]
+        sidecar = tmp_path / f"{uid}.storage.json"
+        data = json.loads(sidecar.read_text())
+        # A cross-namespace version mismatch must never recover a room action.
+        data["version"] = 1
+        sidecar.write_text(json.dumps(data))
+    finally:
+        manager.close()
+    recovered = portal_uploads.UploadManager(tmp_path)
+    try:
+        with pytest.raises(portal_uploads.UploadError, match="not found"):
+            recovered.status("owner", uid)
+        assert not recovered.transfers_active()
+        assert not (tmp_path / f"{uid}.upload.json").exists()
+        assert (tmp_path / f"{uid}.storage-partial").exists()
+    finally:
+        recovered.close()
