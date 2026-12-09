@@ -1,7 +1,10 @@
 ## Change summary
 - Refs #
 - What changed and why:
+- Intended user outcome and cause (not merely symptom):
 - Existing behaviours preserved:
+- Workaround, if any: constraint, removal condition and debt reference:
+- Review tripwire findings and specific disposition (or not run):
 - Intentional behaviour changes (or none):
 
 ## Granite 1 — test impact

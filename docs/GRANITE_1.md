@@ -103,6 +103,39 @@ is created. Remove proven avoidable complexity in bounded protected
 slices; preserve compatibility and rollback. Complexity is justified by
 the problem and evidence, never by ambition alone.
 
+## Prevent superficial fixes and false success
+
+Owner directive, 9 December 2026. A ticket describes a desired outcome,
+not permission to satisfy its literal wording while violating the wider
+product contract. Diagnose the cause before choosing a fix. A plausible
+looking patch or green test run is not enough if the underlying defect
+remains. Treat misleading success and weakened protection as defects.
+
+Before behavioural implementation, identify the intended user outcome,
+affected authority, failure mechanism, preserved contracts and independent
+oracle. Check related paths and prior decisions; if a proposed fix is a
+shim, determine why the canonical mechanism cannot be corrected instead.
+A workaround is exceptional: document the specific constraint, bounded
+scope, failure behaviour, removal condition and debt ticket. Do not
+introduce a second authority, unconditional success, silent fallback or
+unbounded retry merely to make a ticket appear complete.
+
+Before handoff, inspect the diff against the original acceptance contract.
+Check that the test distinguishes a genuine successful outcome from a
+no-op, fabricated acknowledgement, swallowed error or stale state.
+Challenge the fix with adjacent behaviours and realistic failure injection.
+Where the consequence is serious or the intended contract is ambiguous,
+seek independent review of the relevant code and evidence; no blanket
+second-agent requirement or competing integration process.
+
+Use the [review tripwires](TEST_IMPACT.md#review-tripwires) to surface
+common shortcut patterns in changed Python files. Resolve findings with
+specific evidence, not boilerplate self-approval. A clean audit cannot
+prove intent, semantic correctness or absence of shims; the black-box
+contract and qualification remain authoritative.
+
+**Fix the cause, not the symptom. Never manufacture success.**
+
 ## Definition of done
 
 1. Read the current develop, ticket acceptance and affected invariants.

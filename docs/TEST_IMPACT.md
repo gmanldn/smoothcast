@@ -40,6 +40,46 @@ unless the mutant is equivalent or outside the stated contract. Record why.
 No new receipt schema or integration admission rule is introduced by this
 guidance; the structured declaration and staged rollout remain authoritative.
 
+## Review tripwires
+
+Use a cheap, source-bound audit before handoff when a native checkout is
+available:
+
+```sh
+base=$(git merge-base origin/develop HEAD)
+head=$(git rev-parse HEAD)
+python3 scripts/ci/review_tripwires.py --base "$base" --head "$head"
+```
+
+The tool compares only changed Python files in the two immutable revisions.
+It reports new or increased syntactic warning signals, including removed
+test functions, reduced assertion/expected-exception counts, duplicate
+test scopes, literal/self-comparison assertions, skip/xfail markers,
+exception handlers returning apparent success, broad silent handlers,
+returns in finally and replacing an existing function with constant success.
+Unchanged historical signals are not charged to the ticket. It does not
+import candidate code, access the network or scan the entire repository.
+It uses the existing test-impact Git reader, at most 100 changed Python
+files and 2 MiB per blob, with bounded Git subprocesses.
+
+Default exit 0 means the audit completed, not that findings are approved.
+Exit 2 is an incomplete audit; `--strict` also returns 1 on findings for
+reviewers who want that mode. Read each finding in context: legitimate
+idempotence, expected exceptions, reviewed test migration and intentional
+fallbacks may be flagged. Record specific rationale and independent
+behavioural evidence. Do not silence the tool by weakening tests.
+
+This is initially an advisory audit, not a new mandatory CI job. Static
+signals are approximate; nested functions, dynamic tests, aliases,
+JavaScript, changed parameter cases, complex assertions and equivalent-count
+test weakening can escape detection. Counts can also hide replacement of
+one existing warning with another. A clean report cannot establish root
+cause or semantic correctness. Combine with the contract-first cycle,
+negative controls, mutation evidence and existing invariant checks.
+Under #5239/#5317 audit actual queue compatibility before coordinator
+admission changes, cache by exact source identity and keep unrelated
+tickets moving.
+
 ## Version 1 format
 
 Put one JSON block with fence language `sc-test-impact-v1` in the source PR
