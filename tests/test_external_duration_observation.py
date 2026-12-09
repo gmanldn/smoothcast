@@ -557,3 +557,30 @@ def test_sender_status_titles_and_runtime_identity():
             assert external_title_query(info) is None
     assert external_title_query({"title": "Show: Discovery S02E03"}) == (
         "episode", "show discovery", 2, 3)
+
+
+def test_almost_famous_reference_estimate_is_immediate_and_never_overrides_stream():
+    from playback_state import external_title_query, external_title_identity, external_mirror_catalogue_duration
+    from external_duration_observation import label
+    for title in ("Almost Famous", "Almost Famous (2000) [1080p]",
+                  "Almost.Famous.2000.1080p.BluRay.mkv"):
+        info = {"title": title, "stream_type": "BUFFERED", "current_time": 60}
+        total, provenance = external_display_duration(info)
+        assert (total, provenance) == (7320, "estimate")
+        assert "estimated" in label(info, total, provenance)
+        assert external_display_duration({**info, "duration": 9720}) == (9720, "receiver")
+        metadata = ExternalDuration(external_title_identity(info), 1, 9720)
+        assert external_display_duration(info, metadata, generation=1) == (9720, "provider")
+        assert external_display_duration({**info, "current_time": 8000}) == (0, "unknown")
+        mirror = {**info, "display_name": "Chrome Mirroring"}
+        assert external_display_duration(mirror) == (0, "mirroring")
+        assert external_mirror_catalogue_duration(mirror, None, None) == 7320
+    for title in ("Almost Famous (2000) [Bootleg Cut]", "Almost Famous (2000) [Extended]",
+                  "Almost Famous (2000) [Bootleg]", "Almost Famous (2024)", "Almost Famous S01E01"):
+        assert external_display_duration({"title": title, "stream_type": "BUFFERED"}) == (0, "unknown"), title
+    # A known film work may arrive over a LIVE-marked transport. A catalogue
+    # estimate must not be confused with the receiver's actual duration.
+    assert external_display_duration({"title": "Almost Famous", "stream_type": "LIVE"}) == (7320, "estimate")
+    assert external_display_duration({"title": "Unknown live", "stream_type": "LIVE"}) == (0, "live")
+    assert external_display_duration({"title": "Almost Famous", "stream_type": "LIVE",
+                                      "display_name": "YouTube", "content_id": VIDEO}) == (0, "unknown")
