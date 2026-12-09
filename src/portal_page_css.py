@@ -125,14 +125,15 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 @media(max-width:360px){#findPanel .find-field{grid-template-columns:minmax(0,1fr)}#findPanel #findClear{width:100%}}
 #findChips button[aria-pressed="true"]{outline:2px solid var(--focus);outline-offset:1px}
 #queuePanel{border-top:3px solid var(--accent)}
-#queuePanel .contribute{margin:0 0 var(--sc-space-lg);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input)}
-#queuePanel .contribute h3{margin:0;font-size:1.1rem}
-#queuePanel .queue-add-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:var(--sc-space-sm);margin-top:10px}
-#queuePanel .queue-add-links a{display:flex;flex-direction:column;justify-content:center;gap:3px;min-height:64px;padding:var(--sc-space-md);border:1px solid var(--border);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+#queuePanel .contribute{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:var(--hair);min-width:0}
+#queuePanel #contributeHeading{font-size:.85rem;color:var(--muted);white-space:nowrap}
+#queuePanel .queue-add-links{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs);min-width:0}
+#queuePanel .queue-add-links a{display:flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);text-decoration:none;overflow-wrap:anywhere;font-size:.85rem;line-height:1.25;text-align:center}
+#queuePanel .queue-add-links a[hidden]{display:none}
 #queuePanel .queue-add-links a:first-child{border-color:var(--accent)}
-#queuePanel .queue-add-links a:hover{background:var(--nav-hover)}
+#queuePanel .queue-add-links a:hover{background:var(--nav-hover);border-color:var(--accent)}
 #queuePanel .queue-add-links a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-#queuePanel .queue-add-links span{font-size:.82rem;color:var(--muted);line-height:1.4}
+@media(max-width:560px){#queuePanel .queue-add-links{flex-basis:100%}#queuePanel .queue-add-links a{flex:1 1 auto}}
 #queuePanel #linkAcquisition{margin-top:var(--sc-space-md);min-width:0;box-shadow:none;border:1px solid var(--line);padding:var(--sc-space-md)}
 #linkAcquisition>summary{font-weight:750;cursor:pointer;min-height:44px;align-content:center}
 #linkForm{display:grid;gap:var(--sc-space-sm)}#linkForm label{margin:0}#linkForm input[type="text"]{min-width:0}#linkForm button{justify-self:start;max-width:100%}
