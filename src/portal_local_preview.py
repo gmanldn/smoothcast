@@ -14,9 +14,13 @@ CSS = """
 #localPreviewControls input[type=range]{width:clamp(80px,22vw,150px)}
 #localPreviewControls output{min-width:3ch;font-variant-numeric:tabular-nums}
 #localPreviewControls .local-preview-hint{flex-basis:100%;margin:0;font-size:.8rem}
-#localPreviewPlaylist{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
-#localPreviewPlaylist input[type=checkbox]{min-height:0;width:18px;height:18px}
-#localPreviewPlaylist label{min-height:44px}
+#localPreviewPlaylist{flex:0 1 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#localPreviewControls label{margin:0;max-width:100%}
+#localPlaybackOptions{flex:1 1 100%;min-width:0;border-top:1px solid var(--sc-border,#364454)}
+#localPlaybackOptions>summary{cursor:pointer;min-height:44px;font-weight:650;line-height:28px;padding:8px 0}
+#localPlaybackOptions .local-options-grid{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+#localPlaybackOptions input[type=checkbox]{min-height:0;width:18px;height:18px}
+#localPlaybackOptions label{min-height:44px}
 #localPicture{flex-basis:100%;min-width:0}
 #localPicture[hidden]{display:none}
 #localPicture summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:44px;line-height:28px;display:list-item}
@@ -51,17 +55,20 @@ HTML = """
 <div id="localPreviewPlaylist" role="group" aria-label="Independent local playlist">
 <button id="localPreviewPrevious" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
 <button id="localPreviewNext" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
-<label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
 </div>
 <button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
 <button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
 <button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
+<button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
+<label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
+<details id="localPlaybackOptions"><summary>Playback options</summary>
+<div class="local-options-grid">
+<label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
 <label for="localDialogueLength">Replay <select id="localDialogueLength" title="Local dialogue replay interval"><option value="5">5s</option><option value="10" selected>10s</option><option value="15">15s</option><option value="20">20s</option></select></label>
 <label for="localPreviewRate">Speed <select id="localPreviewRate" title="Change playback speed on this device only">
 <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
 </select></label>
-<button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
-<label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
+</div>
 <details id="localPicture" hidden><summary>Picture · this device only</summary>
 <div class="picture-grid">
 <label for="localPictureFit">Image fit <select id="localPictureFit" title="Fit the complete image, crop to fill the frame, or stretch"><option value="contain">Fit entire picture</option><option value="cover">Crop / zoom to fill</option><option value="fill">Stretch to frame</option></select></label>
@@ -75,6 +82,7 @@ HTML = """
 <p class="field-hint">Display adjustments only; the original file and TV picture are unchanged.</p>
 </details>
 <p class="field-hint local-preview-hint">Local only · focus the video for Space/K, ←/→, M, F, R (replay dialogue) and 0–9 shortcuts.</p>
+</details>
 </div></div>
 """
 
