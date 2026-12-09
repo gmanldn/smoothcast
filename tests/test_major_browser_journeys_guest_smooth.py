@@ -43,6 +43,23 @@ TRACKS = ("Alpha Song", "Beta Tune")
 COVER_BODY_OBSERVER = r"""
 (() => {
     const original = Response.prototype.json;
+    const originalFetch = window.fetch;
+    const ids = new WeakMap();
+    window.fetch = function(input, init) {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        const method = init?.method || (input instanceof Request ? input.method : "GET");
+        if (method.toUpperCase() !== "POST" || url.origin !== location.origin ||
+            url.pathname !== "/api/cover") return originalFetch.apply(this, arguments);
+        const request = new Request(input, init);
+        const key = "__sc_test_cover_sequence";
+        const id = String(Number(sessionStorage.getItem(key) || "0") + 1);
+        sessionStorage.setItem(key, id);
+        request.headers.set("X-SC-Test-Cover-ID", id);
+        return originalFetch.call(this, request).then(reply => {
+            ids.set(reply, id);
+            return reply;
+        });
+    };
     // The Python page's network counters survive a document reload. So must
     // completed body evidence, including records arriving between checkpoints
     // and navigation. This journal is test-only and same-tab/same-origin.
@@ -53,14 +70,13 @@ COVER_BODY_OBSERVER = r"""
     window.__scDrainCoverBodies = n => { window.__scCoverBodies.splice(0,n); persist(); };
     Response.prototype.json = function(...args) {
         const result = original.apply(this, args);
-        if (this.status !== 404 || !this.url ||
-            new URL(this.url).origin !== location.origin ||
-            new URL(this.url).pathname !== "/api/cover") return result;
+        const id = ids.get(this);
+        if (this.status !== 404 || !id) return result;
         return result.then(body => {
-            record({body});
+            record({id, body});
             return body;
         }, error => {
-            record({error:String(error)});
+            record({id, error:String(error)});
             throw error;
         });
     };
@@ -138,23 +154,29 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
                 cover_pending = {}
-                cover_finished = []
+                cover_finished = set()
+                cover_seen = set()
 
                 def response(reply):
                     line = f"{reply.request.method} {reply.url[len(origin):].split('?')[0]} -> {reply.status}"
                     if line == "POST /api/cover -> 404":
                         # Response events mean headers, not a completed body.
                         # Never call response.json()/text() from this event.
-                        cover_pending[reply.request] = reply
+                        request_id = reply.request.headers.get("x-sc-test-cover-id")
+                        if not request_id or request_id in cover_seen:
+                            problems.append(f"POST /api/cover -> 404 invalid evidence ID: {request_id!r}")
+                        else:
+                            cover_seen.add(request_id)
+                            cover_pending[reply.request] = request_id
                         return
                     if reply.status >= 400 and line not in EXPECTED_HTTP:
                         problems.append(f"{line} sent={(reply.request.post_data or '')[:200]!r}"
                                         f" at +{time.monotonic() - t0:.1f}s")
 
                 def request_finished(request):
-                    reply = cover_pending.pop(request, None)
-                    if reply is not None:
-                        cover_finished.append(reply)
+                    request_id = cover_pending.pop(request, None)
+                    if request_id is not None:
+                        cover_finished.add(request_id)
 
                 def request_failed(request):
                     if cover_pending.pop(request, None) is not None:
@@ -166,21 +188,23 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                     deadline = time.monotonic() + HARD_BUDGET_SECONDS
                     while True:
                         bodies = page.evaluate("window.__scCoverBodies")
-                        if not cover_pending and len(bodies) == len(cover_finished):
+                        ids = {record["id"] for record in bodies}
+                        assert len(ids) == len(bodies), f"duplicate cover JSON evidence: {bodies!r}"
+                        if not cover_pending and ids == cover_finished:
                             break
                         assert time.monotonic() < deadline, (
                             f"cover 404 evidence incomplete: {len(cover_pending)} pending, "
-                            f"{len(cover_finished)} finished, {len(bodies)} consumed")
+                            f"finished IDs {sorted(cover_finished)}, consumed IDs {sorted(ids)}")
                         page.wait_for_timeout(50)
                     for record in bodies:
-                        if record != {"body": {"ok": False, "error": "No cover art"}}:
+                        if record != {"id": record["id"], "body": {"ok": False, "error": "No cover art"}}:
                             problems.append(f"POST /api/cover -> 404 unexpected body: {record!r}")
                     page.evaluate("(n) => window.__scDrainCoverBodies(n)", len(bodies))
-                    del cover_finished[:len(bodies)]
+                    cover_finished.difference_update(ids)
 
-                page.on("response", response)
-                page.on("requestfinished", request_finished)
-                page.on("requestfailed", request_failed)
+                context.on("response", response)
+                context.on("requestfinished", request_finished)
+                context.on("requestfailed", request_failed)
                 seek_posts: list[int] = []
                 page.on("response", lambda r: seek_posts.append(r.status) if (
                     r.url.endswith("/api/action") and '"seek' in (r.request.post_data or "")) else None)
@@ -330,8 +354,11 @@ def test_cover_body_observer_preserves_native_json_result_and_rejection():
             page = browser.new_page()
             page.add_init_script(COVER_BODY_OBSERVER)
 
+            wire_ids = []
+
             def fixture(route):
                 if route.request.url.endswith("/api/cover"):
+                    wire_ids.append(route.request.headers["x-sc-test-cover-id"])
                     route.fulfill(status=404, content_type="application/json",
                                   body=route.request.post_data or "")
                 elif route.request.url == "http://127.0.0.1:8765/":
@@ -356,8 +383,9 @@ def test_cover_body_observer_preserves_native_json_result_and_rejection():
             assert observed["wrong"] == {"value": {"ok": True}, "used": True}
             assert observed["invalid"] == {"rejected": True, "used": True}
             assert observed["records"][:2] == [
-                {"body": {"ok": False, "error": "No cover art"}}, {"body": {"ok": True}}]
-            assert observed["records"][2]["error"]
+                {"id": "1", "body": {"ok": False, "error": "No cover art"}},
+                {"id": "2", "body": {"ok": True}}]
+            assert observed["records"][2]["id"] == "3" and observed["records"][2]["error"]
             assert len(observed["records"]) == 3
             # A completed body in the old document must survive navigation;
             # a checkpoint drains only the records already accounted for.
@@ -370,7 +398,8 @@ def test_cover_body_observer_preserves_native_json_result_and_rejection():
                 await r.json();
             }""")
             assert page.evaluate("window.__scCoverBodies") == (
-                observed["records"][1:] + [observed["records"][0]])
+                observed["records"][1:] + [{**observed["records"][0], "id": "4"}])
+            assert wire_ids == ["1", "2", "3", "4"]
             page.evaluate("window.__scDrainCoverBodies(3)")
             page.reload(wait_until="domcontentloaded")
             assert page.evaluate("window.__scCoverBodies") == []
