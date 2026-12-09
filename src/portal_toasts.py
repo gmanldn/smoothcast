@@ -41,7 +41,8 @@ CSS = """
 background:#16243a;color:#eef3fa;box-shadow:0 8px 28px rgba(0,0,0,.35);border-left:4px solid #3b82f6;animation:toastIn .18s ease-out}
 #toastRegion .toast[data-kind="error"]{border-left-color:#ef4444}
 #toastRegion .toast[data-kind="warn"]{border-left-color:#f59e0b}
-#toastRegion .toast button{margin-left:auto;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;padding:2px 6px}
+#toastRegion .toast button{margin-left:auto;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;padding:2px 6px;min-height:44px;min-width:44px}
+#toastRegion .toast button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:var(--sc-radius-sm)}
 @keyframes toastIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){#toastRegion .toast{animation:none}}
 """
@@ -53,14 +54,34 @@ SCRIPT = """(()=>{
   if(!state||!region)return;
   let prev=state.textContent||"";
   const MSG={error:"__ERR__",warn:"__LOST__",info:"__FIN__"};
+  const entries=new Map();
+  function cancel(entry){
+    if(entry.timer!==null){clearTimeout(entry.timer);entry.timer=null}
+  }
+  function remove(entry){
+    cancel(entry);entries.delete(entry.el);entry.el.remove();
+  }
+  function schedule(entry){
+    cancel(entry);
+    if(!entry.focused&&!entry.hovered&&entries.has(entry.el))
+      entry.timer=setTimeout(()=>remove(entry),HIDE);
+  }
   function show(kind,text){
+    if(entries.size>=MAX){
+      const oldest=[...entries.values()].find(entry=>!entry.focused&&!entry.hovered);
+      if(!oldest)return;
+      remove(oldest);
+    }
     const el=document.createElement("div");el.className="toast";el.dataset.kind=kind;
     const msg=document.createElement("span");msg.textContent=text;
     const close=document.createElement("button");close.type="button";close.textContent="Dismiss";close.setAttribute("aria-label","Dismiss notification");
-    close.addEventListener("click",()=>el.remove());
-    el.append(msg,close);region.append(el);
-    while(region.children.length>MAX)region.firstElementChild.remove();
-    setTimeout(()=>el.remove(),HIDE);
+    const entry={el,timer:null,focused:false,hovered:false};
+    close.addEventListener("click",()=>remove(entry));
+    el.addEventListener("focusin",()=>{entry.focused=true;schedule(entry)});
+    el.addEventListener("focusout",event=>{if(!el.contains(event.relatedTarget)){entry.focused=false;schedule(entry)}});
+    el.addEventListener("pointerenter",()=>{entry.hovered=true;schedule(entry)});
+    el.addEventListener("pointerleave",()=>{entry.hovered=false;schedule(entry)});
+    el.append(msg,close);entries.set(el,entry);region.append(el);schedule(entry);
   }
   new MutationObserver(()=>{
     const cur=state.textContent||"";if(cur===prev)return;
