@@ -48,7 +48,7 @@ ADVISORY_JOBS = frozenset({
     *BROWSER_SHARD_JOBS,
     "Strict release qualification verdict", "Promote test or record red",
     "Early portable rejection proof", "Dispatch recovery for definitively red candidate",
-    INCOMPLETE_JOB,
+    INCOMPLETE_JOB, "Record qualification outcome",
     "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
     MACOS_ADVISORY_JOB,
 })
@@ -56,7 +56,9 @@ ADVISORY_JOBS = frozenset({
 
 # Unlike baseline staging, release qualification requires these named jobs to
 # have actually executed successfully; aggregate success cannot excuse a skip.
-STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS,
+PACKAGE_JOBS = tuple("Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / " + name
+                     for name in ("PyInstaller / Linux", "PyInstaller / macOS", "PyInstaller / Windows UCRT64"))
+STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS, *PACKAGE_JOBS,
                        "Browser journeys (release evidence)", *BROWSER_SHARD_JOBS,
                        "Verify / Fake Cast reliability benchmark",
                        "Verify / Portable regressions (Python 3.10)",
