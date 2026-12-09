@@ -106,11 +106,7 @@ CSS += r"""
 #queuePanel .queue-management #queueFeedback{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
 /* Keep the live region mounted for assistive technology, with no idle visual footprint. */
 #queuePanel #queueFeedback:empty{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#queuePanel .queue-contribution>.contribute,#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
-#queuePanel .queue-contribution>.contribute{padding-top:0}
-#queuePanel .queue-contribution>.contribute h3{font-size:1.05rem;letter-spacing:0;text-transform:none;color:var(--text)}
-#queuePanel .queue-contribution .queue-add-links a:first-child{border-color:var(--border)}
-#queuePanel .queue-contribution .queue-add-links a:hover{border-color:var(--accent)}
+#queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{min-width:0;margin:0;padding:var(--sc-space-sm) 0;border:0;border-radius:0;background:transparent;box-shadow:none}
 #queuePanel .queue-contribution>#uploadCard,#queuePanel .queue-contribution>#linkAcquisition,#queuePanel .queue-contribution>.queue-transfer-summary{border-top:var(--hair)}
 #queuePanel .queue-contribution>.queue-transfer-summary{padding-bottom:0}
 #queuePanel .queue-contribution .transfer-journey{border:0;border-top:var(--hair);border-radius:0;background:transparent;padding:var(--sc-space-sm) 0;margin:var(--sc-space-sm) 0}
@@ -118,7 +114,6 @@ CSS += r"""
 @media(max-width:560px){
   #queuePanel .queue-management-row{align-items:flex-start}
   #queuePanel .queue-management #queueSelectionCount{flex:1 1 100%}
-  #queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}
 }
 """
 
@@ -135,10 +130,7 @@ CSS += r"""
 #queuePanel .queue-facts dd{margin:0;font-size:.88rem;font-weight:650;font-variant-numeric:tabular-nums}
 #queuePanel #queue>.queue-item.pinned progress{height:6px;margin:0}
 #queuePanel #queue>.queue-item:focus-visible{outline:2px solid var(--focus)}
-#queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
-#queuePanel .queue-contribution .queue-add-links a{min-width:0;overflow-wrap:anywhere}
 #queuePanel #linkJobs>li:is([data-link-job-stage="pending"],[data-link-job-stage="resolving"],[data-link-job-stage="downloading"],[data-link-job-stage="verifying"],[data-link-job-stage="queueing"]){display:none}
-@media(max-width:560px){#queuePanel .queue-facts{grid-template-columns:repeat(2,minmax(0,1fr))}#queuePanel .queue-contribution .queue-add-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){#queuePanel #queue>.queue-item>.queue-row-inspect{transition:none}}
 """
 
