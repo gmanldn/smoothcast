@@ -2520,6 +2520,8 @@ def test_seek_preview_timestamp_survives_playhead_and_room_updates():
                    source.index("let queueRenderKey=")]
     status = source[source.index("function applyStatus(d)"):
                     source.index("let homePeopleKey=null;")]
+    identity_start = source.index("function renderNowIdentity(")
+    identity = source[identity_start:source.index("\n}", identity_start) + 2]
     harness = r"""
 const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
@@ -2565,7 +2567,7 @@ playhead.s.position=15;paintPlayhead();
 assert.equal($("seek").value,15);
 assert.equal($("elapsed").textContent,"15");
 """
-    subprocess.run(["node", "-"], input=harness + paint + status + scenario,
+    subprocess.run(["node", "-"], input=harness + identity + paint + status + scenario,
                    text=True, check=True, timeout=30)
 
 
