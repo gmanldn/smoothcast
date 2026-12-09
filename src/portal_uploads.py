@@ -270,6 +270,9 @@ class _Upload:
     last_checkpoint: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
     progress_changed: threading.Condition = field(default_factory=threading.Condition, repr=False)
+    # A failed metadata publication can leave either durable offset on disk.
+    # Preserve the fsynced suffix until the old checkpoint is durably restored.
+    checkpoint_uncertain: bool = False
 
 
 def _cached_content_stat(value: object, digest: str, path: Path) -> tuple[int, int, int] | None:
@@ -1432,6 +1435,11 @@ class UploadManager:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size < start:
                     raise UploadError(409, "The partial upload is unavailable; restart it")
+                # A previous checkpoint may have been renamed before directory sync failed.
+                # Republish the old durable offset before overwriting any retained bytes.
+                if upload.checkpoint_uncertain:
+                    self._write_metadata(upload)
+                    upload.checkpoint_uncertain = False
                 # Never extend a missing acknowledged prefix during rollback.
                 rollback_safe = True
                 if info.st_size != start:
@@ -1461,6 +1469,7 @@ class UploadManager:
                     upload.committed = received
                     upload.last_checkpoint = now
                     upload.last_at = now
+                    upload.checkpoint_uncertain = True
                     self._write_metadata(upload)
                 if upload.transfer_started_at is None:
                     upload.transfer_started_at = chunk_started
@@ -1469,6 +1478,7 @@ class UploadManager:
                     upload.received = received
                     upload.last_progress = self._clock()
                     upload.progress_changed.notify_all()
+                upload.checkpoint_uncertain = False
             except BaseException:  # noqa: BLE001 - roll back the in-memory append then re-raise
                 # The append is one in-memory transaction too: never report
                 # bytes that rollback removed from the partial file.
@@ -1476,7 +1486,8 @@ class UploadManager:
                 upload.committed = previous_committed
                 upload.last_checkpoint = previous_checkpoint
                 upload.last_at = previous_last_at
-                if rollback_safe:
+                # Until metadata is known durable, preserve either possible checkpoint.
+                if rollback_safe and not upload.checkpoint_uncertain:
                     try:
                         # External truncation must not turn lost bytes into zeros.
                         if os.fstat(fd).st_size >= start:
