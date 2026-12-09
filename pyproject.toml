@@ -568,6 +568,7 @@ py-modules = [
     "stream_health",
     "stream_health_view",
     "stream_route",
+    "stream_runway",
     "stream_watchdog",
     "streamer",
     "streamer_generation",

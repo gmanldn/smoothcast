@@ -78,6 +78,8 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             .github/workflows/verify.yml
+      - name: Verify canonical packaged module inventory
+        run: python scripts/ci/sync_pyproject.py --check
       - name: Check Python syntax without GTK
         run: python -m compileall -q src scripts setup tests
       - name: Refuse unresolved merge-conflict markers
