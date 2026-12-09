@@ -128,3 +128,39 @@ def test_card_follows_status_and_hides_when_set_up_playing_or_dismissed():
     scenario = SCENARIO.replace("__HIDE_KEY__", portal_first_run.HIDE_KEY)
     subprocess.run(["node", "-"], input=HARNESS + portal_first_run.SCRIPT + scenario,
                    text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_first_run_upload_opens_guarded_picker_without_changing_active_transfer():
+    main = portal_page_js.JS
+    helper = "function chooseQueueUpload(){" + main.split(
+        "function chooseQueueUpload(){", 1)[1].split(
+        '$("homeUpload").addEventListener', 1)[0]
+    fixture = r"""
+let uploading=false,pendingUpload=null,batchFiles=null,quickCastIntent=true;
+let opens=0,updates=0,errors=0;
+const picker={click(){opens++},focus(){}},queue={checked:false};
+const lookup=document.getElementById;
+document.getElementById=id=>id==="videoFile"?picker:id==="uploadQueue"?queue:lookup(id);
+const $=id=>document.getElementById(id);
+function updateUploadControls(){updates++}
+function showError(){errors++}
+"""
+    checks = r"""
+const findUpload=node=>node.attrs?.href==="#uploadCard"?node:node.children?.map(findUpload).find(Boolean);
+const uploadLink=findUpload(column.parentInserted);
+assert.ok(uploadLink);
+assert.equal(typeof uploadLink.listeners.click,"function");
+uploadLink.listeners.click();
+assert.equal(opens,1);assert.equal(updates,1);assert.equal(quickCastIntent,false);assert.equal(queue.checked,true);
+for(const state of ["upload","pending","batch"]){
+  uploading=state==="upload";pendingUpload=state==="pending"?{}:null;batchFiles=state==="batch"?[]:null;
+  quickCastIntent=true;queue.checked=false;
+  const before=errors;
+  uploadLink.listeners.click();
+  assert.equal(opens,1);assert.equal(updates,1);assert.equal(errors,before+1);
+  assert.equal(quickCastIntent,true);assert.equal(queue.checked,false);
+}
+"""
+    subprocess.run(["node", "-"], input=HARNESS + fixture + helper + portal_first_run.SCRIPT + checks,
+                   text=True, check=True, timeout=30)

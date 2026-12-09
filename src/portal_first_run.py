@@ -42,7 +42,9 @@ const step=(id,title,links)=>{
 };
 const target=step("getStartedTarget","1. Choose a TV or speaker",[link("#screensPanel","Choose a TV or speaker"),link("#advancedPanel","Add one by its IP address")]);
 const health=el("p",{id:"getStartedHealth",class:"field-hint",role:"status","aria-live":"polite"});
-const media=step("getStartedMedia","2. Add something to play",[link("#uploadCard","Upload a file"),link("#findPanel","Find something")]);
+const upload=link("#uploadCard","Upload a file");
+upload.addEventListener("click",()=>{if(chooseQueueUpload())document.getElementById("videoFile").click()});
+const media=step("getStartedMedia","2. Add something to play",[upload,link("#findPanel","Find something")]);
 const invite=step("getStartedInvite","3. Invite people (optional)",[link("#roomInvite","Share the room link")]);
 invite.state.textContent="Optional";
 invite.detail.textContent="Share the room over Wi-Fi.";
