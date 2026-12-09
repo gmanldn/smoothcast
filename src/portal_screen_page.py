@@ -6,6 +6,7 @@ Text reaches the DOM only through ``textContent``/attributes, never ``innerHTML`
 from __future__ import annotations
 
 import design_tokens
+import portal_reduce_motion
 import smoothcast_assets
 import ui_tokens
 import version
@@ -18,6 +19,8 @@ KNOWN_MIMES_JS = (
 
 def screen_page(*, pin_required: bool = True) -> bytes:
     return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
+            .replace("__SC_MOTION_ATTR__", portal_reduce_motion.ATTRIBUTE)
             .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
             .replace("__SCREEN_PIN_INPUT_ATTRS__", " required" if pin_required else " hidden disabled")
             .replace("__SC_VERSION__", version.identity_label())
@@ -36,6 +39,19 @@ _SCREEN_HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <title>SmoothCast Screen</title>
+<script id="scScreenMotion">(()=>{
+  const key="__SC_MOTION_KEY__",attr="__SC_MOTION_ATTR__",root=document.documentElement;
+  function apply(){
+    try{
+      if(localStorage.getItem(key)==="1")root.setAttribute(attr,"1");
+      else root.removeAttribute(attr);
+    }catch(_){}
+  }
+  apply();
+  window.addEventListener("storage",event=>{
+    try{if(event.storageArea===localStorage&&(event.key===key||event.key===null))apply()}catch(_){}
+  });
+})();</script>
 <style>/*TOKENS*/
 :root{font:var(--sc-type-body)/1.4 var(--sc-font-family)}
 *{box-sizing:border-box}html,body{height:100%}
@@ -78,6 +94,7 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 .paused .bars i{animation-play-state:paused}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
+html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
 #hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -102,6 +119,7 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
   .card{padding:20px}
 }
 @media(prefers-reduced-motion:reduce){#hud,#tools,.home-link,.screen-version{transition:none}}
+html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_ATTR__] .home-link,html[__SC_MOTION_ATTR__] .screen-version{transition:none}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
 /* #4444: lean-back (10-foot) focus for TV browsers: an always-visible ring and larger
    targets on wide screens, so a remote can drive /screen without a pointer. */
