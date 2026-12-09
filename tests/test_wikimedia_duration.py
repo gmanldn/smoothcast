@@ -101,7 +101,7 @@ def test_festival_and_commercial_release_years_resolve_same_film():
     assert query == ("film", title.casefold(), 2021, 0)
     assert _title_duration_result(query, fetch, lambda: False,
                                   film_fallback=film_duration) == 5400
-    assert len(calls) == 3
+    assert len(calls) == 4  # default and GB storefronts, then two Wikidata requests
     assert film_duration(title, 2022, fetch, lambda: False) == 5400
     assert film_duration(title, 2023, fetch, lambda: False) is None
 
