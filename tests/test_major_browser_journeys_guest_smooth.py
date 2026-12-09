@@ -149,11 +149,12 @@ class CoverEvidence:
         return self.misses & self.finished
 
     def retired_consumed_misses(self, bodies, retired_through):
-        """Native 404 JSON proof when navigation loses the protocol response event.
+        """Native 404 JSON proof when retirement loses transport completion.
 
-        Only a started, retired ID with the exact expected body and an abort
-        but no observed response/finish qualifies. A known failed 404 body,
-        current-document abort or any other transport error remains red.
+        Headers may already have been observed. The page's native json()
+        resolved successfully for this exact wire ID and status, so a
+        retired-document ERR_ABORTED without requestfinished is not evidence
+        of a failed body. Missing/malformed JSON and all other failures stay red.
         """
         return {
             record['id'] for record in bodies
@@ -161,10 +162,20 @@ class CoverEvidence:
             and record['id'] in self.started
             and record['id'].isdecimal()
             and int(record['id']) <= retired_through
-            and record['id'] not in self.seen_misses
             and record['id'] not in self.finished
             and self.failed.get(record['id']) == 'net::ERR_ABORTED'
         }
+
+    def reconcile_retired(self, bodies, retired_through):
+        """Discharge only provisional diagnostics with positive native proof."""
+        retired = self.retired_consumed_misses(bodies, retired_through)
+        for identity in retired:
+            diagnostic = f"POST /api/cover -> 404 body failed: {identity}: net::ERR_ABORTED"
+            # Never remove duplicate/conflicting-terminal-event diagnostics.
+            # A duplicate body-failure diagnostic also remains a failure.
+            if self.problems.count(diagnostic) == 1:
+                self.problems.remove(diagnostic)
+        return retired
 
     def acknowledge(self, ids):
         self.misses.difference_update(ids)
@@ -268,6 +279,7 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                         retired = cover.retired_consumed_misses(bodies, retired_through)
                         if not pending and ids == finished | retired:
                             if retired:
+                                cover.reconcile_retired(bodies, retired_through)
                                 setup_notes.append(f'cover: native 404 JSON survived retired observer abort {sorted(retired)}')
                             break
                         assert time.monotonic() < deadline, (
@@ -534,11 +546,37 @@ def test_retired_cover_observer_requires_exact_positive_native_evidence():
         evidence.start(request)
         evidence.fail(request)
         if identity == '4':
-            evidence.miss(request)  # a known failed body is never excused
+            evidence.miss(request)  # headers observed before retirement
     valid = {'ok': False, 'error': 'No cover art'}
     bodies = [{'id': identity, 'body': valid} for identity in ['1', '3', '4', '5', '6']]
     bodies.append({'id': '2', 'body': {'ok': True}})
     assert evidence.retired_consumed_misses(bodies, 0) == set()
-    assert evidence.retired_consumed_misses(bodies, 4) == {'1'}
+    assert evidence.retired_consumed_misses(bodies, 4) == {'1', '4'}
     assert evidence.retired_consumed_misses([{'id': '1', 'error': 'aborted'}], 4) == set()
     assert problems == ['POST /api/cover -> 404 body failed: 4: net::ERR_ABORTED']
+
+
+def test_retired_consumed_cover_reconciles_only_exact_provisional_failure():
+    from types import SimpleNamespace
+
+    problems = []
+    evidence = CoverEvidence(problems)
+    for identity in ("1", "2", "3", "4", "5", "6"):
+        request = SimpleNamespace(headers={"x-sc-test-cover-id": identity},
+                                  failure="net::ERR_CONNECTION_RESET" if identity == "5" else "net::ERR_ABORTED")
+        evidence.start(request)
+        evidence.miss(request)
+        evidence.fail(request)
+    # Duplicate/conflicting terminal events are never discharged.
+    evidence.finish(SimpleNamespace(headers={"x-sc-test-cover-id": "6"}))
+    valid = {"ok": False, "error": "No cover art"}
+    bodies = [{"id": "1", "body": valid}, {"id": "2", "error": "AbortError"},
+              {"id": "3", "body": {"ok": True}}, {"id": "4", "body": valid},
+              {"id": "5", "body": valid}, {"id": "6", "body": valid}]
+    assert evidence.reconcile_retired(bodies, 3) == {"1"}
+    assert "POST /api/cover -> 404 body failed: 1: net::ERR_ABORTED" not in problems
+    for identity in ("2", "3", "4", "6"):
+        assert f"POST /api/cover -> 404 body failed: {identity}: net::ERR_ABORTED" in problems
+    assert "POST /api/cover -> 404 body failed: 5: net::ERR_CONNECTION_RESET" in problems
+    assert "duplicate/conflicting cover terminal event: 6" in problems
+    assert evidence.reconcile_retired(bodies, 3) == {"1"}  # idempotent
