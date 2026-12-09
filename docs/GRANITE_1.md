@@ -49,6 +49,60 @@ The existing Granite definition of done, invariant ratchets, test-impact
 declarations and qualification authorities implement this standard.
 No separate release gate or approval lane is created by this directive.
 
+## Elegance before optimisation
+
+Owner directive, 9 December 2026. Inspired by the Lotus engineering ethos,
+adapted to software rather than presented as a literal quotation:
+
+**Start with elegance. Refine through simplicity. Optimise with evidence.
+Protect with Granite.**
+
+This is a project-wide design principle, not a release-specific slogan.
+Elegant design satisfies the entire product contract with the fewest
+necessary concepts, moving parts and exceptional paths. Simplicity is
+clarity of behaviour and ownership, not merely fewer lines of code.
+Lightness means less unnecessary CPU, memory, I/O, traffic, dependency
+weight, latency and engineering effort. Do not remove essential resilience,
+security, compatibility, accessibility or observability to make a design
+look simpler.
+
+- Establish the independent behavioural contract and its tests first.
+  Consider the simplest coherent design before introducing a workaround,
+  service, cache, timer, thread, dependency, protocol or abstraction.
+  Reuse an existing authority or mechanism when its contract fits.
+- Design out unnecessary work: one owner for each mutable state, explicit
+  lifetimes and cancellation, bounded queues, coalesced updates, efficient
+  data paths and predictable recovery. Keep complexity local to the problem
+  that genuinely requires it. Do not force unlike contracts into a single
+  abstraction or introduce global coordination merely to reduce code.
+- Make the correct, elegant implementation work before tuning it. Choose
+  appropriate algorithms and resource bounds from the outset; do not defer
+  obvious asymptotic or architectural defects as premature optimisation.
+  Measure bottlenecks against a representative workload, choose the
+  highest-value improvement and compare before/after results. Keep the
+  simpler implementation if the additional complexity has no demonstrated
+  benefit. Report unmeasured gains as hypotheses.
+- In mesh and playback, prefer direct authorised data paths and independent
+  responsive control; add caching, prediction, replication or concurrency
+  only where the contract and evidence justify them. Preserve correctness
+  under partitions, stale evidence, overload and failover. In UI design,
+  make common actions obvious, advanced features accessible, state truthful
+  and layout compact without clutter or redundant controls.
+- Apply the same discipline to testing and agent work: small independent
+  deterministic oracles, reusable fixtures, targeted fault injection and
+  meaningful mutations, followed by the appropriate integration and
+  qualification checks. Reuse valid exact-source evidence; minimise
+  unnecessary tokens, repeated context retrieval and CPU work, not the
+  strength of the evidence. Protect both correctness and efficiency with
+  stable regression assertions and measured budgets.
+
+Use the existing ticket, design review and test-impact declaration to
+record material trade-offs, rejected complexity and the evidence for an
+optimisation. No extra mandatory form, gate, blanket refactor or workflow
+is created. Remove proven avoidable complexity in bounded protected
+slices; preserve compatibility and rollback. Complexity is justified by
+the problem and evidence, never by ambition alone.
+
 ## Definition of done
 
 1. Read the current develop, ticket acceptance and affected invariants.
