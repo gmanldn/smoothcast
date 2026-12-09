@@ -82,9 +82,10 @@ def upload_summary(upload: _UploadSummary, now: float) -> dict:
     agree. Authoritative status, cancellation and mutations retain locks.
     """
     received = upload.received
-    committed = upload.committed
-    complete = (upload.complete_path is not None and upload.media_catalogued
-                and (upload.keep_partial or upload.directory_synced)
+    committed = min(received, upload.committed)
+    complete = (received == committed == upload.size
+                and upload.complete_path is not None and upload.media_catalogued
+                and upload.directory_synced
                 and (not upload.storage_only or upload.receipt_saved))
     if complete:
         phase = "complete"
