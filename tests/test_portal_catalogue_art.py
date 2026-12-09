@@ -400,7 +400,7 @@ def test_cancelled_catalogue_fetch_never_publishes_positive_cache(tmp_path, monk
 
 
 
-@pytest.mark.parametrize("primary", ["empty", "cdn_failed"])
+@pytest.mark.parametrize("primary", ["empty", "cdn_failed", "slow_cdn"])
 def test_darling_independent_commons_art_survives_storefront_or_cdn_failure(tmp_path, monkeypatch, primary):
     import base64
     import hashlib
@@ -451,8 +451,34 @@ def test_darling_independent_commons_art_survives_storefront_or_cdn_failure(tmp_
         assert art._approved_image_variant(target)
         return data if target == url else None
 
+    kwargs = {"fetch": fetch, "fetch_image": fetch_image}
+    if primary == "slow_cdn":
+        now = [100.0]
+        monkeypatch.setattr(art.time, "monotonic", lambda: now[0])
+
+        def slow_metadata(target, cancelled, deadline):
+            assert not cancelled() and deadline > now[0]
+            expected = 2 if "itunes.apple.com" in target else 3
+            assert deadline - now[0] == expected
+            now[0] = deadline - .1
+            return fetch(target)
+
+        def slow_image(target, cancelled, deadline):
+            assert not cancelled()
+            assert deadline - now[0] == (5 if target == url else 2)
+            if target != url:
+                images.append(target)
+                now[0] = deadline
+                raise TimeoutError("CDN unavailable")
+            now[0] = deadline - .1
+            return fetch_image(target)
+
+        monkeypatch.setattr(catalogue_https, "fetch_json", slow_metadata)
+        monkeypatch.setattr(art, "_pinned_image", slow_image)
+        kwargs = {}
+
     assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
-                       fetch=fetch, fetch_image=fetch_image) == pc.Art(data, "image/webp")
+                       **kwargs) == pc.Art(data, "image/webp")
     assert calls[-3:] == ["www.wikidata.org", "www.wikidata.org", "commons.wikimedia.org"]
     assert images[-1] == url
     calls.clear()
