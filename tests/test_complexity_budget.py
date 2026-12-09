@@ -95,3 +95,22 @@ def test_room_page_asset_fragments_remain_in_served_order():
                        + portal_first_run.SCRIPT)
     assert JS.count(update_js) == 1
     assert 'id="updateBtn"' not in update_js  # JS binds the existing button, not a new one
+
+
+def test_upload_pipeline_is_present_once_and_in_original_execution_order():
+    from portal_page_js import JS
+
+    markers = (
+        '$("musicAutogain").addEventListener',
+        "// A bounded, in-page diagnostic trail.",
+        "function monitorText(id,value){",
+        "async function runBrowserRangeSource(",
+        "function scQuickKey(",
+        "async function restoreUpload(",
+        '$("pauseUpload").addEventListener',
+        "// Smart Upload is storage-only;",
+        "function resetSmartUpload(",
+    )
+    assert all(JS.count(marker) == 1 for marker in markers)
+    positions = [JS.index(marker) for marker in markers]
+    assert positions == sorted(positions)
