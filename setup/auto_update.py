@@ -356,14 +356,16 @@ def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subproc
     if cwd is None:
         with tempfile.TemporaryDirectory(prefix="smoothcast-git-") as isolated:
             return _git(*args, cwd=Path(isolated), timeout=timeout, run=run)
+    cwd = Path(cwd).absolute()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     # Ignore user/system Git config so url.insteadOf cannot redirect origin (#3057).
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-               GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1")
+               GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_CEILING_DIRECTORIES=str(cwd.parent))
     cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
     try:
-        done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
+        done = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env,
                    stdin=subprocess.DEVNULL, check=True, **extra)
     except subprocess.CalledProcessError as exc:
         # POSIX nice reports a missing executable with status 127. macOS can
@@ -1209,8 +1211,9 @@ def _prepared_for_window(installed: Path, stage_root: Path, tip: str, previous: 
 def official_ancestor(stage_root: Path, stage: Path, tip: str, current: str, *, run=subprocess.run) -> bool:
     """``tip`` equals or is an ancestor of ``current``, proven against the official develop (#4081).
 
-    ``current`` is the official remote tip; the persistent develop cache is refreshed from the
-    official origin first, so an unknown object, rewritten history or an offline answer all fail closed.
+    ``current`` is the independently discovered official remote tip. Git stages refresh the
+    private mirror; archive stages may reuse immutable ancestry evidence or fetch official history.
+    Unknown or rewritten history without positive proof fails closed.
     """
     if not (_SHA.fullmatch(tip or "") and _SHA.fullmatch(current or "")):
         return False
