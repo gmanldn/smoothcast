@@ -1,6 +1,8 @@
 """Bounded asynchronous local-rendition admission and serving leases."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from pathlib import Path
+import tempfile
 import threading
 import time
 
@@ -88,8 +90,19 @@ def test_active_range_lease_fences_eviction_and_shutdown(tmp_path):
             cache.close()
             assert hit[0].exists()
             assert cache.request(*second) == "closed"
-        assert not hit[0].exists()
-        assert not list((tmp_path / "cache").iterdir())
+        # A verified output is retained for the next run instead of being
+        # discarded at shutdown (#5064); an active lease is still never evicted.
+        assert hit[0].exists()
+        restarted = RenditionCache(
+            tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+            prepare=lambda *a, **kw: pytest.fail("re-encoded an adopted output"))
+        try:
+            assert restarted.request(*second) == "ready"
+            with restarted.lease(*second) as reused:
+                assert reused and reused[0].read_bytes() == b"two"
+                assert reused[1] == hit[1]
+        finally:
+            restarted.close()
     finally:
         cache.close()
 
@@ -191,3 +204,146 @@ def test_runtime_shutdown_cancels_and_fences_prepared_output(tmp_path, monkeypat
     finally:
         cache.close()
         runtime.shutdown()
+
+
+def _unique_output(root, payload):
+    """A uniquely named worker job directory, as real preparation creates."""
+    job = Path(tempfile.mkdtemp(prefix="local-rendition-", dir=root))
+    path = job / "media.mp4"
+    path.write_bytes(payload)
+    return path
+
+
+def test_verified_output_is_reused_across_restart(tmp_path):
+    args = source(tmp_path, "one.avi", b"original")
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda path, root, *a, **kw: output(root, path.read_bytes()))
+    try:
+        assert cache.request(*args) == "pending"
+        wait_for(cache, args, "ready")
+        with cache.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"original"
+            published, generation = hit
+    finally:
+        cache.close()
+    assert published.exists()
+    restarted = RenditionCache(
+        tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+        prepare=lambda *a, **kw: pytest.fail("re-encoded an adopted output"))
+    try:
+        assert restarted.request(*args) == "ready"
+        with restarted.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"original"
+            assert hit[1] == generation
+    finally:
+        restarted.close()
+
+
+def test_corrupt_manifest_is_discarded_and_rebuilt(tmp_path):
+    args = source(tmp_path, "one.avi", b"original")
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda path, root, *a, **kw: output(root, path.read_bytes()))
+    try:
+        assert cache.request(*args) == "pending"
+        wait_for(cache, args, "ready")
+    finally:
+        cache.close()
+    manifest = tmp_path / "cache" / "renditions.json"
+    assert manifest.is_file()
+    manifest.write_bytes(b"{not json")
+    restarted = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                               prepare=lambda path, root, *a, **kw: output(root, b"rebuilt"))
+    try:
+        assert restarted.request(*args) == "pending"   # untrusted receipt: re-encode
+        wait_for(restarted, args, "ready")
+        with restarted.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"rebuilt"
+    finally:
+        restarted.close()
+
+
+def test_truncated_adopted_output_is_revalidated_before_use(tmp_path):
+    args = source(tmp_path, "one.avi", b"original")
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda path, root, *a, **kw: output(root, path.read_bytes()))
+    try:
+        assert cache.request(*args) == "pending"
+        wait_for(cache, args, "ready")
+    finally:
+        cache.close()
+    (tmp_path / "cache" / "local-rendition-fixture" / "media.mp4").write_bytes(b"")
+    calls = []
+
+    def prepare(path, root, *a, **kw):
+        calls.append(path)
+        return output(root, b"rebuilt")
+
+    restarted = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT, prepare=prepare)
+    try:
+        assert restarted.request(*args) == "pending"   # damaged output is never served
+        wait_for(restarted, args, "ready")
+        assert calls == [args[0]]
+        with restarted.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"rebuilt"
+    finally:
+        restarted.close()
+
+
+def test_unreferenced_crash_directory_is_reclaimed_on_start(tmp_path):
+    leftover = tmp_path / "cache" / "local-rendition-crashed"
+    leftover.mkdir(parents=True)
+    (leftover / "media.mp4").write_bytes(b"partial")
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda *a, **kw: pytest.fail("unexpected preparation"))
+    try:
+        assert not leftover.exists()
+    finally:
+        cache.close()
+
+
+def test_restart_keeps_the_bounded_lru_window(tmp_path):
+    first = source(tmp_path, "one.avi", b"one")
+    second = source(tmp_path, "two.avi", b"two")
+    budget = 3 * LIMIT
+    outputs = {}
+
+    def prepare(path, root, *a, **kw):
+        outputs[path] = _unique_output(root, path.read_bytes())
+        return outputs[path]
+
+    cache = RenditionCache(tmp_path / "cache", budget=budget, job_bytes=LIMIT,
+                           max_entries=2, prepare=prepare)
+    try:
+        for args in (first, second):
+            assert cache.request(*args) == "pending"
+            wait_for(cache, args, "ready")
+    finally:
+        cache.close()
+    oldest, newest = outputs[first[0]], outputs[second[0]]
+    assert oldest.exists() and newest.exists()
+    trimmed = RenditionCache(
+        tmp_path / "cache", budget=budget, job_bytes=LIMIT, max_entries=1,
+        prepare=lambda *a, **kw: pytest.fail("unexpected preparation"))
+    try:
+        assert not oldest.exists()          # least-recently-used output is dropped
+        assert newest.exists()
+        assert trimmed.request(*second) == "ready"
+    finally:
+        trimmed.close()
+
+
+def test_manifest_write_failure_never_blocks_serving(tmp_path, monkeypatch):
+    import cache_privacy
+
+    args = source(tmp_path, "one.avi", b"original")
+    monkeypatch.setattr(cache_privacy, "write_private_json_atomic",
+                        lambda *a, **kw: (_ for _ in ()).throw(OSError("read-only cache")))
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda path, root, *a, **kw: output(root, path.read_bytes()))
+    try:
+        assert cache.request(*args) == "pending"
+        wait_for(cache, args, "ready")
+        with cache.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"original"
+    finally:
+        cache.close()

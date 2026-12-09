@@ -1,17 +1,24 @@
-"""Process-local, bounded rendition cache and serving leases (#5032).
+"""Bounded rendition cache and serving leases, reused across restart (#5032/#5064).
 
 Only trusted callers with freshly authorized queue sources and verified full
 content digests may request or lease a rendition. No client paths, HTTP routes,
-receiver actions or cross-process cache reuse. All preparation is off-thread.
+receiver actions or peer/network sharing. All preparation is off-thread.
+
+Verified outputs and their content-keyed identities are recorded in a private,
+atomically written manifest so a compatible prepared rendition is reused after
+a restart without re-encoding. Every adopted output is revalidated (regular
+private file, exact length and generation) before it is trusted; a crash leaves
+at most an unreferenced job directory, reclaimed on the next start.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
+import json
 from pathlib import Path
+import re
 import shutil
-import tempfile
 import threading
 
 import error_log
@@ -20,6 +27,13 @@ import task_runtime
 import cache_privacy
 import portal_local_rendition as worker
 import portal_media
+
+
+_MANIFEST_NAME = "renditions.json"
+_MANIFEST_VERSION = 1
+_MANIFEST_MAX_BYTES = 64 * 1024
+_JOB_PREFIX = "local-rendition-"
+_HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
 
 @dataclass
@@ -43,7 +57,8 @@ class RenditionCache:
         if not directory.is_absolute() or directory.is_symlink():
             raise ValueError("private absolute cache directory required")
         cache_privacy.ensure_private_directory(directory)
-        self._root = Path(tempfile.mkdtemp(prefix="renditions-", dir=directory))
+        self._root = directory
+        self._manifest = directory / _MANIFEST_NAME
         self._budget, self._job_bytes, self._max_entries = budget, job_bytes, max_entries
         self._prepare = prepare
         self._disk_usage = disk_usage
@@ -53,6 +68,7 @@ class RenditionCache:
         self._pending = None
         self._cancel = threading.Event()
         self._closed = False
+        self._restore_manifest()
 
     @staticmethod
     def _current(source, generation):
@@ -61,7 +77,113 @@ class RenditionCache:
         except (OSError, portal_media.MediaError):
             return False
 
-    def _delete(self, key):
+    def _read_manifest(self):
+        """Bounded private receipt; a missing, malformed or oversized one is empty."""
+        try:
+            if self._manifest.is_symlink() or not self._manifest.is_file():
+                return {}
+            with self._manifest.open("rb") as stream:
+                raw = stream.read(_MANIFEST_MAX_BYTES + 1)
+        except OSError:
+            return {}
+        if len(raw) > _MANIFEST_MAX_BYTES:
+            return {}
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            return {}
+        if not isinstance(record, dict) or record.get("version") != _MANIFEST_VERSION:
+            return {}
+        entries = record.get("entries")
+        return entries if isinstance(entries, dict) else {}
+
+    def _restore(self, key, record):
+        """Revalidate one recorded output before trusting it as a cache hit."""
+        if not isinstance(key, str) or not _HEX64.fullmatch(key) or not isinstance(record, dict):
+            return None
+        name, generation, size = record.get("dir"), record.get("generation"), record.get("size")
+        if (not isinstance(name, str) or not name.startswith(_JOB_PREFIX)
+                or "/" in name or name in {".", ".."}
+                or not isinstance(generation, str) or not _HEX64.fullmatch(generation)
+                or type(size) is not int or not 0 < size <= self._job_bytes):
+            return None
+        path = self._root / name / "media.mp4"
+        try:
+            if (path.parent.is_symlink() or path.is_symlink() or not path.is_file()
+                    or path.parent.parent != self._root or path.stat().st_size != size):
+                return None
+            if worker._generation(path) != generation:
+                return None
+        except (OSError, portal_media.MediaError):
+            return None
+        return _Entry(path, generation, size)
+
+    def _reclaim(self, referenced):
+        """Remove job directories a crash left unreferenced by the manifest."""
+        try:
+            children = list(self._root.iterdir())
+        except OSError:
+            return False
+        reclaimed = False
+        for child in children:
+            if child.name == _MANIFEST_NAME or child.name in referenced:
+                continue
+            if not child.name.startswith(_JOB_PREFIX):
+                continue
+            if child.is_symlink() or not child.is_dir():
+                try:
+                    child.unlink()
+                except OSError:
+                    continue
+            else:
+                shutil.rmtree(child, ignore_errors=True)
+            reclaimed = True
+        return reclaimed
+
+    def _restore_manifest(self):
+        """Adopt verified outputs in LRU order, then bound what a restart retains."""
+        recorded = self._read_manifest()
+        adopted: OrderedDict = OrderedDict()
+        referenced = set()
+        for key, record in recorded.items():
+            entry = self._restore(key, record)
+            if entry is None:
+                continue
+            adopted[key] = entry
+            referenced.add(entry.path.parent.name)
+        reclaimed = self._reclaim(referenced)
+        self._entries = adopted
+        if not recorded and not adopted and not reclaimed:
+            return
+        self._trim()
+        self._write_manifest()
+
+    def _write_manifest(self):
+        """Persist verified identities atomically; a failure only forfeits reuse."""
+        if not self._entries and not self._manifest.is_file():
+            return
+        payload = {"version": _MANIFEST_VERSION, "entries": {
+            key: {"dir": entry.path.parent.name, "generation": entry.generation,
+                  "size": entry.size}
+            for key, entry in self._entries.items()}}
+        try:
+            cache_privacy.write_private_json_atomic(self._manifest, payload)
+        except (OSError, ValueError, RuntimeError):
+            pass
+
+    def _trim(self):
+        """Drop least-recently-used unleased entries beyond the declared bounds.
+
+        Only the retained window is bounded here; ``_room`` still reserves the
+        next job's worst-case budget before any new preparation is admitted.
+        """
+        while self._entries and (
+                len(self._entries) > self._max_entries
+                or sum(e.size for e in self._entries.values()) > self._budget):
+            if not self._evict(next(iter(self._entries))):
+                break
+
+    def _evict(self, key):
         entry = self._entries[key]
         if entry.leases:
             return False
@@ -74,12 +196,21 @@ class RenditionCache:
         del self._entries[key]
         return True
 
+    def _delete(self, key):
+        if self._evict(key):
+            self._write_manifest()
+            return True
+        return False
+
     def _room(self):
+        changed = False
         for key in list(self._entries):
             if (len(self._entries) < self._max_entries
                     and sum(e.size for e in self._entries.values()) + self._job_bytes <= self._budget):
                 break
-            self._delete(key)
+            changed = self._evict(key) or changed
+        if changed:
+            self._write_manifest()
         return (len(self._entries) < self._max_entries
                 and sum(e.size for e in self._entries.values()) + self._job_bytes <= self._budget)
 
@@ -164,6 +295,7 @@ class RenditionCache:
             with self._lock:
                 if entry is not None and not self._closed and not cancelled():
                     self._entries[key] = entry
+                    self._write_manifest()
                 else:
                     if path is not None and path.parent.parent == self._root:
                         shutil.rmtree(path.parent, ignore_errors=True)
@@ -200,18 +332,13 @@ class RenditionCache:
                     self._finish_close()
 
     def _finish_close(self):
+        """Release the latch at shutdown; verified outputs persist for reuse."""
         if not self._closed:
             return
-        for key in list(self._entries):
-            self._delete(key)
-        if not self._entries and self._pending is None:
-            try:
-                self._root.rmdir()
-            except OSError:
-                pass
+        self._write_manifest()
 
     def close(self):
-        """Cancel conversion and discard unleased entries; active reads finish."""
+        """Cancel conversion; keep verified outputs for restart, active reads finish."""
         with self._lock:
             self._closed = True
             self._cancel.set()
