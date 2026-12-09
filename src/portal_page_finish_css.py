@@ -275,3 +275,20 @@ CSS += r"""
  #queuePanel #linkForm>#linkSubmit{width:100%}
 }
 """
+
+
+# Rich media identity: actual portrait cover art can sit beside the description.
+# Landscape artwork, video frames and the branded fallback retain their 16:9 layout.
+CSS += r"""
+#dashboard #homePanel #playback #title.big{font-size:clamp(1.35rem,2.3vw,2rem);font-weight:800;line-height:1.15;overflow-wrap:anywhere}
+#playback #nowSummary{font-size:.86rem;color:var(--muted);font-weight:600;margin:var(--sc-space-xs) 0;overflow-wrap:anywhere}
+#playback #nowTech{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sc-space-xs);margin:var(--sc-space-xs) 0;letter-spacing:0}
+#playback #nowTech>span{border:var(--hair);border-color:var(--nav-outline);border-radius:var(--sc-radius-sm);padding:2px 6px;color:var(--text);background:var(--input);font-size:.72rem;font-weight:650}
+#playback #nowSummary[hidden],#playback #nowTech[hidden]{display:none}
+#playback #nowFilename{font-size:.7rem;color:var(--muted);opacity:1}
+#dashboard #homePanel #playback .np-overview:has(#livePoster[data-kind="art"][data-portrait="true"][data-idle="false"]:not([hidden])){grid-template-columns:minmax(0,clamp(84px,29%,160px)) minmax(0,1fr);align-items:center;justify-items:stretch}
+#dashboard #homePanel #playback .np-overview #livePoster[data-kind="art"][data-portrait="true"][data-idle="false"]{width:100%;max-width:160px;aspect-ratio:2/3;max-height:none;margin:0;justify-self:start}
+#dashboard #homePanel #playback .np-overview:has(#livePoster[data-kind="art"][data-portrait="true"][data-idle="false"]:not([hidden]))>.np-description{text-align:left;padding:var(--sc-space-sm)}
+#playback .np-overview:has(#livePoster[data-kind="art"][data-portrait="true"]) #nowTech{justify-content:flex-start}
+@media(forced-colors:active){#playback #nowTech>span{border-color:CanvasText;background:Canvas;color:CanvasText}}
+"""

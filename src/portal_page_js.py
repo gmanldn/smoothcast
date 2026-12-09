@@ -310,6 +310,41 @@ function liveView(s){if(!s||String(s.state||"").toUpperCase()!=="EXTERNAL")retur
     position:position===null?0:position,duration:duration===null?0:duration,rate:rate!==null&&rate>=0.05&&rate<=4?rate:1,length_label:str(x.duration_label),
     can_play_pause:x.can_pause===true,can_stop:x.can_stop===true,can_seek:x.can_seek===true&&duration!==null&&duration>0,
     volume:volume===null?null:Math.round(Math.min(100,volume))}}
+function renderNowIdentity(s,titleCopy){
+  const clean=nowPlayingTitle(titleCopy),release=!!s.active&&clean!==titleCopy;
+  const suffix=/^(.+) \(((?:19[2-9]|20[0-4])\d)\)$/.exec(clean);
+  const reportedYear=Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null;
+  const separate=!!(s.active&&suffix&&(release||reportedYear===Number(suffix[2]))&&(!reportedYear||reportedYear===Number(suffix[2])));
+  const headline=separate?suffix[1]:clean;
+  monitorText("title",headline);const titleNode=$("title");if(titleNode.title!==titleCopy)titleNode.title=titleCopy;
+  monitorText("glanceTitle",clean);
+  const summary=$("nowSummary"),parts=[];
+  if(s.active){
+    if(separate)parts.push(suffix[2]);else if(reportedYear&&!suffix)parts.push(String(reportedYear));
+    const duration=s.duration,label=typeof s.length_label==="string"?s.length_label:"";
+    if(typeof duration==="number"&&Number.isFinite(duration)&&duration>0){
+      const seconds=Math.floor(duration),h=Math.floor(seconds/3600),m=Math.floor(seconds%3600/60);
+      const runtime=h?h+"h"+(m?" "+m+"m":""):m?m+"m":Math.max(1,seconds)+"s";
+      const estimated=["provider","estimate"].includes(s.external_provenance)||/\bestimated\b/i.test(label);
+      parts.push(runtime+(estimated?" (estimated)":""));
+    }else if(/^\d{1,3}:\d{2}(?::\d{2})? film runtime \(estimated\)$/.test(label)){
+      parts.push(label); // catalogue runtime is not a seekable mirror timeline
+    }
+  }
+  if(summary){const value=parts.join(" · ");if(summary.textContent!==value)summary.textContent=value;summary.hidden=!value}
+  const f=$("nowFilename"),t=$("nowTech");
+  if(f){const value=release?titleCopy:"";if(f.textContent!==value)f.textContent=value;f.hidden=!value}
+  if(t){
+    const tokens=release?(titleCopy.match(/\b(?:\d{3,4}p|4K|BluRay|WEB[- .]?DL|WEBRip|HDR10|HDR|HEVC|[xH][. ]?26[45]|10bit|DDP[ .]?5[ .]1)\b/gi)||[]):[];
+    const values=[...new Set(tokens.map(x=>x.toUpperCase().replace(/^H[. ]?265$|^X265$/,"HEVC").replace(/^H[. ]?264$|^X264$/,"H.264")))];
+    const signature=JSON.stringify(values);
+    if(t.dataset.signature!==signature){
+      t.dataset.signature=signature;
+      t.replaceChildren(...values.map(value=>{const badge=document.createElement("span");badge.textContent=value;return badge}));
+    }
+    t.hidden=!values.length;
+  }
+}
 function projectPosition(s,ageMs,sinceMs){const p=Number(s.position),d=Number(s.duration),dur=Number.isFinite(d)&&d>0?d:0;if(!Number.isFinite(p)||p<0)return 0;if(s.state!=="PLAYING")return dur?Math.min(p,dur):p;const rate=s.rate,speed=typeof rate==="number"&&Number.isFinite(rate)&&rate>=0.05&&rate<=4?rate:1;const lead=Math.min(Math.max(0,Number(ageMs)||0)+Math.max(0,Number(sinceMs)||0),21600000)/1000,v=p+lead*speed;return dur?Math.min(v,dur):v}
 // #4000: playheadHold keeps an optimistic seek/pause/play painted until a pushed frame agrees
 // (or the hold expires, the media changes, or the command fails); playheadRaf is the frame-synced tick.
@@ -1478,11 +1513,7 @@ function applyStatus(d){
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
     const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
-    monitorText("title",nowPlayingTitle(titleCopy));const titleNode=$("title");if(titleNode.title!==titleCopy)titleNode.title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
-    {const f=$("nowFilename"),t=$("nowTech"),clean=nowPlayingTitle(titleCopy),release=!!s.active&&clean!==titleCopy;
-      if(f){const v=release?titleCopy:"";if(f.textContent!==v)f.textContent=v;f.hidden=!v}
-      if(t){const tokens=release?(titleCopy.match(/\b(?:\d{3,4}p|BluRay|WEB[- .]?DL|WEBRip|HDR10|HDR|HEVC|[xH][. ]?26[45]|10bit|DDP[ .]?5[ .]1)\b/gi)||[]):[];
-        const v=[...new Set(tokens.map(x=>x.toUpperCase().replace(/^H[. ]?265$|^X265$/,"HEVC")))].join("  ·  ");if(t.textContent!==v)t.textContent=v;t.hidden=!v}}
+    renderNowIdentity(s,titleCopy);
     {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
       const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find something to play.";
       if(h&&h.textContent!==text)h.textContent=text}
@@ -1559,6 +1590,8 @@ function liveSnapshotOf(s,position){
   return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
     media_kind:str(s.media_kind,12),media_details:str(s.media_details,160),media_size:str(s.media_size,40),
     external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
+    cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
+    external_provenance:str(s.external_provenance,16),
     active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),
     volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
 }
@@ -1577,11 +1610,7 @@ function paintLiveSnapshot(s){
   card.classList.add("is-stale");card.dataset.stale="1";
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
-  monitorText("title",nowPlayingTitle(titleCopy));$("title").title=titleCopy;monitorText("glanceTitle",nowPlayingTitle(titleCopy));
-  {const f=$("nowFilename"),t=$("nowTech"),clean=nowPlayingTitle(titleCopy),release=!!s.active&&clean!==titleCopy;
-      if(f){const v=release?titleCopy:"";if(f.textContent!==v)f.textContent=v;f.hidden=!v}
-      if(t){const tokens=release?(titleCopy.match(/\b(?:\d{3,4}p|BluRay|WEB[- .]?DL|WEBRip|HDR10|HDR|HEVC|[xH][. ]?26[45]|10bit|DDP[ .]?5[ .]1)\b/gi)||[]):[];
-        const v=[...new Set(tokens.map(x=>x.toUpperCase().replace(/^H[. ]?265$|^X265$/,"HEVC")))].join("  ·  ");if(t.textContent!==v)t.textContent=v;t.hidden=!v}}
+  renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
   const details=[s.active&&s.media_details,s.active&&s.media_size].filter(Boolean).join(" · "),nd=$("nowDetails");if(nd){nd.textContent=details;nd.hidden=!details}
   const h=$("idleHint");if(h)h.hidden=s.active||s.preparing||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(s.state.toUpperCase());

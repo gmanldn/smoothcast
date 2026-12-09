@@ -40,7 +40,7 @@ function lpMount(){
 function lpClock(s){s=Math.floor(Math.max(0,s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
   return h?h+":"+String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"):m+":"+String(x).padStart(2,"0")}
 function lpKind(kind,label){
-  fig.dataset.kind=kind;delete fig.dataset.exact;
+  fig.dataset.kind=kind;delete fig.dataset.exact;if(kind!=="art")delete fig.dataset.portrait;
   card.hidden=kind!=="placeholder";
   if(kind!=="placeholder")layers[1-front].classList.remove("on");
   if(kind==="placeholder")layers.forEach(c=>c.classList.remove("on"));
@@ -104,7 +104,7 @@ async function lpFetchCover(){
     const bitmap=await createImageBitmap(blob);
     try{
       if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
-      lpPaint(bitmap,480);lpKind("art");
+      lpPaint(bitmap,480);fig.dataset.portrait=String(bitmap.height>bitmap.width*1.15);lpKind("art");
     }finally{bitmap.close()}
   }catch(_){if(same())lpMissingCover()}
   finally{
