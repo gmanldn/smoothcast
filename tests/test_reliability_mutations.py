@@ -69,3 +69,35 @@ def test_mesh_performance_mutations_are_independently_selectable(name, path, sel
     assert selected.path == path
     assert selected.test == selector
     assert selected.before != selected.after
+
+@pytest.mark.parametrize("source,expected_code,expected_verdict", [
+    ("def test_selected():\n    assert True\n", 0, "survived"),
+    ("def test_selected():\n    assert False\n", 1, "killed"),
+    ("@pytest.mark.xfail\ndef test_selected():\n    assert True\n", 3, "invalid"),
+    ("@pytest.mark.xfail(strict=False)\ndef test_selected():\n    assert True\n", 3, "invalid"),
+    ("@pytest.mark.xfail(strict=True)\ndef test_selected():\n    assert True\n", 1, "invalid"),
+    ("@pytest.mark.xfail\ndef test_selected():\n    assert False\n", 0, "invalid"),
+    ('@pytest.mark.xfail(False, reason="inactive")\ndef test_selected():\n    assert True\n', 0, "survived"),
+    ("def test_selected(request):\n"
+     "    request.node.add_marker(pytest.mark.xfail(strict=False))\n    assert True\n", 3, "invalid"),
+    ('@pytest.mark.parametrize("n", [1, pytest.param(2, marks=pytest.mark.xfail(strict=False))])\n'
+     "def test_selected(n):\n    assert n > 0\n", 3, "invalid"),
+])
+def test_real_pytest_evidence_rejects_unexpected_xfail_passes(tmp_path, monkeypatch,
+                                                             source, expected_code, expected_verdict):
+    # Only synthetic tests in a fresh tree; no product runtime or receivers.
+    runner_dir = tmp_path / "scripts" / "ci"
+    runner_dir.mkdir(parents=True)
+    runner = Path(rm.__file__).with_name("mutation_pytest.py")
+    (runner_dir / runner.name).write_bytes(runner.read_bytes())
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_sample.py").write_text("import pytest\n" + source, encoding="utf-8")
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    code, evidence = rm._pytest(tmp_path, "tests/test_sample.py::test_selected",
+                                tmp_path / "report.xml")
+    assert code == expected_code
+    baseline = dict.fromkeys(evidence, "passed")
+    assert rm.verdict(0, baseline, code, evidence) == expected_verdict
+    if expected_verdict == "invalid":
+        assert rm.verdict(code, evidence, 1, dict.fromkeys(evidence, "assertion")) == "invalid"
