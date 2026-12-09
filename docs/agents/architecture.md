@@ -34,11 +34,7 @@ Historical GUI tests: `tests/gui_source.py` (`combined_source()` for strings, `m
 
 <!-- invariant: INV-001 -->
 
-The selected Cast receiver has a friendly `device` and optional persisted
-`device_uuid`. An idle scan may recover a renamed receiver only when its UUID
-and new name are unique. Manual IP/DLNA selections clear that UUID. Display
-names alone do not prove ownership (#15). Host lookup rejects duplicate or
-missing records and failed scans, so it never reuses an old address.
+The selected Cast receiver has a friendly `device` and optional persisted `device_uuid`. Idle scans recover renamed receivers only with unique UUID and name; manual IP/DLNA clears the UUID. Names alone never prove ownership (#15). Host lookup rejects duplicate/missing records and failed scans, never reusing an old address.
 
 ## HLS stall watchdog (P0 SC-010)
 
@@ -55,8 +51,7 @@ unknown/foreign or completed playback. The one-restart budget survives
 FFmpeg generation changes; a later failure shows an error instead of looping.
 A confirmed receiver IDLE/end uses the completion path, never a restart.
 
-The restart goes through `SessionMixin._restart_at`. Add no extra polling and
-never launch GTK to test; checks live in `tests/test_stream_watchdog.py`.
+Historical restart: `SessionMixin._restart_at`. No extra polling or GTK launches; see `tests/test_stream_watchdog.py`.
 Real-device checks: [#17](https://github.com/gmanldn/smoothcast/issues/17).
 
 ## Direct Cast acceptance and safe HLS fallback
@@ -71,8 +66,7 @@ audio setting and sidecar subtitles**. An unavailable/ambiguous status
 retains the direct stream rather than guessing it failed. A known foreign
 active title aborts automatic fallback without sending a remote Stop.
 
-All polling runs in the existing cast-start worker, not GTK or routine test
-runs. The probe is deliberately bounded (three calls, two 0.6 s pauses);
+Polling uses the existing cast-start worker, never GTK or routine tests. The probe is bounded (three calls, two 0.6 s pauses);
 `tests/test_direct_failover_probe.py` exercises both the pure classifier
 and the actual cast worker's direct-to-HLS branch with fakes. Real device
 decoder/subtitle negotiation remains P0 issue #18.
@@ -125,8 +119,7 @@ launches GTK or controls a real receiver.
 ## HLS cache root migration (#701)
 
 `paths.hls_cache_dir()` stays at the historical root until migration is safe.
-The lossless, idempotent startup plan and its test matrix are in
-[HLS cache migration](../HLS_CACHE_MIGRATION.md).
+Lossless, idempotent startup plan and tests: [HLS cache migration](../HLS_CACHE_MIGRATION.md).
 
 ## Cast diagnostics and workers
 
@@ -164,6 +157,4 @@ This is the bounded transport-safety slice of P0 SC-009 (GitHub issue #16);
 cancellation, retry policy and full physical receiver acceptance remain
 open there. The GTK-free tests live in `tests/test_transport_serialization.py`.
 
-Search symbols and callers before opening large files; follow runtime state
-ownership through the whole cast/cleanup lifecycle. Historical notes:
-[archive](../AGENT_REFERENCE.md).
+Search symbols/callers first; trace ownership through cast and cleanup. [Historical archive](../AGENT_REFERENCE.md).
