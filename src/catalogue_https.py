@@ -43,7 +43,9 @@ def endpoint(url):
     params = {key: values[0] for key, values in raw.items()}
     valid = False
     if host == "itunes.apple.com" and path == "/search":
-        valid = (set(params) == {"term", "media", "entity", "limit"}
+        valid = ((set(params) == {"term", "media", "entity", "limit"}
+                  or (set(params) == {"term", "media", "entity", "limit", "country"}
+                      and params["country"] == "GB"))
                  and _title(params["term"]) and params["media"] == "movie"
                  and params["entity"] == "movie" and params["limit"] == "50")
     elif host == "api.tvmaze.com" and path == "/search/shows":

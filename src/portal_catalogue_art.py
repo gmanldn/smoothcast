@@ -73,29 +73,45 @@ def catalogue_url(query, fetch, cancelled):
                            or not _normal(row["show"].get("name")) for row in shows)
                     or any(_normal(row["show"].get("name")) == _normal(name) for row in shows)):
                 return None
-        rows = fetch("https://itunes.apple.com/search?" + urlencode(
-            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
-        rows = rows.get("results") if isinstance(rows, dict) else None
-        if not isinstance(rows, list) or (kind == "programme" and len(rows) >= 50):
-            return None
-        matches = [r for r in rows[:50] if isinstance(r, dict)
-                   and r.get("kind") == "feature-movie"
-                   and _normal(r.get("trackName")) == _normal(name)
-                   and (kind == "programme" or (isinstance(r.get("releaseDate"), str)
-                        and r["releaseDate"][:4] == str(first)))]
-        if kind == "programme":
-            # Unknown release year, multiple release years or missing evidence
-            # cannot establish a unique candidate. Keep the branded fallback.
-            years = {str(r.get("releaseDate", ""))[:4] for r in matches}
-            if len(years) != 1 or not re.fullmatch(r"(?:19[2-9]|20[0-4])\d", next(iter(years))):
+        from link_acquisition import LinkError
+        params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
+        for country in (None, "GB") if kind == "film" else (None,):
+            if cancelled():
                 return None
-            # Artwork describes the film work, not the playback edition.
-            # Missing or conflicting runtimes cannot invalidate one agreed
-            # poster for the same exact title/year.
-        # A conflicting artwork identity is ambiguous even if runtimes agree.
-        urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
-                      if (url := image_url(r.get(field)))), None) for r in matches}
-        return next(iter(urls)) if len(urls) == 1 else None
+            if country:
+                params["country"] = country
+            try:
+                rows = fetch("https://itunes.apple.com/search?" + urlencode(params))
+            except LinkError as exc:
+                if exc.status not in (502, 503, 504):
+                    raise
+                continue
+            except (OSError, ValueError, TimeoutError):
+                continue
+            rows = rows.get("results") if isinstance(rows, dict) else None
+            if not isinstance(rows, list) or (kind == "programme" and len(rows) >= 50):
+                continue
+            matches = [r for r in rows[:50] if isinstance(r, dict)
+                       and r.get("kind") == "feature-movie"
+                       and _normal(r.get("trackName")) == _normal(name)
+                       and (kind == "programme" or (isinstance(r.get("releaseDate"), str)
+                            and r["releaseDate"][:4] == str(first)))]
+            if kind == "programme":
+                years = {str(r.get("releaseDate", ""))[:4] for r in matches}
+                if len(years) != 1 or not re.fullmatch(r"(?:19[2-9]|20[0-4])\d", next(iter(years))):
+                    return None
+            # Missing artwork is not a contradictory image. Exact-work
+            # metadata may be incomplete, but conflicting positive images
+            # still fail closed; a second storefront cannot override them.
+            urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
+                          if (url := image_url(r.get(field)))), None) for r in matches}
+            if kind == "film":
+                urls.discard(None)
+            if len(urls) > 1:
+                return None
+            if urls:
+                return next(iter(urls)) if not cancelled() else None
+        return None
     if kind != "episode":
         return None
     qualified = re.fullmatch(r"(.+) \(((?:19[2-9]|20[0-4])\d)\)", name)

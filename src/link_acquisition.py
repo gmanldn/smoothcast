@@ -743,32 +743,44 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
                 return film_fallback(name, year, fetch, cancelled)
             return None
 
-        try:
-            data = fetch("https://itunes.apple.com/search?" + urlencode(
-                {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
-        except LinkError as exc:
-            if film_fallback is None or exc.status not in (502, 503, 504):
-                raise
-            return fallback()
-        except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
-            if film_fallback is None:
-                raise
-            return fallback()
-        rows = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
-            return fallback()
-        matches = {(row["releaseDate"][:4], seconds(row.get("trackTimeMillis"), .001))
-                   for row in rows[:50]
-                   if isinstance(row, dict) and row.get("kind") == "feature-movie"
-                   and normalized(row.get("trackName")) == normalized(name)
-                   and isinstance(row.get("releaseDate"), str)
-                   and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
-                   and (year is None or row["releaseDate"][:4] == str(year))}
-        if not matches:
-            return fallback()
-        if len(matches) != 1:
-            return None  # conflicting editions: do not mask ambiguity with another provider
-        return next(iter(matches))[1] or fallback()
+        params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
+        # An exact work can be absent from the default storefront. Never
+        # use a regional retry to resolve ambiguity or qualify a bare title.
+        for country in (None, "GB") if year is not None else (None,):
+            if cancelled():
+                return None
+            if country:
+                params["country"] = country
+            try:
+                data = fetch("https://itunes.apple.com/search?" + urlencode(params))
+            except LinkError as exc:
+                if exc.status not in (502, 503, 504):
+                    raise
+                if film_fallback is None and year is None:
+                    raise
+                continue
+            except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+                if film_fallback is None and year is None:
+                    raise
+                continue
+            rows = data.get("results") if isinstance(data, dict) else None
+            if not isinstance(rows, list):
+                continue
+            matches = {(row["releaseDate"][:4], seconds(row.get("trackTimeMillis"), .001))
+                       for row in rows[:50]
+                       if isinstance(row, dict) and row.get("kind") == "feature-movie"
+                       and normalized(row.get("trackName")) == normalized(name)
+                       and isinstance(row.get("releaseDate"), str)
+                       and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
+                       and (year is None or row["releaseDate"][:4] == str(year))}
+            if not matches:
+                continue
+            if len(matches) != 1:
+                return None  # conflicting editions: never mask ambiguity
+            runtime = next(iter(matches))[1]
+            if runtime:
+                return runtime if not cancelled() else None
+        return fallback()
 
     if kind in {"episode", "programme"}:
         # An explicit series premiere year distinguishes same-title remakes.
