@@ -72,6 +72,12 @@ def test_a_racing_machine_loses_the_compare_and_swap(clones, monkeypatch):
     assert not q.lease_acquire("host-b:2", now=1060, ttl=120)       # lease-fenced push refused
 
 
+def _reset_pressure():
+    """Forget any stand-down left behind by another test."""
+    q._pressure_since[0] = None
+    q._clear_since[0] = None
+
+
 def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
     ok_mem = tmp_path / "ok"
     ok_mem.write_text("MemAvailable:    4096000 kB\n")
@@ -79,6 +85,7 @@ def test_pressure_skips_on_low_memory_high_load_or_disk(tmp_path):
     low_mem.write_text("MemAvailable:     100000 kB\n")
     calm, busy = (lambda: (0.1, 0, 0)), (lambda: (50.0, 0, 0))
     big, small = (lambda p: type("U", (), {"free": 10 * 1024**3})), (lambda p: type("U", (), {"free": 10 * 1024**2}))
+    _reset_pressure()
     assert q.pressure(str(ok_mem), calm, big) == ""
     assert "memory" in q.pressure(str(low_mem), calm, big)
     assert "CPU" in q.pressure(str(ok_mem), busy, big)
@@ -96,31 +103,59 @@ def _gates(tmp_path):
 def test_cpu_gate_opens_after_the_starvation_cap_and_logs_it(tmp_path, capsys):
     mem, big = _gates(tmp_path)
     busy, now = (lambda: (40.0, 0, 0)), [1000.0]
-    q._cpu_since[0] = None
+    _reset_pressure()
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
-    now[0] += q.CPU_STARVATION_CAP - 1
+    now[0] += q.PRESSURE_STARVATION_CAP - 1
     assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
     now[0] += 1
     assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
-    assert "proceeding despite load: starvation cap" in capsys.readouterr().out
+    assert "starvation cap reached: proceeding despite CPU load is high" in capsys.readouterr().out
 
 
-def test_starvation_cap_never_bypasses_memory_or_disk(tmp_path):
+def test_memory_gate_opens_after_the_same_starvation_cap(tmp_path, capsys):
     low = tmp_path / "low"
     low.write_text("MemAvailable:     100000 kB\n")
     _, big = _gates(tmp_path)
+    calm, now = (lambda: (0.1, 0, 0)), [1000.0]
+    _reset_pressure()
+    assert "memory" in q.pressure(str(low), calm, big, clock=lambda: now[0])
+    now[0] += q.PRESSURE_STARVATION_CAP
+    assert q.pressure(str(low), calm, big, clock=lambda: now[0]) == ""
+    assert "starvation cap reached: proceeding despite memory available below 768 MiB" in capsys.readouterr().out
+
+
+def test_oscillating_load_cannot_re_arm_the_cap(tmp_path, capsys):
+    """A host whose load crosses the threshold must not hold the queue down forever."""
+    mem, big = _gates(tmp_path)
+    busy, calm = (lambda: (40.0, 0, 0)), (lambda: (0.1, 0, 0))
+    now = [1000.0]
+    _reset_pressure()
+    assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])
+    now[0] += q.PRESSURE_CLEAR_GRACE - 1
+    assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""      # a calm sample still works
+    now[0] += 2
+    assert "CPU" in q.pressure(mem, busy, big, clock=lambda: now[0])   # but does not re-arm the cap
+    now[0] += q.PRESSURE_STARVATION_CAP
+    assert q.pressure(mem, busy, big, clock=lambda: now[0]) == ""
+    assert "starvation cap reached" in capsys.readouterr().out
+
+
+def test_starvation_cap_opens_memory_but_never_disk(tmp_path):
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    mem, big = _gates(tmp_path)
     def small(_path):
         return type("U", (), {"free": 10 * 1024**2})
 
     def busy():
         return (40.0, 0, 0)
-    q._cpu_since[0] = 0.0  # CPU has been starved for ages
-    assert "memory" in q.pressure(str(low), busy, big, clock=lambda: 10**6)
-    mem, _ = _gates(tmp_path)
-    assert "disk" in q.pressure(mem, busy, small, clock=lambda: 10**6)
+    _reset_pressure()
+    q._pressure_since[0] = 0.0  # starved for ages, so the cap has already opened
+    assert q.pressure(str(low), busy, big, clock=lambda: 10**6) == ""    # memory releases the queue
+    assert "disk" in q.pressure(mem, busy, small, clock=lambda: 10**6)   # disk still holds it
 
 
-def test_cap_stays_open_while_work_is_queued_and_rearms_when_empty(tmp_path, monkeypatch):
+def test_cap_stays_open_while_work_is_queued_and_rearms_after_sustained_calm(tmp_path, monkeypatch):
     mem, big = _gates(tmp_path)
 
     def busy():
@@ -129,21 +164,26 @@ def test_cap_stays_open_while_work_is_queued_and_rearms_when_empty(tmp_path, mon
     def calm():
         return (0.1, 0, 0)
 
-    q._cpu_since[0] = 0.0
-    assert q.pressure(mem, calm, big, clock=lambda: 10**6) == ""
-    assert q._cpu_since[0] is None  # calm load re-arms
+    now = [1000.0]
+    _reset_pressure()
+    q._pressure_since[0] = 0.0
+    assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""
+    assert q._pressure_since[0] == 0.0  # one calm sample is not enough to re-arm
+    now[0] += q.PRESSURE_CLEAR_GRACE
+    assert q.pressure(mem, calm, big, clock=lambda: now[0]) == ""
+    assert q._pressure_since[0] is None  # calm that lasts does re-arm
     real = q.pressure
-    q._cpu_since[0] = 0.0
+    q._pressure_since[0] = 0.0
     monkeypatch.setattr(q, "gh", lambda *a: '[{"number": 1}, {"number": 2}]')
     monkeypatch.setattr(q, "pressure", lambda: "")
     seen = []
     monkeypatch.setattr(q, "integrate", lambda n, a, h: seen.append(n) or True)
     q.sweep(True, 20, "host")
-    assert seen == [1, 2] and q._cpu_since[0] == 0.0  # backlog does not re-arm the timer
+    assert seen == [1, 2] and q._pressure_since[0] == 0.0  # backlog does not re-arm the timer
     assert real(mem, busy, big, clock=lambda: 10**6) == ""  # still open for the next ticket
     monkeypatch.setattr(q, "gh", lambda *a: "[]")
     q.sweep(True, 20, "host")
-    assert q._cpu_since[0] is None
+    assert q._pressure_since[0] is None
     assert "CPU" in real(mem, busy, big, clock=lambda: 10**6 + 1)
 
 
