@@ -4,8 +4,6 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING
 
-from queue_metadata import portal_queue_id
-
 if TYPE_CHECKING:
     from portal_uploads import _Upload
 
@@ -90,6 +88,7 @@ def upload_summary(upload: _Upload, now: float) -> dict:
         "bytes_per_second": int(received / elapsed),
     }
 
+
 def room_queue_receipts(uploads, queue_ids: set[str]) -> dict[str, dict]:
     """Historical accepted, durable upload facts for exact queue identities.
 
@@ -99,6 +98,7 @@ def room_queue_receipts(uploads, queue_ids: set[str]) -> dict[str, dict]:
     """
     if not queue_ids:
         return {}
+    from queue_metadata import portal_queue_id
     receipts = {}
     for upload in uploads:
         path = upload.complete_path
@@ -115,6 +115,7 @@ def room_queue_receipts(uploads, queue_ids: set[str]) -> dict[str, dict]:
                 "source": "Upload → room",
             }
     return receipts
+
 
 def room_transfers(uploads, announced, now: float, partial_ttl: float) -> list[dict]:
     """Authenticated room projection of submitted, not-yet-delivered media.
@@ -174,4 +175,3 @@ def room_transfers(uploads, announced, now: float, partial_ttl: float) -> list[d
                 "stage": "waiting",
             })
     return rows
-
