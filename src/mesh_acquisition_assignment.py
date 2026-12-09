@@ -235,9 +235,12 @@ class AssignmentLedger:
             raise LedgerError("conflicting completion content key")
         job.state, job.content_key, job.seen_at = "transfer", content_key, now
 
-    def enqueue_once(self, job_id: str, verified_content_key: str) -> bool:
-        """True exactly once, and only if the transferred bytes match the key."""
+    def enqueue_once(self, job_id: str, verified_content_key: str, *,
+                     assignment: tuple[str, int] | None = None) -> bool:
+        """True exactly once, for bytes verified against this assignment's key."""
         job = self._job(job_id)
+        if assignment is not None and assignment != (job.node, job.generation):
+            raise LedgerError("stale fence: superseded transfer")
         if job.state != "transfer" or job.enqueued or job.ambiguous:
             return False
         if job.content_key is None or verified_content_key != job.content_key:

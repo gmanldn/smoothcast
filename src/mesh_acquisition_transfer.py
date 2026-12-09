@@ -286,11 +286,13 @@ class TransferHost:
         if (job is None or job.state != "transfer" or job.enqueued or job.ambiguous
                 or job.node is None or not job.content_key):
             return "not_ready"
-        host = self._address_of(job.node)
+        # Job is mutable across network I/O: pin the actual verified assignment.
+        node, generation, content_key = job.node, job.generation, job.content_key
+        host = self._address_of(node)
         if not host:
             return "unavailable"
         try:
-            reply = self.coordinator._send(job.node, wire.build("ticket", job=job_id, gen=job.generation))
+            reply = self.coordinator._send(node, wire.build("ticket", job=job_id, gen=generation))
         except Exception:  # noqa: BLE001 - worker unreachable: retry later, nothing queued
             return "unavailable"
         port, token, size, ext = (reply.get(k) if isinstance(reply, dict) else None
@@ -301,23 +303,27 @@ class TransferHost:
                 or ext not in MEDIA_EXTENSIONS):
             return "unavailable"
         try:
-            path = self._fetch(host, port, job_id, token, self.directory / f"{job_id}{ext}",
-                               expect_size=size, expect_sha=job.content_key)
+            path = self._fetch(host, port, job_id, token,
+                               self.directory / f"{job_id}-g{generation}{ext}",
+                               expect_size=size, expect_sha=content_key)
         except TransferError:
             return "failed"
         try:
-            first = ledger.enqueue_once(job_id, job.content_key)
+            first = ledger.enqueue_once(job_id, content_key, assignment=(node, generation))
         except core.LedgerError:
             path.unlink(missing_ok=True)
             return "failed"
         if not first:
+            current = ledger.jobs.get(job_id)
+            if current is None or not current.enqueued:
+                path.unlink(missing_ok=True)
             return "not_ready"
         name = display_name(reply.get("name"))  # optional: old workers omit it
         if name:
             self.names[job_id] = name
         self._deliver(job_id, path)
         try:  # tell the worker it may revoke the ticket and free its copy; best effort
-            self.coordinator._send(job.node, wire.build("cancel", job=job_id, gen=job.generation))
+            self.coordinator._send(node, wire.build("cancel", job=job_id, gen=generation))
         except Exception:  # noqa: BLE001 - the ticket still expires on its own
             pass
         return "queued"
