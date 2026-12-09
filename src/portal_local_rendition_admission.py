@@ -43,9 +43,14 @@ class RenditionAdmission:
             raise ValueError("invalid source identity")
         return source, generation, kind
 
-    def request(self, source, generation, kind, *, retry=False):
-        """Nonblocking status: verifying, pending, ready, busy, failed, stale, closed."""
+    def request(self, source, generation, kind, *, retry=False, route=None):
+        """Nonblocking admission; route is a trusted generation-bound remux plan.
+
+        Full-source verification is shared across profiles, but output leases
+        and failures are profile-specific. Never accept a client-built route.
+        """
         key = self._identity(source, generation, kind)
+        worker.rendition_key("0" * 64, kind, route=route)  # validate before scheduling work
         if not RenditionCache._current(key[0], generation):
             return "stale"
         with self._lock:
@@ -55,7 +60,8 @@ class RenditionAdmission:
                 digest = self._receipts[key]
                 self._receipts.move_to_end(key)
                 if digest is not None:
-                    return self._cache.request(key[0], generation, digest, kind, retry=retry)
+                    options = {"route": route} if route is not None else {}
+                    return self._cache.request(key[0], generation, digest, kind, retry=retry, **options)
                 if not retry:
                     return "failed"
             if self._pending is not None:
@@ -101,9 +107,10 @@ class RenditionAdmission:
                         self._receipts.popitem(last=False)
 
     @contextmanager
-    def lease(self, source, generation, kind):
+    def lease(self, source, generation, kind, *, route=None):
         """Ready-only serving lease; never hash, encode or trust a caller digest."""
         key = self._identity(source, generation, kind)
+        worker.rendition_key("0" * 64, kind, route=route)
         with self._lock:
             digest = None if self._closed else self._receipts.get(key)
             if digest is not None:
@@ -111,7 +118,8 @@ class RenditionAdmission:
         if digest is None:
             yield None
             return
-        with self._cache.lease(key[0], generation, digest, kind) as hit:
+        options = {"route": route} if route is not None else {}
+        with self._cache.lease(key[0], generation, digest, kind, **options) as hit:
             yield hit
 
     def close(self):

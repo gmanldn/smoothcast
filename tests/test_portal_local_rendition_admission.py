@@ -197,3 +197,118 @@ def test_runtime_admission_refusal_does_not_strand_verification(tmp_path, monkey
         wait_for(service, args, "ready")
     finally:
         service.close()
+
+
+def test_remux_profiles_share_source_verification_but_not_outputs(tmp_path):
+    from pathlib import Path
+    from portal_local_route import Route
+
+    args = fixture_source(tmp_path)
+    first = Route("remux", 0, 1)
+    second = Route("remux", 0, 2)
+    verified, converted = [], []
+
+    def verify(path, generation, **kwargs):
+        verified.append(path)
+        return worker.verified_digest(path, generation, **kwargs)
+
+    def prepare(path, directory, *args, route=None, **kwargs):
+        converted.append(route)
+        target = Path(tempfile.mkdtemp(dir=directory)) / "media.mp4"
+        target.write_bytes(str(route.audio_index if route else "transcode").encode())
+        return target
+
+    service = RenditionAdmission(tmp_path / "cache", verify=verify,
+                                cache_factory=lambda directory: RenditionCache(
+                                    directory, budget=3*LIMIT, job_bytes=LIMIT,
+                                    prepare=prepare))
+
+    def ready(route):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = service.request(*args, route=route)
+            assert state not in {"failed", "stale", "closed"}
+            if state == "ready":
+                return
+            time.sleep(.01)
+        pytest.fail("profile not ready")
+
+    try:
+        ready(first)
+        with service.lease(*args, route=second) as miss:
+            assert miss is None
+        with service.lease(*args) as miss:
+            assert miss is None
+        with service.lease(*args, route=first) as original:
+            assert original and original[0].read_bytes() == b"1"
+            ready(second)
+            ready(None)
+            with service.lease(*args, route=second) as other:
+                assert other and other[0].read_bytes() == b"2"
+                assert other[0] != original[0]
+            with service.lease(*args) as encoded:
+                assert encoded and encoded[0].read_bytes() == b"transcode"
+                assert encoded[0] != original[0]
+            ready(first)
+            with service.lease(*args, route=first) as repeated:
+                assert original == repeated
+        assert verified == [args[0]]
+        assert converted == [first, second, None]
+        args[0].write_bytes(b"changed")
+        for route in (first, second, None):
+            assert service.request(*args, route=route) == "stale"
+            with service.lease(*args, route=route) as miss:
+                assert miss is None
+    finally:
+        service.close()
+
+
+def test_failed_remux_does_not_poison_transcode_fallback(tmp_path):
+    from pathlib import Path
+    from portal_local_route import Route
+
+    args = fixture_source(tmp_path)
+    route = Route("remux", 0, 1)
+    converted = []
+
+    def prepare(path, directory, *args, route=None, **kwargs):
+        converted.append(route)
+        if route is not None:
+            raise OSError("synthetic remux refusal")
+        target = Path(tempfile.mkdtemp(dir=directory)) / "media.mp4"
+        target.write_bytes(b"encoded")
+        return target
+
+    service = service_for(tmp_path / "cache", prepare=prepare)
+    try:
+        deadline = time.monotonic() + 5
+        while service.request(*args, route=route) != "failed":
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        wait_for(service, args, "ready")
+        assert service.request(*args, route=route) == "failed"
+        with service.lease(*args, route=route) as miss:
+            assert miss is None
+        with service.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"encoded"
+        assert converted == [route, None]
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("route_mode", ["direct", "transcode", "unavailable"])
+def test_invalid_remux_plan_rejected_before_source_verification(tmp_path, route_mode):
+    from portal_local_route import Route
+
+    args = fixture_source(tmp_path)
+    seen = []
+    service = service_for(tmp_path / "cache", verify=lambda *a, **kw: seen.append(a))
+    try:
+        with pytest.raises(ValueError):
+            service.request(*args, route=Route(route_mode))
+        with pytest.raises(ValueError):
+            with service.lease(*args, route=Route(route_mode)):
+                pytest.fail("invalid profile admitted")
+        assert not seen
+    finally:
+        service.close()

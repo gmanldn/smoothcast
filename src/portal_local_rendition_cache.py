@@ -82,9 +82,13 @@ class RenditionCache:
         return (len(self._entries) < self._max_entries
                 and sum(e.size for e in self._entries.values()) + self._job_bytes <= self._budget)
 
-    def request(self, source, generation, digest, kind, *, retry=False):
-        """Return ready/pending/busy/failed/stale/closed; never wait for encoding."""
-        key = worker.rendition_key(digest, kind)
+    def request(self, source, generation, digest, kind, *, retry=False, route=None):
+        """Nonblocking admission for a verified source and server-selected profile.
+
+        Remux routes must be derived from trusted, generation-bound probe facts,
+        not constructed from client-supplied stream indexes.
+        """
+        key = worker.rendition_key(digest, kind, route=route)
         if not self._current(source, generation):
             return "stale"
         with self._lock:
@@ -109,7 +113,7 @@ class RenditionCache:
                 runtime = task_runtime.shared()
                 scope = runtime.scope(deadline=worker.MAX_SECONDS)
                 thread = runtime.spawn_daemon("local-rendition", scope,
-                                              lambda job_scope: self._work(key, Path(source), generation, kind, job_scope),
+                                              lambda job_scope: self._work(key, Path(source), generation, kind, job_scope, route),
                                               run_after_cancel=True)
                 if thread is None:
                     raise RuntimeError("runtime unavailable")
@@ -118,7 +122,7 @@ class RenditionCache:
                 return "busy"
             return "pending"
 
-    def _work(self, key, source, generation, kind, scope):
+    def _work(self, key, source, generation, kind, scope, route=None):
         path = None
         entry = None
         def cancelled():
@@ -127,8 +131,9 @@ class RenditionCache:
         try:
             if cancelled():
                 return
+            options = {"route": route} if route is not None else {}
             path = self._prepare(source, self._root, kind, generation,
-                                 cancelled=cancelled, max_bytes=self._job_bytes)
+                                 cancelled=cancelled, max_bytes=self._job_bytes, **options)
             # Only publish completed output in the worker's private job dir.
             if (path.parent.parent != self._root or path.parent.is_symlink()
                     or path.is_symlink() or path.name != "media.mp4"):
@@ -155,13 +160,13 @@ class RenditionCache:
                 self._finish_close()
 
     @contextmanager
-    def lease(self, source, generation, digest, kind):
+    def lease(self, source, generation, digest, kind, *, route=None):
         """Hold a prepared path against eviction for one authorized range read.
 
         Caller must still check current room access on every read and use the
         returned output generation with the hardened ranged-file sender.
         """
-        key = worker.rendition_key(digest, kind)
+        key = worker.rendition_key(digest, kind, route=route)
         entry = None
         if self._current(source, generation):
             with self._lock:
