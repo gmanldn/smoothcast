@@ -408,6 +408,154 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             browser.close()
 
 
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("mode", ["unsupported_container", "unsupported_mime", "decode_error"])
+def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
+    import subprocess
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+    import portal_media
+
+    ffmpeg = portal_media.ffmpeg_path()
+    assert ffmpeg
+    target = tmp_path / "prepared.mp4"
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "testsrc2=size=160x90:rate=15", "-t", "4", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-threads", "1", "-movflags", "+faststart",
+                    str(target)], check=True, timeout=30)
+    media = target.read_bytes()
+    generation, rendition = "a"*64, "b"*64
+    calls, prepares = [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+
+            def route(request):
+                url = request.request.url
+                calls.append(url)
+                if url == "http://localhost/":
+                    request.fulfill(content_type="text/html", body=local.panel_html())
+                elif "&prepare=1" in url:
+                    prepares.append(url)
+                    assert request.request.headers.get("x-csrf-token") == "session"
+                    if len(prepares) == 1:
+                        request.fulfill(status=202, json={"ok": True, "state": "verifying", "generation": generation})
+                    else:
+                        request.fulfill(json={"ok": True, "generation": generation,
+                                              "rendition": rendition, "mime": "video/mp4"})
+                elif url.endswith("?preview=1"):
+                    if mode == "unsupported_container":
+                        request.fulfill(status=415, json={"ok": False})
+                    else:
+                        request.fulfill(json={"ok": True, "generation": generation,
+                                              "mime": "video/not-supported" if mode == "unsupported_mime" else "video/mp4"})
+                elif "&rendition=" in url:
+                    span = portal_media.parse_range(request.request.headers.get("range"), len(media))
+                    if span is None:
+                        request.fulfill(content_type="video/mp4", body=media,
+                                        headers={"Accept-Ranges": "bytes"})
+                    else:
+                        first, last = span
+                        request.fulfill(status=206, content_type="video/mp4", body=media[first:last + 1],
+                                        headers={"Accept-Ranges": "bytes",
+                                                 "Content-Range": f"bytes {first}-{last}/{len(media)}"})
+                elif "&generation=" in url:
+                    request.fulfill(content_type="video/mp4", body=b"not a valid video")
+                else:
+                    request.abort()
+
+            page.route("**/*", route)
+            page.goto("http://localhost/")
+            page.evaluate("""scLocalPreview.update({active:false,queue:[
+                {id:'sample',title:'Synthetic film',media_kind:'video'}]},'session')""")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("""() => {
+                const v=document.querySelector('#localPreviewVideo');
+                return v.src.includes('&rendition=') && !v.paused && v.currentTime>0;
+            }""", timeout=15000)
+            video = page.locator("#localPreviewVideo")
+            assert video.evaluate("(v)=>v.videoWidth") == 160
+            assert video.evaluate("(v)=>v.duration") == pytest.approx(4, abs=.2)
+            video.evaluate("(v)=>{v.pause();v.currentTime=2}")
+            page.wait_for_function("""() => {
+                const v=document.querySelector('#localPreviewVideo');
+                return v.paused && !v.seeking && Math.abs(v.currentTime-2)<.1;
+            }""")
+            assert len(prepares) == 2 and "&retry=1" in prepares[0]
+            assert "&retry=1" not in prepares[1] and "&generation="+generation in prepares[1]
+            if mode != "unsupported_container":
+                assert "&generation="+generation in prepares[0]
+            page.locator("#localPreviewStop").click()
+            assert not video.get_attribute("src")
+            assert all(url == "http://localhost/" or "/api/media/sample?" in url for url in calls)
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("action", ["stop", "logout", "remove", "stale_generation"])
+def test_local_preparation_cancellation_and_generation_fences(action):
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+
+    generation = "a"*64
+    prepares, streams = [], []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.clock.install()
+
+            def route(request):
+                url = request.request.url
+                if url == "http://localhost/":
+                    request.fulfill(content_type="text/html", body=local.panel_html())
+                elif url.endswith("?preview=1"):
+                    request.fulfill(status=415, json={"ok": False})
+                elif "&prepare=1" in url:
+                    prepares.append(url)
+                    if len(prepares) == 1:
+                        request.fulfill(status=202, json={"ok": True, "state": "pending", "generation": generation})
+                    else:
+                        request.fulfill(json={"ok": True, "generation": "c"*64,
+                                              "rendition": "b"*64, "mime": "video/mp4"})
+                else:
+                    streams.append(url)
+                    request.abort()
+
+            page.route("**/*", route)
+            page.goto("http://localhost/")
+            page.evaluate("""window.sample={active:false,queue:[
+                {id:'sample',title:'Synthetic film',media_kind:'video'}]};
+                scLocalPreview.update(sample,'session')""")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("document.querySelector('#localPreviewStatus').textContent.includes('Preparing')")
+            # The first request must finish before stopping the polling loop.
+            page.wait_for_function("scLocalPreview.active()")
+            if action == "stop":
+                page.locator("#localPreviewStop").click()
+            elif action == "logout":
+                page.evaluate("scLocalPreview.update(sample,null)")
+            elif action == "remove":
+                page.evaluate("scLocalPreview.update({active:false,queue:[]},'session')")
+            else:
+                page.clock.run_for(2000)
+                page.wait_for_function("!scLocalPreview.active()")
+                assert "source changed" in page.locator("#localPreviewStatus").inner_text()
+            page.clock.run_for(5000)
+            assert not sc_active(page)
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+            assert not streams
+            assert len(prepares) <= (2 if action == "stale_generation" else 1)
+        finally:
+            browser.close()
+
+
+def sc_active(page):
+    return page.evaluate("scLocalPreview.active()")
+
+
 def test_local_preview_component_preserves_served_room_controller_script_boundary():
     """The security/upload Node harnesses execute the bare room script, not a component."""
     import portal
