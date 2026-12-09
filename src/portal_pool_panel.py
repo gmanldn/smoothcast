@@ -123,6 +123,11 @@ _PANEL = r"""
       say(d.message||"Done.");done&&done(d);load(false);
     }catch(error){if(csrf===session){say(error.message||"That did not work. Try again.");button.disabled=false}}
   }
+  function chooseResendFile(){
+    // The compact Queue hides its idle picker; use the same guarded action as Add To Queue.
+    location.hash="#uploadCard";
+    if(chooseQueueUpload())$("videoFile").click();
+  }
   function action(item){
     const b=el("button","tiny secondary");b.type="button";
     if(item.source==="shared"){
@@ -132,7 +137,7 @@ _PANEL = r"""
       }else if(item.state==="receiving"){return null}
       else if(item.mine){
         b.textContent="Send it again";b.title="Open file selection to resend this missing upload; nothing is read until you choose a file.";b.setAttribute("aria-label","Choose "+item.title+" on this device to send it again");
-        b.addEventListener("click",()=>{location.hash="#uploadCard"});
+        b.addEventListener("click",chooseResendFile);
       }else{
         b.textContent=item.asked_by?"Asked · ask again":"Ask "+item.from+" again";b.title="Ask the original sharer to choose and resend the missing file.";
         b.setAttribute("aria-label","Ask "+item.from+" to send "+item.title+" again");
@@ -231,7 +236,7 @@ _PANEL = r"""
       row.append(el("p","",ask.by+" would like “"+ask.title+"” again. Choose the file on this device to send it."));
       const buttons=el("div"),send=el("button","tiny","Choose the file"),no=el("button","tiny secondary","Not now");
       send.type=no.type="button";send.title="Open file selection to respond to this request.";no.title="Dismiss this request without sending a file.";
-      send.addEventListener("click",()=>{location.hash="#uploadCard"});
+      send.addEventListener("click",chooseResendFile);
       no.addEventListener("click",()=>act(no,{action:"dismiss",id:ask.id}));
       buttons.append(send,no);row.append(buttons);return row;
     }));
