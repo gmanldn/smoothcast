@@ -128,7 +128,7 @@ def test_browser_external_view_retains_opaque_cover_token():
     if not shutil.which("node"):
         pytest.skip("Node.js is not installed")
     html = portal._HTML
-    view = html[html.index("function liveView("):html.index("function projectPosition(")]
+    view = html[html.index("function liveView("):html.index("function renderNowIdentity(")]
     result = subprocess.run(["node", "-"], input=view + """
 const assert=require("node:assert/strict");
 const s=liveView({state:"EXTERNAL",cover_id:"opaque",external:{title:"Film",art:"https://image.tmdb.org/t/p/w500/foo.jpg",duration:90,position:5}});

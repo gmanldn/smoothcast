@@ -9,7 +9,9 @@ import portal
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_playhead_scheduler_stops_on_idle_hidden_end_and_expiry():
     html = portal._HTML
-    code = html[html.index("function clock(s){"):html.index("let queueRenderKey=")]
+    # Isolate timing from the unrelated media identity and DOM renderer.
+    clock = html[html.index("function clock(s){"):html.index("function nowPlayingTitle(")]
+    code = html[html.index("function projectPosition("):html.index("let queueRenderKey=")]
     harness = """
 const assert=require("node:assert/strict");
 let csrf="session",stalePage=false;
@@ -28,6 +30,9 @@ const tick=(ms)=>{now+=ms;const callbacks=[...timers.values()];timers.clear();fo
 assert.equal(timers.size,0);
 trackPlayhead({state:"PAUSED",position:3,duration:10});
 assert.equal(timers.size,0);
+// A direct re-arm (e.g. visibility change) must also refuse paused playback.
+schedulePlayhead();
+assert.equal(timers.size,0);
 trackPlayhead({state:"PLAYING",position:3,duration:10});
 assert.equal(timers.size,1);
 tick(200);
@@ -44,7 +49,7 @@ assert.equal(timers.size,1);
 csrf="";tick(200);
 assert.equal(timers.size,0);
 """
-    subprocess.run(["node", "-"], input=harness + code + checks,
+    subprocess.run(["node", "-"], input=harness + clock + code + checks,
                    text=True, check=True, timeout=30)
 
 
