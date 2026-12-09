@@ -44,6 +44,13 @@ def test_poster_has_no_refresh_loop_and_bounded_retries():
     assert 0 < poster.MAX_TRIES <= 12 and poster.SETTLE_MS >= 100
 
 
+def test_cover_retry_budget_is_available_to_the_browser_harness():
+    import portal_live_poster_js as script
+
+    assert poster.COVER_MAX_TRIES == script.COVER_MAX_TRIES
+    assert 0 < poster.MAX_TRIES < poster.COVER_MAX_TRIES <= 12
+
+
 def _jpeg(width=64, height=36) -> bytes:
     from PIL import Image
 
