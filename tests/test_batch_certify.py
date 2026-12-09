@@ -677,28 +677,32 @@ def test_hosted_repository_fingerprint_tracks_assets_and_collection(tmp_path):
     asset = repo / "src" / "player.js"
     asset.write_bytes(b"const player = 1;\n")
     _hosted_commit(repo)
-    first = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    full = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert full is not None
+    first = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
     assert first is not None
     # Python contents are handled by the per-test import key, not by this
     # global supplement; Python path additions still change collection topology.
     (repo / "src/a.py").write_bytes(b"A = 2\n")
     _hosted_commit(repo)
-    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) == first
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False) == first
+    after_python = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert after_python is not None and after_python != full
     asset.write_bytes(b"const player = 2;\n")
     _hosted_commit(repo)
-    changed = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    changed = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
     assert changed is not None and changed != first
     extra = repo / "tests/test_new.py"
     extra.write_bytes(b"def test_new(): pass\n")
     _hosted_commit(repo)
-    added = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    added = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
     assert added is not None and added != changed
     extra.unlink()
     _hosted_commit(repo)
-    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) == changed
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False) == changed
     asset.unlink()
     _hosted_commit(repo)
-    removed = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    removed = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
     assert removed is not None and removed != changed
 
 
@@ -722,3 +726,21 @@ def test_hosted_repository_fingerprint_rejects_dirty_stale_or_hidden_inputs(tmp_
     _hosted_git(repo, "update-index", "--assume-unchanged", "src/a.py")
     assert rc.hosted_repository_fingerprint(current) is None
 
+
+
+def test_hosted_repository_fingerprint_rejects_clean_filtered_checkout(tmp_path):
+    repo = _repo(tmp_path)
+    _hosted_git(repo, "init")
+    (repo / ".gitattributes").write_bytes(b"*.py text eol=crlf\n")
+    # Write canonical LF bytes, commit, then request the actual CRLF checkout.
+    for rel in FILES:
+        (repo / rel).write_bytes(FILES[rel].encode())
+    _hosted_commit(repo)
+    idx = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(idx) is not None
+    (repo / "src/a.py").unlink()
+    _hosted_git(repo, "checkout", "--", "src/a.py")
+    assert (repo / "src/a.py").read_bytes() == b"A = 1\r\n"
+    assert _hosted_git(repo, "status", "--porcelain") == b""
+    assert rc.hosted_repository_fingerprint(idx) is None
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
