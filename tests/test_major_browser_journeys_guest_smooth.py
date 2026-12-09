@@ -67,7 +67,11 @@ COVER_BODY_OBSERVER = r"""
     window.__scCoverBodies = JSON.parse(sessionStorage.getItem(journal) || "[]");
     const persist = () => sessionStorage.setItem(journal, JSON.stringify(window.__scCoverBodies));
     const record = entry => { window.__scCoverBodies.push(entry); persist(); };
-    window.__scDrainCoverBodies = n => { window.__scCoverBodies.splice(0,n); persist(); };
+    window.__scDrainCoverBodies = ids => {
+        const drained = new Set(ids);
+        window.__scCoverBodies = window.__scCoverBodies.filter(record => !drained.has(record.id));
+        persist();
+    };
     Response.prototype.json = function(...args) {
         const result = original.apply(this, args);
         const id = ids.get(this);
@@ -82,6 +86,62 @@ COVER_BODY_OBSERVER = r"""
     };
 })();
 """
+
+
+class CoverEvidence:
+    """Correlate independent network events by the test's stable wire ID."""
+
+    def __init__(self, problems):
+        self.problems = problems
+        self.started = set()
+        self.misses = set()
+        self.finished = set()
+        self.failed = {}
+
+    @staticmethod
+    def request_id(request):
+        return request.headers.get("x-sc-test-cover-id")
+
+    def start(self, request):
+        identity = self.request_id(request)
+        if identity:
+            if identity in self.started:
+                self.problems.append(f"duplicate cover request ID: {identity}")
+            self.started.add(identity)
+
+    def miss(self, request):
+        identity = self.request_id(request)
+        if not identity or identity in self.misses:
+            self.problems.append(f"POST /api/cover -> 404 invalid evidence ID: {identity!r}")
+            return
+        self.misses.add(identity)
+        if identity in self.failed:
+            self.problems.append(f"POST /api/cover -> 404 body failed: {identity}: {self.failed[identity]}")
+
+    def finish(self, request):
+        identity = self.request_id(request)
+        if identity:
+            if identity in self.finished or identity in self.failed:
+                self.problems.append(f"duplicate/conflicting cover terminal event: {identity}")
+            self.finished.add(identity)
+
+    def fail(self, request):
+        identity = self.request_id(request)
+        if identity:
+            if identity in self.failed or identity in self.finished:
+                self.problems.append(f"duplicate/conflicting cover terminal event: {identity}")
+            self.failed[identity] = request.failure
+            if identity in self.misses:
+                self.problems.append(f"POST /api/cover -> 404 body failed: {identity}: {request.failure}")
+
+    def pending_misses(self):
+        return self.misses - self.finished - self.failed.keys()
+
+    def finished_misses(self):
+        return self.misses & self.finished
+
+    def acknowledge(self, ids):
+        self.misses.difference_update(ids)
 
 
 class Steps:
@@ -153,34 +213,18 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                 page.add_init_script(COVER_BODY_OBSERVER)
                 page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
-                cover_pending = {}
-                cover_finished = set()
-                cover_seen = set()
+                cover = CoverEvidence(problems)
 
                 def response(reply):
                     line = f"{reply.request.method} {reply.url[len(origin):].split('?')[0]} -> {reply.status}"
                     if line == "POST /api/cover -> 404":
                         # Response events mean headers, not a completed body.
                         # Never call response.json()/text() from this event.
-                        request_id = reply.request.headers.get("x-sc-test-cover-id")
-                        if not request_id or request_id in cover_seen:
-                            problems.append(f"POST /api/cover -> 404 invalid evidence ID: {request_id!r}")
-                        else:
-                            cover_seen.add(request_id)
-                            cover_pending[reply.request] = request_id
+                        cover.miss(reply.request)
                         return
                     if reply.status >= 400 and line not in EXPECTED_HTTP:
                         problems.append(f"{line} sent={(reply.request.post_data or '')[:200]!r}"
                                         f" at +{time.monotonic() - t0:.1f}s")
-
-                def request_finished(request):
-                    request_id = cover_pending.pop(request, None)
-                    if request_id is not None:
-                        cover_finished.add(request_id)
-
-                def request_failed(request):
-                    if cover_pending.pop(request, None) is not None:
-                        problems.append(f"POST /api/cover -> 404 body failed: {request.failure}")
 
                 def check_cover_misses():
                     # Require both network completion and actual application
@@ -190,21 +234,26 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                         bodies = page.evaluate("window.__scCoverBodies")
                         ids = {record["id"] for record in bodies}
                         assert len(ids) == len(bodies), f"duplicate cover JSON evidence: {bodies!r}"
-                        if not cover_pending and ids == cover_finished:
+                        pending = cover.pending_misses()
+                        finished = cover.finished_misses()
+                        if not pending and ids == finished:
                             break
                         assert time.monotonic() < deadline, (
-                            f"cover 404 evidence incomplete: {len(cover_pending)} pending, "
-                            f"finished IDs {sorted(cover_finished)}, consumed IDs {sorted(ids)}")
+                            f"cover 404 evidence incomplete: pending {sorted(pending)}, "
+                            f"finished IDs {sorted(finished)}, consumed IDs {sorted(ids)}, "
+                            f"started {sorted(cover.started)}, misses {sorted(cover.misses)}, "
+                            f"terminal {sorted(cover.finished)}, failed {cover.failed}, problems {problems}")
                         page.wait_for_timeout(50)
                     for record in bodies:
                         if record != {"id": record["id"], "body": {"ok": False, "error": "No cover art"}}:
                             problems.append(f"POST /api/cover -> 404 unexpected body: {record!r}")
-                    page.evaluate("(n) => window.__scDrainCoverBodies(n)", len(bodies))
-                    cover_finished.difference_update(ids)
+                    page.evaluate("(ids) => window.__scDrainCoverBodies(ids)", sorted(ids))
+                    cover.acknowledge(ids)
 
+                context.on("request", cover.start)
                 context.on("response", response)
-                context.on("requestfinished", request_finished)
-                context.on("requestfailed", request_failed)
+                context.on("requestfinished", cover.finish)
+                context.on("requestfailed", cover.fail)
                 seek_posts: list[int] = []
                 page.on("response", lambda r: seek_posts.append(r.status) if (
                     r.url.endswith("/api/action") and '"seek' in (r.request.post_data or "")) else None)
@@ -389,7 +438,7 @@ def test_cover_body_observer_preserves_native_json_result_and_rejection():
             assert len(observed["records"]) == 3
             # A completed body in the old document must survive navigation;
             # a checkpoint drains only the records already accounted for.
-            page.evaluate("window.__scDrainCoverBodies(1)")
+            page.evaluate("window.__scDrainCoverBodies(['1'])")
             page.reload(wait_until="domcontentloaded")
             assert page.evaluate("window.__scCoverBodies") == observed["records"][1:]
             page.evaluate("""async () => {
@@ -400,8 +449,38 @@ def test_cover_body_observer_preserves_native_json_result_and_rejection():
             assert page.evaluate("window.__scCoverBodies") == (
                 observed["records"][1:] + [{**observed["records"][0], "id": "4"}])
             assert wire_ids == ["1", "2", "3", "4"]
-            page.evaluate("window.__scDrainCoverBodies(3)")
+            page.evaluate("window.__scDrainCoverBodies(['2','3','4'])")
             page.reload(wait_until="domcontentloaded")
             assert page.evaluate("window.__scCoverBodies") == []
         finally:
             browser.close()
+
+
+def test_cover_evidence_correlates_reordered_events_and_distinct_wrappers():
+    from types import SimpleNamespace
+
+    def request(identity, failure=None):
+        return SimpleNamespace(headers={"x-sc-test-cover-id": identity}, failure=failure)
+
+    problems = []
+    evidence = CoverEvidence(problems)
+    evidence.start(request("1"))
+    evidence.finish(request("1"))
+    evidence.miss(request("1"))
+    assert evidence.finished_misses() == {"1"}
+    assert not evidence.pending_misses()
+    assert not problems
+    evidence.acknowledge({"1"})
+    assert not evidence.finished_misses()
+
+    evidence.start(request("2"))
+    evidence.miss(request("2"))
+    assert evidence.pending_misses() == {"2"}
+    evidence.finish(request("2"))
+    assert evidence.finished_misses() == {"2"}
+    assert not evidence.pending_misses()
+    evidence.start(request("3"))
+    evidence.fail(request("3", "net::ERR_ABORTED"))
+    evidence.miss(request("3"))
+    assert evidence.finished_misses() == {"2"}
+    assert problems == ["POST /api/cover -> 404 body failed: 3: net::ERR_ABORTED"]
