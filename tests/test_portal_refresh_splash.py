@@ -285,7 +285,9 @@ def test_update_asset_is_included_in_the_room_script():
 
 def test_roll_over_marks_the_splash_as_an_update_restart():
     roll = UPDATE_JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
-    assert "window.scBootShow?.();window.scBootUpdate?.();" in roll
+    assert 'const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;' in roll
+    assert "if(!joined){window.scBootShow?.();window.scBootUpdate?.()}" in roll
+    assert 'showError("errorDash"' not in roll
     assert "scReloadWhenBack(back)" in roll
 
 

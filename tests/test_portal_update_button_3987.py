@@ -221,7 +221,8 @@ const attrs={};
 const btn={hidden:true,disabled:false,dataset:{},addEventListener(_e,fn){this.click=fn},
   setAttribute(k,v){attrs[k]=v},removeAttribute(k){delete attrs[k]}};
 const line={hidden:true,dataset:{}};
-const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
+const dashboard={hidden:true};
+const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:id==="dashboard"?dashboard:line,addEventListener(){}};
 const events=[];
 const window={addEventListener(){},scSaveDrafts(){events.push("drafts")},scBootShow(){events.push("splash")},
   scBootReady(){events.push("ready")}},clientHeaders={};
@@ -230,8 +231,8 @@ const reloadForChangedBuild=()=>false,showError=()=>{};
 let payload=null,applied=null,sent=[];
 const fetch=async()=>({ok:true,json:async()=>payload});
 const post=async(path,body)=>{sent.push(body);if(applied instanceof Error)throw applied;return applied};
-let waits=0;
-async function scReloadWhenBack(){waits++}
+let waits=0,back=null;
+async function scReloadWhenBack(callback){waits++;back=callback}
 const setInterval=()=>1,clearInterval=()=>{};
 let now=100000;Date.now=()=>now;
 BLOCK
@@ -713,3 +714,44 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
                             text=True, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stderr
 
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_joined_room_stays_visible_across_automatic_restart_observation():
+    harness = HARNESS.replace("BLOCK", _block()).split("(async()=>{")[0] + r"""
+(async()=>{
+  dashboard.hidden=false;
+  await tick({state:"restarting",needs_restart:true,home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.deepEqual(events,["drafts"]);
+  assert.equal(waits,1);
+  assert.equal(btn.textContent,"Restarting…");
+  await tick({state:"restarting",needs_restart:true,home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.equal(waits,1);
+  assert.deepEqual(events,["drafts"]);
+  payload={...base,state:"current"};
+  back();await new Promise(setImmediate);
+  assert.deepEqual(events,["drafts"]);
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(dashboard.hidden,false);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_joined_manual_restart_observation_keeps_room_visible():
+    harness = HARNESS.replace("BLOCK", _block()).split("(async()=>{")[0] + r"""
+(async()=>{
+  dashboard.hidden=false;
+  await tick({state:"available",can_update:true});
+  applied={ok:true,restarted:true,message:"Restarting SmoothCast"};
+  await btn.click();
+  assert.deepEqual(events,["drafts"]);
+  assert.equal(waits,1);
+  assert.equal(dashboard.hidden,false);
+  assert.equal(btn.textContent,"Restarting…");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
