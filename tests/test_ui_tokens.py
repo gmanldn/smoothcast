@@ -116,3 +116,22 @@ def test_page_stylesheet_spacing_uses_shared_tokens():
     css = portal_page_css.CSS
     assert css.count("var(--sc-space-") > 100
     assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", css)
+
+
+def test_screen_page_spacing_uses_shared_tokens():
+    # /screen and its dashboard panel are served standalone, so their geometry
+    # must also come from the shared spacing tokens (#708, "/screen not yet restyled").
+    from src import portal_screen_page
+    html = portal_screen_page._SCREEN_HTML + portal_screen_page._PANEL_HTML
+    assert "var(--sc-space-" in html
+    assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", html)
+
+
+def test_nodes_page_uses_shared_geometry_tokens():
+    # The /nodes computers page was also "not yet restyled" (#708); its geometry
+    # must come from the shared spacing and radius tokens, not raw pixels.
+    html = portal._NODES_HTML
+    assert "var(--sc-space-" in html and "var(--sc-radius-pill)" in html
+    assert not re.search(r"(?<![\w-])(?:gap|padding|margin)(?:-[a-z]+)?:(?:[^;}]* )?(?:4|8|12|16|22)px(?=[ ;}])", html)
+    assert not re.search(r"border-radius:(?:8|9|1\d|2\d|99\d?)px", html)
+
