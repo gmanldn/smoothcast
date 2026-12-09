@@ -2658,32 +2658,16 @@ __SC_ROOM_GLANCE__
 <details id="castEntry" class="help"><summary id="castEntryHeading">Casting compatibility</summary><div class="help-body"><p>Use SmoothCast room controls to send media to the selected TV or speaker. Chrome’s own Cast button is not yet supported. If simultaneous Play now requests overlap, the first takes priority; other files go to Up Next.</p></div></details>
 </section>
 
-<section id="queuePanel" aria-labelledby="queueHeading"><div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry" title="Choose audio or video stored on this device to upload to the room."><strong>Add To Queue</strong></a><a href="#uploadCard" id="queueAddNext" title="Review files and add them to the shared waiting queue without interrupting playback."><strong>Add To Up Next</strong></a><a href="#linkAcquisition" id="openLinkAcquisition" title="Open the supported link form to resolve and download authorised media into Up Next."><strong>Paste A Link</strong></a><a href="#findPanel" id="openFindEntry" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><div class="room-heading"><h2 id="queueHeading" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div>
-<ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
-<div id="queueManagement" class="queue-management" role="group" aria-label="Queue management"><div class="queue-management-row">
-<div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
-<span id="queueSelectionCount" role="status" aria-live="polite" title="Number of accepted queue items selected for bulk actions.">No items selected</span>
-<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
-<button id="clearQueueSelection" class="secondary tiny" type="button" disabled title="Deselect the items without changing playback or queue order.">Clear selection</button>
-<button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled title="Move selected items one place earlier together, preserving their relative order.">↑ Move selected</button>
-<button id="moveSelectedLater" class="secondary tiny" type="button" disabled title="Move selected items one place later together, preserving their relative order.">↓ Move selected</button>
-<button id="removeSelectedQueue" class="secondary tiny" type="button" disabled title="Remove selected accepted items from the shared queue after confirmation.">Remove selected (0)</button>
-<button id="clearQueue" class="secondary tiny" type="button" title="Remove every waiting item from Up Next for everyone, without stopping current playback." disabled>Clear Up Next</button>
-</div>
-<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
-</div>
-<p id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>
-</div>
-
-<section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
-<section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
-<div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
+<section id="queuePanel" aria-labelledby="queueHeading"><div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry" title="Choose audio or video stored on this device to upload to the room."><strong>Add To Queue</strong></a><a href="#uploadCard" id="queueAddNext" title="Review files and add them to the shared waiting queue without interrupting playback."><strong>Add To Up Next</strong></a><a href="#linkAcquisition" id="openLinkAcquisition" title="Open the supported link form to resolve and download authorised media into Up Next."><strong>Paste A Link</strong></a><a href="#findPanel" id="openFindEntry" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
 <label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple title="Choose media stored on this device">
-<p id="uploadSelectionHint" class="field-hint">Choose files, or drop them anywhere in this panel. Submitted filenames and transfer progress are visible to everyone in this room. Audio always goes to Up Next. You can pause safely and resume while this browser still has the file.</p>
+<p id="uploadSelectionHint" class="field-hint">Choose files or drop them anywhere in Queue. Filenames and transfer progress are visible to the room.</p>
 <p id="uploadSelectionSummary" class="field-hint" aria-live="polite">No files selected. Choose a video or audio file to begin.</p>
-<label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video; audio always queues."><span><strong>Add to Up Next</strong><span class="field-hint" style="display:block">Default. Files transfer with smart buffering and join Up Next without interrupting what's playing. Untick to request Play now for video.</span></span></label>
+<label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video; audio always queues."><span><strong>Add to Up Next</strong><span class="field-hint" style="display:block">Keep playback uninterrupted; untick to request Play now for video.</span></span></label>
+<p id="uploadStatus" role="status" aria-live="polite"></p>
+<div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="pauseUpload" class="secondary" type="button" hidden title="Pause sending bytes while retaining the current resumable transfer.">Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden title="Cancel your current upload or remaining batch; already accepted media is not removed here.">Cancel upload</button></div>
+
 <details id="queueTransferDiagnostics" class="help"><summary title="Inspect local upload diagnostics and event history when troubleshooting.">Local transfer diagnostics</summary><div id="transferJourney" class="transfer-journey" aria-label="File transfer stages">
 <ol id="transferSteps" class="transfer-steps" aria-label="Transfer stages">
 <li data-stage="choose" class="done"><span class="stage-dot">1</span><span>Choose file</span></li>
@@ -2711,11 +2695,9 @@ __SC_ROOM_GLANCE__
 <details open><summary>Transfer activity · newest first</summary><pre id="transferEvents" aria-label="Recent transfer activity" tabindex="0">Choose a file to begin. Events appear here as they happen.</pre></details>
 </div>
 <p id="transferExplanation" class="field-hint">A percentage measures bytes received by this host. Bytes sent by the browser are not yet confirmed on disk. Media checks and queue or playback confirmation follow afterwards. Cross-node routing will appear only when a mesh transfer session confirms it.</p></details>
-</div></details><p id="uploadStatus" role="status" aria-live="polite"></p>
-<div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="pauseUpload" class="secondary" type="button" hidden title="Pause sending bytes while retaining the current resumable transfer.">Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden title="Cancel your current upload or remaining batch; already accepted media is not removed here.">Cancel upload</button><a class="upload-view-queue" href="#queuePanel" title="Return to the top of the shared queue without cancelling your upload.">View queue</a></div>
-<details class="help"><summary>How uploads and Play now work</summary><div class="help-body"><p><strong>With Add to Up Next selected:</strong> media goes into the shared waiting queue when it is ready; current playback is not replaced.</p><p><strong>With it unticked:</strong> compatible video may start playing on the TV or speaker as it transfers. <strong>Audio always goes into Up Next</strong>, even when this option is unticked.</p><p>Transfers happen on the local network and may resume after a brief interruption. Keep this page open until the transfer has finished.</p></div></details>
+</div></details>
 </section>
-<details id="linkAcquisition" title="Expand or collapse the link form without cancelling a running download."><summary id="linkHeading">Add a YouTube or magnet link</summary>
+<details id="linkAcquisition" title="Expand or collapse the link form without cancelling a running download."><summary id="linkHeading">Link downloads</summary>
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
@@ -2728,8 +2710,28 @@ __SC_ROOM_GLANCE__
 </details>
 <div class="queue-transfer-summary" aria-label="Room file transfers" hidden>
 <div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard" title="Inspect your own transfer, progress and pause or cancel controls.">Upload controls</a></div>
+<details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance">Queue help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now; audio always queues. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next never stop current playback.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry. Link downloads require permission to download the media.</p></div></details>
 </div>
-<details class="help"><summary title="Read the shared-queue rules and keyboard or drag reordering guidance.">Queue help</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>Move up / Move down</strong> move a waiting item earlier or later. <strong>Remove</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>Drag a queued title to reorder it, and drop media files anywhere in this pane to choose them for upload. Everyone here can reorder or remove waiting items.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
+<div class="room-heading"><h2 id="queueHeading" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div>
+<ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
+<div id="queueManagement" class="queue-management" role="group" aria-label="Queue management"><div class="queue-management-row">
+<div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
+<span id="queueSelectionCount" role="status" aria-live="polite" title="Number of accepted queue items selected for bulk actions.">No items selected</span>
+<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
+<button id="clearQueueSelection" class="secondary tiny" type="button" disabled title="Deselect the items without changing playback or queue order.">Clear selection</button>
+<button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled title="Move selected items one place earlier together, preserving their relative order.">↑ Move selected</button>
+<button id="moveSelectedLater" class="secondary tiny" type="button" disabled title="Move selected items one place later together, preserving their relative order.">↓ Move selected</button>
+<button id="removeSelectedQueue" class="secondary tiny" type="button" disabled title="Remove selected accepted items from the shared queue after confirmation.">Remove selected (0)</button>
+<button id="clearQueue" class="secondary tiny" type="button" title="Remove every waiting item from Up Next for everyone, without stopping current playback." disabled>Clear Up Next</button>
+</div>
+<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
+</div>
+<p id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>
+</div>
+
+<section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
+<section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
+
 </section>
 <section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" tabindex="-1">Find something to play</h2><a href="#queuePanel">View Up Next</a></div>
 <p class="section-desc">Search your house instantly, then discover YouTube or openly licensed torrent media.</p>

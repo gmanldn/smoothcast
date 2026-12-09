@@ -187,6 +187,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                   const links = [...toolbar.querySelectorAll('a')].filter(a => !a.hidden);
                   return {
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
+                    pickerUsable: document.querySelector('#videoFile').getBoundingClientRect().height >= 44 && document.querySelector('#uploadButton').getBoundingClientRect().height >= 44,
                     usable: links.every(a => {
                       const r = a.getBoundingClientRect();
                       return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
@@ -194,10 +197,11 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     ids: links.map(a => a.id)
                   };
                 }""")
-                # Loopback is the local host even with a named joined browser.
-                assert layout == {"above": True, "usable": True, "ids": [
-                    "openUploadEntry", "queueAddNext", "openLinkAcquisition",
-                    "openFindEntry", "queueShareFolder"]}, layout
+                # Loopback has the local-host share route; do not hard-code a guest count.
+                assert layout == {"above": True, "workspaceAbove": True, "helpClosed": True,
+                                  "pickerUsable": True, "usable": True, "ids": [
+                                      "openUploadEntry", "queueAddNext", "openLinkAcquisition",
+                                      "openFindEntry", "queueShareFolder"]}, layout
                 ann.page.locator("#openUploadEntry").focus()
                 assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
                 assert ann.page.evaluate(LAYOUT)["sideways"] == 0
@@ -234,5 +238,128 @@ def test_a_thousand_item_queue_renders_in_pages_and_edits_stay_quick():
             assert elapsed < 3000, f"a move in a 1,000-item queue took {elapsed:.0f} ms"
             assert rows.count() == 200, "an edit keeps the pages already shown"
             ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_compact_queue_contribution_preserves_review_and_navigation():
+    """The new workspace is actionable, not a second upload or playback surface."""
+    from playwright.sync_api import expect
+
+    room = Room(list(TRACKS))
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Contribution review", (320, 800))
+            page = guest.page
+            reservations = []
+            page.on("request", lambda req: reservations.append(req.url)
+                    if (req.method == "POST" and req.url == room.origin + "/api/uploads")
+                    or (req.method == "PUT" and "/api/uploads/" in req.url) else None)
+            guest.open("queuePanel")
+            expect(page.locator("#uploadButton")).to_be_disabled()
+            original = list(room.app.queue)
+            # The real toolbar opens the native chooser, and choosing is not uploading.
+            with page.expect_file_chooser() as chosen:
+                page.locator("#openUploadEntry").press("Enter")
+            chosen.value.set_files({"name": "review.mp4", "mimeType": "video/mp4",
+                                    "buffer": b"review only"})
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
+            expect(page.locator("#uploadButton")).to_be_enabled()
+            expect(page.locator("#uploadQueue")).to_be_checked()
+            page.locator("#uploadQueue").uncheck()
+            expect(page.locator("#uploadButton")).to_have_text("Upload and cast")
+            # Queue entry returns to the safe default without discarding the file.
+            page.locator("#queueAddNext").click()
+            expect(page.locator("#uploadQueue")).to_be_checked()
+            expect(page.locator("#uploadButton")).to_have_text("Upload and add")
+            guest.open("mediaPanel")
+            expect(page.locator("#uploadCard")).to_be_hidden()
+            guest.open("queuePanel")
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("review.mp4")
+            expect(page.locator("#uploadButton")).to_be_enabled()
+            # All three disclosures remain keyboard accessible and independently usable.
+            for ident, child in (("queueHelp", ".help-body"),
+                                 ("queueTransferDiagnostics", "#transferJourney")):
+                detail = page.locator("#" + ident)
+                assert not detail.evaluate("el => el.open")
+                summary = detail.locator("summary").first
+                summary.press("Enter")
+                expect(detail.locator(child)).to_be_visible()
+                assert detail.evaluate("el => el.open")
+                summary.press("Enter")
+                expect(detail.locator(child)).to_be_hidden()
+            page.locator("#openLinkAcquisition").click()
+            expect(page.locator("#linkInput")).to_be_visible()
+            page.locator("#linkInput").fill("https://youtu.be/dQw4w9WgXcQ")
+            expect(page.locator("#linkAuthorised")).not_to_be_checked()
+            expect(page.locator("#linkSubmit")).to_be_disabled()
+            page.locator("#linkHeading").press("Enter")
+            expect(page.locator("#linkInput")).to_be_hidden()
+            # A drop replaces the unsubmitted selection and forces queue intent.
+            page.evaluate("""() => {
+                const data = new DataTransfer();
+                data.items.add(new File(["review"], "song.mp3", {type:"audio/mpeg"}));
+                document.getElementById("queuePanel").dispatchEvent(
+                    new DragEvent("drop", {dataTransfer:data,bubbles:true,cancelable:true}));
+            }""")
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("song.mp3")
+            expect(page.locator("#uploadQueue")).to_be_checked()
+            expect(page.locator("#uploadQueue")).to_be_disabled()
+            expect(page.locator("#uploadButton")).to_be_enabled()
+            # Invalid selections cannot partially start a batch.
+            page.locator("#videoFile").set_input_files([
+                {"name": "valid.mp4", "mimeType": "video/mp4", "buffer": b"valid"},
+                {"name": "invalid.txt", "mimeType": "text/plain", "buffer": b"invalid"},
+            ])
+            expect(page.locator("#uploadButton")).to_be_disabled()
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("invalid.txt")
+            assert room.app.queue == original
+            assert not reservations, reservations
+            assert "cast_upload" not in room.app.actions
+            assert "queue_add" not in room.app.actions
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_compact_queue_contribution_expanded_controls_remain_in_view():
+    """Bound the entire workspace, including expanded help, at phone to desktop widths."""
+    room = Room(list(TRACKS))
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Responsive review", (320, 800))
+            page = guest.page
+            guest.open("queuePanel")
+            page.locator("#videoFile").set_input_files({
+                "name": "a-very-long-media-name-" * 8 + ".mp4",
+                "mimeType": "video/mp4", "buffer": b"review",
+            })
+            for width in (320, 390, 640, 768, 1280, 1920):
+                page.set_viewport_size({"width": width, "height": 900})
+                for expanded in (False, True):
+                    for ident in ("queueHelp", "queueTransferDiagnostics", "linkAcquisition"):
+                        detail = page.locator("#" + ident)
+                        if detail.evaluate("el => el.open") != expanded:
+                            detail.locator("summary").first.click()
+                    layout = page.evaluate("""() => {
+                        const root=document.querySelector('#queueContribution');
+                        const shown=e=>e.getClientRects().length && getComputedStyle(e).visibility!=='hidden';
+                        const controls=[...root.querySelectorAll('button, input:not([type=checkbox]), summary')].filter(shown);
+                        const box=root.getBoundingClientRect();
+                        return {
+                            overflow:document.documentElement.scrollWidth > innerWidth,
+                            workspaceOverflow:root.scrollWidth > root.clientWidth+1,
+                            outside:controls.filter(e=>{const r=e.getBoundingClientRect();
+                                return r.left < box.left-1 || r.right > box.right+1}).map(e=>e.id||e.textContent),
+                            short:controls.filter(e=>e.getBoundingClientRect().height<44-1).map(e=>e.id||e.textContent),
+                            before:box.bottom<=document.querySelector('#queue').getBoundingClientRect().top,
+                        };
+                    }""")
+                    assert layout == {"overflow": False, "workspaceOverflow": False,
+                                      "outside": [], "short": [], "before": True}, (width, expanded, layout)
+            page.set_viewport_size({"width": 320, "height": 800})
+            page.add_style_tag(content="html{font-size:200% !important}")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            guest.assert_clean()
     finally:
         room.close()

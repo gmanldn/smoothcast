@@ -380,6 +380,19 @@ def test_guest_upload_pause_then_resume_delivers_once(guest_room, monkeypatch, t
             expect(page.locator("#uploadStatus")).to_contain_text("Paused", timeout=15000)
             expect(page.locator("#uploadButton")).to_contain_text("Resume", timeout=15000)
             expect(page.locator("#uploadButton")).to_be_enabled()
+            # Moving the workspace must not reset the in-memory resumable file
+            # or hide the only Resume action when another pane is visited.
+            page.locator('nav a[href="#mediaPanel"]').first.click()
+            expect(page.locator("#uploadCard")).to_be_hidden()
+            page.locator('nav a[href="#queuePanel"]').first.click()
+            expect(page.locator("#uploadButton")).to_contain_text("Resume")
+            expect(page.locator("#uploadButton")).to_be_enabled()
+            details = page.locator("#queueTransferDiagnostics")
+            if not details.evaluate("el => el.open"):
+                details.locator("summary").first.click()
+            expect(page.locator("#transferJourney")).to_be_visible()
+            details.locator("summary").first.click()
+            expect(page.locator("#transferJourney")).to_be_hidden()
             page.locator("#uploadButton").click()
             expect(page.locator("#transferDelivery")).to_have_text("Added to Up Next", timeout=20000)
             expect(page.locator("#transferPercent")).to_have_text("100%")
