@@ -139,6 +139,51 @@ class RoomStore:
             self._seen[cmd.key] = result
         return result
 
+    def submit_batch(self, key: str, kind: str, paths: list[str], direction: str = "",
+                     *, expected_revision: int | None = None) -> tuple[Event, ...]:
+        """Plan the complete selection before publishing one in-memory transaction.
+
+        RoomService holds its lock for the whole operation. Use ordinary replay
+        events, so replicas/checkpoints need no new wire format. A journal-backed
+        store must not split a batch into separately durable writes.
+        """
+        if key in self._seen or (expected_revision is not None and expected_revision != self.revision):
+            return ()
+        if (kind not in {"remove_many", "move_many"} or not isinstance(paths, (list, tuple))
+                or not 1 <= len(paths) <= 1000
+                or any(not isinstance(path, str) or not path for path in paths)
+                or len(set(paths)) != len(paths)
+                or (kind == "move_many" and direction not in {"earlier", "later"})):
+            raise ValueError("invalid queue batch")
+        selected = set(paths)
+        ordered = [item for item, _ in self.queue]
+        if not selected.issubset(ordered):
+            return ()
+        planned: list[Event] = []
+
+        def event(action: str, item: str, index: int = -1) -> None:
+            planned.append(Event(self.revision + len(planned) + 1, action, item, index=index))
+
+        if kind == "remove_many":
+            for item in ordered:
+                if item in selected:
+                    event(REMOVE, item)
+        else:
+            step = -1 if direction == "earlier" else 1
+            indices = range(1, len(ordered)) if step == -1 else range(len(ordered) - 2, -1, -1)
+            for index in indices:
+                other = index + step
+                if ordered[index] in selected and ordered[other] not in selected:
+                    event(MOVE, ordered[index], other)
+                    ordered[index], ordered[other] = ordered[other], ordered[index]
+        if not planned:
+            return ()
+        if self.journal is not None:
+            raise RuntimeError("Atomic journal batch commit is unavailable")
+        self.events.extend(planned)
+        self._seen[key] = planned[-1]
+        return tuple(planned)
+
     def _decide(self, cmd: Command) -> Result:
         if cmd.base_revision is not None and cmd.base_revision != self.revision:
             return Result(False, "stale_revision")

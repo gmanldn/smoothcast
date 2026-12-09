@@ -489,6 +489,14 @@ def test_scenario4_portal_guest_join_queue_add_remove_and_cas_conflict(main):
     assert host.queue_ids() == ids[1:]  # the host sees the guest's edit
     guest.upload(main.media[2])
     assert len(host.queue_ids()) == len(ids)
+    # Bulk edit via the real authenticated daemon, not a desktop-shaped fake.
+    before = guest.queue_ids()
+    assert len(before) >= 2
+    guest.queue_edit("queue_move", ids=[before[-1]], direction="earlier")
+    moved = before[:-2] + [before[-1], before[-2]]
+    assert host.queue_ids() == guest.queue_ids() == moved
+    guest.queue_edit("queue_remove", ids=moved[-2:])
+    assert host.queue_ids() == guest.queue_ids() == moved[:-2]
 
 
 # -- 7: single owner -----------------------------------------------------------------------

@@ -243,10 +243,13 @@ class RoomService:
 
     def submit_queue(self, command_id: str, kind: str, *args,
                      expected_revision: int | None = None) -> tuple:
-        """Submit a GTK queue command through the room facade's shared event store."""
-        if self._queue_backend is None:
-            raise RuntimeError("RoomService has no live desktop queue backend")
+        """Submit a queue edit through the authoritative room backend."""
         with self._lock:
+            if self._queue_backend is None:
+                if kind not in {"remove_many", "move_many"}:
+                    raise RuntimeError("RoomService has no live desktop queue backend")
+                return self.queue.submit_batch(
+                    command_id, kind, *args, expected_revision=expected_revision)
             return self._queue_backend.submit(
                 command_id, kind, *args, expected_revision=expected_revision)
 
