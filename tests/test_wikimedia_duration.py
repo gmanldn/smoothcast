@@ -173,3 +173,54 @@ def test_external_cast_bare_runtime_is_cached_without_mesh_membership(tmp_path, 
     observer = Observation(object(), lambda work: work(), knowledge=MediaKnowledge(cache.path))
     result, _ = observer.observe(sample, "external-receiver", enabled=False, title_enabled=False)
     assert result.seconds == 6480 and len(calls) == 4
+
+
+def test_darling_exact_work_missing_runtime_is_not_a_conflicting_edition():
+    from playback_state import external_title_query
+    from link_acquisition import _title_duration_result
+
+    query = external_title_query({"title": "Darling.1965.1080p.BluRay.x264.YIFY.mp4"})
+    assert query == ("film", "darling", 1965, 0)
+    movie = {"kind": "feature-movie", "trackName": "Darling",
+             "releaseDate": "1965-01-01", "trackTimeMillis": 7680000}
+    missing = {**movie, "trackTimeMillis": None}
+    def fetch(rows):
+        return lambda _: {"results": rows}
+    assert _title_duration_result(query, fetch([missing, movie]), lambda: False) == 7680
+    assert _title_duration_result(query, fetch([movie, {**movie, "trackTimeMillis": 7620000}]),
+                                  lambda: False) is None
+    assert _title_duration_result(("programme", "darling", 0, 0),
+                                  lambda url: [] if "tvmaze.com" in url else {"results": [missing, movie]},
+                                  lambda: False) is None
+
+
+def test_exact_film_slow_storefronts_leave_two_independent_fallback_requests(monkeypatch):
+    import catalogue_https
+    import link_acquisition as acquisition
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(acquisition.CommandProvider, "_platform_supported", staticmethod(lambda: True))
+    now = [100.0]
+    monkeypatch.setattr(acquisition.time, "monotonic", lambda: now[0])
+    film = entity(1965, minutes=(128,))
+    film["labels"]["en"]["value"] = "Darling"
+    calls = []
+
+    def fetch(url, cancelled, deadline):
+        assert not cancelled() and deadline > now[0]
+        calls.append(url)
+        if "itunes.apple.com" in url:
+            assert deadline - now[0] <= 2
+            now[0] = deadline
+            raise TimeoutError("storefront exhausted")
+        assert deadline - now[0] >= 4
+        # Model two near-deadline responses, not an instantaneous mock.
+        now[0] += 3.9
+        if "wbsearchentities" in url:
+            return {"search": [{"id": "Q1", "label": "Darling"}]}
+        return {"entities": {"Q1": film}}
+
+    monkeypatch.setattr(catalogue_https, "fetch_json", fetch)
+    assert acquisition.catalogue_title_duration(("film", "darling", 1965, 0),
+                                                lambda: False) == 7680
+    assert len(calls) == 4 and now[0] < 112
