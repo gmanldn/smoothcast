@@ -36,7 +36,7 @@ read-only fallback: it cannot fully detect structured comment leases. The
 coordinator's labels (`now`, `next`, `later`, `icebox`) prioritise finite,
 unblocked work; `needs-human`, `needs-split` and `epic` are not pickups.
 
-Historical byte counts (113 issues, 18 Nov 2026): metadata ≈36 KB, bodies ≈143 KB, `--limit 30` ≈2.6 KB, `--show N` ≈1.2 KB. Not billed tokens. Use `--show N --history K`; see [efficiency](agents/efficiency.md).
+Historical byte counts (113 issues, 18 Nov 2026): metadata ≈36 KB, bodies ≈143 KB, `--limit 30` ≈2.6 KB, `--show N` ≈1.2 KB. These are byte counts, **not** provider-billed tokens. Use `--show N --history K`; see [efficiency](agents/efficiency.md).
 
 ### Query budget
 
