@@ -150,6 +150,19 @@ def test_unknown_sha_cannot_sign_off():
     assert smoke.unqualified_reasons("abc", [], False) == []
 
 
+@pytest.mark.parametrize("history", ["{}", '{"test_local_dialogue_replay":90,"test_portal_rich_identity":30}'])
+def test_local_playback_browser_suites_are_sharded_exactly_once(monkeypatch, history):
+    """Exercise all new browser coverage, including the importorskip-based suite."""
+    monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS", history)
+    files = [file for i in range(1, smoke.BROWSER_SHARDS + 1)
+             for file in smoke.shard_files(i)]
+    for suite in ("tests/test_local_dialogue_replay.py",
+                  "tests/test_portal_rich_identity.py",
+                  "tests/test_local_metadata_readiness.py"):
+        assert (ROOT / suite).is_file()
+        assert files.count(suite) == 1, suite
+
+
 def test_external_live_suite_is_in_the_gate():
     assert "tests/test_portal_live_external.py" in smoke.gate_files()
 
