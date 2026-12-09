@@ -2836,7 +2836,8 @@ def test_boot_owner_never_registers_legacy_timer(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("side", ["installed", "stage"])
-def test_restart_proof_refuses_incomplete_tree_and_recovers(tmp_path, monkeypatch, side):
+@pytest.mark.parametrize("failure", [PermissionError, FileNotFoundError])
+def test_restart_proof_refuses_incomplete_tree_and_recovers(tmp_path, monkeypatch, side, failure):
     """A scandir error after valid source bytes is not a complete manifest."""
     import version
 
@@ -2855,7 +2856,7 @@ def test_restart_proof_refuses_incomplete_tree_and_recovers(tmp_path, monkeypatc
 
     def refusing(path):
         if Path(path) == bad:
-            raise PermissionError("synthetic unreadable directory")
+            raise failure("synthetic unreadable directory")
         return scandir(path)
 
     with monkeypatch.context() as patch:
