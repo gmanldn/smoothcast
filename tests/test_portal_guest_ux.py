@@ -333,6 +333,7 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     expired = _fn("expireSession")
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
+    recovery = _fn("renderRecoveryStrip") + _fn("cancelRecoveryNotice")
     assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
     assert 'id="queueHeading" tabindex="-1"' in portal._HTML
     assert '">Queue</h2>' in portal._HTML
@@ -349,13 +350,15 @@ const elements={dashboard:{hidden:true},uploadCard:{hidden:true},saveRoomName:{d
  login:{hidden:true},loginButton:{disabled:false},
  pin:{focusCount:0,focus(){this.focusCount++}},
  name:{focusCount:0,focus(){this.focusCount++}},
- errorDash:{textContent:""},error:{textContent:""}};
+ errorDash:{textContent:""},error:{textContent:""},recoveryStrip:{hidden:false}};
 const $=id=>elements[id];
 const location={hash:""};
 const window={};
 const loginButton=elements.loginButton;
 let csrf="paired",shortcutState={},statusFailures=3,uploading=false,activeUploadController=null,roomRenameEdit={session:"paired"};
 let playhead=null,playheadTimer=null,transportRollback={},forgotLive=0;
+let recoveryNoticeTimer=setTimeout(()=>{throw Error("expired recovery callback")},1000),
+    recoveryNoticeEpoch=0,recoveryNoticeReason="busy",recoveryNoticeError="retrying";
 function stopPlayhead(){}
 function forgetLiveSnapshot(){forgotLive++}
 const pendingControls={clear(){}};const roomEvents={stop(){}};
@@ -378,8 +381,13 @@ assert.equal(elements.login.hidden,false);
 assert.equal(elements.dashboard.hidden,true);
 assert.equal(forgotLive,1,"an expired session forgets the cached Live card");
 assert.equal(transportRollback,null);
+assert.equal(elements.recoveryStrip.hidden,true);
+assert.equal(recoveryNoticeTimer,null);
+assert.equal(recoveryNoticeEpoch,1);
+assert.equal(recoveryNoticeReason,"");
+assert.equal(recoveryNoticeError,"");
 """
-    subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + scenario,
+    subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + recovery + scenario,
                    check=True, text=True, timeout=30)
 
 
