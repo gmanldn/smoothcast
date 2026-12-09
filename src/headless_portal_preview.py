@@ -26,10 +26,8 @@ class HeadlessPreviewMixin:
             raise RuntimeError("preview worker unavailable")
 
     def _cover_submit(self, work) -> None:
-        try:
-            self._preview_submit(work, "disk")
-        except RuntimeError:
-            pass  # placeholder remains; optional artwork must not break status
+        # CoverBridge owns admission failure handling; do not strand a pending token.
+        self._preview_submit(work, "disk")
 
     def _publish_preview(self, doc: dict, item: str | None) -> None:
         """Wire the existing opaque-token bridges to the actual headless LOAD."""
@@ -56,7 +54,7 @@ class HeadlessPreviewMixin:
             cover = self._starting_cover(item)
         external = doc.get("external")
         provider = getattr(server, "link_readiness_provider", None)
-        if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
+        if cover is None and isinstance(external, dict) and not self._closing:
             url = portal_cover.canonical_external_art(external.get("artwork"))
             from playback_state import external_title_query
             from settings import ExternalLookupSettings
@@ -73,6 +71,10 @@ class HeadlessPreviewMixin:
                 url = None
             if query and query[0] not in {"film", "episode"}:
                 query = None  # ambiguous bare programme: branded fallback
+            # Catalogue resolution has a private cache and its own pinned transport.
+            # Direct receiver artwork still requires an isolated provider.
+            if provider is None:
+                url = None
             if url or query:
                 display, year = portal_cover.parse_title(title)
                 cover = portal_cover.ExternalCover(url or "", display, year,

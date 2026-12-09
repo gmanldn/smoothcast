@@ -81,3 +81,64 @@ def test_headless_missing_receiver_art_qualifies_title_and_respects_consent(monk
     host.cfg["external_title_duration_lookup"] = False
     host._publish_preview(doc, None)
     assert doc["cover_id"] is None and not bridge.current(token)
+
+
+def test_external_art_without_acquisition_provider_reuses_exact_catalogue_cache(tmp_path, monkeypatch):
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    title = "Around.The.World.In.80.Days.1956.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4"
+    query = ("film", "around the world in 80 days", 1956, 0)
+    original_resolve = art.resolve
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return {"results": [
+            {**row(), "trackName": "Around the World in 80 Days", "releaseDate": "2004-06-16",
+             "artworkUrl100": APPLE.replace("film.jpg", "remake.jpg")},
+            {**row(), "trackName": "Around the World in 80 Days", "releaseDate": "1956-10-17"},
+        ]}
+    def resolve(identity, provider, cancelled):
+        assert identity == query and provider is None
+        return original_resolve(identity, provider, cancelled, cache=PreparedCoverCache(tmp_path),
+                                fetch=fetch, fetch_image=lambda url: JPEG if url == CANON else None)
+
+    monkeypatch.setattr(art, "resolve", resolve)
+    for _ in range(2):
+        host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+        jobs = []
+        bridge = pc.CoverBridge(lambda work: pytest.fail("wrong lane"))
+        host._portal = SimpleNamespace(server=SimpleNamespace(cover_bridge=bridge))
+        def submit(work, lane):
+            assert lane == "network"
+            jobs.append(work)
+        monkeypatch.setattr(host, "_preview_submit", submit)
+        doc = {"external": {"title": title, "receiver": "TV"}}
+        host._publish_preview(doc, None)
+        token = doc["cover_id"]
+        assert token and len(jobs) == 1
+        jobs.pop()()
+        assert bridge.request(token) == pc.Art(JPEG, "image/jpeg")
+        assert doc["cover_year"] == 1956
+        host.cfg["external_title_duration_lookup"] = False
+        host._publish_preview(doc, None)
+        assert doc["cover_id"] is None and not bridge.current(token)
+    assert len(calls) == 1
+
+
+def test_rejected_local_artwork_admission_is_not_pending(tmp_path, monkeypatch):
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+
+    host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+    def reject(_work, lane):
+        assert lane == "disk"
+        raise RuntimeError("worker unavailable")
+    monkeypatch.setattr(host, "_preview_submit", reject)
+    bridge = pc.CoverBridge(host._cover_submit)
+    cover = pc.Cover(tmp_path / "movie.mp4", "Movie", 2020, False, True)
+    token = bridge.publish(cover)
+    assert bridge.request(token) is False
+    assert bridge.publish(None) is None and not bridge.current(token)
