@@ -6,7 +6,7 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
 
-**Granite 1 (owner 9 Dec 2026):** [test-first quality contract](../GRANITE_1.md) applies to every change. Preserve regressions and performance budgets, add red/green cases before fixes, document test impact, mutate critical contracts, and smoke-test affected journeys. Never claim unexecuted evidence.
+**Granite 1 (owner 9 Dec 2026):** follow the [test-first contract](../GRANITE_1.md) on every change: red/green tests, preserve regressions and budgets, declare test impact, mutate critical contracts, smoke-test affected journeys. Unexecuted checks are UNVERIFIED.
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
 Link behaviour to regressions (ideally red then green); run headless or record
@@ -15,10 +15,10 @@ ticket; on-demand changelog. MINOR/MAJOR need full regression cumulatively
 since last qualified ancestor, even after superseding PATCHes. Proven baseline
 red stays recorded; new/unclassified and mandatory failures block checked shipments.
 
-**Clean-install (#4595):** enforce the [owner contract](preferences.md#clean-install-and-restart-contract) in launcher/setup/update tests: verified fresh source,
-quiescence before locks, fresh same-SHA runtime, failure recovery, exact live
-SHA and scheduler restoration. Isolated Linux/macOS/Windows fixtures only;
-never clean the user's installation. Mocked evidence is not native proof.
+**Clean-install (#4595):** [owner contract](preferences.md#clean-install-and-restart-contract) for launcher/setup/update: verified fresh source, quiesce before locks,
+fresh same-SHA runtime, failure recovery, exact live SHA, restore scheduler.
+Isolated Linux/macOS/Windows fixtures only; never clean the user's install.
+Mocks are not native proof.
 
 **Setup import boundary (#690):** run
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
@@ -67,7 +67,8 @@ it. `pip-audit`, CodeQL, Dependabot and `.pre-commit-config.yaml` back this.
 **Fuzzing:** `tests/test_fuzz_parsers.py` (Hypothesis, seeded) holds parsers to
 their documented error; add each find as a regression.
 
-**Conflict markers (#3441):** `agent.py ship` and the fast CI lane refuse column-0 conflict markers via `scripts/ci/conflict_markers.py`, even under `--skip-checks` ([details](../TESTING.md#conflict-marker-guard-3441)).
+**Conflict markers (#3441):** ship/fast CI reject column-0 markers even with
+`--skip-checks` (`scripts/ci/conflict_markers.py`; [details](../TESTING.md#conflict-marker-guard-3441)).
 
 **Action integrity (#256):** every remote `uses:` in `.github/workflows/*.yml`
 pins the immutable 40-character commit SHA with the upstream major as a comment
@@ -124,16 +125,16 @@ All pytest runs take a host-wide permit weighted by worker count. Wait timeout (
 
 ## Never disturb the live node or an active stream
 
-This workstation runs a **live, installed SmoothCast node** (`systemctl --user`, unit
-`smoothcast-core`) that may be serving a stream from an **external room source** to a real
-TV/speaker. Development must never stop, restart or starve it.
+The workstation may run a **live installed node** (`systemctl --user`, unit
+`smoothcast-core`) serving an **external room source** to a real TV/speaker.
+Never stop, restart or starve it.
 
-- Keep the host test permit (above): **one local test process at a time**, stand down under
-  memory pressure. Do **not** set `SMOOTHCAST_PYTEST_PERMIT=0` to force heavy or parallel runs.
-- Never `systemctl --user restart/stop smoothcast-core`, never aim a test port, cast control
-  or the mesh at the live install, and never disable automatic activation to make a test pass.
-  Tests keep using private `PortalRig`/ephemeral ports (a foreign HLS server is skipped,
-  #2284); the `smoke-hls-port-collision` lesson (#1987) is exactly what that prevents.
+- Keep the host permit: **one local test process at a time**; stand down under
+  memory pressure. Never set `SMOOTHCAST_PYTEST_PERMIT=0` to force heavy/parallel tests.
+- Never `systemctl --user restart/stop smoothcast-core`, target the live install
+  with test ports/cast/mesh, or disable automatic activation to pass tests.
+  Use private `PortalRig`/ephemeral ports; skip foreign HLS servers (#2284,
+  #1987 `smoke-hls-port-collision`).
 
 See [live-node verification and known host constraints](../TESTING.md#live-node-verification-and-host-constraints) for verified staging policy, restart audit and earlyoom warning.
 
