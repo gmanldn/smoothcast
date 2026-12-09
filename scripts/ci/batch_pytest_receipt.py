@@ -1,0 +1,62 @@
+"""Local pytest batch launcher: positive per-file receipts from actual case reports.
+
+No network, cross-platform promotion authority, or implicit test selection.
+The caller supplies a fresh private receipt path for each subprocess.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+
+class PositiveReceipt:
+    def __init__(self, path: Path):
+        self.path = path
+        self.collected = None
+        self.deselected = False
+        self.reports = {}
+
+    def pytest_deselected(self, items):
+        if items:
+            self.deselected = True
+
+    def pytest_collection_finish(self, session):
+        self.collected = [item.nodeid for item in session.items]
+
+    def pytest_runtest_logreport(self, report):
+        self.reports.setdefault(report.nodeid, []).append((report.when, report.outcome))
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        # A red ordinary test invocation may still have complete passing files.
+        # Collection errors, interruption, internal errors and explicit deselection
+        # cannot establish a reusable result.
+        if (int(exitstatus) not in (0, 1) or self.deselected
+                or not self.collected or len(set(self.collected)) != len(self.collected)
+                or set(self.reports) - set(self.collected)):
+            return
+        by_file = {}
+        for node in self.collected:
+            file = node.split("::", 1)[0]
+            by_file.setdefault(file, []).append(node)
+        passed = {}
+        for file, nodes in by_file.items():
+            if all(self.reports.get(node) ==
+                   [("setup", "passed"), ("call", "passed"), ("teardown", "passed")]
+                   for node in nodes):
+                passed[file] = len(nodes)
+        self.path.write_text(json.dumps({"version": 1, "passed": passed}),
+                             encoding="utf-8")
+
+
+def main():
+    import pytest
+
+    # Match python -m pytest's checkout import precedence, even for a historical
+    # worktree that does not contain this launcher.
+    sys.path.insert(0, str(Path.cwd()))
+    return pytest.main(sys.argv[2:], plugins=[PositiveReceipt(Path(sys.argv[1]))])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
