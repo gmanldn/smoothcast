@@ -357,3 +357,71 @@ def test_retired_error_code_does_not_poison_historical_ring():
             telemetry.advance({"schema": 1, "snapshots": [bad]}, fresh)
     with pytest.raises(ValueError):
         telemetry.advance({"schema": 1, "snapshots": []}, legacy)
+
+
+def test_enrollment_survives_clean_reinstall_and_managed_generations(tmp_path, monkeypatch):
+    import shutil
+    import sqlite3
+
+    state = tmp_path / "user-state"
+    monkeypatch.setattr(telemetry.install_store.paths, "install_state_dir", lambda: state)
+    root = tmp_path / "smoothcast"
+
+    def install_generation(sha):
+        release = root / "releases" / sha
+        release.mkdir(parents=True)
+        (root / "sc.py").touch()
+        (release / "sc.py").touch()
+        return release
+
+    first = install_generation("a" * 40)
+    db = telemetry.selected_database(install_root=root)
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE fixture (value INTEGER)")
+        connection.execute("INSERT INTO fixture VALUES (42)")
+    connection.close()
+    telemetry.enroll(db)
+    marker = db.with_name("developer-telemetry.enabled")
+    assert telemetry.selected_database(install_root=first) == db
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+    # A full replacement of the application tree is stronger than a normal
+    # clean runtime rebuild. No consent/state may live inside that tree.
+    shutil.rmtree(root)
+    second = install_generation("b" * 40)
+    assert telemetry.selected_database(install_root=root) == db
+    assert telemetry.selected_database(install_root=second) == db
+    assert marker.is_file()
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT value FROM fixture").fetchone() == (42,)
+    connection.close()
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+    # Removing the marker is an explicit revocation: even another clean
+    # reinstall must never reconstruct it from historical state.
+    marker.unlink()
+    shutil.rmtree(root)
+    third = install_generation("c" * 40)
+    assert telemetry.selected_database(install_root=third) == db
+    assert not telemetry.developer_command_telemetry.enrolled(db)
+    assert not marker.exists()
+
+
+def test_enrollment_is_not_inherited_by_a_different_root_or_account(tmp_path, monkeypatch):
+    state = [tmp_path / "user-one"]
+    monkeypatch.setattr(telemetry.install_store.paths, "install_state_dir", lambda: state[0])
+    first, second = tmp_path / "smoothcast", tmp_path / "custom"
+    for root in (first, second):
+        root.mkdir()
+        (root / "sc.py").touch()
+    db = telemetry.selected_database(install_root=first)
+    db.touch()
+    telemetry.enroll(db)
+    other = telemetry.selected_database(install_root=second)
+    assert other != db
+    assert not telemetry.developer_command_telemetry.enrolled(other)
+    state[0] = tmp_path / "user-two"
+    other_account = telemetry.selected_database(install_root=first)
+    assert other_account != db
+    assert not telemetry.developer_command_telemetry.enrolled(other_account)
+    assert telemetry.developer_command_telemetry.enrolled(db)
