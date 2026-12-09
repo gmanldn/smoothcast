@@ -109,6 +109,17 @@ resumed.emit("focusout",{relatedTarget:null});
 advance(6999);assert.equal(region.children[0],resumed);
 advance(1);assert.equal(region.children.length,0);
 assert.equal(timers.size,0);
+// With every slot interaction-protected, keep the hard cap.
+for(let i=0;i<3;i++){change("Playing");change("Playback error");region.children.at(-1).emit("pointerenter")}
+const saturated=region.children.slice();
+change("Playing");change("Receiver offline");
+assert.equal(region.children.length,3);
+for(let i=0;i<3;i++)assert.equal(region.children[i],saturated[i]);
+assert.equal(timers.size,0);
+for(const toast of saturated)toast.emit("pointerleave");
+assert.equal(timers.size,3);
+advance(7000);assert.equal(region.children.length,0);
+assert.equal(timers.size,0);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    text=True, check=True, timeout=10)
