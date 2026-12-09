@@ -657,7 +657,11 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
             stderr="")
         return done, ""
 
-    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [("pytest (1 files)", ["pytest"])])
+    def plan(changed, tests, extra=(), skip=()):
+        assert not skip
+        return [("pytest (1 files)", ["pytest"])]
+
+    monkeypatch.setattr(agent, "plan_checks", plan)
     monkeypatch.setattr(agent, "run_headless_check", check)
     monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {  # the failure is ours
         i: {"verdict": "new", "reason": "passes at base"} for i in ids})
@@ -1621,7 +1625,11 @@ def _ship_with_head_red(monkeypatch, tmp_path, base_run):
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: handovers.append(args) or True)
     integrate = github_pr(monkeypatch, worker, remote)
-    monkeypatch.setattr(agent, "plan_checks", lambda *args: [("pytest (1 files)", ["pytest"])])
+    def plan(changed, tests, extra=(), skip=()):
+        assert not skip
+        return [("pytest (1 files)", ["pytest"])]
+
+    monkeypatch.setattr(agent, "plan_checks", plan)
     monkeypatch.setattr(agent, "run_headless_check", lambda *args: (subprocess.CompletedProcess(
         ["pytest"], 1, stdout=f"FAILED {node} - assert False\n", stderr=""), ""))
     monkeypatch.setattr(agent, "unquarantined", lambda ids: ids)
@@ -2401,8 +2409,11 @@ def test_unrun_ship_pytest_files_are_deferred_and_still_reported_unverified(monk
     deferred = []
     monkeypatch.setattr(agent.ship_impact, "defer_unverified",
                         lambda files, changed, issue=None: deferred.append((files, issue)) or "0123456789ab")
-    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests, extra=(): [
-        ("pytest (2 files)", ["pytest", "tests/test_a.py", "tests/test_b.py"])])
+    def plan(changed, tests, extra=(), skip=()):
+        assert not skip
+        return [("pytest (2 files)", ["pytest", "tests/test_a.py", "tests/test_b.py"])]
+
+    monkeypatch.setattr(agent, "plan_checks", plan)
     outcome = {"res": None}
     monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout=180: (
         outcome["res"], "" if outcome["res"] else "shared process budget unavailable"))
