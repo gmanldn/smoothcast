@@ -169,3 +169,37 @@ def test_digest_does_not_follow_symlink(tmp_path):
         pytest.skip("symlink creation unavailable")
     with pytest.raises(portal_media.MediaError):
         local.verified_digest(alias, local._generation(source))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+@pytest.mark.parametrize("width,height", [
+    (161, 91), (91, 161), (160, 91), (160, 90),
+    (1281, 721), (1279, 719), (1280, 2),
+])
+def test_local_rendition_accepts_odd_video_dimensions(tmp_path, width, height):
+    """Real 4:4:4 source, browser-compatible 4:2:0 output, preserved display ratio."""
+    import json
+
+    source, output = tmp_path / "sample.mkv", tmp_path / "media.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        f"testsrc=size={width}x{height}:rate=5", "-t", "0.4",
+        "-c:v", "ffv1", "-pix_fmt", "yuv444p", "-threads", "1", str(source),
+    ], check=True, timeout=15, capture_output=True)
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    subprocess.run(local.command("ffmpeg", source, output, "video", 8 * 1024**2),
+                   check=True, timeout=20, capture_output=True)
+    info = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "stream=width,height,pix_fmt,codec_name,sample_aspect_ratio",
+        "-of", "json", str(output),
+    ], timeout=15))["streams"][0]
+    w, h = info["width"], info["height"]
+    numerator, denominator = map(int, info["sample_aspect_ratio"].split(":"))
+    assert info["pix_fmt"] == "yuv420p" and info["codec_name"] == "h264"
+    assert 2 <= w <= min(1280, width) and h >= 2 and w % 2 == h % 2 == 0
+    assert abs((w * numerator) / (h * denominator) / (width / height) - 1) < 0.005
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(output), "-f", "null", "-"],
+                   check=True, timeout=15, capture_output=True)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
