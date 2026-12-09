@@ -12,7 +12,7 @@ def _html() -> str:
 
 def test_screen_page_ships_a_leanback_navigation_layer():
     html = _html()
-    assert 'classList.add("sc-leanback")' in html
+    assert '<body class="sc-leanback">' in html
     assert "function navControls(" in html and "function navStep(" in html
 
 
