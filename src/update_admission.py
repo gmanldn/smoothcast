@@ -115,10 +115,11 @@ def prepared_key(tip, baseline):
         return tip, object()
 
 
-def log_failure(key: str, exc: BaseException) -> None:
-    """Record a swallowed update failure (throttled, coded); callers carry on."""
+def log_failure(key: str, exc: BaseException) -> bool:
+    """Report whether the throttled diagnostic call returned, not durable log storage."""
     try:
         import error_log
         error_log.log_throttled(key, f"Update step failed ({type(exc).__name__})", code="app.update_prepare_failed")
     except Exception:  # noqa: BLE001 - diagnostics must never strand update recovery
-        pass
+        return False
+    return True
