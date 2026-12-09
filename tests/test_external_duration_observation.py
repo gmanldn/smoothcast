@@ -560,7 +560,7 @@ def test_sender_status_titles_and_runtime_identity():
 
 
 def test_almost_famous_reference_estimate_is_immediate_and_never_overrides_stream():
-    from playback_state import external_title_query, external_title_identity, external_mirror_catalogue_duration
+    from playback_state import external_title_identity, external_mirror_catalogue_duration
     from external_duration_observation import label
     for title in ("Almost Famous", "Almost Famous (2000) [1080p]",
                   "Almost.Famous.2000.1080p.BluRay.mkv"):
@@ -584,3 +584,15 @@ def test_almost_famous_reference_estimate_is_immediate_and_never_overrides_strea
     assert external_display_duration({"title": "Unknown live", "stream_type": "LIVE"}) == (0, "live")
     assert external_display_duration({"title": "Almost Famous", "stream_type": "LIVE",
                                       "display_name": "YouTube", "content_id": VIDEO}) == (0, "unknown")
+
+
+def test_darling_title_quality_tags_preserve_catalogue_identity():
+    from playback_state import external_title_query
+
+    for title in ("Darling", "Darling [1080p]", "Darling (BluRay) [x264]",
+                  "Darling.[2160p].WEB-DL.mkv"):
+        assert external_title_query({"title": title}) == ("programme", "darling", 0, 0), title
+    assert external_title_query({"title": "Darling [1080p]", "media_metadata": {
+        "metadataType": 1, "releaseDate": "1965-01-01"}}) == ("film", "darling", 1965, 0)
+    assert external_title_query({"title": "Darling [Extended] [1080p]"}) is None
+    assert external_title_query({"title": "Darling (Another Title)"}) != ("programme", "darling", 0, 0)
