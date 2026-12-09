@@ -1392,6 +1392,60 @@ def test_optimistic_dispatch_fills_forty_hot_file_slots_without_duplicate_ticket
     assert [lane[0][1] for lane in lanes] == list(range(1, 41))
 
 
+
+def test_untiered_release_p0_is_visible_without_overriding_explicit_deferral(monkeypatch):
+    labels = [
+        ["P0", "release-2.8.0"],
+        ["P0", "release-2.8.0", "later"],
+        ["P1", "release-2.8.0"],
+        ["P0"],
+        ["P0", "release-2.8.0", "now"],
+        ["P0", "release-2.8.0", "icebox"],
+    ]
+    rows = [
+        {"number": n, "title": "[P0] Work", "state": "open",
+         "labels": [{"name": label} for label in values], "body": ""}
+        for n, values in enumerate(labels, 1)
+    ]
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent.agent_dispatch, "develop_log", lambda root: ({}, {}))
+    pool, opened = agent.all_open_issue_pool({"now", "next"})
+    assert set(pool) == {1, 5, 6}
+    assert opened == set(range(1, 7))
+    assert 2 in agent.all_open_issue_pool({"now", "next", "later"})[0]
+    ranked, _, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["next"]))
+    assert [row[1] for row in ranked] == [5, 1]
+    unlabelled = agent.score(issue("P0", ["P0", "release-2.8.0"]), set(), set(), False, 0)
+    explicit_next = agent.score(issue("P0", ["P0", "next"]), set(), set(), False, 0)
+    assert unlabelled[0] == explicit_next[0]
+    assert "untiered release P0" in unlabelled[1]
+
+
+def test_optimistic_fallback_prefers_fewer_shared_scopes_then_rank(monkeypatch, capsys):
+    candidates = [
+        (100, 1, {"title": "A"}, {"src/a.py"}, ()),
+        (99, 2, {"title": "B"}, {"src/b.py"}, ()),
+        (98, 3, {"title": "Wide"}, {"src/a.py", "src/b.py"}, ()),
+        (97, 4, {"title": "Narrow A"}, {"src/a.py"}, ()),
+        (96, 5, {"title": "Narrow B"}, {"src/b.py"}, ()),
+        (95, 6, {"title": "Unknown"}, set(), ()),
+    ]
+    lanes = agent.worker_lanes(candidates, allow_overlap=True)
+    assert [lane[0][1] for lane in lanes] == [1, 2, 4, 5, 3, 6]
+    assert [lane[0][1] for lane in agent.worker_lanes(candidates)] == [1, 2, 6]
+    assert len({c[1] for lane in lanes for c in lane}) == 6
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    monkeypatch.setattr(agent.queue_health, "report", lambda gh: [])
+    assert agent.cmd_fleet(agent.build_parser().parse_args(["fleet"])) == 0
+    output = capsys.readouterr().out
+    assert output.count("shared scope; coordinate before editing") == 5
+    assert "scope discovery only" in output
+
 def test_work_heartbeat_preserves_advisory_phase(monkeypatch):
     body = agent.claim_marker("me", ["src/hot.py"], 30, NOW.timestamp(), phase="work")
     monkeypatch.setattr(agent, "issue_comments", lambda n: [comment(1, n, 1, body)])
