@@ -15,24 +15,32 @@ class PositiveReceipt:
         self.path = path
         self.collected = None
         self.deselected = False
+        self.collection_failed = False
         self.reports = {}
 
     def pytest_deselected(self, items):
         if items:
             self.deselected = True
 
+    def pytest_collectreport(self, report):
+        if report.failed:
+            self.collection_failed = True
+
     def pytest_collection_finish(self, session):
         self.collected = [item.nodeid for item in session.items]
 
     def pytest_runtest_logreport(self, report):
-        self.reports.setdefault(report.nodeid, []).append((report.when, report.outcome))
+        outcome = "xfail-or-xpass" if hasattr(report, "wasxfail") else report.outcome
+        self.reports.setdefault(report.nodeid, []).append((report.when, outcome))
 
     def pytest_sessionfinish(self, session, exitstatus):
         # A red ordinary test invocation may still have complete passing files.
         # Collection errors, interruption, internal errors and explicit deselection
         # cannot establish a reusable result.
         if (int(exitstatus) not in (0, 1) or self.deselected
-                or not self.collected or len(set(self.collected)) != len(self.collected)
+                or self.collection_failed or not self.collected
+                or len(self.collected) != session.testscollected
+                or len(set(self.collected)) != len(self.collected)
                 or set(self.reports) - set(self.collected)):
             return
         by_file = {}
