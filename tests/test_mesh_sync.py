@@ -447,7 +447,7 @@ def test_refused_replication_backoff_recovers_on_periodic_repair(monkeypatch):
     rep._repair()
     assert len(calls) == 1 and calls[0][:2] == (
         rep._membership.member(b.node_id).endpoint, "sync")
-    assert link.inflight
+    assert link.inflight and not link.want_sync
     assert rep._repair_timer is not None
     rep.close()
     rep._push_all()
