@@ -44,6 +44,10 @@ def test_real_worktree_smoke_distinguishes_kill_survival_and_invalid(tmp_path, m
     root.mkdir()
     (root / "src").mkdir()
     (root / "tests").mkdir()
+    # The mutation subprocess loads its evidence wrapper from the committed tree.
+    wrapper = root / "scripts" / "ci" / "mutation_pytest.py"
+    wrapper.parent.mkdir(parents=True)
+    shutil.copyfile(Path(rm.__file__).with_name("mutation_pytest.py"), wrapper)
     source = root / "src" / "example.py"
     original = "def answer():\n    return 1\n\nunused = 0\n"
     source.write_text(original, encoding="utf-8")
