@@ -295,3 +295,31 @@ def test_cancel_during_fetch_discards_verified_but_unaccepted_copy(tmp_path):
     assert ledger.jobs[job].state == "cancelled"
     assert not delivered and not list(tmp_path.iterdir())
     assert calls == ["ticket"]
+
+
+def test_overlapping_collection_cannot_touch_same_destination(tmp_path):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    calls, delivered = [], []
+
+    def send(node, msg):
+        calls.append(msg["t"])
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        assert collector.collect(job) == "not_ready"
+        destination.write_bytes(DATA)
+        return destination
+
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "queued"
+    assert len(delivered) == 1 and delivered[0].read_bytes() == DATA
+    assert calls == ["ticket", "cancel"]
+    assert not collector._collecting
+    assert collector.collect(job) == "not_ready"
