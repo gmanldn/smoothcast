@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -786,28 +787,43 @@ def cmd_mark(args) -> int:
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
                           time.gmtime(time.time() - MARK_LOOKBACK_DAYS * 86400))
     marked, skipped, failed, overflow = [], 0, [], []
-    for number in tickets:
-        if len(marked) >= args.limit:
-            overflow.append(number)
-            continue
+    # Read-only preflight is bounded; mutation and output remain serial.
+    # Do not prefetch beyond the remaining write budget.
+    def preflight(number):
         try:
             issue = api(f"repos/{repo}/issues/{number}", ok_missing=True)
             if not issue or "pull_request" in issue or issue.get("state") != "open":
-                skipped += 1
-                continue
+                return False, None
             comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100&since={since}")
             marker = tested_marker(number, sha)
-            if any(marker in str(c.get("body") or "") for c in comments or []):
-                skipped += 1
-                continue
-            if not args.dry_run:
-                api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
-                    issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
-                    known_red=args.known_red, scoped=note)})
-            marked.append(number)
+            return not any(marker in str(c.get("body") or "") for c in comments or []), None
         except PromoteError as exc:
-            failed.append(number)
-            print(f"::warning::could not mark #{number}: {exc}")
+            return False, exc
+
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        offset = 0
+        while offset < len(tickets):
+            remaining = args.limit - len(marked)
+            if remaining <= 0:
+                overflow.extend(tickets[offset:])
+                break
+            batch = tickets[offset:offset + min(4, remaining)]
+            offset += len(batch)
+            for number, (eligible, error) in zip(batch, readers.map(preflight, batch)):
+                try:
+                    if error is not None:
+                        raise error
+                    if not eligible:
+                        skipped += 1
+                        continue
+                    if not args.dry_run:
+                        api(f"repos/{repo}/issues/{number}/comments", "POST", {"body": tested_comment(
+                            issue=number, sha=sha, previous=previous, version=version, run_url=args.run_url,
+                            known_red=args.known_red, scoped=note)})
+                    marked.append(number)
+                except PromoteError as exc:
+                    failed.append(number)
+                    print(f"::warning::could not mark #{number}: {exc}")
     print(f"{'would mark' if args.dry_run else 'marked'} {len(marked)} ticket(s) tested at {sha[:12]} ({version}): "
           + (" ".join(f"#{n}" for n in marked) or "none"))
     print(f"skipped {skipped} closed, pull-request or already-marked reference(s)")
