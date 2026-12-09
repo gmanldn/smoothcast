@@ -105,9 +105,9 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 @media(forced-colors:active){.home-link{border:2px solid ButtonText}}
 /* #4444: lean-back (10-foot) focus for TV browsers: an always-visible ring and larger
    targets on wide screens, so a remote can drive /screen without a pointer. */
-body.sc-leanback :focus{outline:3px solid var(--focus);outline-offset:3px}
-@media(min-width:900px){body.sc-leanback button,body.sc-leanback .home-link{min-height:56px;font-size:1rem}body.sc-leanback #hud .title{font-size:1.35rem}}
-</style></head><body class="sc-leanback">
+a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+@media(min-width:900px){button,.home-link{min-height:56px;font-size:1rem}#hud .title{font-size:1.35rem}}
+</style></head><body>
 <a class="home-link" id="homeLink" href="/" title="Back to the SmoothCast room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><span class="sc-version screen-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span>
 <div class="stage" id="loginView" hidden><form class="card" id="loginForm" autocomplete="off">
 <div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_JOIN_BRAND__</div><h1>Make this a SmoothCast screen</h1></div>

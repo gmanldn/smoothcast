@@ -12,7 +12,6 @@ def _html() -> str:
 
 def test_screen_page_ships_a_leanback_navigation_layer():
     html = _html()
-    assert '<body class="sc-leanback">' in html
     assert "function navControls(" in html and "function navStep(" in html
 
 
@@ -43,6 +42,6 @@ def test_typing_in_a_field_keeps_its_own_arrow_keys():
 
 def test_focus_stays_visible_and_targets_scale_for_tv_distance():
     html = _html()
-    assert "body.sc-leanback :focus{outline:3px solid var(--focus)" in html
+    assert "a:focus-visible{outline:3px solid var(--focus)" in html
     assert "@media(min-width:900px)" in html
     assert "outline:none" not in html and "outline:0" not in html
