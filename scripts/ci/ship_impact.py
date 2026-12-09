@@ -7,6 +7,13 @@ with the changed files, so ``batch_certify.py consume`` (run periodically, see
 install_batch_certify_timer.py) certifies it later. A fail-closed ``full``
 selection (conftest/pyproject change) defers the whole suite. Failures here are
 reported as UNVERIFIED text, never silently dropped.
+
+A selected file whose complete key - the file, its transitive imports and the
+local execution-context fingerprint - already holds a recorded pass is skipped as
+reuse instead of re-run, and a passing step records its own files for the next
+slice. An unindexed or broken graph runs everything. Reuse is the agent's local
+fast lane: it is never a promotion receipt, and hosted qualification and batch
+certification are unchanged (#4790).
 """
 from __future__ import annotations
 
@@ -17,6 +24,55 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_certify as bc  # noqa: E402
 import impact_select as imp  # noqa: E402
+import result_cache as rc  # noqa: E402
+
+RESULT_CACHE_NAME = "sc-result-cache.json"
+
+
+def _shared_cache(root: Path):
+    """The shared pass cache and impact index for *root*, or (None, None) when unindexed."""
+    cache_path = imp.default_cache_path(root)
+    if cache_path is None:
+        return None, None
+    return rc.ResultCache(cache_path.with_name(RESULT_CACHE_NAME)), imp.build_index(root, cache_path)
+
+
+def reuse(chosen: list[str], root: Path = imp.ROOT) -> tuple[list[str], list[str], str]:
+    """Split *chosen* into (already proven, still to run) plus a one-line note.
+
+    A file is reusable only when its complete key - the file, its transitive import
+    closure and the local execution-context fingerprint - already holds a recorded
+    pass, so an unknown or broken graph, a changed dependency and any earlier red
+    still run. This is the agent's local fast lane only: it never replaces hosted
+    qualification, a promotion receipt or batch certification (#4790), and an
+    unindexed tree fails open to a full run.
+    """
+    if not chosen:
+        return [], [], ""
+    cache, idx = _shared_cache(root)
+    if cache is None or idx is None or idx.broken:
+        return [], list(chosen), ""
+    proven, run = [], []
+    for name in chosen:
+        (proven if cache.hit(name, idx) else run).append(name)
+    if not proven:
+        return [], run, ""
+    return proven, run, (f"reuse: {len(proven)} of {len(chosen)} selected test file(s) already "
+                         f"proven unchanged; running {len(run)}")
+
+
+def record_passes(files: list[str], root: Path = imp.ROOT) -> int:
+    """Remember *files* that just passed so the next slice can reuse them; returns the count."""
+    tests = sorted({f for f in files if f.startswith("tests/") and f.endswith(".py")})
+    if not tests:
+        return 0
+    cache, idx = _shared_cache(root)
+    if cache is None or idx is None or idx.broken:
+        return 0
+    for name in tests:
+        cache.record(name, idx, True)
+    cache.save()
+    return sum(1 for name in tests if cache.hit(name, idx))
 
 
 def _head(root: Path) -> str:
