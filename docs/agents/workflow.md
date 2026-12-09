@@ -10,6 +10,14 @@ push to `develop`.
 
 Follow the [test-first quality contract](../GRANITE_1.md). Before implementation, state preserved behaviour and acceptance; add or identify executable tests. Before shipment, complete the PR test-impact and evidence declaration, including unverified checks and any intentional test replacement. The serial coordinator and exact-SHA qualification remain authoritative.
 
+For new contributions, prepare the [structured test-impact declaration](../TEST_IMPACT.md)
+against the final source-only head and its actual merge-base. Keep the
+declaration in the PR body (not a commit containing its own SHA).
+Run the optional preflight when a native checkout exists; hosted agents may
+submit the same declaration for audit and explicitly record unverified tests.
+The coordinator remains the sole integration authority. Do not invent passing
+evidence to satisfy a declaration.
+
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
