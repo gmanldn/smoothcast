@@ -99,7 +99,13 @@ def test_video_overlay_has_theme_independent_readable_colours():
         rule = re.search(re.escape(selector) + r"\{([^}]+)\}", html).group(1)
         assert "background:var(--media-surface)" in rule
         assert "color:var(--media-text)" in rule
-    assert "#hud .meta{display:flex;justify-content:space-between;gap:12px;color:var(--media-text)" in html
+    declarations = re.search(r"#hud \.meta\{([^}]+)\}", html).group(1)
+    properties = dict(item.split(":", 1) for item in declarations.split(";") if item)
+    assert properties["display"] == "flex"
+    assert properties["justify-content"] == "space-between"
+    assert properties["gap"] == "var(--sc-space-md)"
+    assert properties["color"] == "var(--media-text)"
+    assert "--sc-space-md:12px;" in html
 
 
 def test_screen_controls_remain_reachable_on_short_or_narrow_viewports():
