@@ -24,6 +24,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -69,6 +70,34 @@ sys.exit(subprocess.call(sys.argv[1:], env=env, preexec_fn=limits))
 """ % {"port": PROXY_PORT}
 
 
+def _venv_tool_mounts(exe: Path, home: Path) -> list[str]:
+    """Only restore the bundled yt-dlp interpreter's dependency roots, read-only.
+
+    The entry point's shebang needs pyvenv.cfg as well as site-packages. Do not
+    reveal the application tree, arbitrary home directories, or guest paths.
+    """
+    if sys.prefix == sys.base_prefix:
+        return []
+    prefix = Path(sys.prefix).resolve()
+    interpreter = Path(sys.executable)
+    if (not prefix.is_relative_to(home) or prefix == home
+            or interpreter.parent.parent.resolve() != prefix
+            or exe != interpreter.parent / "yt-dlp"):
+        return []
+    cfg = prefix / "pyvenv.cfg"
+    if cfg.is_symlink() or not cfg.is_file():
+        return []
+    mounts = [cfg]
+    for name in ("purelib", "platlib"):
+        directory = Path(sysconfig.get_path(name))
+        if (directory.resolve() != directory or not directory.is_relative_to(prefix)
+                or directory == prefix or not directory.is_dir()):
+            return []
+        if directory not in mounts:
+            mounts.append(directory)
+    return [arg for path in mounts for arg in ("--ro-bind", str(path), str(path))]
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print("usage: link_sandbox_bwrap.py EXECUTABLE ARGV...", file=sys.stderr)
@@ -95,6 +124,7 @@ def main(argv: list[str]) -> int:
                                            if a.startswith("/") and Path(a).is_file())}:
         if folder != staging and str(folder).startswith(str(home) + os.sep):
             command += ["--ro-bind", str(folder), str(folder)]  # the tool itself lives under $HOME
+    command += _venv_tool_mounts(exe, home)
     # A venv Python under the masked home may be invisible inside bwrap.
     # The relay is stdlib-only and can use the resolved system interpreter.
     command += ["--", str(Path(sys.executable).resolve()), "-c", INSIDE, *argv]
