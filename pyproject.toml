@@ -410,6 +410,7 @@ py-modules = [
     "portal_live_poster_style",
     "portal_local_preview",
     "portal_local_preview_http",
+    "portal_local_progressive",
     "portal_local_rendition",
     "portal_local_rendition_admission",
     "portal_local_rendition_cache",
