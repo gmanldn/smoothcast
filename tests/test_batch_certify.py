@@ -136,6 +136,20 @@ def _fake_permit(monkeypatch, slots=3):
     return acquired
 
 
+def _write_junit(cmd, *, outcome="passed"):
+    from xml.etree.ElementTree import Element, SubElement, ElementTree
+
+    suite = Element("testsuite")
+    for path in [c for c in cmd if c.startswith("tests/") and c.endswith(".py")]:
+        case = SubElement(suite, "testcase", classname=path[:-3].replace("/", "."), name="test_case")
+        if outcome != "passed":
+            SubElement(case, outcome)
+    ElementTree(suite).write(cmd[cmd.index("--junitxml") + 1], encoding="utf-8")
+    Path(cmd[2]).write_text(json.dumps({"version": 1, "passed": {
+        path: 1 for path in cmd if path.startswith("tests/") and path.endswith(".py")
+        and outcome == "passed"}}), encoding="utf-8")
+
+
 def _fake_budget(monkeypatch, script):
     """Replace process_budget.run_bounded; *script* maps a test file to a (status, rc, out) result."""
     calls = []
@@ -144,6 +158,8 @@ def _fake_budget(monkeypatch, script):
         calls.append({"files": [c for c in cmd if c.endswith(".py") and c.startswith("tests/")],
                       "timeout": timeout, "wait": wait})
         f = calls[-1]["files"][0]
+        if script[f][:2] == ("ok", 0):
+            _write_junit(cmd)
         return bc.process_budget.Result(*script[f])
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
@@ -191,6 +207,7 @@ def test_red_group_retries_only_unproven_files(monkeypatch):
         calls.append(files)
         if len(files) == 2:
             return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x - AssertionError")
+        _write_junit(cmd)
         return bc.process_budget.Result("ok", 0, "1 passed")
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
     # Never queue on the real host pool: inside a batch that already holds a slot this
@@ -274,6 +291,7 @@ def test_one_slot_means_one_shard_one_permit_held_for_the_whole_batch(monkeypatc
 
     def fake(cmd, *, timeout, wait, permit=None, **kw):
         ran.append(permit)
+        _write_junit(cmd)
         return bc.process_budget.Result("ok", 0, "")
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
@@ -528,3 +546,94 @@ def test_cache_broken_graph_is_never_a_hit(tmp_path):
     assert rc.key_for("tests/missing.py", idx) is None
     cache.record(test, idx, True)
     assert not cache.passed
+
+
+def test_junit_cache_evidence_rejects_missing_ambiguous_or_red_results(tmp_path):
+    import pytest
+
+    group = ["tests/test_a.py", "tests/test_b.py"]
+    report, receipt = tmp_path / "report.xml", tmp_path / "positive.json"
+    def put_receipt(paths):
+        receipt.write_text(json.dumps({"version": 1, "passed": {p: 1 for p in paths}}))
+    put_receipt(group)
+    with pytest.raises(bc.Incomplete):
+        bc.positive_cache_files(report, group, "", receipt)
+    a = '<testcase classname="tests.test_a" name="test_a"/>'
+    b = '<testcase classname="tests.test_b.TestB" name="test_b"/>'
+    def put(*cases):
+        report.write_text("<testsuite>" + "".join(cases) + "</testsuite>")
+    put(a, b)
+    assert bc.positive_cache_files(report, group, "2 passed", receipt) == group
+    assert bc.positive_cache_files(report, group, "2 passed, 3 deselected", receipt) == []
+    put(a, b.replace("/>", "><skipped/></testcase>"))
+    put_receipt(group[:1])
+    assert bc.positive_cache_files(report, group, "1 passed, 1 skipped", receipt) == group[:1]
+    put_receipt(group)
+    for cases in [(a,), (a, a, b), (a, b.replace("tests.test_b", "tests.other")),
+                  (a, b.replace("/>", "><failure/></testcase>"))]:
+        put(*cases)
+        with pytest.raises(bc.Incomplete):
+            bc.positive_cache_files(report, group, "", receipt)
+    put(a, b)
+    receipt.write_text(json.dumps({"version": 1, "passed": {group[0]: 2}}))
+    with pytest.raises(bc.Incomplete):
+        bc.positive_cache_files(report, group, "", receipt)
+
+
+def test_exit_zero_without_junit_does_not_certify_or_cache(monkeypatch, tmp_path):
+    _fake_permit(monkeypatch)
+    monkeypatch.setattr(bc.process_budget, "run_bounded",
+                        lambda *a, **k: bc.process_budget.Result("ok", 0, "1 passed"))
+    cache = rc.ResultCache(None)
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="t", repo=_repo(tmp_path),
+                     cache=cache, runner=bc.pytest_runner(shards=1))
+    assert out["c1"]["verdict"] == "unverified"
+    assert not cache.passed
+
+
+def test_old_exit_code_only_records_are_not_reused(tmp_path):
+    path = tmp_path / "old-cache.json"
+    path.write_text(json.dumps({"version": 3, "passed": {"tests/test_a.py": "old"}}))
+    assert not rc.ResultCache(path).passed
+
+
+def test_red_batch_reuses_only_complete_passing_siblings(monkeypatch):
+    calls, passed = [], []
+    def fake(cmd, **kwargs):
+        files = [s for s in cmd if s.startswith("tests/")]
+        calls.append(files)
+        if len(files) == 3:
+            report = Path(cmd[cmd.index("--junitxml") + 1])
+            report.write_text('<testsuite><testcase classname="tests.test_a" name="x">'
+                              '<failure/></testcase><testcase classname="tests.test_b" name="x"/>'
+                              '<testcase classname="tests.test_c" name="x"/></testsuite>')
+            # C has a passing case, but its collection was not fully executed.
+            Path(cmd[2]).write_text(json.dumps({"version": 1, "passed": {"tests/test_b.py": 1}}))
+            return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::x - AssertionError")
+        _write_junit(cmd)
+        return bc.process_budget.Result("ok", 0, "1 passed")
+    monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
+    _fake_permit(monkeypatch)
+    run = bc.pytest_runner(shards=1, files_per_run=8)
+    run.on_pass = passed.extend
+    assert run(["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]) == ["tests/test_a.py::x"]
+    assert calls == [["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], ["tests/test_c.py"]]
+    assert passed == ["tests/test_b.py", "tests/test_c.py"]
+
+
+def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_path):
+    import subprocess
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("def test_pass(): assert True\n")
+    (tests / "test_b.py").write_text("def test_red(): assert False\n")
+    (tests / "test_c.py").write_text("import pytest\n@pytest.mark.skip(reason='skip')\ndef test_skip(): pass\n")
+    receipt, report = tmp_path / "receipt.json", tmp_path / "junit.xml"
+    launcher = Path(bc.__file__).with_name("batch_pytest_receipt.py")
+    group = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+    run = subprocess.run([sys.executable, str(launcher), str(receipt), "-q",
+                          "--junitxml", str(report), *group], cwd=tmp_path,
+                         capture_output=True, text=True, timeout=45)
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert bc.positive_cache_files(report, group, run.stdout, receipt, allow_red=True) == group[:1]
