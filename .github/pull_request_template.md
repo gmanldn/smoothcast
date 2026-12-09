@@ -30,6 +30,9 @@ For bug fixes, identify the original failure and regression reproducer. Record w
 - Performance budget and operation-count evidence (or why not applicable):
 
 ## Verification evidence
+- Verification class (focused, full or nonbehavioural; explain selection):
+- Real device (applicable device/platform evidence or unverified):
+- Isolated GTK (historical only; normally not applicable to the headless runtime):
 - Tested source SHA:
 - Environment and platform:
 - Commands:
