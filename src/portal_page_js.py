@@ -3637,8 +3637,7 @@ uploadPanel.addEventListener("drop",event=>{
     showError("uploadStatus","Finish or cancel your existing transfer before adding files.");
     return;
   }
-  try{$("videoFile").files=event.dataTransfer.files;$("videoFile").dispatchEvent(new Event("change"));}
-  catch(_){showError("uploadStatus","This browser cannot accept dropped files. Use Choose files instead.");}
+  selectQueueFiles(event.dataTransfer.files,text=>showError("uploadStatus",text));
 });
 // A file dropped anywhere else would make the browser open it and leave the room
 // (#3367). Keep the page, and send joined guests' files to the Up Next review.
