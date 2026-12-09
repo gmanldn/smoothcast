@@ -30,6 +30,8 @@ CHUNK = 64 * 1024
 MAX_STREAMS = 8
 MAX_TRANSCODES = 2
 MAX_START_SECONDS = 24 * 60 * 60
+# Shared browser H.264 geometry: even dimensions, capped width, preserved display ratio.
+BROWSER_VIDEO_SCALE = "scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'"
 _RANGE = re.compile(r"^bytes=(\d{0,18})-(\d{0,18})$")
 _streams = threading.BoundedSemaphore(MAX_STREAMS)
 _transcodes = threading.BoundedSemaphore(MAX_TRANSCODES)
@@ -190,7 +192,7 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]
         command += [
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-vf", "scale='min(1280,iw)':-2", "-profile:v", "main",
+            "-vf", BROWSER_VIDEO_SCALE, "-profile:v", "main",
             "-c:a", "aac", "-ac", "2", "-b:a", "160k",
         ]
     else:
