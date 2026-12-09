@@ -212,3 +212,68 @@ def test_flat_update_automatically_recovers_proof_and_requests_one_safe_restart(
         assert runner.check()["state"] == "restarting"
     assert exits == [TIP] and len(exports) == 1
     assert version.RUNNING_REVISION == OLD  # only the supervisor may activate
+
+
+@pytest.mark.parametrize("proof", [True, False, None])
+@pytest.mark.parametrize("busy", [True, False])
+def test_failed_settlement_cannot_strand_independently_proven_restart(
+        monkeypatch, proof, busy):
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "core"})
+    proofs, claims, exits, prepared = [], [], [], []
+    activity = [busy]
+
+    def settle(_tip):
+        raise OSError("settlement read temporarily unavailable")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: activity[0],
+        baseline=lambda: OLD, settle=settle,
+        restart_required=lambda tip: proofs.append(tip) or proof,
+        prepare=lambda tip: prepared.append(tip) or True,
+        bounce=lambda tip: claims.append(tip) or True,
+        quit_app=lambda: exits.append(TIP))
+    runner.check()
+    assert proofs == [TIP]
+    expected = [TIP] if proof is True and not busy else []
+    assert claims == exits == prepared == expected
+    if busy:
+        activity[0] = False
+        runner.check()
+        expected = [TIP] if proof is True else []
+        assert claims == exits == prepared == expected
+    if proof is not True:
+        assert runner.snapshot()["bounce_blocked"] == "restart_unproven"
+
+
+def test_failed_settlement_cannot_authorise_restart_without_independent_proof(monkeypatch):
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "core"})
+
+    def settle(_tip):
+        raise OSError("settlement unavailable")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: False,
+        settle=settle, bounce=lambda _: pytest.fail("no independent proof"),
+        quit_app=lambda: pytest.fail("no independent proof"))
+    assert runner.check()["bounce_blocked"] == "restart_unproven"
+
+
+def test_failed_settlement_rechecks_candidate_before_proof(monkeypatch):
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "core"})
+
+    def settle(_tip):
+        inner.tip = OLD
+        raise OSError("candidate changed")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: False, settle=settle,
+        restart_required=lambda _: pytest.fail("candidate changed"),
+        bounce=lambda _: pytest.fail("candidate changed"),
+        quit_app=lambda: pytest.fail("candidate changed"))
+    assert runner.check()["bounce_blocked"] == "candidate_changed"
