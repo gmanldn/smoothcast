@@ -7,6 +7,8 @@ There is intentionally **no root `IMPROVEMENTS.md`**.
 
 ## Fast agent path — live claims before work
 
+The 2.7.0 release freeze (#4787) overrides ordinary backlog ordering. Work only on proven release blockers, critical security/data-loss or minimal release/coordinator changes until exact 2.7.0 is qualified and promoted.
+
 GitHub Issues are authoritative; see the one-screen
 [coordinator guide](COORDINATION.md). Agents should **finish**, not just claim
 tickets. Use the small-ticket/near-complete lanes first after P0 safety issues.
@@ -21,13 +23,11 @@ python3 scripts/agent.py finish --done "what landed" --next "remaining acceptanc
     --verification "actual targeted checks" --checklist "acceptance evidence" --close
 ```
 
-`ship` pushes only the ticket branch and requests automatic merge into `develop`;
-agents never push ticket code to `develop` directly. `--skip-checks` skips
+`ship` pushes only the source ticket branch and hands off a PR targeting `develop` to the serial coordinator using `sc-integration-ready`; agents never push ticket code to `develop` directly or independently merge. `--skip-checks` skips
 optional local tests, **not** claim or version integrity checks; record skipped
 checks as UNVERIFIED and never claim unrun tests passed.
 
-Every ticket PR allocates exactly one source-bound PATCH in its final
-version-only commit through `ship`; never edit the tracked changelog in a
+The serial coordinator allocates exactly one source-bound PATCH in the final version-only commit for each integrated ticket; never edit the tracked changelog in a
 ticket PR. Generate the changelog on demand. MINOR and MAJOR remain owner-directed. The exact development identity
 is also the Git SHA (`smoothcast --build-id`); `main` remains entirely
 owner-controlled. A repository ruleset requires PRs for `develop` updates; raw
