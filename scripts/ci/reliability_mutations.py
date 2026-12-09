@@ -6,6 +6,7 @@ This is a bounded diagnostic, not a substitute for exact-SHA qualification.
 """
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -41,7 +42,34 @@ MUTATIONS = (
              "return next(iter(urls)) if len(urls) == 1 else None",
              "return next(iter(urls)) if urls else None",
              "tests/test_portal_catalogue_art.py::test_almost_famous_bare_title_art_and_runtime_use_unique_release"),
+    Mutation("runway-ignore-cold-evidence", "src/stream_runway.py",
+             "if warm is not True or any(", "if any(",
+             "tests/test_stream_runway.py::test_unproven_evidence_is_unknown"),
+    Mutation("runway-faster-leg", "src/stream_runway.py",
+             "min(source_bps, target_bps)", "max(source_bps, target_bps)",
+             "tests/test_stream_runway.py::test_measured_bottleneck"),
+    Mutation("runway-round-down", "src/stream_runway.py",
+             "(size_bytes * shortfall + bitrate_bps - 1)", "(size_bytes * shortfall)",
+             "tests/test_stream_runway.py::test_round_up_without_float_loss"),
+    Mutation("update-unknown-local-idle", "src/update_admission.py",
+             "busy() is False", "not busy()",
+             "tests/test_update_admission.py::test_only_explicit_false_allows_idle_reservation"),
+    Mutation("update-unknown-peer-idle", "src/update_admission.py",
+             "probe() is False", "not probe()",
+             "tests/test_update_admission.py::test_only_explicit_false_allows_idle_reservation"),
 )
+
+
+def select_mutations(names):
+    """Explicit names only; default to the entire curated catalogue."""
+    catalogue = {mutation.name: mutation for mutation in MUTATIONS}
+    if len(catalogue) != len(MUTATIONS):
+        raise ValueError("duplicate mutation name in catalogue")
+    if not names:
+        return MUTATIONS
+    if len(set(names)) != len(names) or any(name not in catalogue for name in names):
+        raise ValueError("unknown or duplicate mutation selection")
+    return tuple(catalogue[name] for name in names)
 
 
 def mutated(source: str, mutation: Mutation) -> str:
@@ -52,12 +80,21 @@ def mutated(source: str, mutation: Mutation) -> str:
     return result
 
 
-def evidence(report: Path) -> dict[tuple[str, str], str]:
+def evidence(report: Path, selector: str | None = None) -> dict[tuple[str, str], str]:
     """Only complete, distinct test cases count. A broken test is not a kill."""
     root = ET.parse(report).getroot()
     cases = {}
+    if selector is not None:
+        path, separator, function = selector.partition("::")
+        if not separator or not function.isidentifier() or not path.startswith("tests/"):
+            raise ValueError("expected a specific test function selector")
+        module = Path(path).with_suffix("")
+        classes = {".".join(module.parts), module.name}
     for case in root.iter("testcase"):
         key = (case.attrib["classname"], case.attrib["name"])
+        if selector is not None and (key[0] not in classes or not (
+                key[1] == function or key[1].startswith(function + "[") and key[1].endswith("]"))):
+            raise ValueError("report contains an unselected test case")
         if key in cases:
             raise ValueError("duplicate case")
         outcomes = [child for child in case if child.tag in {"failure", "error", "skipped"}]
@@ -95,10 +132,12 @@ def _pytest(tree, test, report):
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-o", "addopts=", "-q", test,
          "--junitxml", str(report)], cwd=tree, env=env, timeout=180, check=False)
-    return proc.returncode, evidence(report)
+    return proc.returncode, evidence(report, test)
 
 
-def run(root: Path) -> int:
+def run(root: Path, mutations=MUTATIONS) -> int:
+    if not mutations or len({m.name for m in mutations}) != len(mutations):
+        raise ValueError("expected nonempty unique mutations")
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     print(f"Mutation source: {sha}", flush=True)
     with tempfile.TemporaryDirectory(prefix="smoothcast-mutation-") as tmp:
@@ -108,10 +147,12 @@ def run(root: Path) -> int:
                        cwd=root, check=True, timeout=120)
         results = {}
         try:
-            for mutation in MUTATIONS:
+            for mutation in mutations:
+                print(f"{mutation.name}: {mutation.test}", flush=True)
                 path = tree / mutation.path
-                original = path.read_bytes()
+                original = None
                 try:
+                    original = path.read_bytes()
                     source = mutated(original.decode("utf-8"), mutation)
                     baseline_code, baseline = _pytest(tree, mutation.test, scratch / "baseline.xml")
                     if baseline_code != 0 or set(baseline.values()) != {"passed"}:
@@ -124,17 +165,25 @@ def run(root: Path) -> int:
                     print(f"{mutation.name}: invalid evidence: {exc}", flush=True)
                     results[mutation.name] = "invalid"
                 finally:
-                    path.write_bytes(original)
+                    if original is not None:
+                        path.write_bytes(original)
                     for report in ("baseline.xml", "mutant.xml"):
                         (scratch / report).unlink(missing_ok=True)
             for name, result in results.items():
                 print(f"{name}: {result}")
-            print(f"Mutation score: {sum(v == 'killed' for v in results.values())}/{len(MUTATIONS)}")
-            return 0 if len(results) == len(MUTATIONS) and all(v == "killed" for v in results.values()) else 1
+            print(f"Mutation score: {sum(v == 'killed' for v in results.values())}/{len(mutations)}")
+            return 0 if len(results) == len(mutations) and all(v == "killed" for v in results.values()) else 1
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(tree)],
                            cwd=root, check=True, timeout=120)
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(Path(__file__).resolve().parents[2]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", action="append", help="Exact mutation name; repeat for a subset")
+    args = parser.parse_args()
+    try:
+        selected = select_mutations(args.only)
+    except ValueError as exc:
+        parser.error(str(exc))
+    raise SystemExit(run(Path(__file__).resolve().parents[2], selected))
