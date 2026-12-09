@@ -5,8 +5,17 @@
 Owner directive (24 November 2026): user experience is paramount. Sophisticated
 plumbing must remain elegant, fast and largely invisible to the user.
 
-- **One clear journey:** discover or join, choose media, choose a receiver, then
-  play or queue. Make shared Up Next prominent, including contributor, actual
+- **Flagship Live experience (owner, 9 December 2026):** Live is the first
+  impression for new users and a primary product-quality acceptance surface.
+  Prefer one intuitive media-first journey, unmistakably distinct local and
+  device playback actions, compact title and timeline, and progressive
+  disclosure of specialist controls. A TV is optional for local playback.
+  Never claim a selected device is ready without evidence. Preserve keyboard
+  access, useful focus order, touch targets and compact narrow-screen layouts;
+  test real first-run, idle, playing, buffering and recovery states. Cosmetic
+  polish must not undermine playback continuity or explicit device consent.
+- **One clear journey:** discover or join, choose media, then play locally,
+  choose a receiver for device playback, or queue. Make shared Up Next prominent, including contributor, actual
   selected target and waiting items. Keep Settings and Live accessible even
   without a mesh; place idle diagnostics behind disclosure, not in the happy path.
 - **Automatic plumbing:** use the existing discovery, queue, transfer, dependency
