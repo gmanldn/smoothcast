@@ -123,10 +123,14 @@ def source_revision() -> str:
     revision = _run([git, "-C", str(ROOT), "rev-parse", "--verify", "HEAD"]).stdout.strip()
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise BuildError(f"cannot resolve the source commit (got {revision!r})")
-    dirty = _run([git, "-C", str(ROOT), "status", "--porcelain",
-                  "--untracked-files=no"]).stdout.strip()
+    dirty = _run([git, "-C", str(ROOT), "-c", "core.quotePath=true", "status",
+                  "--porcelain=v1", "--untracked-files=no"]).stdout.splitlines()
     if dirty:
-        raise BuildError("tracked files are modified; commit them before building an MSI")
+        # Report bounded repository-relative status records, never file contents.
+        details = "; ".join(line[:160] for line in dirty[:10])
+        if len(dirty) > 10:
+            details += f"; {len(dirty) - 10} more"
+        raise BuildError(f"tracked files are modified; commit them before building an MSI ({details})")
     return revision
 
 
