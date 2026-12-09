@@ -67,6 +67,14 @@ def test_keyboard_reorder_keeps_focus_announces_and_every_client_converges():
                 _open(guest)
             layout = ann.page.evaluate(LAYOUT)
             assert layout == {"sideways": 0, "small": [], "clipped": []}, layout
+            # Preserve the existing phone transfer-detail layout independently
+            # of the new add-media toolbar.
+            row = ann.page.locator("#queue .queue-item:not(.pinned)").first
+            row.hover()
+            facts = row.locator(".queue-facts")
+            assert facts.count() == 1
+            columns = facts.evaluate("e => getComputedStyle(e).gridTemplateColumns.split(' ').length")
+            assert columns == 2
 
             first = ann.page.get_by_role("button", name=f"Move {SHOWN[0]} earlier in Up Next")
             assert first.is_disabled(), "the first row cannot move earlier"
