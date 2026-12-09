@@ -74,7 +74,7 @@ now+=1000;tick();assert.equal(unknown.children[2].value,30);
 assert.match(unknown.children[3].textContent,/Awaiting fresh report/);
 // A valid observation begins a bounded estimate without rebuilding the row.
 show(sample);assert.equal(rows()[1],unknown);
-now+=29999;tick();assert.equal(unknown.children[2].value,59.999);
+now+=29999;tick();assert.ok(Math.abs(unknown.children[2].value-59.999)<1e-9);
 assert.doesNotMatch(unknown.children[3].textContent,/Awaiting fresh report/);
 now+=1;tick();assert.equal(unknown.children[2].value,60);
 assert.match(unknown.children[3].textContent,/Awaiting fresh report/);
