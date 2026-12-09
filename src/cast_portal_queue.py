@@ -50,6 +50,18 @@ def up_next_title(path, media: object | None, name: str | None) -> str:
     raw = name.strip() if isinstance(name, str) and name.strip() else pathlib.Path(path).name
     return queue_metadata.media_title(path, media, fallback=media_names.clean_title(raw))
 
+def require_cast_target(host, payload: dict) -> None:
+    """An authenticated manual LOAD must match the receiver the user approved."""
+    if "_portal_auth_key" not in payload and "cast_target" not in payload:
+        return  # internal/native callers retain their own consent contracts
+    target = payload.get("cast_target")
+    if (not isinstance(target, str) or len(target) != 64
+            or any(c not in "0123456789abcdef" for c in target)):
+        raise PortalRequestError(409, "Confirm Play to Device before starting playback.")
+    if host._portal_upload_target()["target_id"] != target:
+        raise PortalRequestError(409, "The playback device changed. Confirm Play to Device again.")
+
+
 class PortalQueueController:
     """Composition replacement for PortalQueueMixin (#691); all state stays on the window."""
 
@@ -477,6 +489,7 @@ class PortalQueueController:
                 return f"Queued next {source}." if source else "Queued next."
             return f"Added to the queue {source}." if source else "Added to the queue."
         if operation == "play_key":
+            require_cast_target(w, payload)
             # Play a library search result now (#414): enqueue the validated
             # local path, then start that exact item. Remote-only results are
             # not playable yet; they must never be reported as started.
@@ -508,6 +521,7 @@ class PortalQueueController:
                 return ALREADY_PLAYING
             if w.busy:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
+            require_cast_target(w, payload)
             reason = w._cast_path(pathlib.Path(w.queue[index]), 0.0)
             if reason is not None:
                 raise PortalRequestError(409, reason)
