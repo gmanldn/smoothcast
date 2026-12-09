@@ -1591,11 +1591,19 @@ class UploadManager:
                 if upload.received > upload.committed:
                     fd = os.open(upload.partial_path,
                                  os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY)
+                    previous_committed = upload.committed
+                    previous_checkpoint = upload.last_checkpoint
                     try:
                         os.fsync(fd)
                         upload.committed = upload.received
                         upload.last_checkpoint = self._clock()
                         self._write_metadata(upload)
+                    except BaseException:  # noqa: BLE001 - restore checkpoint then re-raise
+                        # Bytes remain available for retry. Even an ambiguous
+                        # sidecar rename must not let this process skip the next sync.
+                        upload.committed = previous_committed
+                        upload.last_checkpoint = previous_checkpoint
+                        raise
                     finally:
                         os.close(fd)
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY
