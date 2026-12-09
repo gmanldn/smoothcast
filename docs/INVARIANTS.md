@@ -24,7 +24,10 @@ Add a new row and guarding pytest test **together** when introducing a new
 documented safety invariant, then annotate its architecture section with
 `<!-- invariant: INV-nnn -->` and its test docstring with `INV-nnn:`.
 Broken owner paths, node IDs, assertion bodies, missing or orphaned IDs, and
-unlinked architecture markers fail the CI gate. Run the named tests as part of
+unlinked architecture markers fail the CI gate. Under [Granite 1](GRANITE_1.md),
+literal-only assertions and explicitly disabled registered guards also fail.
+The static checker is not proof of execution; indirect skips, alias marks and
+semantic test weakness require actual run evidence and mutation testing. Run the named tests as part of
 the complete headless pytest suite; a surviving name alone is not evidence
 of a passing test. For relevant source paths, `agent_context.py route`
 includes the corresponding invariant identifiers.
