@@ -596,3 +596,17 @@ def test_darling_title_quality_tags_preserve_catalogue_identity():
         "metadataType": 1, "releaseDate": "1965-01-01"}}) == ("film", "darling", 1965, 0)
     assert external_title_query({"title": "Darling [Extended] [1080p]"}) is None
     assert external_title_query({"title": "Darling (Another Title)"}) != ("programme", "darling", 0, 0)
+
+
+def test_bare_title_parser_is_total_and_preserves_malformed_or_unknown_tags():
+    from playback_state import external_title_query
+
+    for title in ("Darling", "Darling [1080p]", "Darling (BluRay) [x264]",
+                  "Darling.[2160p].WEB-DL.mkv"):
+        assert external_title_query({"title": title}) == ("programme", "darling", 0, 0)
+    for title in ("Darling [1080p)", "Darling (1080p]", "Darling [Unknown Tag]"):
+        assert external_title_query({"title": title}) != ("programme", "darling", 0, 0)
+    assert external_title_query({"title": "Never Gonna Give You Up"}) == (
+        "programme", "never gonna give you up", 0, 0)
+    assert external_title_query({"title": "Darling.1965.1080p.BluRay.x264.YIFY.mp4"}) == (
+        "film", "darling", 1965, 0)
