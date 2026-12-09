@@ -330,3 +330,71 @@ def test_documented_film_art_survives_tv_catalogue_outage(failure):
     assert art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: False) == CANON
     assert art.catalogue_url(("programme", "unverified title", 0, 0), fetch, lambda: False) is None
     assert art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: True) is None
+
+@pytest.mark.parametrize("age", [0, 86399, 86400, 86401, -1])
+def test_bare_art_cache_freshness_and_ambiguity_after_restart(tmp_path, monkeypatch, age):
+    import os
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    query = ("programme", "almost famous", 0, 0)
+    movie = {**row(), "trackName": "Almost Famous", "releaseDate": "2000-09-13",
+             "trackTimeMillis": 7320000}
+    calls = []
+
+    def unique(url):
+        return [] if "tvmaze.com" in url else {"results": [movie]}
+
+    def ambiguous(url):
+        calls.append(url)
+        return [] if "tvmaze.com" in url else {"results": [
+            movie, {**movie, "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")}]}
+
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=unique, fetch_image=lambda _: JPEG) == pc.Art(JPEG, "image/jpeg")
+    entry, = tmp_path.glob("*.art")
+    # A fixed wall clock and explicit on-disk timestamp avoid sleeps/flakes.
+    now = 1_800_000_000
+    os.utime(entry, (now - age, now - age))
+    monkeypatch.setattr(art.time, "time", lambda: now)
+    result = art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                         fetch=ambiguous, fetch_image=lambda _: pytest.fail("ambiguous artwork"))
+    if 0 <= age < 86400:
+        assert result == pc.Art(JPEG, "image/jpeg") and not calls
+    else:
+        assert result is None and len(calls) == 2
+
+
+def test_corrupt_catalogue_art_is_never_returned_and_recovery_is_persistent(tmp_path, monkeypatch):
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    fetch = lambda _: {"results": [row()]}  # noqa: E731
+    assert art.resolve(FILM, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=lambda _: JPEG) == pc.Art(JPEG, "image/jpeg")
+    entry, = tmp_path.glob("*.art")
+    entry.write_bytes(b"torn invalid image")
+    assert art.resolve(FILM, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=lambda _: None) is None
+    replacement = b"\xff\xd8\xffreplacement\xff\xd9"
+    assert art.resolve(FILM, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=lambda _: replacement) == pc.Art(replacement, "image/jpeg")
+    assert art.resolve(FILM, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=lambda _: pytest.fail("cache miss"),
+                       fetch_image=lambda _: pytest.fail("cache miss")) == pc.Art(replacement, "image/jpeg")
+
+
+def test_cancelled_catalogue_fetch_never_publishes_positive_cache(tmp_path, monkeypatch):
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    stopped = []
+
+    def image(_url):
+        stopped.append(True)
+        return JPEG
+
+    assert art.resolve(FILM, None, lambda: bool(stopped), cache=PreparedCoverCache(tmp_path),
+                       fetch=lambda _: {"results": [row()]}, fetch_image=image) is None
+    assert not list(tmp_path.glob("*.art"))
+
