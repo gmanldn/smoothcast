@@ -2456,7 +2456,7 @@ def _demo_badge() -> str:
         return ""
     return ('<span class="sc-demo" role="status" aria-label="Demo mode: no real receivers" '
             'style="font-size:.74rem;font-weight:700;letter-spacing:.06em;color:#fff;'
-            'background:#b45309;border-radius:999px;padding:2px 9px;margin-left:6px">DEMO</span>')
+            'background:#b45309;border-radius:var(--sc-radius-pill);padding:2px 9px;margin-left:6px">DEMO</span>')
 
 
 _NODES_HTML = r"""<!doctype html>
@@ -2465,22 +2465,22 @@ _NODES_HTML = r"""<!doctype html>
 <style>/*TOKENS*/
 :root{font:16px ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
-.update-btn{margin-left:auto;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid var(--accent);background:var(--bg);color:var(--accent);font-weight:750;cursor:pointer}.update-btn:disabled{opacity:.7;cursor:progress}
-.app-bar{position:sticky;top:0;display:flex;align-items:center;gap:12px;height:64px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--bg)}
-.home-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px 0 13px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none}
+.update-btn{margin-left:auto;min-height:44px;padding:0 var(--sc-space-lg);border-radius:var(--sc-radius-pill);border:2px solid var(--accent);background:var(--bg);color:var(--accent);font-weight:750;cursor:pointer}.update-btn:disabled{opacity:.7;cursor:progress}
+.app-bar{position:sticky;top:0;display:flex;align-items:center;gap:var(--sc-space-md);height:64px;padding:0 var(--sc-space-lg);border-bottom:1px solid var(--line);background:var(--bg)}
+.home-btn{display:inline-flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;padding:0 18px 0 13px;border-radius:var(--sc-radius-pill);background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none}
 .home-btn svg{width:22px;height:22px;fill:currentColor}
 .app-bar strong{font-size:1.2rem;letter-spacing:-.02em;font-weight:800}
 .nodes-mark{display:grid;place-items:center;width:38px;height:38px;flex:none;background:var(--media-surface);border-radius:var(--sc-radius-sm)}
 .nodes-mark svg{width:28px;height:28px}
 @media(max-width:360px){.nodes-mark{display:none}}
-.sc-version{font-size:.74rem;font-weight:650;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:normal;line-height:1.2;text-align:center}
-main{max-width:640px;margin:auto;padding:24px 16px}
-h1{font-size:clamp(1.5rem,5vw,2rem);letter-spacing:-.025em;margin:8px 0}p{color:var(--muted);line-height:1.5}
+.sc-version{font-size:.74rem;font-weight:650;color:var(--muted);border:1px solid var(--line);border-radius:var(--sc-radius-pill);padding:2px var(--sc-space-sm);white-space:normal;line-height:1.2;text-align:center}
+main{max-width:640px;margin:auto;padding:24px var(--sc-space-lg)}
+h1{font-size:clamp(1.5rem,5vw,2rem);letter-spacing:-.025em;margin:var(--sc-space-sm) 0}p{color:var(--muted);line-height:1.5}
 ul{list-style:none;padding:0;display:grid;gap:10px}
-li a{display:flex;align-items:center;min-height:56px;padding:0 18px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--text);font-weight:650;text-decoration:none;overflow-wrap:anywhere}
+li a{display:flex;align-items:center;min-height:56px;padding:0 18px;border-radius:var(--sc-radius-md);border:1px solid var(--line);background:var(--card);color:var(--text);font-weight:650;text-decoration:none;overflow-wrap:anywhere}
 li a:hover{border-color:var(--accent)}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-@media(max-width:560px){.app-bar{gap:8px;padding:0 12px}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
+@media(max-width:560px){.app-bar{gap:var(--sc-space-sm);padding:0 var(--sc-space-md)}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
 @media(forced-colors:active){.home-btn{border:2px solid ButtonText}}
 </style></head><body>
 <header class="app-bar"><span class="nodes-mark" aria-hidden="true">__SC_NODES_BRAND__</span><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
