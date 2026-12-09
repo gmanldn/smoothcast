@@ -610,7 +610,13 @@ def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
     def command(method, wire, *args):
         before = len(service.calls(wire))
         request(f"{player}.{method}", *args)
-        assert until(lambda: len(service.calls(wire)) > before, TRANSPORT_WAIT), f"no receiver {wire}"
+        if not until(lambda: len(service.calls(wire)) > before, TRANSPORT_WAIT):
+            try:
+                bus_status = property_value("PlaybackStatus").strip()
+            except (AssertionError, OSError, subprocess.SubprocessError) as exc:
+                bus_status = f"unavailable ({type(exc).__name__})"
+            pytest.fail(f"MPRIS {method}: no receiver {wire}; bus state: {bus_status}\n"
+                        + service.failure())
 
     service.receiver.slow_segments(30)
     assert service.play(service.media[0])["accepted"] is True
