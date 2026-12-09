@@ -1434,6 +1434,37 @@ function renderStreamHealth(measured){
   monitorText("healthSegments",segments?h.segments_ok+" served / "+h.segments_failed+" failed":missing);
   monitorText("healthRecoveries",count(h.recoveries)?String(h.recoveries):missing);
 }
+// #5042: master output levels for the Live pane, straight from the room status
+// feed (no extra polling). The server holds the peaks and the clip latch, so the
+// client only paints; a null payload means "metering unavailable", never a fake
+// level. Levels are dBFS clamped into [floor, 0] and mapped to a percentage.
+function meterPercent(value,floor){
+  if(typeof value!=="number"||!Number.isFinite(value))return null;
+  const low=typeof floor==="number"&&Number.isFinite(floor)?floor:-60;
+  const clamped=Math.max(low,Math.min(0,value));
+  return Math.round((clamped-low)/(0-low)*100);
+}
+function meterPaint(id,percent){
+  const el=$(id);if(!el)return;
+  el.style.setProperty("--level",percent===null?"0%":percent+"%");
+  el.style.setProperty("--peak",percent===null?"0%":percent+"%");
+  el.classList.toggle("live",percent!==null);
+}
+function renderLevels(levels){
+  const box=$("masterLevels");if(!box)return;
+  const l=levels&&typeof levels==="object"?levels:null;
+  const floor=l?l.floor:null;
+  const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
+  const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
+  box.hidden=false;
+  meterPaint("levelsL",left);meterPaint("levelsR",right);
+  meterPaint("levelsPeakL",peakLeft);meterPaint("levelsPeakR",peakRight);
+  const clip=$("levelsClip");if(clip)clip.hidden=!(l&&l.clip);
+  box.classList.toggle("clipping",!!(l&&l.clip));
+  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
+  monitorText("levelsText",l?"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+}
+
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
@@ -1486,6 +1517,7 @@ function applyStatus(d){
     // The Live card reads the normalised view (EXTERNAL casts included); queue, room, mesh and screens read the raw snapshot.
     const s=liveView(raw);
     renderStreamHealth(s.stream_health);
+    renderLevels(s.levels);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
