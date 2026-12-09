@@ -435,6 +435,7 @@ py-modules = [
     "portal_pwa",
     "portal_queue_http",
     "portal_receiver_diagnostics",
+    "portal_reduce_motion",
     "portal_room",
     "portal_room_access",
     "portal_room_core",

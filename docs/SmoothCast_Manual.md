@@ -86,7 +86,7 @@ Sources: docs/LAN_PORTAL.md; docs/PRODUCT.md; src/portal.py; src/portal_room.py
 
 ![The web room on a phone](manual/phone.jpg)
 
-The room is one page, served by the host with no external assets, and is now the primary way to use SmoothCast; the desktop window is legacy, laid out in one column on a phone and as a two-column workspace on larger screens. It follows your light or dark preference and honours high-contrast and reduced-motion settings.
+The room is one page, served by the host with no external assets, and is now the primary way to use SmoothCast; the desktop window is legacy, laid out in one column on a phone and as a two-column workspace on larger screens. It follows your light or dark preference and honours high-contrast and reduced-motion settings. If you cannot change the reduced-motion setting on your device, Settings → **This browser only** has a **Reduce motion** toggle that calms the splash, level meters and playhead in that browser only.
 
 | Pane | What it is for |
 | --- | --- |
