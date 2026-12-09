@@ -63,6 +63,8 @@ _UPLOAD_STEM = re.compile(r"[A-Za-z0-9_-]{32}")
 _UPLOAD_META_SUFFIX = ".upload.json"
 _UPLOAD_META_VERSION = 1
 _STORAGE_META_VERSION = 2  # old readers must not recover this as a queue upload
+_STORAGE_META_SUFFIX = ".storage.json"
+_STORAGE_PARTIAL_SUFFIX = ".storage-partial"
 
 
 ANNOUNCE_TTL_SECONDS = 15 * 60
@@ -576,8 +578,13 @@ class UploadManager:
             return None
         return frozenset({path.stem})
 
-    def _metadata_path(self, upload_id: str) -> Path:
-        return self.root / f"{upload_id}{_UPLOAD_META_SUFFIX}"
+    def _metadata_path(self, upload_id: str, *, storage_only: bool = False) -> Path:
+        suffix = _STORAGE_META_SUFFIX if storage_only else _UPLOAD_META_SUFFIX
+        return self.root / f"{upload_id}{suffix}"
+
+    def _partial_path(self, upload_id: str, *, storage_only: bool = False) -> Path:
+        suffix = _STORAGE_PARTIAL_SUFFIX if storage_only else ".partial"
+        return self.root / f"{upload_id}{suffix}"
 
     def _sync_directory(self) -> None:
         if os.name == "nt":
@@ -589,9 +596,12 @@ class UploadManager:
             os.close(fd)
 
     def _remove_metadata(self, upload_id: str) -> None:
-        paths_ = [self._metadata_path(upload_id), self.root / f".{upload_id}.upload.tmp"]
+        paths_ = [self._metadata_path(upload_id),
+                  self._metadata_path(upload_id, storage_only=True),
+                  self.root / f".{upload_id}.upload.tmp"]
         try:
-            paths_.extend(self.root.glob(f".{upload_id}{_UPLOAD_META_SUFFIX}-*.tmp"))
+            for suffix in (_UPLOAD_META_SUFFIX, _STORAGE_META_SUFFIX):
+                paths_.extend(self.root.glob(f".{upload_id}{suffix}-*.tmp"))
         except OSError:
             pass
         for path in paths_:
@@ -627,22 +637,27 @@ class UploadManager:
             metadata["content"] = {"sha256": upload.media_digest,
                                    "stat": list(upload.verified_stat)}
         raw = json.dumps(metadata, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-        store.replace_bytes(self._metadata_path(upload.upload_id), raw)
+        store.replace_bytes(self._metadata_path(upload.upload_id, storage_only=upload.storage_only), raw)
         self._sync_directory()
 
     def _recover_uploads(self) -> None:
         """Recover uploads at their durable checkpoint without replaying playback intent."""
         try:
             for temp in (*self.root.glob(".*.upload.tmp"),
-                         *self.root.glob(f".*{_UPLOAD_META_SUFFIX}-*.tmp")):
+                         *self.root.glob(f".*{_UPLOAD_META_SUFFIX}-*.tmp"),
+                         *self.root.glob(f".*{_STORAGE_META_SUFFIX}-*.tmp")):
                 if temp.is_symlink() or temp.is_file():
                     temp.unlink(missing_ok=True)
-            metadata_paths = tuple(self.root.glob(f"*{_UPLOAD_META_SUFFIX}"))
+            metadata_paths = tuple((path, suffix)
+                                   for suffix in (_UPLOAD_META_SUFFIX, _STORAGE_META_SUFFIX)
+                                   for path in self.root.glob(f"*{suffix}"))
         except OSError:
             return
         now = self._clock()
-        for meta_path in metadata_paths:
-            upload_id = meta_path.name[:-len(_UPLOAD_META_SUFFIX)]
+        for meta_path, meta_suffix in metadata_paths:
+            upload_id = meta_path.name[:-len(meta_suffix)]
+            storage_only = meta_suffix == _STORAGE_META_SUFFIX
+            expected_version = _STORAGE_META_VERSION if storage_only else _UPLOAD_META_VERSION
             if not _UPLOAD_ID.fullmatch(upload_id):
                 continue
             examined = None
@@ -653,7 +668,7 @@ class UploadManager:
                         or meta_info.st_size > 4096):
                     raise ValueError("unsafe upload metadata")
                 data = json.loads(meta_path.read_text(encoding="utf-8"))
-                if (not isinstance(data, dict) or data.get("version") not in {_UPLOAD_META_VERSION, _STORAGE_META_VERSION}
+                if (not isinstance(data, dict) or data.get("version") != expected_version
                         or data.get("id") != upload_id
                         or not isinstance(data.get("owner"), str)
                         or not re.fullmatch(r"[0-9a-f]{64}", data["owner"])):
@@ -675,7 +690,6 @@ class UploadManager:
                         or type(data.get("audio_only")) is not bool
                         or data.get("audio_only") != audio_only):
                     raise ValueError("invalid upload metadata fields")
-                storage_only = data["version"] == _STORAGE_META_VERSION
                 stored = data.get("stored", False)
                 expected = data.get("expected_sha256")
                 if (storage_only and (not isinstance(expected, str)
@@ -690,7 +704,7 @@ class UploadManager:
                 if "accepted_queue" in data:
                     if type(accepted) is not bool or committed != size:
                         raise ValueError("invalid delivery receipt")
-                partial = self.root / f"{upload_id}.partial"
+                partial = self._partial_path(upload_id, storage_only=storage_only)
                 if accepted is not None or stored:
                     # A receipt records historical acceptance, not live playback.
                     # Keep its identity separate from resumable partial slots.
@@ -982,7 +996,7 @@ class UploadManager:
 
     def _remove_expired_partials(self, pinned: frozenset[str] = frozenset()) -> None:
         cutoff = self._clock() - PARTIAL_TTL_SECONDS
-        for path in self.root.glob("*.partial"):
+        for path in (*self.root.glob("*.partial"), *self.root.glob(f"*{_STORAGE_PARTIAL_SUFFIX}")):
             if path.stem in pinned:
                 continue
             upload = self._uploads.get(path.stem)
@@ -1078,7 +1092,14 @@ class UploadManager:
                 raise UploadError(507, "Not enough free space to receive this file", code="upload.disk_full")
             for _ in range(4):
                 upload_id = secrets.token_urlsafe(24)
-                partial = self.root / f"{upload_id}.partial"
+                # Both namespaces share the final catalogue identity. Never reserve
+                # an ID already represented in either one.
+                if (upload_id in self._uploads or self._metadata_path(upload_id).exists()
+                        or self._metadata_path(upload_id, storage_only=True).exists()
+                        or self._partial_path(upload_id, storage_only=not storage_only).exists()
+                        or (self.root / f"{upload_id}{suffix}").exists()):
+                    continue
+                partial = self._partial_path(upload_id, storage_only=storage_only)
                 try:
                     fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                                  | getattr(os, "O_NOFOLLOW", 0) | _O_BINARY, 0o600)
