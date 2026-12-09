@@ -6,15 +6,17 @@ GNOME dock pins, discover/control the user's TV, or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
 
-**Owner policy (28 Nov 2026):** lazy scheduling, not coverage or evidence.
-Link behavioural changes to regression assertions (ideally red then green) and
-run available headless checks before a PR or record UNVERIFIED. Ticket PRs may
-merge without remote CI or hardware; merge is not qualification or acceptance.
-Each ticket PR allocates one source-bound PATCH; the changelog is generated on
-demand. Full regression is required for a MINOR/MAJOR transition since the last
-qualified ancestor, even when a later PATCH supersedes a pending run. Proven
-baseline failures stay recorded but do not block unrelated integration;
-new/unclassified and mandatory integrity failures block checked shipments.
+**Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
+Link behaviour to regressions (ideally red then green); run headless or record
+UNVERIFIED. PR integration is not qualification. One source-bound PATCH per
+ticket; on-demand changelog. MINOR/MAJOR need full regression cumulatively
+since last qualified ancestor, even after superseding PATCHes. Proven baseline
+red stays recorded; new/unclassified and mandatory failures block checked shipments.
+
+**Clean-install (#4595):** enforce the [owner contract](preferences.md#clean-install-and-restart-contract) in launcher/setup/update tests: verified fresh source,
+quiescence before locks, fresh same-SHA runtime, failure recovery, exact live
+SHA and scheduler restoration. Isolated Linux/macOS/Windows fixtures only;
+never clean the user's installation. Mocked evidence is not native proof.
 
 **Setup import boundary (#690):** run
 `python3 -m pytest -q tests/test_no_sys_path_hacks.py tests/test_auto_update.py`
@@ -31,16 +33,13 @@ pre-coalescing anchor) and skipped runs cannot hide transitions. A routine PATCH
 needs only the lightweight identity verdict; a cumulative MINOR/MAJOR transition
 requires all three SHA-bound JUnit verdicts plus Windows artifact qualification.
 The hosted portable suite runs without PyGObject on all three platforms and
-reports GTK-dependent skips with a reason. Optional isolated public GTK uses
-`SELFHOSTED_GTK=1`, never the private runner. Manual
+reports GTK-dependent skips with a reason; no GTK lane exists. Manual
 Verify, packaging, physical receivers and owner-only main integration are separate.
 
-Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation)
-for implemented tickets awaiting verification. `reconcile --check-tests` reuses
-exact-run JUnit and verifies named passing cases before closure. Link issue,
-paths, tests and results to the SHA; CI green alone is not acceptance. Missing,
-skipped, pending or failed qualification is not a pass. Preserve assertions and
-report platform gaps.
+Use the [lazy closure queue](workflow.md#lazy-test-to-close-reconciliation).
+`reconcile --check-tests` verifies named passing cases in exact-run JUnit.
+Link issue, paths, tests and SHA; CI green alone is not acceptance.
+Missing/skipped/pending/failed evidence is not a pass. Report platform gaps.
 
 When testing is requested, use the headless lanes (`scripts/ci/test_scope.py`):
 
@@ -72,12 +71,7 @@ their documented error; add each find as a regression.
 pins the immutable 40-character commit SHA with the upstream major as a comment
 (`# v4`). `tests/test_actions_sha_pinning.py` scans all workflows.
 
-**Fake receivers (#278):** `tests/fake_receivers.py` provides `FakeDlnaRenderer`
-(loopback HTTP/SOAP; `allow_loopback()`) and `FakeCast` (POSIX `catt` stand-in).
-Clock: `advance(seconds)`; script `fail`/`drop`/`go_offline`/`delay`; inspect
-`calls`. Six DLNA profiles and loopback-only `fetch_media()` cover token media.
-SSDP discovery uses loopback; CLI: `python3 tests/fake_receivers.py --help`. See
-the [profile guide](fake_receivers.md); device testing remains required.
+**Fake receivers (#278):** `tests/fake_receivers.py`: `FakeDlnaRenderer`, `FakeCast`, `allow_loopback`, `advance(seconds)`. Never real devices. [Harness](../TESTING.md#fake-receiver-test-harness).
 
 **Minimum FFmpeg (#242):** `ffmpeg_compat.require_supported_ffmpeg` runs a
 bounded, GTK-free `ffmpeg -version` check before a receiver is replaced;
@@ -108,36 +102,37 @@ muted media in `Gtk.Video` (play, seek, pause/resume, EOS, replay). They need
 Xvfb/xauth and private XDG state. Never run inside pytest or on the active
 desktop. Audible output and receiver handoff need device testing.
 
-**MAJOR-release browser gate (#2354, #2423):** a MAJOR version enters `main`
-only after `python3 scripts/ci/major_browser_smoke.py` prints PASS from a clean
-checkout of the exact SHA. It runs every existing real-browser suite
-(`SMOOTHCAST_BROWSER_SMOKE` opt-in: queue, refresh, screens, guest upload, live
-poster) plus `tests/test_major_browser_journeys*.py`, whose room builds on
-`PortalRig` (`tests/browser_journeys.py`). Missing Playwright/Chromium, zero
-tests or any skip is FAIL; a dirty tree or narrowed run is UNQUALIFIED (exit 3).
-Record the PASS line as `browser-journeys` evidence in
-[release qualification](../RELEASE_QUALIFICATION.md); it is mandatory only when
-MAJOR rises above `main`. Needs `python3 -m playwright install chromium`.
+**Release browser gate (#2354, #2423, #4377):** MAJOR and 2.7 releases need
+a clean exact-SHA PASS from `python3 scripts/ci/major_browser_smoke.py`.
+It runs all opt-in browser suites and journeys on loopback Chromium.
+Missing dependencies, zero cases or skips fail; dirty/narrowed runs are
+UNQUALIFIED. Install Chromium with `python3 -m playwright install chromium`.
+For 2.7 require strict Linux/macOS/Windows regressions, browser and simulated
+receiver evidence; no baseline-red or applicable skip qualifies. Record
+inapplicable or separately exercised tests with their reason/evidence.
+See [release flow](../RELEASE_FLOW.md). Physical hardware is separate (#208).
 
-**Real-device tests:** need an intentionally available receiver and clear scope.
-Never report Chromecast/DLNA, macOS or Windows native playback as verified from
-portable CI alone; check device ownership, playlist lifecycle, subtitles and
-error paths.
-
-Keep full failing logs, concise success output, reproducible commands and
-honest untested conditions.
+**Real-device tests:** intentionally available receiver and explicit scope only.
+Portable CI is not native playback evidence; verify ownership, playlist,
+subtitles and errors. Retain failing logs, reproducible commands and untested conditions.
 
 ## Host test permit (#3271)
 
-Every `pytest` run in this repo takes a host-wide `process_budget` permit (via the root
-`conftest.py` and `scripts/ci/pytest_permit.py`), weight = the xdist worker count, so many
-sessions cannot overload one machine. You will see `waiting for test permit ...` on stderr
-while the pool is busy. If no permit is free within `SMOOTHCAST_PYTEST_PERMIT_WAIT` seconds
-(default 900) the run exits 3 with `UNVERIFIED`; report it as UNVERIFIED, never as a pass.
+All pytest runs take a host-wide permit weighted by worker count. Wait timeout (default 900 s) exits 3 UNVERIFIED. Never bypass for heavy runs; nested opt-out is host-load gated. See [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
 
-Opt-out `SMOOTHCAST_PYTEST_PERMIT=0` is for nested runs only and is ignored when load1 > 12 or
-MemAvailable < 1 GiB. Real-daemon files weigh more; identical runs are serialized. Ship checks run
-impact-selected `-x` pytest, capped at 90 s, rest UNVERIFIED and deferred. Micro lane and tuning
-(#3444): [TESTING.md](../TESTING.md#host-test-permits-3271-3444).
+## Never disturb the live node or an active stream
+
+This workstation runs a **live, installed SmoothCast node** (`systemctl --user`, unit
+`smoothcast-core`) that may be serving a stream from an **external room source** to a real
+TV/speaker. Development must never stop, restart or starve it.
+
+- Keep the host test permit (above): **one local test process at a time**, stand down under
+  memory pressure. Do **not** set `SMOOTHCAST_PYTEST_PERMIT=0` to force heavy or parallel runs.
+- Never `systemctl --user restart/stop smoothcast-core`, never aim a test port, cast control
+  or the mesh at the live install, and never disable automatic activation to make a test pass.
+  Tests keep using private `PortalRig`/ephemeral ports (a foreign HLS server is skipped,
+  #2284); the `smoke-hls-port-collision` lesson (#1987) is exactly what that prevents.
+
+See [live-node verification and known host constraints](../TESTING.md#live-node-verification-and-host-constraints) for verified staging policy, restart audit and earlyoom warning.
 
 A queued PR shown as GitHub "CONFLICTING" is expected noise; rebase only when the integration coordinator comments ([COORDINATION](../COORDINATION.md)).

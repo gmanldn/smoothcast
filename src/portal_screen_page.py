@@ -6,6 +6,7 @@ Text reaches the DOM only through ``textContent``/attributes, never ``innerHTML`
 from __future__ import annotations
 
 import design_tokens
+import smoothcast_assets
 import ui_tokens
 import version
 
@@ -15,9 +16,13 @@ KNOWN_MIMES_JS = (
 )
 
 
-def screen_page() -> bytes:
+def screen_page(*, pin_required: bool = True) -> bytes:
     return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
+            .replace("__SCREEN_PIN_INPUT_ATTRS__", " required" if pin_required else " hidden disabled")
             .replace("__SC_VERSION__", version.identity_label())
+            .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
+            .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
             .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())).encode("utf-8")
 
 
@@ -29,7 +34,7 @@ def panel_html() -> str:
 _SCREEN_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <title>SmoothCast Screen</title>
 <style>/*TOKENS*/
 :root{font:var(--sc-type-body)/1.4 var(--sc-font-family)}
@@ -37,10 +42,11 @@ _SCREEN_HTML = r"""<!doctype html>
 body{margin:0;background:var(--bg);color:var(--text);overflow:hidden;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 .stage{position:fixed;inset:0;display:grid;justify-items:center;align-items:start;align-items:safe center;overflow:auto;padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
-.card{width:min(30rem,100%);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+.card{width:min(30rem,100%);background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-lg);padding:28px;box-shadow:none}
 .brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-.logo{width:40px;height:40px;border-radius:var(--sc-radius-sm);background:linear-gradient(135deg,var(--accent),var(--vote-on));display:grid;place-items:center;font-weight:800;color:var(--on-accent);font-size:1.25rem}
-h1{font-size:1.35rem;margin:0;letter-spacing:-.02em}p{color:var(--muted);line-height:1.5;margin:.5rem 0}
+.logo{width:40px;height:40px;border-radius:var(--sc-radius-sm);background:var(--media-surface);display:grid;place-items:center}
+.logo svg{width:30px;height:30px}
+h1{font-size:1.4rem;margin:0;letter-spacing:-.025em;font-weight:800}p{color:var(--muted);line-height:1.5;margin:.5rem 0}
 label{display:block;margin:16px 0 6px;font-size:.9rem;color:var(--muted)}
 input{width:100%;min-height:52px;font:inherit;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:var(--sc-radius-md);padding:10px 14px}
 #pin{letter-spacing:.3em;font-size:1.3rem;text-align:center}
@@ -100,14 +106,14 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 </style></head><body>
 <a class="home-link" id="homeLink" href="/" title="Back to the SmoothCast room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><span class="sc-version screen-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span>
 <div class="stage" id="loginView" hidden><form class="card" id="loginForm" autocomplete="off">
-<div class="brand"><div class="logo" aria-hidden="true">S</div><h1>Make this a SmoothCast screen</h1></div>
+<div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_JOIN_BRAND__</div><h1>Make this a SmoothCast screen</h1></div>
 <p>Play movies and music from the room on this device. Nothing to install.</p>
 <label for="name">Name this screen</label><input id="name" maxlength="32" placeholder="Living room TV" required>
-<label for="pin">House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+<label for="pin"__SCREEN_PIN_LABEL_ATTRS__>House PIN shown in SmoothCast</label><input id="pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code"__SCREEN_PIN_INPUT_ATTRS__>
 <p class="err" id="loginError" role="alert"></p><button id="loginSubmit" type="submit">Join the room</button></form></div>
 
 <div class="stage" id="startView" hidden><div class="card">
-<div class="brand"><div class="logo" aria-hidden="true">S</div><h1 id="startName">Screen</h1></div>
+<div class="brand"><div class="logo" aria-hidden="true">__SC_SCREEN_START_BRAND__</div><h1 id="startName">Screen</h1></div>
 <p>One tap lets this browser play sound and video when the room sends it something. You can leave it running; it reconnects by itself.</p>
 <p class="err" id="startError" role="alert"></p><button id="startButton" type="button">Start screen</button></div></div>
 
@@ -167,7 +173,7 @@ async function api(method,path,body,timeout=REQUEST_TIMEOUT){
 async function login(e){
   e.preventDefault();if(joining)return;joining=true;
   const button=$("loginSubmit");button.disabled=true;button.textContent="Joining…";
-  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").value.trim();
+  $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").disabled?"":$("pin").value.trim();
   try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,name})});
     if(!d.csrf)throw Error("Invalid room response. Please try again.");csrf=d.csrf;store.set("sc_screen_name",name);$("pin").value="";await enter(name)}
   catch(err){$("loginError").textContent=err.message||"Could not join. Please try again."}
@@ -190,7 +196,7 @@ async function begin(){
     return}
   finally{starting=false;button.disabled=false;button.textContent="Start screen"}
   started=true;stopped=false;show("slate");setSlate(READY,"ok");keepAwake();loop();heartbeat()}
-function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Enter the room PIN again."}
+function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
 function slateLayout(queueEmpty){$("slate").classList.toggle("corner",queueEmpty===false);$("slate").classList.toggle("empty",queueEmpty===true)}
 function setSlate(text,tone){$("slateText").textContent=text;$("dot").className="dot"+(tone==="bad"?" bad":tone==="warn"?" warn":"")}
 const DIM_HINT="Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.";

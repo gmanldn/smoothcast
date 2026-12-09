@@ -188,7 +188,7 @@ PATHS: dict[str, dict] = {
                                         tag="mesh-library")},
     "/mesh/library/entry/{key}": {"get": _op(
         "Revalidate a shared library entry by opaque key", auth=False,
-        params=[_p("key", "path"), _p("revalidate", required=True)], tag="mesh-library")},
+        params=[_p("key", "path"), _p("revalidate", required=True), _p("artwork")], tag="mesh-library")},
     "/mesh/file/{key}": {"get": _op("Ranged bytes by content key (served or proxied; HEAD supported)",
                                     auth=False, params=[_p("key", "path")],
                                     content="application/octet-stream", tag="mesh-library")},
@@ -350,7 +350,7 @@ SCHEMAS = {
         "required": ["archive", "webtorrent", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
-            "trackers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}},
+            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},

@@ -128,6 +128,23 @@ LOUDNESS_MODES = ("off", "programme", "album")
 
 
 @dataclass(frozen=True)
+class ExternalLookupSettings:
+    """Separate owner consent for public-video and catalogue metadata lookup."""
+
+    video: bool
+    title: bool
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "ExternalLookupSettings":
+        from config_defaults import DEFAULTS
+
+        return cls(
+            video=cfg.get("external_duration_lookup", DEFAULTS["external_duration_lookup"]) is True,
+            title=cfg.get("external_title_duration_lookup", DEFAULTS["external_title_duration_lookup"]) is True,
+        )
+
+
+@dataclass(frozen=True)
 class AudioSettings:
     gain: float = 6.0              # dB of make-up gain
     loudness: str = "off"          # EBU R128 mode (#139)

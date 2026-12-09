@@ -1,5 +1,7 @@
 # GTK retirement plan (#2007)
 
+> **Historical plan, status updated 9 December 2026.** The canonical `sc.py` now starts or attaches to the GTK-free daemon and opens the web UI, with no native-window fallback. `src/sc_core_daemon.py` builds the owner, receiver port and hosted portal; Linux MPRIS uses dbus-fast. The old blocker, native-module inventory and numbered target steps below document the pre-cutover migration, not present runtime prerequisites. See [Mesh2 lifecycle](MESH2_LIFECYCLE.md) for current architecture and [release flow](RELEASE_FLOW.md) for outstanding exact 2.7.0 qualification. Do not revive deleted code or treat the historic plan as a runbook.
+
 Goal C: SmoothCast becomes a supervised media service with one web UI; GTK is
 removed only after headless parity. This file is the dependency-ordered deletion
 plan. Ratchets: `tests/test_gtk_retirement.py` (GTK-dependent and GTK-runtime sets
@@ -220,7 +222,7 @@ existing SmoothCast owner, then (once the installed build supports this):
 
 ```sh
 sudo loginctl enable-linger "$USER"
-cd ~/.local/opt/SmoothCast   # or your registered installation directory
+cd ~/.local/opt/smoothcast   # or your registered installation directory
 python3 setup/boot_service.py --enable
 systemctl --user status smoothcast-core.service --no-pager
 journalctl --user -u smoothcast-core.service -n 30 --no-pager

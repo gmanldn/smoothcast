@@ -188,10 +188,12 @@ class SubtitleSenderIntegrationTests(unittest.TestCase):
             args = [
                 ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
                 "-f", "lavfi", "-i", "color=c=black:s=160x90:r=5:d=0.4",
-                "-vf", f"subtitles=filename={staged}", "-frames:v", "1",
+                "-vf", f"subtitles=filename={staged.name}", "-frames:v", "1",
                 "-f", "null", "-",
             ]
-            result = subprocess.run(args, capture_output=True, text=True, timeout=15)
+            # Match the production staging contract: a safe relative filename
+            # avoids FFmpeg's drive-colon and backslash filter escaping.
+            result = subprocess.run(args, cwd=staged.parent, capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr[:1000])
 
 

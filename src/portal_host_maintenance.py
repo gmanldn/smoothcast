@@ -60,7 +60,7 @@ def link_setup_status() -> dict:
                 "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
 
 
-def start_link_setup() -> dict:
+def start_link_setup(on_ready=None) -> dict:
     """Install and attack-test the link-isolation launcher off the request thread."""
     import link_setup
     if link_setup.link_provision.unsupported_reason():
@@ -71,6 +71,11 @@ def start_link_setup() -> dict:
         _link.update(state="running", message="Testing isolation… this takes a few seconds.")
 
     def done(ok: bool, text: str) -> None:
+        if ok and callable(on_ready):
+            try:
+                on_ready()
+            except Exception:  # noqa: BLE001 - report failure without exposing paths
+                ok, text = False, "Isolation qualified but room worker refresh failed. Retry setup."
         with _link_lock:
             _link.update(state="ok" if ok else "failed", message=text)
 
@@ -83,7 +88,7 @@ def link_setup_response(handler) -> None:
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    result = start_link_setup()
+    result = start_link_setup(getattr(handler.server, "refresh_link_readiness", None))
     if result.pop("ok"):
         handler._send(result.pop("status"), {"ok": True, **result})
     else:
@@ -104,19 +109,36 @@ def browse_response(handler) -> None:
         handler._error(400, str(exc))
 
 
+def _owner_state(handler, operation: str, payload: dict) -> dict | None:
+    """Run one owner operation, answering a civil error if it returns no mapping.
+
+    The owner answers with the new state as a mapping. A differently wired host
+    can return something else, and that must fail as one polite message rather
+    than an unhandled ``TypeError`` raised while building the response body.
+    """
+    from portal_errors import PortalRequestError
+    try:
+        state = handler.server.dispatch(operation, payload)
+    except PortalRequestError as exc:
+        handler._error(exc.status, str(exc))
+        return None
+    if not isinstance(state, dict):
+        handler._error(500, "SmoothCast could not read that setting just now.")
+        return None
+    return state
+
+
 def folders_response(handler) -> None:
     """Answer ``POST /api/update {action: folders, op, ...}`` through the app owner."""
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    from portal_errors import PortalRequestError
     body = handler._body_cache
     payload = {k: body[k] for k in ("op", "id", "path", "label", "kind", "shared") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
-    try:
-        handler._send(200, {"ok": True, **handler.server.dispatch("host_folders", payload)})
-    except PortalRequestError as exc:
-        handler._error(exc.status, str(exc))
+    state = _owner_state(handler, "host_folders", payload)
+    if state is not None:
+        handler._send(200, {"ok": True, **state})
 
 
 _BENCHMARK_LOCK = threading.Lock()
@@ -178,7 +200,9 @@ def playback_response(handler) -> None:
                 handler._error(400, "Could not read this media file. Check that it is still available.")
                 return
             payload.update(path=target["path"], position=target["position"], digest=digest)
-        result = handler.server.dispatch("host_playback", payload)
+        result = _owner_state(handler, "host_playback", payload)
+        if result is None:
+            return
         result.pop("target", None)
         handler._send(200, {"ok": True, **result})
     except PortalRequestError as exc:
@@ -378,7 +402,9 @@ upApply.addEventListener("click",async()=>{
   try{
     let d=await post("/api/update",{});
     if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return}d=await post("/api/update",{confirmed:true})}
-    upStatus.textContent=d.message||"Restarting SmoothCast…";void scReloadWhenBack(()=>{void loadUpdate()});
+    upStatus.textContent=d?.message||"Checking update status…";
+    if(d?.ok===true&&d.restarted===true)void scReloadWhenBack(()=>{void loadUpdate()});
+    else await loadUpdate();
   }catch(error){upStatus.textContent=error.message||"Could not update."}
   finally{upApply.disabled=false}
 });

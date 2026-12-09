@@ -7,8 +7,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
+import hashlib
 from pathlib import Path
 import time
+
+
+@lru_cache(maxsize=2048)
+def portal_queue_id(path: str) -> str:
+    """Stable opaque queue identity for web clients; paths never leave the host."""
+    return hashlib.sha256(str(path).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 @dataclass(frozen=True)

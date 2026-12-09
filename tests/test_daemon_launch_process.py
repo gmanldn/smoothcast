@@ -103,7 +103,9 @@ def test_launch_prints_url_opens_browser_and_second_launch_attaches(sandbox):
             assert b"SmoothCast" in page.read()
         second = launch_once(sandbox)
         assert second.returncode == 0, second.stderr[-1500:]
-        assert f"OPENED {url}" in second.stdout            # attached: same URL, browser opened
+        # Attached to the running daemon: #3841 raises at most one tab, so the
+        # second launch reports the same URL on stderr and opens no new tab.
+        assert "OPENED" not in second.stdout and url in second.stderr
         assert endpoint(sandbox)["pid"] == pid             # no second daemon replaced the first
         assert pid in daemon_pids(sandbox)
         assert len(daemon_pids(sandbox)) == 1

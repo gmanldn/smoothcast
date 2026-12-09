@@ -1,11 +1,16 @@
 # Agent coordination — isolated tickets and automatic integration
 
+## Current release freeze (#4787)
+
+Until exact 2.7.0 is qualified and promoted to `test`, queue only proven mandatory release blockers, critical security/data-loss defects and minimum release/coordinator work. Do not interrupt admitted qualification. Defer discretionary enhancements and docs-only changes. The coordinator is the sole PATCH allocator; #3756 authorises the separate MINOR after required evidence. Main remains owner-only.
+
 ## Required path
 
 Agents must not work directly on `develop` or push to it. A ticket starts in
 its own private worktree and `sc/issue-N-*` branch. `ship` pushes that branch,
-creates or reuses a PR targeting `develop`, and requests merge automatically.
-GitHub merges it as soon as its repository rules allow. If a conflict or
+creates or reuses a source-only PR targeting `develop`, and labels it
+`sc-integration-ready`. The serial coordinator exclusively allocates and
+requests the exact-head merge. If a conflict or
 required check keeps it open, the agent preserves the branch, worktree and
 lease, reports the PR, and resumes that same ticket. No direct-push fallback is
 allowed.
@@ -52,16 +57,12 @@ not beside the owner checkout. Stage named files. Never use `main`.
 
 ## Version and changelog lane
 
-Every integrated ticket PR advances exactly one PATCH. `ship` appends the
-source-bound version-only commit after checks; private WIP does not allocate
-versions. Hosted agents follow [workflow](agents/workflow.md) and use
-`shipment_source(base, source_SHA)`. Builds record the Git commit SHA, date and a
-two-word mnemonic; `smoothcast --version` prints them. Never edit
-`CHANGELOG.md` in ticket PRs or revive the retired batch release writer for
-normal shipments. MINOR/MAJOR remain owner-directed; exact-SHA qualification
-is separate from integration. After a version race, resume the same source
-branch and reallocate only its generated version tail. A source-SHA fence stops
-concurrent identical bumps from merging.
+Every integrated ticket PR advances exactly one PATCH. Only the coordinator
+appends the source-bound version-only commit using `shipment_source`.
+Native and hosted agents submit source-only PRs; no classic mode or fallback
+exists (#3910). Preserve legacy receipts for explicit handoff. Builds record
+Git commit SHA, date and a two-word mnemonic; MINOR/MAJOR remain owner-directed.
+Never edit the changelog in ticket PRs. Exact-SHA qualification is separate.
 
 ## Claims and evidence
 

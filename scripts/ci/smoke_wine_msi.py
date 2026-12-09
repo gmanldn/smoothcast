@@ -116,7 +116,7 @@ def smoke(directory: Path, report: Path) -> None:
                 run(["wineboot", "-u"], env, root)
                 run(["wine", "reg", "add", r"HKCU\Software\Wine", "/v", "Version",
                      "/t", "REG_SZ", "/d", "win10", "/f"], env, root)
-                install = appdata("LOCALAPPDATA", env, root) / "Programs" / "SmoothCast"
+                install = appdata("LOCALAPPDATA", env, root) / "Programs" / "smoothcast"
                 shortcut = (appdata("APPDATA", env, root) / "Microsoft" / "Windows" /
                             "Start Menu" / "Programs" / "SmoothCast" / "SmoothCast.lnk")
                 cli = install / "SmoothCastCLI.exe"

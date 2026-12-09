@@ -161,20 +161,25 @@ def test_ship_reclaim_never_falls_back_to_predicted_issue_files(hub, diff):
     assert live_scope(hub) == []
 
 
-def test_pending_pr_resume_checks_the_real_diff_not_predicted_scope(monkeypatch, hub, capsys):
-    """The reported refusal: rerunning ship on a pending PR re-validated the predicted scope."""
+def test_pending_pr_resume_hands_off_current_receipts_without_scope_recheck(monkeypatch, hub, capsys):
+    """#3910: a current pending PR is handed to the coordinator, never resumed or re-merged in place.
+
+    The #3417 real-diff guard now lives on the ship path (branch_diff /
+    ensure_live_task_claim, covered above); resume only reconciles an already
+    integrated receipt and otherwise preserves it for explicit handoff.
+    """
     task = held_work_task(hub, ["scripts/agent.py", LEASED], minutes_ago=12)
     hub_gh = hub.gh
     monkeypatch.setattr(agent, "gh", lambda *a: {"state": "open"} if a[0].endswith(f"/issues/{MINE}") else hub_gh(*a))
     monkeypatch.setattr(agent, "git", lambda *args, **kw: "scripts/agent.py\n" if "diff" in args else "")
-    monkeypatch.setattr(agent, "pending_pr_freshness", lambda t: "current")
-    monkeypatch.setattr(agent, "recover_pending_pr", lambda t: True)
     assert agent.branch_diff() == {"scripts/agent.py"}
-    assert agent.resume_pending_shipment(task) == 0
-    assert "owns this scope" not in capsys.readouterr().out
-    # Fail-closed twin: the real diff touches the leased file.
-    monkeypatch.setattr(agent, "git", lambda *args, **kw: f"{LEASED}\n" if "diff" in args else "")
+    monkeypatch.setattr(agent, "pending_pr_freshness", lambda t: "current")
+    monkeypatch.setattr(agent, "recover_pending_pr", lambda t: pytest.fail("legacy reallocation"))
     assert agent.resume_pending_shipment(task) == 7
+    out = capsys.readouterr().out
+    assert "explicit coordinator handoff required (#3910)" in out
+    # Never re-validates the stale predicted scope on the resume path.
+    assert "owns this scope" not in out
 
 
 def test_ship_scope_expansion_claims_the_diff_not_stale_predicted_paths(monkeypatch, hub, tmp_path):

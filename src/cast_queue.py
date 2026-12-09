@@ -103,9 +103,11 @@ class QueueController:
             duration_of=lambda path: streamer.ffprobe(pathlib.Path(path)).duration,
             warm_key=fingerprint.KEYS.get)
 
-    def _enqueue(self, paths: list[str]) -> None:
+    def _enqueue(self, paths: list[str], *, position: int | None = None,
+                 expected_revision: int | None = None) -> None:
         w = self.w
-        queue_core.enqueue(w, self._queue_ports(), paths)
+        queue_core.enqueue(w, self._queue_ports(), paths, position=position,
+                           expected_revision=expected_revision)
 
 
     def _remove_queue(self, index: int, *, expected_revision: int | None = None) -> bool:

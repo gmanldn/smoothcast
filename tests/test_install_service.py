@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -36,7 +36,8 @@ def target(kind, tmp_path, runner=None, monkeypatch=None):
 
 
 def test_systemd_unit_supervises_foreground_and_never_logs_a_pin():
-    unit = svc.systemd_unit(PY, LAUNCHER)
+    unit = svc.systemd_unit(PurePosixPath("/opt/py thon/bin/python3"),
+                            PurePosixPath("/home/u/.local/opt/SmoothCast/sc.py"))
     assert 'ExecStart="/opt/py thon/bin/python3" "/home/u/.local/opt/SmoothCast/sc.py" --boot --foreground' in unit
     for line in ("Restart=on-failure", "RestartPreventExitStatus=3", "WantedBy=default.target",
                  "StandardOutput=journal", "KillMode=mixed",
@@ -47,7 +48,8 @@ def test_systemd_unit_supervises_foreground_and_never_logs_a_pin():
 
 
 def test_systemd_quoting_escapes_specifiers_and_quotes():
-    unit = svc.systemd_unit(Path('/p/100%/we"ird$/python'), LAUNCHER)
+    unit = svc.systemd_unit(PurePosixPath('/p/100%/we"ird$/python'),
+                            PurePosixPath("/home/u/.local/opt/SmoothCast/sc.py"))
     assert '"/p/100%%/we\\"ird$$/python"' in unit
 
 

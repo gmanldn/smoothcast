@@ -1,0 +1,302 @@
+"""Persistent external catalogue knowledge survives a fresh observation process."""
+from media_knowledge import MediaKnowledge, TTL, identity_key
+from external_duration_observation import Observation
+
+
+def test_external_metadata_reused_after_restart(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    calls = []
+    sample = {"title": "Deadpool (2016)", "current_time": 100}
+
+    class Provider:
+        def title_duration(self, query, cancelled):
+            calls.append(query)
+            return 6480
+
+    def start(work):
+        work()
+        return True
+
+    first = Observation(Provider(), start, knowledge=MediaKnowledge(path))
+    result, _ = first.observe(sample, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 6480
+    second = Observation(object(), start, knowledge=MediaKnowledge(path))
+    result, _ = second.observe(sample, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 6480
+    assert calls == [("film", "deadpool", 2016, 0)]
+
+
+def test_metadata_expiry_and_identity_separation(tmp_path):
+    now = [1000.0]
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    key = identity_key(query=("film", "deadpool", 2016, 0))
+    cache.put(key, 6480)
+    assert cache.get(key) == 6480
+    assert cache.get(identity_key(query=("film", "deadpool", 2024, 0))) is None
+    now[0] += TTL
+    assert cache.get(key) is None
+    assert identity_key(query=("programme", "deadpool", 0, 0)) is None
+    assert identity_key(query=("film", "https://private.example/a", 2016, 0)) is None
+
+
+def test_invalid_or_corrupt_database_is_a_cache_miss(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    path.write_bytes(b"not SQLite")
+    cache = MediaKnowledge(path)
+    key = identity_key(query=("episode", "example", 1, 2))
+    assert cache.get(key) is None
+    cache.put(key, 1200)
+    assert cache.get(key) is None
+    assert path.read_bytes() == b"not SQLite"
+
+
+def test_local_duration_wins_over_durable_catalogue_estimate(tmp_path):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+
+    class Provider:
+        def library_duration(self, query, cancelled):
+            return 6500
+
+        def title_duration(self, query, cancelled):
+            raise AssertionError("network unnecessary")
+
+    observer = Observation(Provider(), lambda work: work(), knowledge=cache)
+    result, _ = observer.observe({"title": "Deadpool (2016)"}, "tv",
+                                 enabled=True, title_enabled=True)
+    assert result.seconds == 6500
+
+
+def test_hot_cache_avoids_sqlite_and_expires(tmp_path, monkeypatch):
+    from media_knowledge import HOT_TTL
+    now = [1000.0]
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    key = identity_key(query=("film", "example", 2020, 0))
+    cache.put(key, 6500)
+    fresh = MediaKnowledge(cache.path, clock=lambda: now[0])
+    assert fresh.get(key) == 6500
+    assert fresh.statistics()["disk_hits"] == 1
+
+    def no_disk():
+        raise AssertionError("warm cache opened SQLite")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fresh, "_connect", no_disk)
+        assert fresh.get(key) == 6500
+    assert fresh.statistics()["ram_hits"] == 1
+    now[0] += HOT_TTL
+    assert fresh.get(key) == 6500
+    assert fresh.statistics()["disk_hits"] == 2
+    now[0] += TTL
+    assert fresh.get(key) is None
+    assert fresh.statistics()["misses"] == 1
+
+
+def test_receiver_history_reused_offline_only_for_exact_finite_video(tmp_path):
+    from playback_state import external_display_duration
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example", "content_id": "dQw4w9WgXcQ", "display_name": "YouTube",
+              "stream_type": "BUFFERED", "duration": 600, "current_time": 30}
+    assert cache.record_observation(*evidence(sample))
+    calls = []
+
+    class Provider:
+        def youtube_duration(self, video_id, cancelled):
+            calls.append(video_id)
+            return None
+
+    observer = Observation(Provider(), lambda work: work(), knowledge=MediaKnowledge(cache.path))
+    missing = {**sample, "duration": None}
+    result, generation = observer.observe(missing, "tv", enabled=True)
+    assert result.seconds == 600
+    assert external_display_duration(missing, result, generation=generation) == (600, "provider")
+    assert not calls
+    assert external_display_duration(sample, result, generation=generation) == (600, "receiver")
+    live = {**missing, "stream_type": "LIVE"}
+    result, _ = observer.observe(live, "tv", enabled=True)
+    assert result is None and calls == ["dQw4w9WgXcQ"]
+
+
+def test_conflicting_receiver_history_and_title_variants_are_not_reused(tmp_path):
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example", "content_id": "dQw4w9WgXcQ", "display_name": "YouTube",
+              "stream_type": "BUFFERED", "duration": 600}
+    key, payload = evidence(sample)
+    assert cache.record_observation(key, payload)
+    assert cache.remembered_video_duration(key) == 600
+    assert cache.record_observation(*evidence({**sample, "duration": 601}))
+    assert cache.remembered_video_duration(key) is None
+    film = {"title": "Example (2020)", "stream_type": "BUFFERED", "duration": 600}
+    film_key, payload = evidence(film)
+    assert cache.record_observation(film_key, payload)
+    assert cache.remembered_video_duration(film_key) is None
+
+
+def test_live_history_blocks_finite_reuse_and_current_provider_cache_stays_separate(tmp_path):
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example", "content_id": "dQw4w9WgXcQ", "display_name": "YouTube",
+              "stream_type": "BUFFERED", "duration": 600}
+    key, payload = evidence(sample)
+    assert cache.record_observation(key, payload)
+    assert cache.record_observation(*evidence({**sample, "stream_type": "LIVE"}))
+    assert cache.remembered_video_duration(key) is None
+    assert cache.get(key) is None
+    cache.put(key, 610)
+    assert cache.get(key) == 610
+
+
+def test_bare_name_finds_existing_year_qualified_cache_without_network(tmp_path):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    cache.put(identity_key(query=("film", "deadpool", 2016, 0)), 6480)
+    cache.put(identity_key(query=("film", "deadpool 2", 2018, 0)), 7140)
+    cache.put(identity_key(query=("film", "the iron giant", 1999, 0)), 5160)
+    fresh = MediaKnowledge(cache.path)
+    assert fresh.title_duration(("programme", "deadpool", 0, 0)) == 6480
+    assert fresh.title_duration(("programme", "the iron giant", 0, 0)) == 5160
+    assert fresh.title_duration(("programme", "dead", 0, 0)) is None
+
+    class Offline:
+        def title_duration(self, query, cancelled):
+            raise AssertionError("cached name must not contact provider")
+
+    observer = Observation(Offline(), lambda work: work(), knowledge=fresh)
+    result, _ = observer.observe({"title": "Deadpool", "stream_type": "LIVE",
+                                  "current_time": 100}, "tv",
+                                 enabled=False, title_enabled=False)
+    assert result.seconds == 6480
+
+
+def test_bare_title_success_is_persisted_and_remakes_rejected(tmp_path):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    calls = []
+
+    class Provider:
+        def title_duration(self, query, cancelled):
+            calls.append(query)
+            return 5160
+
+    sample = {"title": "The Iron Giant"}
+    observer = Observation(Provider(), lambda work: work(), knowledge=cache)
+    result, _ = observer.observe(sample, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 5160
+    fresh = MediaKnowledge(cache.path)
+    observer = Observation(object(), lambda work: work(), knowledge=fresh)
+    result, _ = observer.observe(sample, "tv", enabled=False, title_enabled=False)
+    assert result.seconds == 5160 and len(calls) == 1
+    fresh.put(identity_key(query=("film", "the iron giant", 1999, 0)), 5160)
+    fresh.put(identity_key(query=("film", "the iron giant", 2024, 0)), 5160)
+    assert fresh.title_duration(("programme", "the iron giant", 0, 0)) is None
+
+
+def test_cached_receiver_film_runtime_and_conflicting_editions(tmp_path):
+    from external_media_harvest import evidence
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Deadpool (2016)", "duration": 6480, "stream_type": "BUFFERED"}
+    assert cache.record_observation(*evidence(sample))
+    assert cache.title_duration(("film", "deadpool", 2016, 0)) == 6480
+    assert cache.title_duration(("programme", "deadpool", 0, 0)) == 6480
+    assert cache.record_observation(*evidence({**sample, "duration": 6600}))
+    assert cache.title_duration(("film", "deadpool", 2016, 0)) is None
+    assert cache.title_duration(("programme", "deadpool", 0, 0)) is None
+
+
+def test_harvested_file_evidence_reused_offline_after_restart(tmp_path):
+    from external_media_harvest import evidence
+    from playback_state import external_display_duration
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    sample = {"title": "Example Show S02E03", "stream_type": "BUFFERED",
+              "content_type": "video/mp4", "size_bytes": 900000000, "bitrate_bps": 4000000}
+    assert cache.record_observation(*evidence(sample))
+    query = ("episode", "example show", 2, 3)
+    fresh = MediaKnowledge(cache.path)
+    assert fresh.title_duration(query) == 1800
+    assert fresh.get(identity_key(query=query)) is None  # not catalogue authority
+    assert fresh.title_duration(("episode", "example show", 2, 4)) is None
+    assert fresh.title_duration(("programme", "example show", 0, 0)) is None
+
+    class Offline:
+        def title_duration(self, query, cancelled):
+            raise AssertionError("saved evidence should avoid network")
+
+    observer = Observation(Offline(), lambda work: work(), knowledge=fresh)
+    missing = {"title": "Example Show S02E03", "current_time": 15}
+    result, generation = observer.observe(missing, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 1800
+    assert external_display_duration(missing, result, generation=generation) == (1800, "provider")
+
+
+def test_file_estimate_does_not_join_variants_or_override_measured_runtime(tmp_path):
+    from external_media_harvest import evidence
+
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    base = {"title": "Example (2020)", "stream_type": "BUFFERED", "content_type": "video/mp4"}
+    query = ("film", "example", 2020, 0)
+    for fields in ({"size_bytes": 900000000}, {"bitrate_bps": 4000000},
+                   {"size_bytes": 900000000, "bitrate_bps": 4000000, "stream_type": "LIVE"},
+                   {"size_bytes": 900000000, "bitrate_bps": 4000000,
+                    "content_type": "application/x-mpegurl"}):
+        assert cache.record_observation(*evidence({**base, **fields}))
+    assert cache.title_duration(query) is None
+    assert cache.record_observation(*evidence({**base, "size_bytes": 900000000,
+                                               "bitrate_bps": 4000000}))
+    assert cache.title_duration(query) == 1800
+    assert cache.record_observation(*evidence({**base, "size_bytes": 910000000,
+                                               "bitrate_bps": 4000000}))
+    assert cache.title_duration(query) is None
+    assert cache.record_observation(*evidence({**base, "duration": 1850}))
+    assert cache.title_duration(query) == 1850
+
+
+def test_warm_exact_runtime_publishes_before_worker_and_refines_from_library(tmp_path, monkeypatch):
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    key = identity_key(query=("film", "example", 2020, 0))
+    cache.put(key, 5400)
+    jobs, calls = [], []
+
+    class Provider:
+        def library_duration(self, query, cancelled):
+            calls.append(query)
+            return 5401
+
+        def title_duration(self, query, cancelled):
+            raise AssertionError("unnecessary network")
+
+    observer = Observation(Provider(), jobs.append, knowledge=cache)
+    sample = {"title": "Example (2020)", "current_time": 30}
+    with monkeypatch.context() as patch:
+        def no_disk():
+            raise AssertionError("first paint opened SQLite")
+        patch.setattr(cache, "_connect", no_disk)
+        result, generation = observer.observe(sample, "tv", enabled=True, title_enabled=True)
+        assert result.seconds == 5400 and result.generation == generation
+        assert len(jobs) == 1 and not calls
+        other, other_generation = observer.observe({"title": "Different (2021)"}, "tv",
+                                                   enabled=True, title_enabled=True)
+        assert other is None and other_generation != generation
+    for job in jobs[:]:
+        job()
+    jobs.clear()
+    observer.observe(sample, "tv", enabled=True, title_enabled=True)
+    jobs.pop()()
+    result, _ = observer.observe(sample, "tv", enabled=True, title_enabled=True)
+    assert result.seconds == 5401
+
+
+def test_peek_never_waits_for_database_lock_and_rejects_stale_entries(tmp_path):
+    from media_knowledge import HOT_TTL
+    now = [1000.0]
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    key = identity_key(query=("film", "example", 2020, 0))
+    cache.put(key, 5400)
+    assert cache.peek(key) == 5400
+    with cache._lock:
+        assert cache.peek(key) is None
+    assert cache.peek(None) is None
+    now[0] += HOT_TTL
+    assert cache.peek(key) is None
+    assert cache.get(key) == 5400
+    assert cache.peek(key) == 5400

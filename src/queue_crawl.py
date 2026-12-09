@@ -70,6 +70,7 @@ class Job:
     total: int = 0
     cancel: threading.Event = field(default_factory=threading.Event)
     running: bool = False
+    prepared: bool = False
 
 
 class QueueCrawler:
@@ -83,9 +84,11 @@ class QueueCrawler:
                  load_ok: Callable[[], bool] = host_load_ok,
                  later: Callable[[float, Callable], object] | None = None,
                  max_concurrent: int = 1,
-                 on_change: Callable[[], object] | None = None) -> None:
+                 on_change: Callable[[], object] | None = None,
+                 prepare: Callable | None = None) -> None:
         self._submit = submit
         self._on_change = on_change
+        self._prepare = prepare
         self.store = store or media_index.MediaIndexStore()
         self.stills = stills or still_index.StillStore()
         self._key_of, self._probe, self._decoder = key_of, probe, decoder
@@ -215,7 +218,10 @@ class QueueCrawler:
             if not self._allowed():
                 job.state = "waiting"
                 return
-            summary = self._probe(job.path, cancel=job.cancel)
+            if self._probe is media_index.run_probe:
+                summary = self._probe(job.path, cancel=job.cancel, index=self.store, key=job.key)
+            else:
+                summary = self._probe(job.path, cancel=job.cancel)
             if cancelled():
                 return
             if summary is None:
@@ -223,6 +229,22 @@ class QueueCrawler:
                 return
             self.store.put(job.key, summary)
         job.summary = summary
+        if self._prepare is not None and not job.prepared:
+            self._changed()  # publish the duration before optional artwork work
+            if cancelled():
+                return
+            if not self._allowed():
+                job.state = "waiting"
+                return
+            try:
+                self._prepare(job.path, summary, cancelled)
+            except Exception:  # noqa: BLE001 - optional enrichment must not stop the crawl
+                import error_log
+                error_log.log_throttled("queue-prepare", "Queued media enrichment failed",
+                                        code="runtime.background_job_failed")
+            if cancelled():
+                return
+            job.prepared = True
         if summary.video_stream is None:        # audio only: no stills to index
             job.state = "ready"
             return

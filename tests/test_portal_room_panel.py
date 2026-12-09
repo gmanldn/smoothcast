@@ -7,6 +7,7 @@ import pytest
 import portal
 import portal_page_css
 import ui_tokens
+from test_portal_pane_contract import room_nav_links
 
 HTML = portal._HTML
 SCRIPT = HTML.split("<script>", 1)[1].split("</script>", 1)[0]
@@ -22,8 +23,8 @@ def test_people_label_is_room_everywhere_guests_look():
     panel = HTML[HTML.index('<section id="peoplePanel"'):HTML.index('<section id="advancedPanel"')]
     assert '<h2 id="peopleHeading" tabindex="-1">Room</h2>' in panel
     assert "People in the room" not in HTML and "Participants" not in panel
-    assert '<a href="#peoplePanel">Room</a>' in ui_tokens.web_room_nav_html()
-    assert '<a href="#peoplePanel">People</a>' not in ui_tokens.web_room_nav_html()
+    nav = room_nav_links(ui_tokens.web_room_nav_html())
+    assert [label for attrs, label, _ in nav if attrs.get("href") == "#peoplePanel"] == ["Room"]
     assert '<option value="people">Room</option>' in HTML
 
 
@@ -33,13 +34,16 @@ def test_survey_slot_is_an_empty_documented_container_inside_room():
     assert "lane T" in panel and ".room-survey:empty{display:none}" in portal_page_css.CSS
 
 
-def test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll():
+def test_room_and_queue_stay_exclusive_on_wide_screens_and_no_extra_poll():
+    # #3999 (owner): only the selected pane shows at every width; the desktop Queue/Room
+    # co-display (#3956) is superseded.
     css = portal_page_css.CSS
-    wide = css[css.rindex("@media(min-width:820px){\n  /* Up Next and Room"):]
-    flat = wide.replace("\n  ", "")
-    assert '[data-room-blade="queuePanel"]>#peoplePanel,' in flat and '>#queuePanel{display:block}' in flat
-    assert "#peoplePanel{grid-column:2" in wide
-    assert "#queuePanel{grid-column:1}" in wide
+    assert '#dashboard[data-room-blade="queuePanel"]>:not(nav):not(#errorDash):not(#queuePanel)' in css
+    assert '#dashboard[data-room-blade="peoplePanel"]>:not(nav):not(#errorDash):not(#peoplePanel)' in css
+    assert "{display:none!important}" in css
+    # No rule may single out the other pane inside a Queue or Room blade (that was the co-display).
+    assert '[data-room-blade="queuePanel"]>#peoplePanel' not in css
+    assert '[data-room-blade="peoplePanel"]>#queuePanel' not in css
     # Auto-refresh rides the one status poll / SSE render: the Room code owns no timer.
     block = SCRIPT[SCRIPT.index("function renderRoomPanel("):SCRIPT.index("function renderRoom(room)")]
     assert "setInterval" not in block and "setTimeout" not in block and "fetch(" not in block

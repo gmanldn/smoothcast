@@ -73,15 +73,17 @@ def _read(path: Path, *, single_link: bool = False, max_bytes: int | None = None
     try:
         # A malicious/corrupt FIFO must not hang startup before fstat.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        with os.fdopen(os.open(path, flags), "rb") as handle:
+        fd = (mg._open_source_file(path, single_link=single_link)
+              if os.name == "nt" else os.open(path, flags))
+        with os.fdopen(fd, "rb") as handle:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
                 raise ActivationError(f"{path.name} is not an ordinary private file")
             raw = handle.read(limit + 1)
     except FileNotFoundError:
         return None
-    except OSError as exc:
-        raise ActivationError(f"Cannot read {path.name}: {exc.strerror or exc}") from exc
+    except (OSError, mg.StageError) as exc:
+        raise ActivationError(f"Cannot read {path.name}: {exc}") from exc
     try:
         value = json.loads(raw) if len(raw) <= limit else None
     except (ValueError, RecursionError):
@@ -224,15 +226,24 @@ def _is_bytecode_cache(relative: str) -> bool:
     return _BYTECODE_CACHE_DIR in parts[:-1] and relative.endswith(_BYTECODE_SUFFIXES)
 
 
+def _is_reparse(info: os.stat_result) -> bool:
+    return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
 def verify_release(root: Path, commit: str) -> None:
     """Re-hash a staged generation; any dirty/missing/extra/linked source fails."""
     _commit(commit)
     root = Path(root)
     release = root / "releases" / commit
-    if not hasattr(os, "O_NOFOLLOW"):
+    if os.name != "nt" and not hasattr(os, "O_NOFOLLOW"):
         raise ActivationError("Secure release verification requires no-follow file handles")
-    if any(path.is_symlink() for path in (root, release.parent, release)) or not release.is_dir():
-        raise ActivationError("Generation is not staged in an ordinary release directory")
+    for directory in (root, release.parent, release):
+        try:
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or _is_reparse(info):
+                raise ActivationError("Generation is not staged in an ordinary release directory")
+        except OSError as exc:
+            raise ActivationError("Generation is not staged in an ordinary release directory") from exc
     meta = _read(release / "stage-manifest.json", single_link=True, max_bytes=mg.MAX_MANIFEST_BYTES)
     if meta is None or meta.get("commit") != commit:
         raise ActivationError("Generation manifest is missing or for another commit")
@@ -245,21 +256,22 @@ def verify_release(root: Path, commit: str) -> None:
         seen = set()
         for path in release.rglob("*"):
             relative = path.relative_to(release).as_posix()
-            if relative not in planned_names and _is_bytecode_cache(relative):
-                continue                     # interpreter cache, not release content
             info = path.lstat()
+            if _is_reparse(info) or stat.S_ISLNK(info.st_mode):
+                raise ActivationError("Generation contains a link or special file")
             if stat.S_ISDIR(info.st_mode):
                 continue
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ActivationError("Generation contains a link or special file")
+            if relative not in planned_names and _is_bytecode_cache(relative):
+                continue                     # interpreter cache, not release content
             seen.add(relative)
         if seen != planned_names | {"stage-manifest.json"}:
             raise ActivationError("Generation has missing or unexpected files (dirty source)")
-        flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
         for name, expected_size, expected_hash in planned:
             digest, size = hashlib.sha256(), 0
             path = release.joinpath(*name.split("/"))
-            with os.fdopen(os.open(path, flags), "rb") as handle:
+            with os.fdopen(mg._open_source_file(path), "rb") as handle:
                 info = os.fstat(handle.fileno())
                 if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                         or info.st_size != expected_size):
@@ -271,8 +283,8 @@ def verify_release(root: Path, commit: str) -> None:
                     digest.update(block)
             if size != expected_size or not hmac.compare_digest(digest.hexdigest(), expected_hash):
                 raise ActivationError(f"Generation file failed verification: {name}")
-    except OSError as exc:
-        raise ActivationError("Cannot safely read staged generation") from exc
+    except (OSError, mg.StageError) as exc:
+        raise ActivationError(f"Cannot safely read staged generation: {exc}") from exc
 
 
 def _finite_time(value: object) -> bool:

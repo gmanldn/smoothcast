@@ -270,7 +270,7 @@ def run_matrix(directory: Path, report: Path, *, commit: str) -> dict:
     manifest = smoke._verified_payload_manifest(directory, version)
     windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
     executable = windows / "System32" / "msiexec.exe"
-    install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "SmoothCast"
+    install = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "smoothcast"
     cli = install / smoke.windows_payload.CLI_EXE
     if not executable.is_file():
         raise AdverseError("trusted system msiexec missing")

@@ -83,8 +83,22 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
     try:
         import launch
         launch_args = launch.media_arguments_from_caller(launch_args, Path.cwd())
-        root = install_location.select_directory(target, explicit=destination, yes=yes)
+        saved = install_location.saved_directory(target)
+        if saved is not None and not clean:
+            # Ordinary installation waits; explicit clean owns preemption.
+            # Registered boot nodes are stopped below before taking their locks.
+            if not install_location.boot_service_registered(saved):
+                install_location.wait_install_idle(saved)
+        # Explicit --clean already authorises the rebuild; do not prompt for
+        # the destination again. Existing registered/custom paths stay intact.
+        root = install_location.select_directory(target, explicit=destination, yes=yes or clean)
         registered = install_location.previous_directory(target)
+        # The old default may have been deleted along with its registration,
+        # while a primary executing its old absolute path is still alive.
+        legacy = install_location.default_directory(target).with_name("SmoothCast")
+        extra_roots = tuple(dict.fromkeys(path for path in (saved, legacy)
+                            if path is not None and path.resolve() != root.resolve()
+                            and (path == saved or root.resolve() == legacy.with_name("smoothcast").resolve())))
         if (root / ".git").exists():
             raise ValueError("An installer must not overwrite a development checkout.")
         if root.resolve() != launcher_root.resolve():
@@ -92,25 +106,63 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
         elif registered is None or registered.resolve() != root.resolve():
             raise ValueError("Refusing to overwrite an unregistered source tree.")
         clean = choose_clean(yes=yes, clean=clean)
+        print(f"SmoothCast: installation directory: {root}", flush=True)
         print("SmoothCast: checking the latest official develop before stopping any processes.", flush=True)
-        choice = portable_cache.resolve(portable_cache.default_cache_root(target), launcher_root)
-        if choice.source != "fresh" or not choice.sha:
-            raise RuntimeError("Cannot confirm latest official develop; installation and running node left unchanged.")
-        stage, tip = choice.tree.resolve(), choice.sha
+        print("SmoothCast: existing node, settings and media remain protected during source acquisition.", flush=True)
+        previous = auto_update.selected_revision(root) if root.exists() else None
+        cache_root = portable_cache.default_cache_root(target)
+        try:
+            try:
+                choice = portable_cache.resolve_install(cache_root)
+                if choice.source != "fresh" or not choice.sha:
+                    raise managed_fetch.FetchError("no fresh official candidate")
+                if previous and previous != choice.sha and not managed_fetch.is_forward(
+                    previous, choice.sha, raise_rate_limit=True
+                ):
+                    raise managed_fetch.FetchError("Latest candidate is not a verified forward update.")
+                stage, tip = choice.tree.resolve(), choice.sha
+                transport = "GitHub HTTPS archive"
+            except managed_fetch.RateLimitError as limited:
+                import installer_git
+                print(f"SmoothCast: {limited}.", flush=True)
+                print("SmoothCast: trying isolated official HTTPS Git transport; no GitHub account required.", flush=True)
+                try:
+                    stage, tip = installer_git.acquire(cache_root / portable_cache.TREES, previous,
+                                                       report=lambda msg: print(f"SmoothCast: {msg}", flush=True))
+                except managed_fetch.FetchError as fallback:
+                    raise managed_fetch.FetchError(
+                        f"{limited}; Git fallback failed ({fallback}). "
+                        "Retry after the quota resets, or install Git if unavailable."
+                    ) from fallback
+                transport = "official HTTPS Git"
+        except managed_fetch.FetchError as exc:
+            raise RuntimeError(
+                f"Cannot confirm latest official develop ({exc}); "
+                "installation and running node left unchanged."
+            ) from exc
         managed_fetch.verify_stage(stage, tip)
+        print(f"SmoothCast: verified source {tip[:12]} via {transport}.", flush=True)
         install_location.validate_destination(stage, root)
         if registered is not None and registered.resolve() != root.resolve():
             if install_location.boot_service_registered(registered):
                 raise RuntimeError("Disable the old registered boot service before changing installation directory.")
-        previous = auto_update.selected_revision(root) if root.exists() else None
-        if previous and previous != tip and not managed_fetch.is_forward(previous, tip):
-            raise RuntimeError("Latest candidate is not a verified forward update.")
         persistent = install_location.boot_service_registered(root)
         primaries = launch.gui_instances(all_installations=True)
         print("SmoothCast: recognised primary processes: " +
               (", ".join(map(str, primaries)) if primaries else "none detected"), flush=True)
         print(f"SmoothCast: installed revision {previous[:12] if previous else 'not verified'}; "
               f"official develop {tip[:12]}.", flush=True)
+        if clean:
+            import clean_recovery
+            print("SmoothCast: force-stopping registered services and update workers.", flush=True)
+            clean_recovery.quiesce_units(target, (root, *extra_roots))
+        # A registered service holds both locks for its whole lifetime.
+        # Clean maintenance stops competing writers before acquiring either lock.
+        existing = root.exists() and any(root.iterdir())
+        stop_first = existing or explicit_launch.cleanup_python(root, *extra_roots, stage=stage) is not None
+        if clean and stop_first:
+            if not explicit_launch._stop(root, stage, *extra_roots, maintenance=True):
+                raise RuntimeError("Could not stop verified SmoothCast maintenance processes; no reinstall attempted.")
         if persistent:
             if target != "linux" or not _consent_bounce(clean):
                 raise RuntimeError("Persistent node left unchanged; explicit restart consent is required.")
@@ -119,17 +171,17 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             suspended = True
             if install_location.boot_service_registered(root):
                 raise RuntimeError("Service maintenance fence remains; installation not changed.")
-        # For an existing installation, stop before replacing any app files.
-        # A virgin destination has no runtime yet. Install into that separate
-        # directory first, then use its interpreter to clean older cache nodes.
-        existing = root.exists() and any(root.iterdir())
+        # Stop before replacing any app files whenever a cleanup interpreter
+        # exists, even after uninstall. A truly virgin host without psutil
+        # needs the verified runtime first; it may never launch before cleanup.
         with install_location.update_lock(root):
-            if existing and not explicit_launch._stop(root, stage):
+            if stop_first and not clean and not explicit_launch._stop(root, stage, *extra_roots):
                 raise RuntimeError("Could not safely stop prior SmoothCast processes; installation unchanged.")
+            print("SmoothCast: installing verified sources and preparing the application runtime.", flush=True)
             explicit_launch._install(root, stage, target, tip, clean_runtime=clean)
             if auto_update.selected_revision(root) != tip:
                 raise RuntimeError("Installed launcher does not select the requested develop revision.")
-            if not existing and not explicit_launch._stop(root, stage):
+            if not stop_first and not explicit_launch._stop(root, stage, *extra_roots, maintenance=clean):
                 raise RuntimeError("Application installed, but prior processes could not be safely cleaned; no launch attempted.")
         if suspended:
             lan_offer_done = _offer_lan_before_restore(root, yes=yes)
@@ -152,18 +204,29 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             env["SMOOTHCAST_LAN_OFFER_DONE"] = "1"
         if yes:
             env["SMOOTHCAST_INSTALL_NONINTERACTIVE"] = "1"
+        print("SmoothCast: starting the installed WebUI and checking the exact running revision.", flush=True)
         result = subprocess.run([sys.executable, str(root / "sc.py"), *launch_args],
                                 cwd=root, env=env, timeout=240, check=False)
         if result.returncode:
             raise RuntimeError("Application installed, but the WebUI did not start successfully.")
+        if not suspended and not persistent and not auto_update.await_live_build(root, tip):
+            raise RuntimeError("Application installed, but the restarted running build was not verified.")
+        if clean and target == "linux":
+            try:
+                auto_update.install_timer(root)
+            except OSError as exc:
+                print(f"SmoothCast: update timer not restarted ({exc}); application is running.", file=sys.stderr)
+        for old in explicit_launch.prune_runtime_backups(root):
+            print(f"SmoothCast: removed retired runtime backup {old.name}", flush=True)
         import install_summary
         print("\n=== SmoothCast startup report ===", flush=True)
         print(f"  Previous revision : {previous[:12] if previous else 'not verified'}")
         print(f"  Selected develop  : {tip[:12]}")
         print(f"  Runtime           : {'rebuilt' if clean else 'prepared'}")
         print(f"  Primary scan      : {len(primaries)} recognised before maintenance")
-        print("  Process cleanup   : primary cleanup returned success; see helper diagnostics")
-        print(f"  Persistent node   : {'restored; live build verified' if persistent else 'see launch output'}")
+        print("  Process cleanup   : recognised primaries and helpers stopped")
+        print(f"  Running revision  : {tip[:12]} verified")
+        print(f"  Persistent node   : {'restored; live build verified' if persistent else 'not previously registered'}")
         print("  Mesh readiness    : not independently verified")
         print("  LAN entry         : see native verification and fallback above")
         install_summary.report(root)

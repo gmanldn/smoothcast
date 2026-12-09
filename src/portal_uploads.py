@@ -28,7 +28,9 @@ import media_catalogue
 from portal_upload_mp4 import _Mp4IndexCursor, _mp4_index_at_front, _mp4_index_state  # noqa: F401
 from portal_upload_sidecar import discard_examined_sidecar, sidecar_identity
 import room_checkpoint
+from queue_metadata import portal_queue_id
 import store
+import task_runtime
 import update_admission
 from portal_upload_activity import format_portal_activity, stale_early_casts  # noqa: F401 - re-exported
 
@@ -328,6 +330,7 @@ class UploadManager:
         self._verify_lock = threading.Condition()
         self._verify_pending: list[str] = []
         self._verify_thread: threading.Thread | None = None
+        self._verify_scope: task_runtime.Scope | None = None
         self._closed = False
         self._media_catalogue_lock = threading.Lock()
         self._media_catalogue_instance: media_catalogue.MediaCatalogue | None = None
@@ -759,26 +762,30 @@ class UploadManager:
                 # or byte range. Leave its file for the TTL sweep.
                 discard_examined_sidecar(meta_path, examined)
 
-    def _verify_worker(self) -> None:
+    def _verify_worker(self, scope: task_runtime.Scope) -> None:
         while True:
             with self._verify_lock:
-                while not self._verify_pending and not self._closed:
-                    self._verify_lock.wait()
-                if self._closed:
+                if self._closed or scope.cancelled or not self._verify_pending:
                     self._verify_pending.clear()
-                    self._verify_thread = None
+                    self._verify_thread = self._verify_scope = None
                     self._verify_lock.notify_all()
                     return
                 upload_id = self._verify_pending[0]
+            completed = False
             try:
-                self._verify_stored(upload_id)
+                self._verify_stored(upload_id, scope)
+                completed = True
             finally:
                 with self._verify_lock:
-                    if self._verify_pending and self._verify_pending[0] == upload_id:
+                    if not completed:
+                        # Runtime records the exception; future probes may retry.
+                        self._verify_pending.clear()
+                        self._verify_thread = self._verify_scope = None
+                    elif self._verify_pending and self._verify_pending[0] == upload_id:
                         self._verify_pending.pop(0)
                     self._verify_lock.notify_all()
 
-    def _verify_stored(self, upload_id: str) -> None:
+    def _verify_stored(self, upload_id: str, scope: task_runtime.Scope) -> None:
         """Hash one stored file off the request thread; record its stat identity."""
         with self._lock:
             upload = self._uploads.get(upload_id)
@@ -798,7 +805,8 @@ class UploadManager:
         else:
             ok = before == after and (digest, length) == (expected, upload.size)
         with upload.lock:
-            if upload.cancelled or upload.complete_path != path or upload.media_digest != expected:
+            if (scope.cancelled or self._closed or upload.cancelled
+                    or upload.complete_path != path or upload.media_digest != expected):
                 return
             if not ok:
                 upload.verify_failed = True
@@ -817,9 +825,17 @@ class UploadManager:
                 return
             self._verify_pending.append(upload_id)
             if self._verify_thread is None:
-                self._verify_thread = threading.Thread(
-                    target=self._verify_worker, name="upload-verify", daemon=True)
-                self._verify_thread.start()
+                runtime = task_runtime.shared()
+                scope = runtime.scope()
+                self._verify_scope = scope
+                self._verify_thread = runtime.spawn_daemon(
+                    "upload-verify", scope, self._verify_worker,
+                    thread_name="upload-verify", run_after_cancel=True)
+                if self._verify_thread is None:
+                    # Admission refused during shutdown: never strand a probe.
+                    scope.cancel()
+                    self._verify_scope = None
+                    self._verify_pending.clear()
             self._verify_lock.notify_all()
 
     def wait_for_verification(self, timeout: float = 5.0) -> bool:
@@ -898,6 +914,44 @@ class UploadManager:
                         self._announced.pop(owner_key, None)
             return {"id": upload.upload_id, "name": upload.name, "path": path,
                     "audio_only": upload.audio_only}
+        return None
+
+    def find_existing_by_digest(self, owner: str, size: object, sha256: object) -> dict | None:
+        """Find an owned, durably published exact-byte copy, without room actions.
+
+        The caller must compute the incoming file's full SHA-256, not a
+        filename or sample. A receipt alone does not establish current bytes.
+        Only the existing verified stat identity may authorise a hit; a
+        missing identity schedules the existing bounded verification worker.
+        """
+        if (not isinstance(owner, str) or not owner or type(size) is not int
+                or not 0 < size <= MAX_UPLOAD_BYTES or not isinstance(sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", sha256)):
+            return None
+        owner_key = hashlib.sha256(owner.encode("utf-8")).hexdigest()
+        with self._lock:
+            candidates = [row for row in self._uploads.values()
+                          if row.size == size and hmac.compare_digest(row.owner, owner_key)]
+        for upload in candidates:
+            with upload.lock:
+                if (upload.cancelled or upload.complete_path is None
+                        or not upload.directory_synced or not upload.media_catalogued
+                        or not upload.receipt_saved or upload.committed != upload.size
+                        or upload.dispatch_pending or upload.verify_failed
+                        or upload.recovered_final_digest is not None
+                        or not upload.media_digest
+                        or not hmac.compare_digest(upload.media_digest, sha256)):
+                    continue
+                path, verified = upload.complete_path, upload.verified_stat
+                if verified is not None:
+                    try:
+                        if _content_stat(path) == verified:
+                            return {"id": upload.upload_id, "name": upload.name,
+                                    "path": path, "sha256": sha256, "size": size}
+                    except (OSError, ValueError):
+                        continue
+            if verified is None:
+                self._schedule_verify(upload.upload_id)
         return None
 
     def cast_lane_busy(self) -> bool:
@@ -1247,6 +1301,33 @@ class UploadManager:
         with self._lock:
             uploads = list(self._uploads.values())
         return [self._summary(upload, now) for upload in uploads]
+
+    def room_queue_receipts(self, queue_ids: set[str]) -> dict[str, dict]:
+        """Historical accepted, durable upload facts for exact queue identities.
+
+        No filesystem work, private upload handle, owner or path in the result.
+        The existing saved receipt is recovered on bounce; this is not a new
+        assertion that the underlying file is currently reachable.
+        """
+        if not queue_ids:
+            return {}
+        receipts = {}
+        with self._lock:
+            for upload in self._uploads.values():
+                path = upload.complete_path
+                if (path is None or upload.cancelled or not upload.cast_submitted
+                        or not upload.receipt_saved or not upload.media_catalogued
+                        or not upload.directory_synced or upload.committed != upload.size):
+                    continue
+                queue_id = portal_queue_id(str(path))
+                if queue_id in queue_ids:
+                    receipts[queue_id] = {
+                        "stage": "ready", "size": upload.size,
+                        "received": upload.size, "committed": upload.committed,
+                        "kind": "audio" if upload.audio_only else "video",
+                        "source": "Upload → room",
+                    }
+        return receipts
 
     def room_transfers(self) -> list[dict]:
         """Authenticated room projection of submitted, not-yet-delivered media.
@@ -1777,6 +1858,9 @@ class UploadManager:
         """
         with self._verify_lock:
             self._closed = True
+            if self._verify_scope is not None:
+                self._verify_scope.cancel()
+            self._verify_pending.clear()
             self._verify_lock.notify_all()
         with self._lock:
             uploads = list(self._uploads.values())

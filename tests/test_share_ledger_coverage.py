@@ -45,7 +45,23 @@ def test_text_strips_control_chars_truncates_and_rejects_non_str():
     assert sl._text(None, 5) == "" and sl._text(5, 5) == ""
 
 
-def test_started_complete_roundtrip_persists(tmp_path):
+def test_started_complete_roundtrip_persists(tmp_path, monkeypatch):
+    # Exercise real exclusive, adjacent temporary creation on every platform.
+    # Windows st_mode does not report the ACL; retain the actual POSIX assertion
+    # where mode bits have their intended meaning.
+    created = []
+    mkstemp = sl.store.tempfile.mkstemp
+
+    def observed_mkstemp(*args, **kwargs):
+        fd, name = mkstemp(*args, **kwargs)
+        path = Path(name)
+        if path.parent == tmp_path and path.name.startswith(f".{sl.FILE_NAME}-"):
+            created.append(path)
+            if os.name == "posix":
+                assert os.fstat(fd).st_mode & 0o777 == 0o600
+        return fd, name
+
+    monkeypatch.setattr(sl.store.tempfile, "mkstemp", observed_mkstemp)
     clock = Clock()
     led = ShareLedger(tmp_path, clock=clock)
     led.note_started("u1", " Film\x00.mkv ", 123, "Ann\n", "p1")
@@ -55,7 +71,10 @@ def test_started_complete_roundtrip_persists(tmp_path):
     row = again.entries()[0]
     assert row["state"] == "complete" and row["name"] == "Film.mkv"
     assert row["contributor"] == "Ann" and row["size"] == 123
-    assert os.stat(again.path).st_mode & 0o777 == 0o600
+    assert len(created) >= 2 and len(set(created)) == len(created)
+    assert all(not path.exists() for path in created)
+    if os.name == "posix":
+        assert os.stat(again.path).st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("uid,name", [("", "x"), (None, "x"), ("u", ""), ("u", "\x01\x02"), ("u", 5)])

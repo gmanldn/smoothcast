@@ -6,7 +6,6 @@ rendered stacked, with Live very long. These checks need no browser.
 """
 from __future__ import annotations
 
-import re
 from html.parser import HTMLParser
 
 import portal
@@ -22,11 +21,14 @@ class _Tree(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.stack, self.parent, self.problems = [], {}, []
         self.ancestors, self.ids = {}, []
+        self.attrs, self.tags = {}, {}
 
     def handle_starttag(self, tag, attrs):
         ident = dict(attrs).get("id")
         if ident:
             self.ids.append(ident)
+            self.attrs[ident] = dict(attrs)
+            self.tags[ident] = tag
             self.parent[ident] = self.stack[-1][1] if self.stack else None
             self.ancestors[ident] = tuple(node for _, node in self.stack if node)
         if tag in TRACKED:
@@ -99,13 +101,83 @@ def test_each_pane_owns_every_required_feature_and_no_other_panes():
         assert sum(pane in ancestors for pane in PANES) <= 1, ident
 
 
+class _RoomNav(HTMLParser):
+    """Read anchor attributes and text without depending on decorative markup."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+        self.current = None
+        self.nav_depth = 0
+        self.nav_count = 0
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "nav":
+            if self.nav_depth:
+                self.nav_depth += 1
+            elif attrs.get("aria-label") == "Jump to room section":
+                self.nav_depth = 1
+                self.nav_count += 1
+        elif self.nav_depth and tag == "a":
+            assert self.current is None, "nested navigation anchors"
+            self.current = (attrs, [], [])
+        elif self.current is not None and tag == "svg":
+            self.current[2].append(attrs)
+
+    def handle_data(self, data):
+        if self.current is not None:
+            self.current[1].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.current is not None:
+            attrs, fragments, icons = self.current
+            self.links.append((attrs, " ".join("".join(fragments).split()), icons))
+            self.current = None
+        elif tag == "nav" and self.nav_depth:
+            self.nav_depth -= 1
+
+
+def room_nav_links(page):
+    parser = _RoomNav()
+    parser.feed(page)
+    parser.close()
+    assert parser.nav_count == 1, "exactly one primary room navigation"
+    assert parser.nav_depth == 0 and parser.current is None
+    return parser.links
+
+
 def test_nav_has_one_link_per_pane_in_owner_order():
-    page = portal._page().decode("utf-8")
-    nav = re.search(r"<nav aria-label=\"Jump to room section\">(.*?)</nav>", page, re.S).group(1)
-    hrefs = re.findall(r'href="#(\w+)"', nav)
-    assert sorted(hrefs) == sorted(PANES)
-    assert hrefs[:4] == ["homePanel", "queuePanel", "peoplePanel", "findPanel"]
-    assert hrefs[-1] == "advancedPanel"
+    links = room_nav_links(portal._page().decode("utf-8"))
+    expected = [
+        ("homePanel", "Live"), ("queuePanel", "Queue"), ("mediaPanel", "Media"),
+        ("peoplePanel", "Room"), ("findPanel", "Find"), ("meshPanel", "Mesh"),
+        ("screensPanel", "Screens"), ("advancedPanel", "Settings"),
+    ]
+    assert {target for target, _ in expected} == set(PANES)
+    assert [(attrs.get("href"), label) for attrs, label, _ in links] == [
+        ("#" + target, label) for target, label in expected
+    ]
+    for attrs, label, icons in links:
+        assert "hidden" not in attrs, label
+        assert attrs.get("aria-label", label) == label
+        for icon in icons:
+            assert icon.get("aria-hidden") == "true", label
+            assert icon.get("focusable") == "false", label
+
+
+def test_nav_parser_ignores_decorative_markup_and_preserves_labels():
+    markup = ('<nav aria-label="Other"><a href="#wrong">Other</a></nav>'
+              '<nav aria-label="Jump to room section">'
+              '<a href="#meshPanel" id="meshNavLink">'
+              '<svg focusable="false" aria-hidden="true"><path d="M0 0"/></svg> Mesh </a>'
+              '<a href="#advancedPanel"><span>Settings</span></a></nav>')
+    links = room_nav_links(markup)
+    assert [(attrs["href"], label) for attrs, label, _ in links] == [
+        ("#meshPanel", "Mesh"), ("#advancedPanel", "Settings")]
+    assert links[0][0]["id"] == "meshNavLink"
+    assert links[0][2][0]["aria-hidden"] == "true"
+    assert links[1][2] == []
 
 
 def test_css_shows_exactly_one_pane_per_route_and_home_by_default():

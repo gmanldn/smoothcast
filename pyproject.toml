@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "smoothcast"
 dynamic = ["version"]
-description = "Chromecast companion app with web UI (optional GTK4/libadwaita native GUI)"
+description = "Chromecast companion app with web UI"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -30,12 +30,6 @@ dev = [
     "hypothesis",
     "PyYAML>=6,<7",
     "pillow>=11,<14",  # Exercise optional join-slate rendering in headless CI
-]
-
-gtk = [
-    # PyGObject needs system GTK4/libadwaita; install via the OS package manager
-    # (python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1). Optional legacy native GUI only.
-    "PyGObject>=3.46",
 ]
 
 mpris = [
@@ -123,6 +117,7 @@ py-modules = [
     "cast_targets",
     "cast_ui_timers",
     "castctl",
+    "catalogue_https",
     "cec_control",
     "chapters",
     "chrome_ingress_session",
@@ -186,6 +181,8 @@ py-modules = [
     "exporters",
     "external_duration",
     "external_duration_observation",
+    "external_identity",
+    "external_media_harvest",
     "failure_boundary",
     "federated_search",
     "ffmpeg_compat",
@@ -270,6 +267,7 @@ py-modules = [
     "library_index_v2",
     "library_replication",
     "library_runtime",
+    "library_runtime_match",
     "lifecycle_core",
     "link_acquisition",
     "link_add",
@@ -282,16 +280,21 @@ py-modules = [
     "local_api_guard",
     "local_api_transport",
     "local_playback",
+    "local_probe_harvest",
     "log_jsonl",
     "loudness",
     "low_end_policy",
     "lyrics_sync",
+    "magnet_settings_view",
     "magnet_sources",
     "managed_bytecode",
     "mdns_names",
     "media_catalogue",
     "media_index",
+    "media_knowledge",
     "media_names",
+    "media_probe_facts",
+    "media_probe_runner",
     "media_source",
     "media_tools",
     "mesh_acquisition_activity",
@@ -318,6 +321,7 @@ py-modules = [
     "mesh_model",
     "mesh_policy",
     "mesh_ports",
+    "mesh_prepared_art",
     "mesh_roles",
     "mesh_rpc",
     "mesh_rpc_timing",
@@ -341,6 +345,7 @@ py-modules = [
     "music_import",
     "network_activity",
     "network_conditions",
+    "network_recovery",
     "network_route_ui",
     "network_routes",
     "network_scoring",
@@ -370,10 +375,13 @@ py-modules = [
     "playback_status_state",
     "playlist_control",
     "portal",
+    "portal_brand_scene",
     "portal_browser_ranges",
     "portal_cast_upload",
+    "portal_catalogue_art",
     "portal_commands",
     "portal_cover",
+    "portal_cover_cache",
     "portal_cover_external",
     "portal_cover_route",
     "portal_dispatch",
@@ -393,9 +401,14 @@ py-modules = [
     "portal_host_transfer_panel",
     "portal_host_welcome",
     "portal_join",
+    "portal_launcher_tab",
     "portal_library_attach",
     "portal_library_http",
     "portal_live_poster",
+    "portal_live_poster_js",
+    "portal_live_poster_style",
+    "portal_local_preview",
+    "portal_local_preview_http",
     "portal_loopback",
     "portal_media",
     "portal_mesh_http",
@@ -403,8 +416,12 @@ py-modules = [
     "portal_music_folder",
     "portal_network_panel",
     "portal_page_css",
+    "portal_page_finish_css",
     "portal_page_js",
     "portal_page_live_css",
+    "portal_page_responsive_css",
+    "portal_page_update_js",
+    "portal_persistent_update",
     "portal_picture",
     "portal_pool",
     "portal_pool_panel",
@@ -433,6 +450,7 @@ py-modules = [
     "portal_update_http",
     "portal_update_install",
     "portal_update_reload",
+    "portal_update_reload_js",
     "portal_update_runner",
     "portal_update_status",
     "portal_upload_activity",
@@ -511,6 +529,7 @@ py-modules = [
     "screenshot",
     "search_engine",
     "search_query",
+    "sender_metadata",
     "series_model",
     "server",
     "session_plan",
@@ -575,6 +594,7 @@ py-modules = [
     "update_release_notes",
     "update_runner_wrappers",
     "update_status",
+    "upgrade_contract",
     "upgrade_plan",
     "upgrade_service_plan",
     "upload_probe",
@@ -594,6 +614,7 @@ py-modules = [
     "web_launch",
     "web_recovery",
     "web_scrub_preview",
+    "wikimedia_duration",
     "win_console",
     "zoom_pan",
 ]

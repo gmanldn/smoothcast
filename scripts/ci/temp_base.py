@@ -20,7 +20,15 @@ def base(env=None) -> Path | None:
     elif env.get("CI") or env.get("GITHUB_ACTIONS"):
         return None
     else:
-        raw = os.path.join(os.path.expanduser("~"), ".cache", "smoothcast", "tmp")
+        # Explicit child environments must not create scratch directories in
+        # the parent's home. Windows expanduser ignores HOME by design.
+        if os.name == "nt":
+            home = env.get("USERPROFILE")
+            if not home and env.get("HOMEPATH"):
+                home = env.get("HOMEDRIVE", "") + env["HOMEPATH"]
+        else:
+            home = env.get("HOME")
+        raw = os.path.join(home or os.path.expanduser("~"), ".cache", "smoothcast", "tmp")
     path = Path(raw)
     try:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)

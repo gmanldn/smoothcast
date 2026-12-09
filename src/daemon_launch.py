@@ -102,13 +102,20 @@ def portal_environment(cfg: dict, env: Mapping[str, str], *,
     Same choices as the GTK portal: the private LAN address, the persisted
     ``portal_port`` (automatic 666 unless explicitly chosen) and the house PIN
     setting. Variables the caller already set win, so the headless harness keeps working.
+    A ``SMOOTHCAST_TEST_CONTEXT=1`` environment never selects or probes the LAN (#3729).
     """
     if pick_ip is None:
         import lan_interfaces
         pick_ip = lan_interfaces.select_private_lan_ip
     portal = settings.PortalSettings.from_config(cfg)
+    # A test-context daemon never serves the LAN (#3729): a leaked one would be an
+    # open portal on the private network. The guard and its test were reverted on
+    # their own branch (3af125e61) and never reached develop, so every hermetic
+    # launch here still probed and bound the real interface. ``pick_ip`` must not
+    # even be called in that case, hence a branch rather than a call in the ternary.
+    loopback_only = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
     chosen = {
-        "SMOOTHCAST_PORTAL_BIND": pick_ip() or "127.0.0.1",  # no LAN: still serve this machine
+        "SMOOTHCAST_PORTAL_BIND": "127.0.0.1" if loopback_only else (pick_ip() or "127.0.0.1"),
         "SMOOTHCAST_PORTAL_PORT": str(portal.port if portal.port_custom
                                       and 49152 <= portal.port <= 65535 else 666),
         "SMOOTHCAST_PORTAL_PIN_REQUIRED": "1" if portal.house_pin else "0",
@@ -128,6 +135,11 @@ def launch_environment(base: Mapping[str, str], *, cfg: dict | None = None,
         cfg = config_persistence.load_config()
     env = dict(base)
     env.update(portal_environment(cfg, base, pick_ip=pick_ip))
+    # Only the managed Linux service has a supervisor that will recreate the
+    # room after an idle exit. An explicit address is not ours to change.
+    if base.get("SMOOTHCAST_PNODE_STAGE_OWNER") == "1":
+        env["SMOOTHCAST_AUTO_LAN_RECOVERY"] = (
+            "0" if base.get("SMOOTHCAST_PORTAL_BIND") else "1")
     return env
 
 

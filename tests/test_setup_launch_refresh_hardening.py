@@ -70,7 +70,7 @@ def test_cgroup_tolerates_undecodable_bytes(monkeypatch):
     real = Path.read_text
 
     def fake(self, encoding=None, errors=None):
-        if str(self).endswith("/cgroup"):
+        if self.name == "cgroup" and self.parent.name == "1":
             return b"0::/user.slice/\xff\xfe/app.service\n".decode(
                 encoding or "ascii", errors or "strict")
         return real(self, encoding, errors)

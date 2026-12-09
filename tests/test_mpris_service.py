@@ -6,7 +6,6 @@ One real-bus test runs only when dbus-fast and ``dbus-run-session`` exist.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -103,7 +102,10 @@ def test_root_interface_reports_no_window_and_no_quit():
 
 
 def test_metadata_for_non_utf8_path_is_stable_and_wire_safe():
-    raw = os.fsdecode(b"/m/caf\xe9 \xff.mkv")  # surrogateescape lone surrogates
+    # The wire contract accepts malformed text regardless of the host's native
+    # filesystem codec (Windows uses surrogatepass, not POSIX surrogateescape).
+    raw = b"/m/caf\xe9 \xff.mkv".decode("utf-8", "surrogateescape")
+    assert "\udce9" in raw and "\udcff" in raw
     first, second = ms._track_id(raw), ms._track_id(raw)
     assert first == second and first != ms._track_id("/m/other.mkv")
     assert first.startswith("/org/mpris/MediaPlayer2/Track/") and first.isascii()

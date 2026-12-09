@@ -535,6 +535,17 @@ def test_transport_on_a_stopped_loop_refuses_without_leaking_its_sockets(monkeyp
     assert made and all(sock.fileno() == -1 for sock in made)
 
 
+def test_retired_loop_refuses_registration_even_if_selector_accepts_it(monkeypatch):
+    loop = mesh_udp.MeshLoop("smoothcast-retired-reader")
+    loop.stop()
+    calls = []
+    monkeypatch.setattr(loop._selector, "register", lambda *args: calls.append(args))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reader:
+        with pytest.raises(ValueError, match="Mesh loop is closed"):
+            loop.add_reader(reader, lambda: None)
+    assert calls == []
+
+
 def test_call_later_compacts_cancelled_timers_then_refuses_past_cap(monkeypatch):
     from types import SimpleNamespace
 

@@ -187,7 +187,7 @@ class NoAdminBypassTests(unittest.TestCase):
                 for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
                     stripped = line.strip()
                     if "--admin" in stripped and not stripped.startswith("#"):
-                        offenders.append(f"{path.relative_to(self.ROOT)}:{number}")
+                        offenders.append(f"{path.relative_to(self.ROOT).as_posix()}:{number}")
         self.assertEqual([o.split(":")[0] for o in offenders],
                          [".github/workflows/auto-patch.yml"])
 

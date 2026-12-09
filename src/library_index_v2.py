@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import threading
@@ -20,6 +21,7 @@ from typing import Callable
 import fingerprint
 import library_folders
 import media_names
+import media_probe_facts
 import search_engine
 import media_tools
 import paths
@@ -70,6 +72,10 @@ def _open(db: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS folder_state (folder_id TEXT PRIMARY KEY, missing_since REAL);
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     """)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(entries)")}
+    if "technical_facts" not in columns:
+        connection.execute("ALTER TABLE entries ADD COLUMN technical_facts TEXT")
+        connection.commit()
     return connection
 
 
@@ -90,7 +96,11 @@ def probe_tags(path: Path) -> dict:
         return {}
     args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error", "-protocol_whitelist", "file,pipe",
             "-show_entries",
-            "format=duration:format_tags:stream=codec_type,width,height:stream_tags=language",
+            "format=duration,size,bit_rate,format_name:format_tags:"
+            "stream=index,codec_type,codec_name,profile,width,height,avg_frame_rate,"
+            "pix_fmt,color_space,color_transfer,color_primaries,color_range,field_order,"
+            "channels,channel_layout,sample_rate,sample_fmt,bit_rate,level,bits_per_raw_sample:"
+            "stream_tags=language,title:stream_disposition=default,forced,attached_pic",
             "-of", "json", "-i", str(path)]
     try:
         with tempfile.TemporaryFile() as out:
@@ -142,6 +152,7 @@ def build_entry(folder: library_folders.LibraryFolder, rel: str, info: os.stat_r
         "duration": duration, "width": _num(video.get("width")), "height": _num(video.get("height")),
         "langs": ",".join(langs)[:MAX_STRING] or None, "size": info.st_size,
         "mtime_ns": info.st_mtime_ns, "ino": str(info.st_ino),
+        "technical_facts": json.dumps(media_probe_facts.extract(probe), separators=(",", ":")),
     }
 
 
@@ -264,6 +275,20 @@ class LibraryIndexer:
                 f"SELECT {','.join(ENTRY_COLUMNS)} FROM entries WHERE content_key=?", (key,)).fetchone()
         return dict(zip(ENTRY_COLUMNS, row)) if row else None
 
+    def technical_facts(self, key: str) -> dict:
+        """Local-only probe evidence; not included in peer snapshots or search."""
+        if not isinstance(key, str) or len(key) > 96:
+            return {}
+        try:
+            with self._lock:
+                row = self._conn.execute(
+                    "SELECT technical_facts FROM entries WHERE content_key=?", (key,)).fetchone()
+            raw = json.loads(row[0]) if row and row[0] else None
+            return (media_probe_facts.extract({"format": raw, "streams": raw.get("streams")})
+                    if isinstance(raw, dict) else {})
+        except (sqlite3.Error, ValueError, TypeError, UnicodeError):
+            return {}
+
     def changes_since(self, epoch: str, seq: int, limit: int = 5000) -> list[dict]:
         with self._lock:
             if epoch != self._meta("epoch") or seq < int(self._meta("oldest_seq") or 0):
@@ -355,8 +380,13 @@ class LibraryIndexer:
                                 stack.append(Path(item.path))
                             elif item.is_file(follow_symlinks=False) and \
                                     Path(item.name).suffix.lower() in VIDEO_EXT | AUDIO_EXT:
-                                found.append((os.path.relpath(item.path, root).replace(os.sep, "/"),
-                                              item.stat(follow_symlinks=False)))
+                                # Windows DirEntry.stat omits inode/device identity.
+                                # Use the same stat contract as the post-hash/probe
+                                # checks, without following a replaced symlink.
+                                info = os.stat(item.path, follow_symlinks=False)
+                                if stat.S_ISREG(info.st_mode):
+                                    found.append((os.path.relpath(item.path, root).replace(os.sep, "/"),
+                                                  info))
                         except OSError:
                             complete = False
             except OSError:
@@ -379,8 +409,9 @@ class LibraryIndexer:
                 result["missing"] = 1
                 return result
             self._conn.execute("INSERT OR REPLACE INTO folder_state VALUES(?,NULL)", (folder.id,))
-            known = {(r[0]): (r[1], r[2], r[3], r[4]) for r in self._conn.execute(
-                "SELECT rel_path, size, mtime_ns, ino, content_key FROM entries WHERE folder_id=?",
+            known = {r[0]: tuple(r[1:]) for r in self._conn.execute(
+                "SELECT rel_path, size, mtime_ns, ino, content_key, technical_facts IS NOT NULL "
+                "FROM entries WHERE folder_id=?",
                 (folder.id,))}
         found, complete = self._walk(root)
         seen: set[str] = set()
@@ -394,28 +425,39 @@ class LibraryIndexer:
                 continue
             seen.add(rel)
             old = known.get(rel)
-            if old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)):
+            unchanged = bool(old and old[:3] == (info.st_size, info.st_mtime_ns, str(info.st_ino)))
+            if old is not None and unchanged and old[4]:
                 result["skipped"] += 1
                 continue
-            if self.count() >= MAX_ENTRIES:
+            if not unchanged and self.count() >= MAX_ENTRIES:
                 break
             while self.busy() and not self._stop.wait(0.5):
                 pass
             path = root / rel
             try:
-                key = fingerprint.quick_hash(path)
+                key = old[3] if old is not None and unchanged else fingerprint.quick_hash(path)
                 after = path.stat()
-                if (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
-                    continue  # changed while hashing; retry next pass
+                def signature(s):
+                    return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+                if signature(after) != signature(info):
+                    continue
                 entry = build_entry(folder, rel, info, key, self.probe(path))
+                if signature(path.stat()) != signature(info):
+                    continue  # do not attach facts to bytes changed during probing
             except OSError:
                 continue
             with self._lock:
-                self._upsert(entry, old[3] if old else None)
-            result["added"] += 1
+                if unchanged:
+                    self._conn.execute("UPDATE entries SET technical_facts=? WHERE content_key=?",
+                                       (entry["technical_facts"], key))
+                    self._conn.commit()
+                else:
+                    self._upsert(entry, old[3] if old else None)
+            result["skipped" if unchanged else "added"] += 1
         if complete:
             with self._lock:
-                for rel, (_s, _m, _i, key) in known.items():
+                for rel, (_s, _m, _i, key, _harvested) in known.items():
                     if rel not in seen:
                         self._conn.execute("DELETE FROM entries WHERE content_key=?", (key,))
                         self._log(key, "delete", folder.id)
@@ -441,10 +483,10 @@ class LibraryIndexer:
             self._conn.commit()
             return  # identical bytes elsewhere: the lowest path keeps the entry
         seq = self._log(entry["content_key"], "upsert", entry["folder_id"])
-        columns = (*ENTRY_COLUMNS, "updated_seq")
+        columns = (*ENTRY_COLUMNS, "updated_seq", "technical_facts")
         self._conn.execute(
             f"INSERT OR REPLACE INTO entries({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
-            (*[entry[c] for c in ENTRY_COLUMNS], seq))
+            (*[entry[c] for c in ENTRY_COLUMNS], seq, entry.get("technical_facts")))
         self._conn.commit()
 
     # -- service ----------------------------------------------------------

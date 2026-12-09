@@ -22,10 +22,10 @@ def test_strip_markup_is_one_line_plus_a_disclosure_with_both_recovery_actions()
     assert 'id="recoveryRetry"' in strip and "Try again now" in strip
     assert 'id="recoveryDirect"' in strip and "Open direct address" in strip
     assert strip.count("<details") == 1
-    # It sits on the reconnect splash, which covers every pane while the room is unreachable.
+    # Initial connection owns the splash; a joined room reuses this same element
+    # outside the dashboard's mutually exclusive pane selectors.
     splash = HTML[HTML.index('<div id="scBoot"'):HTML.index("</div>", HTML.index('id="recoveryStrip"'))]
     assert 'id="recoveryStrip"' in splash
-    assert "noteRecovery();renderRecoveryStrip(true);" in SCRIPT
 
 
 HARNESS = r"""
@@ -35,9 +35,13 @@ Date.now=()=>now;
 const setTimeout=(fn,ms)=>{timers.push([now+ms,fn]);return timers.length},clearTimeout=()=>{};
 const localStorage={setItem:(k,v)=>{store[k]=v}};
 const nodes={};const $=id=>nodes[id]||(nodes[id]={id,hidden:true,textContent:"",attrs:{},addEventListener(){},getAttribute(k){return this.attrs[k]},setAttribute(k,v){this.attrs[k]=v}});
+const main={insertBefore(n,b){assert.equal(b,$("dashboard"));n.parentNode=this}};
+$("dashboard").parentNode=main;
+$("scBoot").appendChild=function(n){n.parentNode=this};
+$("recoveryStrip").parentNode=$("scBoot");
 function setText(n,t){n.textContent=t}
 const location={origin:"http://smoothcast.local:8080"};const window={};
-let lastRoomStatusAt=now-125000;
+let lastRoomStatusAt=now-125000,csrf="paired";
 """
 
 SCENARIO = r"""
@@ -58,6 +62,13 @@ noteRecovery({direct_url:"javascript:alert(1)"});assert.equal(scRecovery.direct_
 scRecovery.direct_url="http://192.168.0.200:8080/";
 renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,false);
+assert.equal($("recoveryStrip").parentNode,$("scBoot"));
+$("dashboard").hidden=false;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").parentNode,main);
+window.scBootPending=()=>true;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").parentNode,$("scBoot"));
+window.scBootPending=()=>false;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").parentNode,main);
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351 · last update \d+ min ago\. Showing the room as it was\.$/);
 assert.equal($("recoveryDirect").hidden,false);assert.equal($("recoveryDirect").attrs.href,"http://192.168.0.200:8080/");
 scRecovery.update=null;renderRecoveryStrip(false,"");
@@ -65,7 +76,15 @@ assert.match($("recoveryLine").textContent,/^Can't reach SmoothCast/);
 assert.match($("recoveryDetail").textContent,/v2\.6\.350/);
 scRecovery.direct_url="http://smoothcast.local:8080/";renderRecoveryStrip(false,"");
 assert.equal($("recoveryDirect").hidden,true,"same origin: no direct link");
-renderRecoveryStrip(true);assert.equal($("recoveryStrip").hidden,true);
+// Execute the real applyStatus recovery tail: successful status hides the strip and
+// persists only the sanitised last visible Live fields.
+const s={title:"Film",duration:90,state:"PLAYING",token:"secret",queue:["private"]},position=14;
+now+=6000;
+__RECOVERY_TAIL__
+assert.equal($("recoveryStrip").hidden,true);
+const live=JSON.parse(store["sc.live"]);
+assert.equal(live.title,"Film");assert.equal(live.position,14);assert.equal(live.duration,90);
+assert.ok(!("token" in live)&&!("queue" in live));
 const text=JSON.stringify(store);for(const bad of ["pin","csrf","token","session","room"])assert.ok(!text.toLowerCase().includes(bad),bad);
 console.log("ok");
 """
@@ -73,6 +92,8 @@ console.log("ok");
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_recovery_hint_is_throttled_private_and_drives_the_strip_in_node():
-    script = HARNESS + BLOCK + SCENARIO
+    start = SCRIPT.index("statusFailures=0;lastRoomStatusAt=Date.now();", SCRIPT.index("function applyStatus(d)"))
+    tail = SCRIPT[start:SCRIPT.index("\ntry{if(roomSnapshotEpoch)", start)]
+    script = HARNESS + BLOCK + SCENARIO.replace("__RECOVERY_TAIL__", "let statusFailures=1;"+tail)
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr + result.stdout

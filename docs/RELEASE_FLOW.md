@@ -14,21 +14,19 @@ hosted qualification. `test` is solely the release-candidate staging branch.
 - Every development slice is also identified by its Git SHA (`smoothcast
   --build-id`); `smoothcast --version` remains the semantic baseline.
 - `agent.py ship` works from a private per-ticket branch, opens/reuses a PR into
-  `develop`, and requests automatic merge. Agents never push ticket code
+  `develop`, and hands it to the serial coordinator. Agents never push ticket code
   directly to `develop`.
-- `ship` allocates exactly one PATCH in a final source-bound version-only
-  commit after optional checks. Allocation failure preserves the ticket for
-  retry, never falls back to an unchanged public version. Concurrent equal
-  PATCH candidates conflict on BUILD_ALLOCATION; rebase and reallocate.
-  The manual recovery writer is not the normal integration path. Full
-  regressions remain lazy; MINOR and MAJOR are owner-directed.
+- Only the serial coordinator allocates the final source-bound PATCH and
+  requests the exact-head merge. Agents never allocate versions or request
+  independent merge. The queue remains mandatory through outages (#3910).
+  Full regressions remain lazy; MINOR and MAJOR are owner-directed.
 - Source checkout, downloaded, installed and running processes can differ;
   changing a file on disk does not activate a running build.
 
 ## Commit display identity (critical canonical tracking)
 
 Every pushed commit—patch release or ordinary commit—has a stable display
-identity shown in the GTK header and next to the brand in the web room, screen and nodes pages:
+identity shown next to the brand in the web room, screen and nodes pages:
 
 ```
 vX.Y.Z - YYYY-MM-DD HHMMSS - Codename
@@ -88,21 +86,23 @@ only by CI, `main` is moved only by the owner.
 [Qualify develop and promote test](../.github/workflows/qualify-test.yml) never
 gates, delays or reverts a `develop` push:
 
-- **Half-hour batch cycles.** The default branch is develop. Every develop push
-  starts a cheap planning tick (#3766); the cron at minutes 07 and 37 UTC is only
-  the fallback (GitHub fired it 6-8 hours apart). Ticks queue in one concurrency
-  group, so later ticks coalesce to the newest push. One qualification
-  runs at a time and always finishes. A prior actual start within 30 minutes
-  defers admission; already-promoted or already-attempted unchanged snapshots
-  skip the expensive lanes. Manual dispatch permits retry of an unchanged red
-  snapshot subject to the same cooldown. New commits do not invalidate a pinned
-  ancestor: the entire green snapshot is promoted together. The cheap planning
-  tick may still run while idle; GitHub scheduling delays are possible.
-  The separate installed-update gate keeps lightweight PATCH checks but
-  delegates all full suites to this scheduler. New updaters accept the
-  exact completed batch's required successful jobs; legacy clients can
-  advance on a subsequent green PATCH after the batch is promoted.
-- **Every lane runs; green means no new failures (#3697).** The cycle forces the
+- **Continuous serial qualification (owner 8 December 2026 emergency ruling).**
+  Exactly one qualification workflow may run at a time; no early recovery
+  slot and no cancellation of admitted work. Pushes queue coalesced ticks;
+  cron remains a fallback. Once all test lanes, ticket closure and promotion
+  bookkeeping finish, dispatch the latest changed official develop head.
+  New snapshots incur no artificial cooldown. A deterministic red exact SHA
+  waits for a source change or explicit owner retry; a cancelled/timed-out
+  admitted snapshot may automatically retry once after five minutes (next
+  available tick). Pending/no-op requests spend no retry allowance.
+  A valid pinned ancestor remains promotable if develop advanced. Ticket
+  acceptance requires positive named-test evidence independently of promotion;
+  bulk delivery notices require actual test advancement. Browser-specific
+  receipts are evaluated after browser evidence finishes. Strict 2.7 release
+  qualification and atomic non-forced test fast-forward remain unchanged.
+  GitHub event admission can lag the latest head; the continuation refreshes it
+  between cycles, never substitutes a new SHA into an existing run.
+- **Every required lane runs.** During 2.6.x preparation and 2.7.x release qualification, strict exact-SHA qualification is forced by the workflow; the baseline-relative policy below is historical/general staging context and cannot override strict mode (#4787). The cycle forces the
   regression gate above for every release class (three-OS suite, version
   history, Windows artifact) and the full
   [Verify](../.github/workflows/verify.yml) lane. A skipped or cancelled lane
@@ -130,7 +130,8 @@ gates, delays or reverts a `develop` push:
   once on every open ticket whose commits are in the promoted range (idempotent
   marker, 100 tickets per run, `promote_test.py mark --dry-run` lists who would
   be commented without writing). Each qualification's own closure
-  sweep (#3766; `agent.py reconcile --close-tested --run-id`, 30 per run) runs once
+  sweep (#3766; `agent.py reconcile --close-tested --run-id`, up to 100 closures
+  and 300 candidates per run) runs once
   its suites finish, against that snapshot rather than the last promoted `test`
   tip, and closes a finished ticket when its receipt's named tests passed on every
   platform in that run's exact-SHA JUnit, promoted or not. Unrelated reds do not
@@ -180,6 +181,32 @@ Native consecutive upgrades, rollback and active-stream qualification remain
 open under #579. Native package/receiver
 qualification remains separate.
 
+## Owner-directed 2.7 release acceptance (5 December 2026, #4377)
+
+The 2.7 release requires strict automated qualification on the exact candidate:
+full Linux/Windows regressions, existing mandatory setup/artifact/media
+checks on applicable platforms, real headless browser journeys (a clean, full
+`major_browser_smoke.py` PASS), and simulated receiver reliability and
+continuity. Missing, stale, failed or skipped applicable evidence blocks release
+acceptance. Owner #4754 temporarily makes native macOS regression advisory for 2.6.x preparation and exact 2.7.0; macOS setup/wheel remain mandatory, and native regression becomes required again at 2.7.1. A baseline-relative staging promotion is not a strict release pass.
+Record separate dated exact-SHA evidence in `docs/release_qualification.json`
+and verify with `python3 scripts/ci/release_qualification.py --strict --release 2.7.0`.
+Do not infer success from a green orchestration tick or merge. Physical receiver
+coverage is tracked separately in #208; missing hardware must not block 2.7.
+A recorded real regression is not excused by that distinction.
+
+Prioritise work by severity and release impact. Keep normal source integration,
+local installed-update checks, staging promotion and owner-only release acceptance
+distinct. Automatic buffer-protected activation follows the proven-continuity
+contract in [update architecture](UPDATE_ARCHITECTURE.md); the strict hosted
+release gate does not supersede #3829 for installed develop updates.
+
+## Release freeze and incremental test evidence (9 December 2026)
+
+#4787 restricts integration until exact 2.7.0 is qualified and promoted to test. Finish the immutable admitted run; fix evidenced mandatory defects only; reconcile pending PRs; then allocate the owner-authorised version-only MINOR under #3756 and qualify that exact candidate. Do not automatically publish main or tags.
+
+Local `batch_certify.py` and `result_cache.py` reuse proven passing files using transitive dependency and execution-context fingerprints. #4935 adds actual collection/phase and JUnit evidence, allowing fully passing siblings of a red batch to be checkpointed. This is local incremental evidence, not a hosted strict qualification receipt. Complete hosted input-equivalence, trusted case receipts and measured reuse remain #4790 follow-up. Never turn a prior pass into a fresh exact-SHA result.
+
 ## Owner-controlled integration and publishing
 
 1. Explicitly inspect and review the qualified test candidate and reconcile
@@ -209,7 +236,7 @@ the full test suite. A subsequent valid versioned integration can qualify
 without rewriting old history. The required pre-merge GitHub status rule
 remains necessary to prevent invalid integration in the first place.
 
-## Single-writer integration lane (opt-in rollout, #2075)
+## Mandatory single-writer integration lane (#2075, #3910)
 
 The long-term queue separates parallel source work from serial version
 allocation. The durable queue is open same-repository ticket PRs labelled
@@ -270,8 +297,8 @@ launcher and unit, and restart the service. To disable automatic startup:
 `systemctl --user disable --now smoothcast-integration.service`.
 Do not disable user lingering if other user services depend on it.
 
-On each agent-only PC, configure `SC_INTEGRATION_QUEUE=1` in its development
-shell and use the existing ticket workflow. No second coordinator is needed.
+On each agent-only PC, use the ordinary ticket workflow; no queue enrollment
+or environment setting is required. No second coordinator is needed.
 
 ### Manual queue operation
 
@@ -320,9 +347,8 @@ retains the current waiting behaviour. No check is waived and the failed PR
 keeps its label and head during that sweep; its next attempt is revalidated.
 There is no direct develop push, admin merge or automatic main promotion.
 
-Once the designated worker and label exist, native agents can submit with
-`python3 scripts/agent.py ship --queue --message "fix: concrete result"`
-(or set `SC_INTEGRATION_QUEUE=1` in each worker's environment). The agent
+Native agents submit with
+`python3 scripts/agent.py ship --message "fix: concrete result"`. The agent
 performs its existing source checks, journals the exact source SHA before
 pushing, creates or recovers its PR, journals the PR number, and labels it
 for the coordinator. No agent-side PATCH or independent auto-merge is
@@ -332,12 +358,10 @@ Recovery verifies the exact merged PR and source ancestry, fast-forwards
 only the private worktree, and records the integrated SHA. Source-only
 checks are not evidence that the integrated tree has passed tests.
 
-During migration ordinary ship remains supported; do not mix independent
-and queued shipping on the same ticket. Old manually handed-off allocated
-PRs may have receipts referencing superseded allocation SHAs: preserve
-those for manual reconciliation. Service activation and strict server-side
-branch rule verification remain follow-up work in #2075. The queue does
-not replace required GitHub branch rules.
+Classic shipment is retired. Old allocated PRs and receipts require explicit
+coordinator handoff after disabling independent auto-merge. Preserve source
+and receipts; never recreate a competing allocation. Service activation and
+strict server-side branch rules remain required.
 
 Research: [GitHub merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue),
 [Git explicit force-with-lease](https://git-scm.com/docs/git-push),
@@ -378,8 +402,13 @@ once from the updated public checkout to enable this behaviour. Changes to the
 installer or unit itself still require reinstalling; manual and dry-run
 coordinators do not self-restart.
 
-### Automatic queue use (#2313)
+### Mandatory queue use (#3910)
 
-`agent.py ship` discovers `refs/sc-integration/lease` once per enrolled clone. A valid observation persists in the shared local Git ref, including after lease expiry or coordinator shutdown. Enrolled clones submit source-only PRs without a per-shipment network probe; a temporary outage leaves work queued, not racing for versions. Only the coordinator may mutate queued branches, under its live lease and exact-head fences. Unenrolled clones retain classic shipping until discovery succeeds. `SC_INTEGRATION_QUEUE=1` explicitly enrols submissions even before discovery; `SC_INTEGRATION_QUEUE=0` is an explicit emergency classic override for **new, unqueued** shipments only. Do not use the override while a coordinator or another classic writer is integrating. Existing queued receipts always resume in the queue. Restart the coordinator to drain pending work; do not redo source work.
+Every ticket shipment uses the serial queue even when the coordinator is
+unreachable or undiscovered. Neither environment variables nor legacy
+flags permit an independent allocation. Only the coordinator may mutate
+handed-off branches under its live lease and exact-head fences. Recover
+pending legacy allocations explicitly; never silently discard them. Restart
+the coordinator to drain pending work.
 
 If the coordinator stands down on `temp disk below 1024 MiB`, its message names the three largest entries of the temp dir. The owner runs `python3 scripts/agent.py tmp-clean` (a dry run that lists idle, unheld `pytest-of-<user>/pytest-N`, `sc-e2e-*` and `sc-base-*` dirs of the current user) and then `--apply` to remove them; nothing else is ever touched. Test runs, `process_budget` children and headless sandboxes use a disk-backed temp base (`SMOOTHCAST_TMPDIR`, default `~/.cache/smoothcast/tmp`, 0700; unchanged on CI; `SMOOTHCAST_TMPDIR=` opts out), and the coordinator's disk gate measures that base and reports root-disk headroom; `tmp-clean` scans it and `/tmp`. Pytest keeps `tmp_path` only for failed tests (`tmp_path_retention_policy = "failed"`), so green runs leave nothing behind.

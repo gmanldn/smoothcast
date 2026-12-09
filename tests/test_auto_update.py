@@ -725,7 +725,7 @@ def test_pid_alive_sees_this_process_and_a_dead_one():
 
 
 def test_forward_only_guard_blocks_downgrade_and_allows_unknown(tmp_path):
-    ok = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0)    # noqa: E731
+    ok = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")    # noqa: E731
     bad = lambda cmd, **kw: (_ for _ in ()).throw(subprocess.CalledProcessError(1, cmd))   # noqa: E731
     assert A.is_forward(tmp_path, None, TIP, run=bad)
     assert A.is_forward(tmp_path, "b" * 40, TIP, run=ok)
@@ -817,12 +817,13 @@ def test_live_build_receipt_is_bound_to_pid_birth_and_install(tmp_path):
 
 def test_gather_facts_uses_live_receipt_not_disk(monkeypatch, tmp_path):
     import types
+    import version
     disk, running = TIP, "b" * 40
     monkeypatch.setitem(sys.modules, "checkout_refresh", types.SimpleNamespace(
         installed_revision=lambda root: disk))
     monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: [111]))
     monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path))
-    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(live_revision=lambda *a: running))
+    monkeypatch.setattr(version, "live_revision", lambda *a: running)
     monkeypatch.setitem(sys.modules, "portal_uploads", types.SimpleNamespace(default_upload_root=lambda: tmp_path))
     assert A.gather_facts(tmp_path)["running_commit"] == running
     monkeypatch.setitem(sys.modules, "launch", types.SimpleNamespace(gui_instances=lambda **kw: []))
@@ -840,11 +841,10 @@ def test_already_installed_tip_does_not_reinstall(monkeypatch, tmp_path):
 
 
 def test_activation_requires_exact_live_ack(monkeypatch, tmp_path):
-    import types
+    import version
     st = _fake_world(monkeypatch, tmp_path, [111])
     current = {"revision": "b" * 40}
-    monkeypatch.setitem(sys.modules, "version", types.SimpleNamespace(
-        live_revision=lambda *a: current["revision"]))
+    monkeypatch.setattr(version, "live_revision", lambda *a: current["revision"])
     assert not A.await_live_build(tmp_path, TIP, timeout=0)
     current["revision"] = TIP
     assert A.await_live_build(tmp_path, TIP, timeout=0)
@@ -1221,8 +1221,11 @@ def test_manual_apply_defers_if_process_discovery_fails(tmp_path):
 
 # ---- managed generations in the installer path (#581) ---------------------------------------
 
-_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _git(repo, *args):
@@ -1236,6 +1239,10 @@ def _candidate_repo(tmp_path):
     (repo / "src").mkdir()
     (repo / "src" / "cast_control.py").write_text("# app\n", encoding="utf-8")
     _git(repo, "init", "-q", "-b", "develop")
+    # Match the updater's isolated Git configuration on Windows and POSIX.
+    # Python text writes may contain CRLF on Windows; the local policy must
+    # be identical when committing and when verifying the clean staged tree.
+    _git(repo, "config", "--local", "core.autocrlf", "false")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "one")
     return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
@@ -1845,6 +1852,29 @@ def test_unverifiable_active_generation_allows_the_flat_repair(tmp_path, monkeyp
     assert calls == ["b" * 40]
 
 
+def test_staged_version_ignores_conflicting_global_line_ending_policy(tmp_path, monkeypatch):
+    config = tmp_path / "user-gitconfig"
+    config.write_text("[core]\n    autocrlf = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    repo, _ = _candidate_repo(tmp_path)
+    source = repo / "src" / "version.py"
+    source.write_bytes(b"MAJOR = 2\r\nMINOR = 3\r\nPATCH = 999\r\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "before")
+    before = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    source.write_bytes(b"MAJOR = 2\r\nMINOR = 4\r\nPATCH = 0\r\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "higher")
+    higher = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert _git(repo, "config", "--local", "--get", "core.autocrlf").stdout.strip() == "false"
+    assert A._git("status", "--porcelain", cwd=repo) == ""
+    assert A.revision_version(repo, before) == (2, 3, 999)
+    assert A.revision_version(repo, higher) == (2, 4, 0)
+    assert A.validate_staged(repo, higher, before)
+    source.write_bytes(b"MAJOR = 2\r\nMINOR = 4\r\nPATCH = 1\r\n")
+    assert not A.validate_staged(repo, higher, before)
+
+
 def test_exact_forward_revision_must_not_regress_semver(tmp_path):
     repo, _ = _candidate_repo(tmp_path)
     source = repo / "src" / "version.py"
@@ -1885,6 +1915,7 @@ def test_remote_discovery_does_not_use_callers_repository(tmp_path, monkeypatch)
     def run(cmd, **kwargs):
         isolated = Path(cmd[cmd.index("-C") + 1])
         assert isolated.is_dir() and isolated != checkout
+        assert Path(kwargs["cwd"]) == isolated
         assert "GIT_DIR" not in kwargs["env"]
         assert "GIT_WORK_TREE" not in kwargs["env"]
         assert A.ORIGIN in cmd
@@ -2265,11 +2296,37 @@ def test_build_marker_regular_and_symlink_work(tmp_path):
     assert A._snapshot_revision(root) == sha
 
 
-@pytest.mark.parametrize("kind", ["fifo", "zero", "huge", "nonascii", "dir"])
-def test_build_marker_hostile_reads_as_absent(tmp_path, kind):
-    root, marker = _marker_root(tmp_path)
-    if kind == "fifo":
+def _hostile_pipe_marker(marker, monkeypatch):
+    if hasattr(os, "mkfifo"):
         os.mkfifo(marker)
+    else:
+        # Native Windows has no filesystem FIFO. Exercise the identical
+        # nonregular-descriptor rejection with a real anonymous pipe.
+        # Seed a valid-looking marker and close the writer: a regressed
+        # reader would wrongly accept it, but cannot hang the test.
+        import stat
+        read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, b"a" * 40 + b"\n")
+        finally:
+            os.close(write_fd)
+        original_open = os.open
+        def open_marker(path, flags, *args, **kwargs):
+            if Path(path) == marker:
+                return os.dup(read_fd)
+            return original_open(path, flags, *args, **kwargs)
+        assert stat.S_ISFIFO(os.fstat(read_fd).st_mode)
+        monkeypatch.setattr(A.os, "open", open_marker)
+        return (read_fd,)
+    return ()
+
+
+@pytest.mark.parametrize("kind", ["fifo", "zero", "huge", "nonascii", "dir"])
+def test_build_marker_hostile_reads_as_absent(tmp_path, kind, monkeypatch):
+    root, marker = _marker_root(tmp_path)
+    handles = ()
+    if kind == "fifo":
+        handles = _hostile_pipe_marker(marker, monkeypatch)
     elif kind == "zero":
         if not Path("/dev/zero").exists():
             pytest.skip("no /dev/zero")
@@ -2280,15 +2337,23 @@ def test_build_marker_hostile_reads_as_absent(tmp_path, kind):
         marker.write_bytes(b"\xff\xfe" + b"a" * 40)
     else:
         marker.mkdir()
-    assert A._snapshot_revision(root) is None
+    try:
+        assert A._snapshot_revision(root) is None
+    finally:
+        for fd in handles:
+            os.close(fd)
 
 
-def test_restore_install_refuses_fifo_marker(tmp_path):
+def test_restore_install_refuses_fifo_marker(tmp_path, monkeypatch):
     snap, marker = _marker_root(tmp_path / "snap") if (tmp_path / "snap").mkdir() is None else (None, None)
-    os.mkfifo(marker)
+    handles = _hostile_pipe_marker(marker, monkeypatch)
     logs = []
-    assert A.restore_install(tmp_path / "inst", snap, "a" * 40, log=logs.append) is False
-    assert logs
+    try:
+        assert A.restore_install(tmp_path / "inst", snap, "a" * 40, log=logs.append) is False
+        assert logs
+    finally:
+        for fd in handles:
+            os.close(fd)
 
 
 
@@ -2530,3 +2595,241 @@ def test_silent_generation_real_wiring_fences(tmp_path, monkeypatch, changed, se
         assert state["receipts"] == [TIP, next_tip]
         assert A.settle_generation(tmp_path, tmp_path, next_tip, **options)  # receipt recovery only
         assert state["calls"] == [TIP, next_tip]
+
+
+@pytest.mark.parametrize("valid", ["current", "previous", "flat"])
+def test_restart_scope_tree_matches_verified_launch_selection(tmp_path, monkeypatch, valid):
+    import checkout_refresh
+    import managed_activation as ma
+    import managed_probe
+    import managed_startup
+
+    current, previous, flat = "a" * 40, "b" * 40, "c" * 40
+    for commit in (current, previous):
+        (tmp_path / "releases" / commit).mkdir(parents=True)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: flat)
+    monkeypatch.setattr(managed_startup, "activated", lambda _: True)
+    monkeypatch.setattr(ma, "generation_shadowed", lambda _: False)
+    monkeypatch.setattr(ma, "read_active", lambda _: {
+        "current": current, "previous": previous, "runtime": {"python": "fake"}})
+    monkeypatch.setattr(ma, "runtime_matches", lambda *_: True)
+    monkeypatch.setattr(managed_probe, "entry_present", lambda _: True)
+    expected = {"current": current, "previous": previous, "flat": flat}[valid]
+
+    def verify(_root, commit):
+        if commit != expected:
+            raise ma.ActivationError("unverified generation")
+
+    monkeypatch.setattr(ma, "verify_release", verify)
+    expected_tree = tmp_path if valid == "flat" else tmp_path / "releases" / expected
+    assert A.selected_revision(tmp_path) == expected
+    assert A._running_tree(tmp_path) == (expected_tree, expected)
+
+
+@pytest.mark.parametrize("code_change", [False, True])
+def test_flat_restart_proof_ignores_only_install_owned_history(tmp_path, monkeypatch, code_change):
+    import checkout_refresh
+    import install_location
+    import managed_activation as ma
+    import managed_generations as mg
+    import version
+
+    old, tip = "a" * 40, "b" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "stage"
+    for root, patch in ((installed, 10), (stage, 11)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "version.py").write_text(
+            f"MAJOR = 2\nMINOR = 6\nPATCH = {patch}\n", encoding="utf-8")
+        (root / "src" / "live.py").write_text(
+            "value = 2\n" if root == stage and code_change else "value = 1\n",
+            encoding="utf-8")
+
+    historical = installed / "releases" / ("c" * 40) / "src"
+    historical.mkdir(parents=True)
+    (historical / "old.py").write_bytes(b"x" * 2048)
+    for name in (ma.ACTIVE, ma.JOURNAL, ma.LEASE, ma.MARKER,
+                 install_location.BOOT_SERVICE_MARKER):
+        (installed / name).write_text("install bookkeeping", encoding="utf-8")
+
+    monkeypatch.setattr(mg, "MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: old)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: tip)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+
+    assert A._tree_manifest(installed)[1] == "oversized"
+    scope = A.scope_for_stage(installed, stage)
+    assert scope["scope_against"] == old and scope["scope_for"] == tip
+    assert scope["reason"] == ("loaded_path_changed" if code_change else "non_loaded_only")
+    assert A.service_restart_proof(installed, stage, tip) is code_change
+
+    # Only the reserved top-level management namespace is excluded.
+    nested = installed / "src" / "releases"
+    nested.mkdir()
+    (nested / "live.py").write_bytes(b"x" * 2048)
+    assert A.scope_for_stage(installed, stage)["reason"] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+    (nested / "live.py").unlink()
+
+    # A candidate/export must still hash all its ordinary files.
+    candidate = stage / "releases"
+    candidate.mkdir()
+    (candidate / "unexpected.py").write_bytes(b"x" * 2048)
+    assert A._tree_manifest(stage)[1] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+
+
+def test_flat_restart_proof_with_history_above_real_change_count_limit(tmp_path, monkeypatch):
+    """gmini #4897: valid historical files are not changes to the live build."""
+    import checkout_refresh
+    import restart_scope
+    import version
+
+    old, tip = "a" * 40, "b" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "stage"
+    for root, value in ((installed, 1), (stage, 2)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "live.py").write_text(f"value = {value}\n", encoding="utf-8")
+    history = installed / "releases" / ("c" * 40) / "src"
+    history.mkdir(parents=True)
+    # Each file is tiny and valid; the real classifier count limit is exceeded.
+    for index in range(restart_scope.MAX_CHANGED_PATHS + 1):
+        (history / f"retired_{index}.py").write_bytes(b"x = 1\n")
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: old)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: tip)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+
+    before, before_error = A._tree_manifest(installed)
+    after, after_error = A._tree_manifest(stage)
+    assert before_error is None and after_error is None
+    original = restart_scope.classify(before, after, read_old=lambda _: None,
+                                      read_new=lambda _: None)
+    assert original.reason == "oversized"
+    assert original.total_changed == restart_scope.MAX_CHANGED_PATHS + 2
+
+    scope = A.scope_for_stage(installed, stage)
+    assert scope["reason"] == "loaded_path_changed"
+    assert scope["total_changed"] == 1
+    assert scope["core_paths"] == ["src/live.py"]
+    assert A.service_restart_proof(installed, stage, tip)
+
+    # Do not lower integrity standards for a genuinely oversized live diff.
+    # Move the history into an ordinary source namespace instead.
+    history.rename(installed / "src" / "retired")
+    assert A.scope_for_stage(installed, stage)["reason"] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+
+
+def test_git_stage_ancestry_ignores_dirty_invoking_repo_and_git_environment(tmp_path, monkeypatch):
+    stage, old = _candidate_repo(tmp_path)
+    (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 1\n", encoding="utf-8")
+    _git(stage, "add", "-A")
+    _git(stage, "commit", "-qm", "first version")
+    old = _git(stage, "rev-parse", "HEAD").stdout.strip()
+    (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 2\n", encoding="utf-8")
+    _git(stage, "add", "-A")
+    _git(stage, "commit", "-qm", "update")
+    tip = _git(stage, "rev-parse", "HEAD").stdout.strip()
+
+    developer_parent = tmp_path / "developer"
+    developer_parent.mkdir()
+    checkout, _ = _candidate_repo(developer_parent)
+    # Both fixtures commit byte-identical content under the same fixed identity,
+    # so their first commits can share one SHA and make this "unrelated" checkout
+    # an ancestor of the stage after all. Commit a developer-only file first so
+    # ``dev_head`` provably exists only in the unrelated repository.
+    (checkout / "developer-only.txt").write_text("local\n", encoding="utf-8")
+    _git(checkout, "add", "-A")
+    _git(checkout, "commit", "-qm", "developer only")
+    dev_head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
+    dirty = checkout / "src" / "cast_control.py"
+    dirty.write_text("# uncommitted developer work\n", encoding="utf-8")
+    before = _git(checkout, "status", "--porcelain").stdout
+    monkeypatch.chdir(checkout)
+    monkeypatch.setenv("GIT_DIR", str(checkout / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(checkout))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.bare")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+
+    assert A.validate_staged(stage, tip, old)
+    assert not A.is_forward(stage, tip, old)
+    assert not A.is_forward(stage, dev_head, tip)
+    # Even a temporary directory nested in the caller repo must not discover it.
+    nested = checkout / "temporary"
+    nested.mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        A._git("rev-parse", "--show-toplevel", cwd=nested)
+    assert _git(checkout, "rev-parse", "HEAD").stdout.strip() == dev_head
+    assert _git(checkout, "status", "--porcelain").stdout == before
+    assert dirty.read_text(encoding="utf-8") == "# uncommitted developer work\n"
+
+
+def test_archive_ancestry_recovers_using_only_private_official_history(tmp_path, monkeypatch):
+    import managed_fetch
+
+    repo, old = _candidate_repo(tmp_path)
+    (repo / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 2\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "forward")
+    tip = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-qb", "side", old)
+    (repo / "side.txt").write_text("not develop", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "diverged")
+    side = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "develop")
+
+    root = tmp_path / "updater-cache"
+    stage = root / tip[:12]
+    (stage / "src").mkdir(parents=True)
+    (stage / managed_fetch.MARKER).write_text(tip + "\n", encoding="ascii")
+    (stage / "src" / "version.py").write_text("MAJOR = 2\nMINOR = 6\nPATCH = 2\n", encoding="utf-8")
+    mirror = root / ".cache.git"
+    syncs, rest = [], []
+
+    def sync(stage_root, origin, run):
+        assert stage_root == root and origin == A.ORIGIN
+        syncs.append(origin)
+        if not mirror.exists():
+            _git(repo, "clone", "--quiet", "--bare", str(repo), str(mirror))
+        return mirror
+
+    def api(base, candidate):
+        rest.append((base, candidate))
+        return False  # quota exhausted or bounded history incomplete
+
+    monkeypatch.setattr(A, "_sync_cache", sync)
+    monkeypatch.setattr(managed_fetch, "is_forward", api)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    assert A.validate_staged(stage, tip, old)
+    assert syncs == [A.ORIGIN] and rest == [(old, tip)]
+    # Immutable graph evidence is reused by later checks and the supervisor.
+    assert A.validate_staged(stage, tip, old)
+    assert A.official_ancestor(root, stage, old, tip)
+    assert syncs == [A.ORIGIN] and rest == [(old, tip)]
+    assert not A.is_forward(stage, tip, old)
+    assert not A.is_forward(stage, side, tip)
+    assert not A.official_ancestor(root, stage, old, side)  # off develop
+    assert not A.is_forward(stage, "junk", tip)
+    # Dirty developer files are never an input to the cache proof.
+    (repo / "src" / "version.py").write_text("dirty", encoding="utf-8")
+    assert A.validate_staged(stage, tip, old)
+
+
+def test_boot_owner_never_registers_legacy_timer(tmp_path, monkeypatch, capsys):
+    import install_location
+    import pytest
+    root, home = tmp_path / "app", tmp_path / "cfg"
+    root.mkdir()
+    (root / install_location.BOOT_SERVICE_MARKER).write_text("registration")
+    for enable in (False, True):
+        assert A.install_timer(root, home=home, enable=enable,
+                               run=lambda *_a, **_k: pytest.fail("unexpected systemctl")) == []
+    assert not home.exists()
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert A.main(["--install-timer", "--installed", str(root)]) == 0
+    assert "legacy timer not installed" in capsys.readouterr().out

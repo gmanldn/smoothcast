@@ -1,4 +1,6 @@
 """Bundled search launcher must follow the installed generation."""
+import os
+
 import link_provision
 import pytest
 
@@ -61,10 +63,21 @@ def test_invalid_wrapper_is_repaired(installation):
     assert link_provision.default_launcher() == str(wrapper)
 
 
-def test_install_is_atomic_owner_only_executable_and_leaves_no_temp(installation):
+def test_install_is_atomic_owner_only_executable_and_leaves_no_temp(installation, monkeypatch):
     wrapper = installation[0]
+    real_replace = link_provision.store.replace_bytes
+    requested = []
+
+    def observe(path, payload, **kwargs):
+        requested.append((path, kwargs.get("mode")))
+        return real_replace(path, payload, **kwargs)
+
+    monkeypatch.setattr(link_provision.store, "replace_bytes", observe)
     assert link_provision.install() == (True, str(wrapper))
-    assert wrapper.stat().st_mode & 0o777 == 0o700
+    assert requested == [(wrapper, 0o700)]
+    if os.name == "posix":
+        assert wrapper.stat().st_mode & 0o777 == 0o700
+    assert link_provision.default_launcher() == str(wrapper)
     assert [p.name for p in wrapper.parent.iterdir()] == [wrapper.name]
 
 

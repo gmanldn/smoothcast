@@ -33,6 +33,39 @@ def _state_shows(guest: Guest, text: str) -> None:
     guest.page.locator("#state").filter(has_text=text).wait_for(timeout=8000)
 
 
+_JUMP_LINK = ("anchor => { const a = [...document.querySelectorAll('#settingsJump a')]"
+              ".find(el => el.hash === '#' + anchor); return a; }")
+
+
+def _settings_link(page, anchor: str):
+    """The Settings jump link for *anchor* once its section has host data (#4676)."""
+    page.locator("#settingsJump a[data-settings-jump]").first.wait_for(state="attached")
+    # The page hides the link to any section whose host data has not loaded yet
+    # (portal_page_js show()): a hidden link cannot be clicked and select_option on a
+    # hidden option is a silent no-op. Wait for it to become available so a control
+    # that has not loaded yet cannot look "hidden" under qualification load.
+    page.wait_for_function(f"anchor => {{ const a = ({_JUMP_LINK})(anchor); return !!a && !a.hidden; }}",
+                           arg=anchor, timeout=20000)
+    return page.locator(f'#settingsJump a[href="#{anchor}"]')
+
+
+def _open_settings_section(page, anchor: str = "settings-playback") -> None:
+    """Grouped Settings shows one section at a time (#3148), so navigate the real
+    control (narrow-screen selector, else the jump link) before touching a control
+    that would otherwise sit in a hidden section, then wait until that section is the
+    one shown so the caller's first inner-control probe sees a visible pane."""
+    link = _settings_link(page, anchor)
+    picker = page.locator("#settingsGroupSelect")
+    if picker.is_visible():
+        picker.select_option(anchor)
+    else:
+        link.click()
+    page.wait_for_function(
+        f"anchor => {{ const a = ({_JUMP_LINK})(anchor);"
+        " return !!a && !a.hidden && a.getAttribute('aria-current') === 'true'; }",
+        arg=anchor, timeout=20000)
+
+
 def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
     room = Room(TRACKS[:3])
     try:
@@ -40,7 +73,7 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ann.open("queuePanel")
             ann.page.get_by_role("button", name=f"Play {shown(TRACKS[1])} now").click()
-            wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1")
+            wait_until(lambda: room.app.now_playing == TRACKS[1], "the host to start track1", pump=ann.page)
             ann.open("homePanel")
             ann.page.locator("#title").filter(has_text="track1.mp3").wait_for(timeout=8000)
             _state_shows(ann, "Playing")
@@ -48,25 +81,26 @@ def test_play_from_up_next_then_pause_seek_and_stop_reach_the_host():
             toggle = ann.page.locator('#playback [data-action="play_pause"]')
             toggle.filter(has_text="Pause").wait_for(timeout=8000)
             toggle.click()
-            wait_until(lambda: room.app.state == "PAUSED", "the host to pause")
+            wait_until(lambda: room.app.state == "PAUSED", "the host to pause", pump=ann.page)
             _state_shows(ann, "Paused")
             toggle.filter(has_text="Resume").wait_for(timeout=8000)
 
+            ann.page.locator("#npFine > summary").click()
             forward = ann.page.locator("#seekForwardTen")
             forward.wait_for(state="visible")
-            wait_until(forward.is_enabled, "+10 s to enable for a seekable session")
+            wait_until(forward.is_enabled, "+10 s to enable for a seekable session", pump=ann.page)
             forward.click()
-            wait_until(lambda: room.app.position == 10.0, "a +10 s seek on the host")
+            wait_until(lambda: room.app.position == 10.0, "a +10 s seek on the host", pump=ann.page)
 
             seek = ann.page.locator("#seek")
             seek.wait_for(state="visible")
             seek.evaluate("(el) => { el.value = '300'; el.dispatchEvent(new Event('input', {bubbles: true}));"
                           " el.dispatchEvent(new Event('change', {bubbles: true})); }")
-            wait_until(lambda: abs(room.app.position - 300.0) < 1.0, "a slider seek to 5:00")
+            wait_until(lambda: abs(room.app.position - 300.0) < 1.0, "a slider seek to 5:00", pump=ann.page)
 
             ann.page.get_by_role("button", name="Stop", exact=True).click()
             wait_until(lambda: room.app.state == "STOPPED" and room.app.now_playing is None,
-                       "the host to stop")
+                       "the host to stop", pump=ann.page)
             ann.page.locator("#title").filter(has_text="Nothing playing").wait_for(timeout=8000)
             assert room.app.queue == TRACKS[:3], "transport must not edit Up Next"
             ann.assert_clean()
@@ -243,6 +277,7 @@ def test_a_second_guest_pauses_seeks_back_and_stops_and_the_first_guest_follows(
             for guest in (ann, ben):
                 guest.open("homePanel")
                 guest.page.locator("#title").filter(has_text="track0.mp3").wait_for(timeout=8000)
+            ben.page.locator("#npFine > summary").click()
             back = ben.page.locator("#seekBackTen")
             wait_until(back.is_enabled, "-10 s to enable", pump=ann.page)
 
@@ -300,6 +335,7 @@ def test_host_setting_saves_to_the_host_and_survives_a_reload():
         with chromium() as browser:
             host = Guest(browser, room, "Host", (1280, 900))
             host.open("advancedPanel")
+            _open_settings_section(host.page)
             box = host.page.locator("#hostSetting-auto_crop")
             box.wait_for(state="attached")
             wait_until(box.is_enabled, "host settings to load")
@@ -359,7 +395,35 @@ def test_guest_upload_to_up_next_reaches_the_host_and_every_guest():
             ann = Guest(browser, room, "Ann", (1280, 900))
             ben = Guest(browser, room, "Ben", (390, 844))
             ben.open("queuePanel")
-            ann.page.locator("#quickQueueUpload").click()
+            from playwright.sync_api import expect
+            card = ann.page.locator("#playback #quickCastCard")
+            expect(card).to_have_count(1)
+            expect(ann.page.locator("#playback #homeActions")).to_have_count(1)
+            assert card.evaluate("(e) => getComputedStyle(e).borderLeftWidth === '0px'")
+            for size in ((390, 844), (1280, 900)):
+                ann.page.set_viewport_size({"width": size[0], "height": size[1]})
+                for ident in ("uploadCastNow", "homeChooseScreen", "homeAddToggle", "identifyExternal"):
+                    control = card.locator("#" + ident)
+                    expect(control).to_be_visible()
+                    assert control.bounding_box()["height"] >= 44
+                    assert control.get_attribute("title")
+                assert ann.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+            expect(ann.page.locator("#playback #volume")).to_be_visible()
+            expect(card.get_by_role("button", name="Add to Up Next", exact=True)).to_have_count(1)
+            expect(card.get_by_role("button", name="Add", exact=True)).to_have_count(0)
+            expect(card.locator("#quickQueueUpload")).to_have_count(0)
+            add = card.get_by_role("button", name="Add to Up Next", exact=True)
+            add.click()
+            expect(ann.page.locator("#homeActions")).to_be_visible()
+            expect(add).to_have_attribute("aria-expanded", "true")
+            for option in ("#homeUpload", "#homeYoutube", "#homeMagnet", "#homeFind"):
+                expect(ann.page.locator(option)).to_be_visible()
+            ann.page.keyboard.press("Escape")
+            expect(ann.page.locator("#homeActions")).to_be_hidden()
+            expect(add).to_be_focused()
+            add.click()
+            ann.page.locator("#homeUpload").click()
+            expect(ann.page.locator("#uploadQueue")).to_be_checked()
             ann.page.locator("#uploadCard").wait_for(state="visible")
             ann.page.locator("#videoFile").set_input_files(str(song))
             upload = ann.page.locator("#uploadButton")
@@ -467,6 +531,7 @@ def test_audio_signal_meter_panel_shows_levels_then_idles_when_the_feed_stops():
         with mock.patch.object(signal_meter_log, "_SHARED", meter), chromium() as browser:
             host = Guest(browser, room, "Host", (1280, 900))
             host.open("advancedPanel")
+            _open_settings_section(host.page, "hostMaintenance")
             host.page.locator("#hostSignal").wait_for(state="attached")
             host.page.evaluate("document.getElementById('hostSignal').open = true")
             host.page.locator("#hostSignalHint").filter(has_text="becomes active").wait_for(timeout=8000)
@@ -653,15 +718,22 @@ def test_phone_widths_give_every_room_control_a_44px_target_and_nothing_clipped(
                 if p != "findPanel"]
             assert {"homePanel", "queuePanel", "advancedPanel"} <= set(panels), panels
             host.open("advancedPanel")
-            host.page.locator("#hostSettingsControls select").first.wait_for(state="visible")
+            # Grouped Settings shows one section at a time (#3148): walk each section
+            # so the phone probe measures every host control, not just the default one.
+            sections = host.page.evaluate(
+                "[...document.querySelectorAll('#settingsJump a[data-settings-jump]')]"
+                ".map(a => a.getAttribute('href').slice(1))")
             problems = []
             for panel in panels:
                 host.open(panel)
                 host.page.evaluate(f"document.querySelectorAll('#{panel} details').forEach(d => d.open = true)")
-                problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
-                wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
-                if wide > inner:
-                    problems.append(f"{panel}: page is {wide}px wide in {inner}px")
+                for anchor in (sections if panel == "advancedPanel" else [None]):
+                    if anchor is not None:
+                        _open_settings_section(host.page, anchor)
+                    problems += [f"{panel}: {p}" for p in host.page.evaluate(_PHONE_PROBE, panel)]
+                    wide, inner = host.page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+                    if wide > inner:
+                        problems.append(f"{panel}: page is {wide}px wide in {inner}px")
             assert not problems, problems
             host.assert_clean()
     finally:

@@ -29,9 +29,12 @@ ALLOWED = {
     ("link_sandbox_probe.py", "read_text"): 2,
     ("link_sandbox_probe.py", "read_bytes"): 1,
     ("mesh_service.py", "read_text"): 2,
+    ("portal_local_preview_http.py", "open_regular"): 1,  # freshly owner-resolved queue file
     ("portal_media.py", "open_regular"): 3,  # def + serve_direct + serve_transcode
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
+    ("portal_upload_mp4.py", "open"): 1,  # incremental index scan of generated upload partial
+    ("portal_uploads.py", "fdopen"): 1,  # sampled fingerprint; O_NOFOLLOW, O_BINARY, regular fstat
     ("portal_uploads.py", "open"): 8,
     ("portal_uploads.py", "read_text"): 1,
 }

@@ -46,7 +46,10 @@ class Element {
   }
   setAttribute(name,value){this.attrs[name]=value}
   addEventListener(){}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes)}
   getAttribute(name){return name in this.attrs?this.attrs[name]:null}
+  hasAttribute(name){return name==="value"?this.value!==undefined:name in this.attrs}
+  removeAttribute(name){if(name==="value")this.value=undefined;else delete this.attrs[name]}
   remove(){if(this.parent){const i=this.parent.children.indexOf(this);if(i>=0)this.parent.children.splice(i,1);this.parent=null}}
   get firstChild(){return this.children[0]||null}
 }
@@ -54,7 +57,7 @@ const queue=new Element("ul"),empty=new Element("li");empty.className="empty";qu
 const queueElement=queue,frames=[];
 const document={createElement:tag=>new Element(tag)};
 const requestAnimationFrame=fn=>(frames.push(fn),frames.length);
-const fileUnits=n=>`${n} B`;
+const fileUnits=n=>`${n} B`,mediaKindLabel=x=>x||"",clock=String,performance={now:()=>0};
 const $=()=>null;  // paintIncoming reads optional header badges; absent in this DOM stub
 let cancelUpload=false,batchTotal=0;  // page state read by the per-row Cancel button
 const meterTransfer=()=>({rate:0,elapsed:0}),transferLine=()=>"",monitorText=()=>{};  // later page helpers, not under test here

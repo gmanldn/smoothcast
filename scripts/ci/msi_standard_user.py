@@ -216,7 +216,7 @@ def run(directory: Path, report: Path, *, commit: str) -> dict:
         if (code or facts.get("admin") != "False" or facts.get("user") != USER
                 or not facts.get("local", "").startswith(profile) or USER not in profile):
             raise StandardUserError(f"account is not a clean standard user: {code} {facts} {profile!r}")
-        install = Path(profile) / "AppData" / "Local" / "Programs" / "SmoothCast"
+        install = Path(profile) / "AppData" / "Local" / "Programs" / "smoothcast"
         finish("account_is_standard", "pass",
                f"not an administrator; profile {profile} carries the non-ASCII name")
 

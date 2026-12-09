@@ -38,6 +38,7 @@ def test_registration_requires_linger_and_has_bounded_restart_policy(world):
     lines = unit.splitlines()
     assert "RestartSec=2s" in lines and "StartLimitIntervalSec=60" in lines
     assert "StartLimitBurst=8" in lines
+    assert "Environment=PYTHONPATH=setup:src" in lines
     assert "SMOOTHCAST_BOOT_FOREGROUND=1" in unit
     assert "boot_service.py" in unit and "--run" in unit
     assert (root / install_location.BOOT_SERVICE_MARKER).read_bytes() == boot_service.MARKER
@@ -105,6 +106,30 @@ def test_unit_for_different_installation_never_overwritten(world):
     with pytest.raises(OSError, match="another installation"):
         boot_service.enable(root, config=config, run=run)
     assert not calls and path.read_text() == "unrelated service"
+
+
+def test_unit_from_a_removed_installation_is_adopted(world, tmp_path):
+    # A clean reinstall at the default path must preserve registration when the
+    # previous unit points at a deleted legacy install (#3857).
+    root, config, calls, run = world
+    path = boot_service.unit_path(config)
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{boot_service._ROOT_PREFIX}{tmp_path / 'removed'}\n")
+    boot_service.enable(root, config=config, python="/usr/bin/python3", run=run)
+    assert path.read_text().splitlines()[:1] == [f"{boot_service._ROOT_PREFIX}{root.resolve()}"]
+    assert install_location.boot_service_registered(root)
+
+
+def test_unit_for_a_live_installation_is_never_overwritten(world, tmp_path):
+    root, config, calls, run = world
+    other = tmp_path / "other"
+    other.mkdir()
+    path = boot_service.unit_path(config)
+    path.parent.mkdir(parents=True)
+    path.write_text(f"{boot_service._ROOT_PREFIX}{other}\n")
+    with pytest.raises(OSError, match="another installation"):
+        boot_service.enable(root, config=config, run=run)
+    assert not calls
 
 
 def test_registered_service_prevents_older_updater_dispatch(world, monkeypatch):
@@ -398,3 +423,24 @@ def test_export_failure_means_no_receipt_so_no_bounce(world, monkeypatch, tmp_pa
     monkeypatch.setattr(updater, "prepare_generation", full)
     assert updater.prepare_service_candidate(root, stage_root, tip) is False
     assert not (stage_root / updater.PREPARED_RECEIPT).exists()
+
+
+def test_boot_registration_retires_only_its_legacy_timer(world):
+    import auto_update
+    root, config, calls, run = world
+    auto_update.install_timer(root, home=config, python="py", enable=False)
+    boot_service.enable(root, config=config, run=run)
+    retire = ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"]
+    assert calls.count(retire) == 1
+    assert calls.index(retire) < calls.index(["systemctl", "--user", "enable", "--now", boot_service.UNIT])
+    assert auto_update.install_timer(root, home=config, run=run) == []
+    assert calls.count(retire) == 1
+
+
+def test_boot_registration_leaves_other_installations_timer_alone(world, tmp_path):
+    import auto_update
+    root, config, calls, run = world
+    other = tmp_path / "another-installation"
+    auto_update.install_timer(other, home=config, python="py", enable=False)
+    boot_service.enable(root, config=config, run=run)
+    assert ["systemctl", "--user", "disable", "--now", "smoothcast-update.timer"] not in calls

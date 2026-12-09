@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import av_picture_choice as apc
 import picture_adjustments as pa
 
-FILM = "/films/a.mkv"
+FILM = str(Path.cwd() / "films" / "a.mkv")
 
 
 class Win:

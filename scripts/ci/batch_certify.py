@@ -68,6 +68,46 @@ def failing_ids(output: str, chunk: list[str]) -> list[str]:
     return ids
 
 
+def positive_cache_files(report: Path, group: list[str], output: str, receipt: Path,
+                         *, allow_red: bool = False) -> list[str]:
+    """Cross-check actual collected case completion against JUnit evidence."""
+    import closure_evidence as ce
+
+    try:
+        cases = ce.load_report(report)
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+    except (ce.EvidenceError, OSError, ValueError) as exc:
+        raise Incomplete("pytest lacks readable positive case evidence") from exc
+    if (not isinstance(data, dict) or data.get("version") != 1
+            or not isinstance(data.get("passed"), dict)):
+        raise Incomplete("invalid positive receipt")
+    claimed = data["passed"]
+    if any(path not in group or type(count) is not int or count <= 0
+           for path, count in claimed.items()):
+        raise Incomplete("invalid positive file receipt")
+    modules = {path[:-3].replace("/", "."): path for path in group}
+    outcomes = {path: [] for path in group}
+    seen = set()
+    for cls, name, outcome in cases:
+        matches = [path for module, path in modules.items()
+                   if cls == module or cls.startswith(module + ".")]
+        if len(matches) != 1 or (cls, name) in seen:
+            raise Incomplete("ambiguous or unexpected JUnit case identity")
+        seen.add((cls, name))
+        outcomes[matches[0]].append(outcome)
+    if not allow_red:
+        if any(not values for values in outcomes.values()):
+            raise Incomplete("JUnit lacks a selected test file")
+        if any(value in ("failure", "error") for values in outcomes.values() for value in values):
+            raise Incomplete("successful pytest exit contradicts JUnit outcomes")
+    if re.search(r"\b[1-9][0-9]* deselected\b", output):
+        return []
+    for path, count in claimed.items():
+        if outcomes[path] != ["passed"] * count:
+            raise Incomplete("positive receipt contradicts JUnit outcomes")
+    return [path for path in group if path in claimed]
+
+
 def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: float = 600.0,
                   wait: float = 600.0, files_per_run: int = 8):
     """Sharded pytest runner. ``timeout`` bounds each pytest process's execution only; the
@@ -77,26 +117,38 @@ def pytest_runner(root: Path = ROOT, shards: int = DEFAULT_SHARDS, timeout: floa
         pending = [files[k:k + files_per_run] for k in range(0, len(files), files_per_run)]
         while pending:
             group = pending.pop(0)
-            cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *group]
-            res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
-            if res.status in ("timeout", "budget-wait"):
-                return f"{res.status}: {res.output[-200:]}"
-            if res.status == "ok" and res.returncode == 0:
-                if run.on_pass:
-                    run.on_pass(group)
-                continue
-            failed = failing_ids(res.output, group)
-            # Interrupted collection, internal errors, no tests and ambiguous
-            # failures cannot establish a pass or a bisectable test failure.
-            if res.returncode != 1 or not failed:
-                return f"pytest incomplete (exit {res.returncode}): {res.output[-200:]}"
-            if any(f.split("::")[0] not in group for f in failed):
-                return "pytest failure outside selected group"
-            run.failures.extend(failed)
-            # A red invocation may have stopped early. Re-run only files
-            # lacking a verdict, individually, and cache confirmed passes.
-            bad = {f.split("::")[0] for f in failed}
-            pending[:0] = [[t] for t in group if t not in bad]
+            with tempfile.TemporaryDirectory(prefix="sc-batch-junit-") as tmp:
+                report = Path(tmp) / "results.xml"
+                receipt = Path(tmp) / "positive.json"
+                launcher = Path(__file__).resolve().with_name("batch_pytest_receipt.py")
+                cmd = [sys.executable, str(launcher), str(receipt), "-q", "-p", "no:cacheprovider",
+                       "--maxfail=0", "--junitxml", str(report), *group]
+                res = process_budget.run_bounded(cmd, cwd=root, wait=wait, timeout=timeout, permit=run.permit)
+                if res.status in ("timeout", "budget-wait"):
+                    return f"{res.status}: {res.output[-200:]}"
+                if res.status == "ok" and res.returncode == 0:
+                    try:
+                        proven = positive_cache_files(report, group, res.output, receipt)
+                    except Incomplete as exc:
+                        return str(exc)
+                    if run.on_pass and proven:
+                        run.on_pass(proven)
+                    continue
+                failed = failing_ids(res.output, group)
+                if res.returncode != 1 or not failed:
+                    return f"pytest incomplete (exit {res.returncode}): {res.output[-200:]}"
+                if any(f.split("::")[0] not in group for f in failed):
+                    return "pytest failure outside selected group"
+                run.failures.extend(failed)
+                bad = {f.split("::")[0] for f in failed}
+                try:
+                    proven = set(positive_cache_files(report, group, res.output, receipt, allow_red=True)) - bad
+                except Incomplete:
+                    proven = set()
+                if run.on_pass and proven:
+                    run.on_pass(sorted(proven))
+                # Only rerun siblings without complete positive evidence.
+                pending[:0] = [[t] for t in group if t not in bad and t not in proven]
         return None
 
     def run(tests: list[str]) -> list[str]:

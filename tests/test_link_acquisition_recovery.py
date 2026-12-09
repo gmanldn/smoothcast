@@ -359,9 +359,17 @@ def test_restart_mid_download_is_recorded_and_restored_as_interrupted(tmp_path):
     first = acquisition.LinkJobs(tmp_path, provider, lambda *_: None, lambda _o: True)
     first.submit("owner", YOUTUBE, "request-1")
     assert provider.started.wait(5)
+    worker = first._worker
+    assert worker is not None
     first.close()
-    _wait(lambda: json.loads((tmp_path / JOURNAL).read_text())["jobs"][0]["stage"] == "cancelled")
-    saved = json.loads((tmp_path / JOURNAL).read_text())["jobs"][0]
+    # The worker, not close(), owns the last interrupted receipt and journal
+    # lock release. On Windows polling an unlocked raw file can collide with
+    # atomic replacement, and a restart before release is not a restart.
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "acquisition worker did not release its journal"
+    assert first._journal is None and not first._journal_error
+    saved = json.loads((tmp_path / JOURNAL).read_text(encoding="utf-8"))["jobs"][0]
+    assert saved["stage"] == "cancelled"
     assert saved["interrupted"] is True and "owner" not in json.dumps(saved)
     jobs = acquisition.LinkJobs(tmp_path, Provider(), lambda *_: None, lambda _o: True)
     try:

@@ -16,6 +16,7 @@ import time
 import uuid
 
 from check_pr_identity import validate
+from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
 from ship_patch import MARKER, VERSION_PATH, shipment_source
@@ -34,13 +35,17 @@ LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
 MAX_LOAD_PER_CPU = 1.5
-# The queue only moves git objects and calls gh, so sustained CPU load must not starve it
-# forever (a host at load 40 never merged anything). After this many seconds of continuous
-# CPU stand-down the gate opens and stays open until the queue is empty (or load calms), so a
-# backlog drains instead of merging one ticket per cap. Memory and
-# disk gates are never bypassed.
-CPU_STARVATION_CAP = 600.0
-_cpu_since: list = [None]  # monotonic time the CPU gate first stood down, or None
+# The queue only moves git objects and calls gh, so a busy or memory-tight host must not starve
+# it forever (a host at load 40 never merged anything). After this many seconds of CPU *or*
+# memory stand-down the gate opens and stays open until the queue is empty, so a backlog drains
+# instead of merging one ticket per cap. A single calm sample does not re-arm the cap: only calm
+# lasting PRESSURE_CLEAR_GRACE does, which is what keeps the cap reachable on a host whose load
+# oscillates across the threshold. The temp-disk gate is never bypassed: publishing needs the
+# space, and a full disk is a durability problem rather than a transient busy host.
+PRESSURE_STARVATION_CAP = 600.0
+PRESSURE_CLEAR_GRACE = 60.0
+_pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood down, or None
+_clear_since: list = [None]     # monotonic time the host last looked calm, or None
 MIN_FREE_DISK_MIB = 1024
 BUSY_POLL, IDLE_POLL_MAX = 5, 60
 
@@ -49,12 +54,20 @@ class Refused(RuntimeError):
     pass
 
 
+class HandoffRefused(Refused):
+    """An inadmissible initial PR observation, not a delivery attempt."""
+
+
 class StaleBase(Refused):
     """A confirmed develop advance: safe to re-fetch and allocate again."""
 
 
 class LeaseLost(Refused):
     """Stop the entire sweep when coordinator ownership is uncertain."""
+
+
+class RuntimeReload(Refused):
+    """Stop the service before a ticket uses outdated integration helpers."""
 
 
 class MutationUncertain(Refused):
@@ -196,12 +209,15 @@ def prepare(base, head, branch):
     if not BRANCH.fullmatch(branch):
         raise Refused("not a managed ticket branch")
     source = head
-    if git("show", "-s", "--format=%s", head) == SUBJECT:
+    subject = git("show", "-s", "--format=%s", head)
+    if subject in (SUBJECT, RECOVERY_SUBJECT):
         parents = git("show", "-s", "--format=%P", head).split()
         if len(parents) != 1:
             raise Refused("allocation is not single-parent")
         source = parents[0]
-        if (git("diff", "--name-only", source, head) != VERSION_PATH
+        if subject == RECOVERY_SUBJECT:
+            validate_recovery(head, source)
+        elif (git("diff", "--name-only", source, head) != VERSION_PATH
                 or git("show", f"{head}:{VERSION_PATH}") !=
                 shipment_source(git("show", f"{source}:{VERSION_PATH}"), source).strip()):
             raise Refused("not an exact generated allocation")
@@ -222,6 +238,18 @@ def prepare(base, head, branch):
         tree = merge_tree(base, source)
         rebased = commit_tree(tree, [base, source], "chore(integration): merge current develop into source")
     old = git("show", f"{base}:{VERSION_PATH}")
+    try:
+        recovery = recovery_version(base)
+    except VersionHistoryError as exc:
+        raise Refused(str(exc)) from exc
+    # A recovery allocation must carry the published first-parent history,
+    # even when a source branch acquired base through a secondary parent.
+    if recovery is not None and source == rebased:
+        if head != source and subject == RECOVERY_SUBJECT:
+            validate(base, head, branch)
+            return head
+        rebased = commit_tree(git("rev-parse", source + "^{tree}"), [base, source],
+                              "chore(integration): preserve develop high-water ancestry")
     if git("show", f"{rebased}:{VERSION_PATH}") != old:
         raise Refused("source merge changed version metadata")
     if not git("diff", "--name-only", base, rebased):
@@ -235,13 +263,15 @@ def prepare(base, head, branch):
         git("read-tree", rebased, env=env)
         # Preserve the canonical trailing newline, which Git show's wrapper strips.
         original = subprocess.check_output(["git", "show", f"{rebased}:{VERSION_PATH}"], text=True)
-        blob = git("hash-object", "-w", "--stdin", data=shipment_source(original, rebased))
+        blob = git("hash-object", "-w", "--stdin",
+                   data=shipment_source(original, rebased,
+                                        patch_floor=recovery[2] - 1 if recovery else None))
         mode = git("ls-tree", rebased, "--", VERSION_PATH).split()[0]
         if mode != "100644":
             raise Refused("canonical version file is not a regular file")
         git("update-index", "--cacheinfo", f"{mode},{blob},{VERSION_PATH}", env=env)
         tree = identity(git("write-tree", env=env))
-    candidate = commit_tree(tree, [rebased], SUBJECT)
+    candidate = commit_tree(tree, [rebased], RECOVERY_SUBJECT if recovery else SUBJECT)
     validate(base, candidate, branch)
     return candidate
 
@@ -276,14 +306,24 @@ def inspect(number):
     names = {label["name"] for label in labels if isinstance(label, dict)
              and isinstance(label.get("name"), str)} if isinstance(labels, list) else set()
     branch = row.get("headRefName")
-    if (type(row.get("number")) is not int or row["number"] != number
-            or row.get("state") != "OPEN"
-            or row.get("baseRefName") != "develop" or row.get("isCrossRepository") is not False
-            or row.get("isDraft") is not False or "autoMergeRequest" not in row
-            or row["autoMergeRequest"] is not None
-            or LABEL not in names
-            or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
-        raise Refused("PR is not explicitly handed off, or still has independent auto-merge enabled")
+    if type(row.get("number")) is not int or row["number"] != number:
+        raise Refused("PR identity does not match queue number")
+    if row.get("state") != "OPEN":
+        raise Refused("PR is not open")
+    if row.get("baseRefName") != "develop":
+        raise Refused("PR must target develop")
+    if row.get("isCrossRepository") is not False:
+        raise Refused("same-repository PR required")
+    if row.get("isDraft") is not False:
+        raise Refused("PR must be ready for review")
+    if "autoMergeRequest" not in row:
+        raise Refused("independent auto-merge state is unavailable")
+    if row["autoMergeRequest"] is not None:
+        raise Refused("disable independent auto-merge before handoff")
+    if LABEL not in names:
+        raise Refused(f"missing {LABEL} handoff label")
+    if not isinstance(branch, str) or not BRANCH.fullmatch(branch):
+        raise Refused("invalid ticket branch; expected sc/issue-<number>-<slug>")
     identity(row.get("headRefOid"))
     return row
 
@@ -468,16 +508,44 @@ def remember_conflict(number, branch, head, base, paths, apply, memo_path=None):
     conflicts_store(memo, memo_path)
 
 
+def exact_merge_readback(base, candidate, current):
+    """A published ticket must be the exact reviewed merge, not just reachable.
+
+    A later develop advance is allowed, provided the first publication after
+    base was the expected two-parent merge with the entire certified tree.
+    Any other reachable candidate is an integrity incident, not an ACK.
+    """
+    for sha in (base, candidate, current):
+        identity(sha)
+    if not ancestor(candidate, current):
+        return False
+    rows = git("rev-list", "--first-parent", "--reverse", "--parents",
+               f"{base}..{current}").splitlines()
+    first = rows[0].split() if rows else []
+    if (len(first) != 3 or first[1:] != [base, candidate]
+            or git("rev-parse", first[0] + "^{tree}") !=
+            git("rev-parse", candidate + "^{tree}")):
+        raise MutationUncertain("published merge differs from certified base, parents or tree; stop integration")
+    return True
+
+
 def integrate(number, apply, holder=None):
     if apply:
         require_lease(holder)
-    row = inspect(number)
+    try:
+        row = inspect(number)
+    except Refused as exc:
+        # Only initial admission failures are idle work. Any refusal during
+        # later publication/readback retains its existing handling.
+        raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
     if remembered_conflict(number, head):
         if apply:
             retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
+    if apply and os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
+        require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
     except Conflict as exc:
@@ -522,7 +590,9 @@ def integrate(number, apply, holder=None):
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         try:
             current_base = refresh()
-            integrated = ancestor(candidate, current_base)
+            integrated = exact_merge_readback(base, candidate, current_base)
+        except MutationUncertain:
+            raise
         except (Refused, OSError, subprocess.SubprocessError) as read_error:
             raise MutationUncertain("merge outcome and readback uncertain; reobserve next sweep") from read_error
         if integrated:
@@ -541,7 +611,9 @@ def integrate(number, apply, holder=None):
         print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return False
     try:
-        integrated = ancestor(candidate, refresh())
+        integrated = exact_merge_readback(base, candidate, refresh())
+    except MutationUncertain:
+        raise
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
     if not integrated:
@@ -550,11 +622,12 @@ def integrate(number, apply, holder=None):
     return True
 
 
-def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic) -> str:
-    """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
+def _host_pressure(meminfo="/proc/meminfo", load=None) -> str:
+    """A transient reason to stand down: low free memory or high load; else ''.
 
-    The worker only moves Git objects and calls gh, so it must never be the process that
-    pushes a busy laptop over the edge. Best effort and portable: a missing probe is ignored.
+    Both describe a busy host rather than the queue, so both are conditions the
+    starvation cap may eventually override. Best effort and portable: a missing
+    probe is ignored instead of being reported as pressure.
     """
     try:
         with open(meminfo, encoding="ascii") as handle:
@@ -568,16 +641,38 @@ def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic
     load = load if load is not None else getattr(os, "getloadavg", None)
     try:
         if load is not None and load()[0] / (os.cpu_count() or 1) > MAX_LOAD_PER_CPU:
-            now = clock()
-            if _cpu_since[0] is None:
-                _cpu_since[0] = now
-            if now - _cpu_since[0] < CPU_STARVATION_CAP:
-                return "CPU load is high"
-            print("proceeding despite load: starvation cap", flush=True)
-        else:
-            _cpu_since[0] = None
+            return "CPU load is high"
     except (OSError, AttributeError):
         pass
+    return ""
+
+
+def pressure(meminfo="/proc/meminfo", load=None, disk=None, clock=time.monotonic) -> str:
+    """A reason to skip this sweep because the machine is short of memory, CPU or disk; else ''.
+
+    The worker only moves git objects and calls gh, so it must never be the process that
+    pushes a busy laptop over the edge. Its two transient gates are bounded, though: once
+    memory or CPU pressure has delayed the queue for PRESSURE_STARVATION_CAP the gate opens
+    and says why, so a host that stays loaded - or whose load oscillates across the
+    threshold, where a single calm sample would otherwise re-arm the cap forever - cannot
+    starve the queue. Only calm lasting PRESSURE_CLEAR_GRACE re-arms it. A short temp disk
+    is never overridden.
+    """
+    reason = _host_pressure(meminfo, load)
+    if reason:
+        now = clock()
+        _clear_since[0] = None
+        if _pressure_since[0] is None:
+            _pressure_since[0] = now
+        if now - _pressure_since[0] < PRESSURE_STARVATION_CAP:
+            return reason
+        print(f"starvation cap reached: proceeding despite {reason}", flush=True)
+    else:
+        now = clock()
+        if _clear_since[0] is None:
+            _clear_since[0] = now
+        elif now - _clear_since[0] >= PRESSURE_CLEAR_GRACE:
+            _pressure_since[0] = None
     try:
         import shutil
         base = configured_temp()  # the same disk-backed base test runs use, not a hard-coded /tmp
@@ -698,7 +793,7 @@ def queued_numbers():
 def sweep(apply, limit, holder=None, rows=None):
     rows = queued_numbers() if rows is None else rows
     if not rows:
-        _cpu_since[0] = None  # nothing queued: re-arm the CPU starvation cap
+        _pressure_since[0] = None  # nothing queued: re-arm the starvation cap
     memo = conflicts_load()
     if any(key not in {str(n) for n in rows} for key in memo):
         conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
@@ -713,11 +808,16 @@ def sweep(apply, limit, holder=None, rows=None):
             return bool(rows)
         try:
             pending = not integrate_with_retry(number, apply, holder)
-        except LeaseLost:
-            raise  # do not continue publishing other PRs after losing ownership
+        except (LeaseLost, RuntimeReload):
+            raise  # stop publishing after losing ownership or observing new helper code
         except MutationUncertain as exc:
             print(f"PR #{number}: {exc}; pausing integration sweep", flush=True)
             return True
+        except HandoffRefused as exc:
+            # Still reobserve next sweep. A bad handoff is not busy work and
+            # must not hold an otherwise idle coordinator at the fast cadence.
+            print(f"PR #{number}: preserved; {exc}", flush=True)
+            continue
         except Unchanged:
             # Memoised conflicts are not delivery attempts. A blocked prefix
             # must not starve younger ready tickets or keep an idle queue hot.
@@ -737,6 +837,15 @@ REFRESH_INTERVAL = 120.0
 RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py"))
+
+
+def require_current_runtime(base):
+    """Fence allocations on the exact fetched base, including stale-base retries."""
+    loaded = identity(git("rev-parse", "HEAD"))
+    if not ancestor(loaded, base):
+        raise RuntimeReload("loaded coordinator no longer descends into fetched develop")
+    if git("diff", "--name-only", loaded, base, "--", *RUNTIME_HELPERS):
+        raise RuntimeReload(f"coordinator helpers changed at {base[:12]}; restart before allocation")
 
 
 class RuntimeRefresh:
@@ -817,6 +926,9 @@ def main():
                         else:
                             worked = sweep(args.apply, args.limit, holder, rows=rows)
                         idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
+                    except RuntimeReload as exc:
+                        print(str(exc), flush=True)
+                        return 0  # systemd restarts after the finally block releases the lease
                     except LeaseLost:
                         print("standby: integration lease unavailable", flush=True)
                         idle = IDLE_POLL_MAX // 2

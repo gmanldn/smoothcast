@@ -25,7 +25,12 @@ from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
 from dataclasses import asdict, dataclass, field
 
-from async_jobs import UserFacingError
+from media_probe_runner import (
+    StreamError as StreamError, StreamPreparationError as StreamPreparationError,
+    _browser_demuxer_args as _browser_demuxer_args,
+    _ffprobe_cancellable as _ffprobe_cancellable,
+    _run_ffprobe_json as _run_ffprobe_json,
+)
 
 import audio_copy
 import audio_downmix
@@ -541,14 +546,6 @@ def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
     autogain remains a separate explicit loudness-normalization feature.
     """
     return audio_filters(profile, manual_gain_db, loudness_mode)
-
-
-class StreamError(RuntimeError):
-    pass
-
-
-class StreamPreparationError(StreamError, UserFacingError):
-    """An expected playback preparation failure with copy safe to display."""
 
 
 class DirectPlaybackRejected(StreamPreparationError):
@@ -1113,52 +1110,6 @@ def _rotated_dimensions(width: int, height: int, rotation: int) -> tuple[int, in
     return (height, width) if rotation in (90, 270) else (width, height)
 
 
-def _ffprobe_cancellable(args: list[str], cancel: threading.Event, timeout: float = 30):
-    """Run FFprobe as a killable child for speculative queue metadata reads."""
-    if cancel.is_set():
-        raise StreamError("Next-item prewarm cancelled")
-    try:
-        proc = subprocess.Popen(
-            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=process_identity.tagged_environment("probe"),
-        )
-    except OSError as exc:
-        raise StreamError(f"ffprobe could not be started: {exc}") from exc
-    deadline = time.monotonic() + timeout
-    while True:
-        if cancel.is_set():
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-            try:
-                proc.communicate(timeout=1)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                proc.communicate()
-            raise StreamError("Next-item prewarm cancelled")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-            proc.communicate()
-            raise StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed")
-        try:
-            stdout, stderr = proc.communicate(timeout=min(0.1, remaining))
-            # communicate has reaped the child, but cancellation may have
-            # arrived while it was returning. Never publish cancelled metadata.
-            if cancel.is_set():
-                raise StreamError("Next-item prewarm cancelled")
-            return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
-        except subprocess.TimeoutExpired:
-            continue
-
-
 class _SharedProbe:
     """One in-flight ffprobe shared by simultaneous consumers of the same file."""
 
@@ -1246,6 +1197,10 @@ def ffprobe(path: pathlib.Path, *, cancel: threading.Event | None = None) -> Med
         shared.data = data
     shared.event.set()
     _leave_probe(identity, shared)
+    # Reuse the successful probe; never delay the shared waiters or re-run FFprobe.
+    with contextlib.suppress(Exception):
+        import local_probe_harvest
+        local_probe_harvest.observe(path, identity, data)
     return media
 
 
@@ -1272,11 +1227,6 @@ def ffprobe_browser(source, name: str, *, cancel: threading.Event | None = None)
     return _probe_media(media, source.input_url(), cancel=cancel, browser=True)
 
 
-def _browser_demuxer_args() -> list[str]:
-    return ["-protocol_whitelist", "http,tcp", "-f", "mov",
-            "-enable_drefs", "0", "-use_absolute_path", "0"]
-
-
 def _browser_encoder_input(media: MediaInfo) -> list[str]:
     """Use the exact probed generation; never fall back to its display name."""
     from browser_range_transport import RangeSession
@@ -1284,35 +1234,6 @@ def _browser_encoder_input(media: MediaInfo) -> list[str]:
     if not isinstance(media.browser_source, RangeSession):
         raise TypeError("browser encoder requires a registered range session")
     return [*_browser_demuxer_args(), "-i", media.browser_source.input_url()]
-
-
-def _run_ffprobe_json(input_name: str, *, cancel: threading.Event | None,
-                      browser: bool = False) -> dict:
-    try:
-        args = [media_tools.resolve_media_tool("ffprobe"), "-v", "error"]
-        if browser:
-            args += _browser_demuxer_args()
-        args += ["-print_format", "json", "-show_format", "-show_streams",
-                 "-show_chapters", input_name]
-        result = (_ffprobe_cancellable(args, cancel) if cancel is not None else
-                  subprocess.run(args, capture_output=True, text=True, timeout=30))
-    except FileNotFoundError as exc:
-        raise StreamPreparationError("ffprobe is not installed or not on PATH", code="ffmpeg.probe_missing") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise StreamPreparationError("ffprobe timed out while reading this file", code="media.probe_failed") from exc
-    except OSError as exc:
-        raise StreamError(f"ffprobe could not be started: {exc}") from exc
-    if result.returncode != 0:
-        raise StreamPreparationError("ffprobe could not read this file", code="media.probe_failed")
-    try:
-        data = json.loads(result.stdout or "{}")
-        if not isinstance(data, dict):
-            raise ValueError("ffprobe JSON is not an object")
-    except (ValueError, TypeError, AttributeError, ArithmeticError, RecursionError) as exc:
-        # ffprobe output is untrusted (damaged file, replaced binary): any
-        # malformed shape is one clear error, never a crash in the GTK thread.
-        raise StreamError("ffprobe returned unusable data for this file") from exc
-    return data
 
 
 def _read_probe_into(media: MediaInfo, data: dict) -> None:
@@ -1487,7 +1408,21 @@ def candidate_ports(preferred: int = PORT) -> list[int]:
 
 
 def _port_open(port: int) -> bool:
+    """Detect occupied ports without Windows' slow closed-port TCP connects.
+
+    The Windows exclusive bind checks availability immediately, including
+    reserved ports. It never listens or sends traffic; a failed bind is
+    conservatively busy, and a separate HTTP probe proves server ownership.
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+                sock.bind(("127.0.0.1", port))
+            except OSError:
+                return True
+            return False
         sock.settimeout(0.4)
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
@@ -1529,8 +1464,12 @@ def _server_probe(port: int = PORT, *, deadline: float | None = None
         bound = response.getheader("X-SmoothCast-Bind") if body == hls_server.HEALTH_BODY else None
         root = response.getheader("X-SmoothCast-Root")
         if root != hls_server.root_fingerprint(ROOT):
-            # Another profile's server (or one too old to say which cache it
-            # serves): never reuse it, it may serve a different directory.
+            # A foreign profile is neither reusable nor replaceable. Even an
+            # identical live server script may belong to another active room.
+            if root:
+                return True, None, None
+            # A legacy server has no root header: keep the existing verified
+            # process-identity replacement path, but never reuse its listener.
             bound = None
         return True, bound, int(pid) if pid.isdigit() else None
     except (OSError, ValueError, HTTPException):
@@ -1681,6 +1620,7 @@ class Session:
         self.ffmpeg = None
         self.server = None
         self.caster = None
+        self.cancelled_load_stopped = False
         # VAAPI requires Linux's /dev/dri. Windows/macOS use libx264 from
         # the first frame rather than stalling for 15 s on impossible VAAPI.
         self.used_software_fallback = platform.system() != "Linux"
@@ -1927,14 +1867,37 @@ class Session:
             return ""
         return " ".join(line.strip() for line in content[-lines:] if line.strip())
 
-    def stop_owned_hls(self, device: str, url: str) -> None:
-        """Release this exact SmoothCast load with one bounded stop."""
+    def stop_owned_hls(self, device: str, url: str, *, settle: bool = False) -> bool:
+        """Release this exact SmoothCast load with at most one bounded STOP.
+
+        After cancelling a dispatched LOAD, its media status may still be in
+        flight on the independent status connection. Allow a short settlement
+        window while the encoder/server remain alive. Never stop a different
+        active content identity, or send a STOP without exact ownership.
+        """
         try:
-            info = castctl.info(device, timeout=2.0)
-            if playback_state.url_cast_matches(info, url):
-                castctl.command(device, "stop", timeout=2.0)
+            deadline = time.monotonic() + 2.0 if settle else 0.0
+            while True:
+                remaining = deadline - time.monotonic() if settle else 2.0
+                if remaining <= 0:
+                    return False
+                info = castctl.info(device, timeout=min(2.0, remaining))
+                if playback_state.url_cast_matches(info, url):
+                    accepted, _message = castctl.command(device, "stop", timeout=2.0)
+                    return bool(accepted)
+                if not settle:
+                    return False
+                if (isinstance(info, dict)
+                        and castctl.player_state(info) in playback_state.PLAYING_STATES
+                        and info.get("content_id")):
+                    return False  # another active load: do not interfere
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                time.sleep(min(0.1, remaining))
         except Exception as exc:  # noqa: BLE001 - best-effort receiver cleanup
             castctl.log_backend_failure(f"Owned Cast release failed: {exc}")
+            return False
 
     def stop(self, device: str, *, send_stop: bool = True) -> bool:
         remote_stopped = False
@@ -2026,7 +1989,7 @@ class Session:
             if bound is not None and (bind_ip is None or bound == bind_ip):
                 self.port = port
                 return  # Verified compatible server left alive by keep-streaming.
-            if not _pid_is_ours(pid, "server"):
+            if pid is None or not _pid_is_ours(pid, "server"):
                 # Another SmoothCast install or profile serves here and we
                 # cannot prove ownership: never signal it, fall back instead.
                 busy.append(port)
@@ -2286,6 +2249,7 @@ class Session:
         picture_config: dict | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
+        self.cancelled_load_stopped = False
         if not device.strip():
             raise StreamError(castctl.NO_DEVICE_MESSAGE)
         if cancel is not None and cancel.is_set():
@@ -2626,7 +2590,10 @@ class Session:
             if self.caster is not None:
                 _terminate(self.caster)
                 self.caster = None
-                self.stop_owned_hls(device, url)
+                if cancel is not None and cancel.is_set():
+                    self.cancelled_load_stopped = self.stop_owned_hls(device, url, settle=True)
+                else:
+                    self.stop_owned_hls(device, url)
             raise
         self.state = SessionState(
             file=str(media.path), mode="transcode", offset=max(0.0, offset),

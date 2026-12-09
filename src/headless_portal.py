@@ -24,6 +24,7 @@ import headless_portal_room
 import portal
 import portal_commands
 import portal_cover
+import portal_cover_cache
 import portal_preview
 import portal_dispatch
 import portal_loopback
@@ -76,6 +77,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._closing = False
         self._portal: object | None = None
         self._preview_scope = None
+        self._prepared_covers: portal_cover_cache.PreparedCoverCache | None = None
         self.queue_durations: dict = {}
         self.on_queue_change: Callable[[], object] = lambda: None  # the daemon saves its checkpoint
         self.on_queue_delivery: Callable[[str], bool] | None = None
@@ -146,9 +148,16 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def _rebuild_queue(self) -> None:
         self._publish_portal_status()
 
-    def _enqueue(self, paths: list[str]) -> None:
+    def _enqueue(self, paths: list[str], *, position: int | None = None,
+                 expected_revision: int | None = None) -> None:
+        at = position
         for path in paths:
-            self._queue_command("add", item=path)
+            if at is None:
+                self._queue_command("add", item=path)
+            else:
+                extra = {} if expected_revision is None else {"base_revision": expected_revision}
+                self._queue_command("add", item=path, index=at, **extra)
+                at += 1  # keep a batch contiguous in the intended order
         self._publish_portal_status()
 
     def _remove_queue(self, index: int, expected_revision: int | None = None) -> bool:
@@ -313,7 +322,15 @@ class HostedPortal:
         self.on_pin_rotated: Callable[[str], object] | None = None
         self.server.pin_rotated = self._pin_rotated
         self.server.preview_bridge = portal_preview.PreviewBridge(host._preview_submit, still_lookup=host._still_lookup)
-        self.server.cover_bridge = portal_cover.CoverBridge(host._cover_submit)
+        prepared = host._prepared_covers = portal_cover_cache.PreparedCoverCache()
+        def resolve_cover(cover):
+            def peer_art(c):
+                from mesh_prepared_art import peer_artwork
+                return peer_artwork(self.server.library_browser, c, lambda: host._closing)
+            return prepared.resolve(cover, cancelled=lambda: host._closing, peer_art=peer_art)
+
+        self.server.cover_bridge = portal_cover.CoverBridge(
+            host._cover_submit, resolve=resolve_cover)
         host._portal = SimpleNamespace(server=self.server)
         host.enable_queue_crawl_from_env()
         self.publish()
@@ -390,6 +407,10 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     hermetic = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env),
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
+    if not hermetic:
+        from media_knowledge import MediaKnowledge
+        owner.external.duration_cache = MediaKnowledge(
+            paths.data_dir() / "media-knowledge" / "metadata.sqlite3")
     hosted = HostedPortal(host, address,
                           env.get("SMOOTHCAST_PIN") or portal.new_pin(), pin_required=required)
     host.receivers.restore()

@@ -15,7 +15,7 @@ OLD, NEW = "a" * 40, "b" * 40
 
 
 @pytest.fixture
-def proc(tmp_path):
+def proc(tmp_path, linux_receipt_metadata):
     pid = os.getpid()
     d = tmp_path / "proc"
     (d / str(pid)).mkdir(parents=True)
@@ -81,3 +81,19 @@ def test_confirmed_identity_requires_exact_settled_journal_and_actual_semver(
         assert version.RUNNING_REVISION == OLD
     else:
         assert identity is None
+
+
+@pytest.mark.parametrize("platform", ["windows", "macos", None])
+def test_unsupported_host_cannot_admit_linux_silent_primary(tmp_path, monkeypatch, platform):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import auto_update
+    import launch
+
+    monkeypatch.setattr(auto_update, "target_name", lambda: platform)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unsupported host must not enumerate or select a primary")
+
+    monkeypatch.setattr(launch, "gui_instances", forbidden)
+    assert auto_update._silent_primary(tmp_path) is None
+    assert auto_update._silent_primary(tmp_path, include_self=True) is None

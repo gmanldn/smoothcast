@@ -28,7 +28,10 @@ def media_code() -> str:
 
 
 HARNESS = """
-const calls=[],handlers={},store={};
+const calls=[],handlers={},store={},windowEvents={};
+let previewActive=false,csrf="test-csrf",stalePage=false;
+global.window={scLocalPreview:{active:()=>previewActive},
+  addEventListener:(name,fn)=>{windowEvents[name]=fn}};
 let shortcutState={state:"PAUSED",position:50};
 const act=(a,v)=>calls.push([a,v]);
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
@@ -135,6 +138,27 @@ const out={idle,disabledUntouched:navigator.mediaSession.playbackState,title:nav
     assert out["disabledUntouched"] == "x" and out["title"] == "T"    # opt-out touches nothing
 
 
+def test_local_preview_suspends_remote_media_session_and_fences_actions():
+    out = run("""
+shortcutState={state:"PLAYING",title:"Remote",duration:100,position:20};
+syncMediaSession(shortcutState);
+previewActive=true;
+windowEvents["sc-local-preview-change"]();
+const local={state:navigator.mediaSession.playbackState,
+             metadata:navigator.mediaSession.metadata,paused:MEDIA.audio.paused};
+handlers.pause();handlers.seekto({seekTime:35});handlers.nexttrack();
+previewActive=false;
+windowEvents["sc-local-preview-change"]();
+const remote={state:navigator.mediaSession.playbackState,
+              title:navigator.mediaSession.metadata.title,paused:MEDIA.audio.paused};
+handlers.pause();
+const out={local,remote,calls};
+""")
+    assert out["local"] == {"state": "none", "metadata": None, "paused": True}
+    assert out["remote"] == {"state": "playing", "title": "Remote", "paused": False}
+    assert out["calls"] == [["play_pause", None]]
+
+
 def test_unsupported_browser_is_a_silent_noop():
     script = HARNESS % (
         media_code().replace('typeof navigator!=="undefined"', "false"),
@@ -161,3 +185,21 @@ def test_page_wires_status_updates_the_toggle_and_the_silent_audio_route():
         assert set(data[44:]) == {128}
     finally:
         harness.close()
+
+
+def test_external_lock_screen_actions_respect_receiver_permissions():
+    out = run("""
+shortcutState={state:"PLAYING",title:"External",duration:100,position:20,
+               external_view:true,can_play_pause:false,can_seek:false};
+syncMediaSession(shortcutState);
+handlers.pause();handlers.nexttrack();handlers.previoustrack();
+handlers.seekto({seekTime:25});handlers.seekbackward({});handlers.seekforward({});
+const denied=calls.slice();
+shortcutState={...shortcutState,can_play_pause:true,can_seek:true};
+handlers.pause();handlers.seekto({seekTime:25});handlers.nexttrack();handlers.previoustrack();
+shortcutState={...shortcutState,state:"PAUSED"};
+handlers.play();
+const out={denied,calls};
+""")
+    assert out["denied"] == []
+    assert out["calls"] == [["play_pause", None], ["seek", 25], ["play_pause", None]]

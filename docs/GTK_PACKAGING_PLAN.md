@@ -23,7 +23,7 @@ An anchor `json:a.b=value` is a key path in a JSON file.
 | `src/cli.py` | `--_smoothcast-package-check`, `sc_core_daemon` | DONE at the cutover: the package check imports `sc_core_daemon` instead of `gi`, `Gtk`, `Adw`, and `--core` starts the daemon; there is no `cast_control` fall-through | keep the flag and its output (icon SHA-256) because `verify_frozen_artifact.py`, `smoke_windows_msi.py`, `smoke_wine_msi.py` and `package.yml` call it; drop the `gi` imports and import `sc_core_daemon` instead. A bare launch in a bundle must start the daemon and open the browser: a bundle has no `setup/launch.py`, so `--core` (added by #3411) is the child command; `daemon_default.run` still builds `[python, src/sc_core_daemon.py]`, which cannot work when `sys.executable` is the bundle, so use `[sys.executable, "--core"]` when `sys.frozen` |
 | `src/frozen_entry.py` | `from cli import main` | none | stays: freeze support first, then `cli.main` |
 | `sc.py` | `windowless SmoothCast service` | DONE at the cutover: the docstring now says the launcher starts the windowless service and opens the web UI; it delegates to `setup/launch.py` | none |
-| `pyproject.toml` | `[project.gui-scripts]`, `smoothcast-gui = "cli:main"`, `dbus-fast>=2,<6; sys_platform == 'linux'`, `PyGObject>=3.46` | delete the `gtk` extra (`PyGObject>=3.46`) and reword `description` | `dbus-fast` is already a core Linux dependency and the `mpris` extra; `smoothcast-gui` stays so Windows gets a console-less launcher |
+| `pyproject.toml` | `[project.gui-scripts]`, `smoothcast-gui = "cli:main"`, `dbus-fast>=2,<6; sys_platform == 'linux'`, `mpris = [` | DONE (#3799): the `gtk` extra (PyGObject) is deleted and `description` reworded | `dbus-fast` is already a core Linux dependency and the `mpris` extra; `smoothcast-gui` stays so Windows gets a console-less launcher |
 
 ## 2. PyInstaller (Linux, macOS, Windows frozen builds)
 
@@ -31,7 +31,6 @@ An anchor `json:a.b=value` is a key path in a JSON file.
 |---|---|---|---|
 | `packaging/SmoothCast.spec` | `excludes=["gi"]`, `collect_submodules("dbus_fast")`, `frozen_entry.py` | DONE in source: no explicit GI or legacy desktop imports, exclude GI; the old lazy adapter is deleted | Linux-only D-Bus collection, native SQLite and the daemon entry remain; native frozen artifact verification UNVERIFIED |
 | `scripts/build_release.py` | `def check_environment()`, `from ci.verify_frozen_artifact import verify` | DONE in source: removed desktop dependency preflight and macOS HarfBuzz replacement | Native CPython with packaging dependencies; keep artifact verification on all platforms |
-| `scripts/ci/fix_macos_pillow_harfbuzz.py` | `GTK-compatible HarfBuzz` | delete the module and `tests/test_macos_pillow_harfbuzz.py` | nothing |
 | `scripts/ci/verify_installed_artifact.py` | `assert "gi" not in sys.modules`, `import GTK` | the assertion already enforces the GTK-free target and stays; reword the comments | keep as the installed-artifact gate |
 | `scripts/ci/windows_payload.py` | `BUILD_ROOT_MARKERS`, `"msys64"`, `"\\ucrt64\\"` | markers stay while the build runs from MSYS2; the DLL allow-list shrinks when the GTK DLLs leave | re-derive the expected DLL set from a native build (UNVERIFIED) |
 | `scripts/ci/smoke_windows_msi.py` | `No inherited Python, MSYS2, GTK, GI, GStreamer or FFmpeg developer paths`, `--_smoothcast-package-check` | comment only, plus the package-check semantics above | add a smoke that runs `SmoothCastCLI.exe --core` and reads the endpoint file (UNVERIFIED, needs Windows) |
@@ -84,6 +83,7 @@ environments, which cannot be verified here.
 | `setup/auto_update.py` | `org.gtk.Actions.Activate`, `A GTK primary is addressed over D-Bus` | `request_primary_quit` keeps `gdbus` only for a GTK pid | address the daemon by verified-pid SIGTERM (macOS and Linux) and `pid_alive`-guarded termination on Windows (#3354's `ipc_platform`) |
 | `setup/restart_scope.py` | `GTK-free, network-free` | comment | unchanged |
 | `setup/daemon_default.py` | `GTK-free and import-light` | comment; `DEFAULT_MODE` flips to `daemon` in the cutover PR | frozen command, see section 1 |
+| `setup/explicit_launch.py` | `owner_arbitration.gtk_owns()` | Explicit restart refuses a surviving legacy GTK owner; retain during migration | Remove only after legacy ownership retirement is proven |
 | `setup/web_first.py` | `instead of a GTK window` | comment | unchanged |
 | `setup/managed_activation.py` | `Python/GTK installation` | comment | reword |
 | `setup/managed_archive.py` | `subprocess, GTK, pip` | comment | reword |

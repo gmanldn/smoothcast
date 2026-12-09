@@ -200,3 +200,40 @@ def test_worker_rejection_is_negative_cached_not_a_stuck_flight():
     clock.now = 11
     assert not resolver.request(VIDEO, 1)
     assert len(calls) == 3
+
+
+def test_live_retry_backoff_is_quick_bounded_and_resets_for_new_generation():
+    clock, calls = FakeClock(), []
+    resolver = DurationResolver(lambda identity: calls.append(identity) or None,
+                                sync_start, clock=clock, negative_ttl=2, negative_ttl_max=60)
+    for delay in (2, 4, 8, 16, 32, 60, 60):
+        assert resolver.request(VIDEO, 1)
+        assert resolver.get(VIDEO, 1) is None
+        clock.now += delay - 0.001
+        assert not resolver.request(VIDEO, 1)
+        clock.now += 0.002
+        assert resolver.get(VIDEO, 1) is None  # expiry must retain the miss counter
+    assert len(calls) == 7
+    assert resolver.request(VIDEO, 2)
+    clock.now += 1
+    assert not resolver.request(VIDEO, 2)
+    clock.now += 1
+    assert resolver.request(VIDEO, 2)
+
+
+def test_live_worker_rejection_recovers_quickly_without_stuck_flight():
+    clock, attempts = FakeClock(), []
+    def start(fn):
+        attempts.append(True)
+        if len(attempts) == 1:
+            return False
+        fn()
+        return True
+    resolver = DurationResolver(lambda identity: ExternalDuration(identity, 1, 120.0),
+                                start, clock=clock, negative_ttl=2, negative_ttl_max=60)
+    assert not resolver.request(VIDEO, 1)
+    clock.now = 1.9
+    assert not resolver.request(VIDEO, 1)
+    clock.now = 2
+    assert resolver.request(VIDEO, 1)
+    assert resolver.get(VIDEO, 1).seconds == 120

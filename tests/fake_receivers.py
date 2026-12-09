@@ -598,7 +598,9 @@ class FakeCast:
             raise RuntimeError("FakeCast needs a POSIX shebang script")
         self.dir = Path(directory)
         self.state_path = self.dir / "fake-catt-state.json"
-        self.script = self.dir / "catt"
+        # Distinct test-only executable: the permanent receiver fence still
+        # rejects the actual native catt helper, even on self-hosted CI.
+        self.script = self.dir / "smoothcast-fake-catt"
         self._patch = None
         self._write({"devices": {}, "faults": {}, "delays": {}, "log": [],
                      "cast_duration": cast_duration})

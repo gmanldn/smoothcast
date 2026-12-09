@@ -67,6 +67,35 @@ def test_portal_environment_defaults_and_overrides():
                    "SMOOTHCAST_PORTAL_PIN_REQUIRED": "0"}
 
 
+def _forbidden_lan():
+    raise AssertionError("LAN address must not even be probed in a test context")
+
+
+def test_portal_environment_never_binds_the_lan_in_a_test_context():
+    """#3729: a test-context daemon that leaked would be an open LAN portal.
+
+    The guard was authored (c523a7620) and reverted (3af125e61) on its own branch,
+    so it never reached develop while #3729's daemon-reaping work did. A raising
+    ``pick_ip`` proves the address is never even discovered, not merely ignored.
+    """
+    env = dl.portal_environment({}, {"SMOOTHCAST_TEST_CONTEXT": "1"}, pick_ip=_forbidden_lan)
+    assert env["SMOOTHCAST_PORTAL_BIND"] == "127.0.0.1"
+    # An explicitly supplied address still wins, but is never discovered here.
+    env = dl.portal_environment(
+        {}, {"SMOOTHCAST_TEST_CONTEXT": "1", "SMOOTHCAST_PORTAL_BIND": "127.0.0.2"},
+        pick_ip=_forbidden_lan)
+    assert env["SMOOTHCAST_PORTAL_BIND"] == "127.0.0.2"
+    # Outside the test context the private LAN address is still the chosen bind.
+    assert dl.portal_environment({}, {}, pick_ip=lambda: "192.168.1.9")[
+        "SMOOTHCAST_PORTAL_BIND"] == "192.168.1.9"
+
+
+def test_launch_environment_keeps_a_test_context_daemon_on_loopback():
+    """The guarantee holds through the real launcher, not only the helper."""
+    env = dl.launch_environment({"SMOOTHCAST_TEST_CONTEXT": "1"}, cfg={}, pick_ip=_forbidden_lan)
+    assert env["SMOOTHCAST_PORTAL_BIND"] == "127.0.0.1"
+
+
 def test_build_identity_writes_activation_receipt(tmp_path, monkeypatch):
     ready = tmp_path / "ready"
     sha = "a" * 40

@@ -21,6 +21,7 @@ from typing import Callable
 ARCHIVE_UPDATE_SECONDS = 90
 ARCHIVE_INSTALL_SECONDS = 360
 RUNNER_MIRROR_SECONDS = 180
+RUNNER_UPDATE_SECONDS = 120
 
 
 def ubuntu_codename(release: dict[str, str] | None = None) -> str:
@@ -86,11 +87,17 @@ def ensure_ffmpeg(
                 f"::warning::Official archive unavailable ({exc}); "
                 "retrying with runner apt mirrors.", flush=True,
             )
-            # Fresh runner package indices still exist. Bound the last
-            # attempt and avoid repeated slow mirror retries.
+            # The runner image's cached indices can refer to superseded
+            # packages (404). Refresh the signed configured mirrors before
+            # installing; an unsuccessful refresh is not valid evidence.
+            mirror_options = ["-o", "Acquire::Retries=0",
+                              "-o", "Acquire::http::Timeout=20",
+                              "-o", "Acquire::https::Timeout=20"]
+            run(["sudo", "timeout", str(RUNNER_UPDATE_SECONDS),
+                 "apt-get", *mirror_options, "-o", "APT::Update::Error-Mode=any",
+                 "update"], check=True)
             run(["sudo", "timeout", str(RUNNER_MIRROR_SECONDS),
-                 "apt-get", "-o", "Acquire::Retries=0",
-                 "-o", "Acquire::http::Timeout=20",
+                 "apt-get", *mirror_options,
                  "install", "-y", "--no-install-recommends", "ffmpeg"],
                 check=True)
             chosen = "runner-mirror"

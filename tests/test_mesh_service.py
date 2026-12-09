@@ -475,16 +475,18 @@ def test_stop_cancels_pending_mesh_start_scope(monkeypatch, tmp_path):
             self.scopes.append(scope)
             return scope
 
-        def spawn_daemon(self, _name, scope, fn, *, thread_name):
-            assert thread_name == "smoothcast-mesh-start"
-            self.worker = fn
-            self.start_scope = scope
+        def spawn_daemon(self, _name, scope, fn, *, thread_name, run_after_cancel=False):
+            if run_after_cancel:
+                fn(scope)
+            else:
+                assert thread_name == "smoothcast-mesh-start"
+                self.worker = fn
+                self.start_scope = scope
             return object()
 
         @staticmethod
         def submit(_work_class, scope, fn):
-            fn(scope)
-            return object()
+            raise AssertionError("essential cleanup must not use the network pool")
 
     class Service:
         def __init__(self, _config):
@@ -829,3 +831,84 @@ def test_restart_waits_for_retiring_heartbeat_generation(tmp_path, monkeypatch):
     assert service.start()
     assert service._retired_heartbeat is None
     assert builds == [True]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_mesh_cleanup_survives_cancelled_scope_and_closed_runtime(monkeypatch, closed):
+    import cast_mesh
+    import task_runtime
+    from types import SimpleNamespace
+
+    runtime = task_runtime.Runtime()
+    if closed:
+        assert runtime.shutdown()
+    else:
+        # Model cancellation before the cleanup thread's first instruction.
+        original = runtime.scope
+
+        def cancelled_scope(**kwargs):
+            scope = original(**kwargs)
+            scope.cancel()
+            return scope
+
+        monkeypatch.setattr(runtime, "scope", cancelled_scope)
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("ordinary network pool cannot own essential teardown")
+
+    monkeypatch.setattr(runtime, "submit", forbidden)
+    stopped, entry_closed, remote_closed = (threading.Event() for _ in range(3))
+
+    def remote_close():
+        remote_closed.set()
+        raise RuntimeError("injected independent close failure")
+
+    def stop(*, graceful):
+        assert not graceful
+        stopped.set()
+
+    owner = SimpleNamespace()
+    try:
+        cast_mesh._submit_mesh_cleanup(
+            owner, SimpleNamespace(close=remote_close),
+            SimpleNamespace(close=entry_closed.set), SimpleNamespace(stop=stop), False)
+        assert stopped.wait(2) and entry_closed.wait(2) and remote_closed.wait(2)
+        assert wait_for(lambda: any(name == "mesh-acquisition-stop" and isinstance(error, RuntimeError)
+                                    for name, error in runtime.errors))
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_restart_waits_for_retired_cache_without_overlapping(tmp_path, monkeypatch, stuck):
+    from types import SimpleNamespace
+
+    service = make(tmp_path, "retiring-cache")
+    joins, builds = [], []
+
+    class WriterThread:
+        alive = True
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout):
+            joins.append(timeout)
+            if not stuck:
+                self.alive = False
+
+    writer = SimpleNamespace(thread=WriterThread())
+    monkeypatch.setattr(service, "stop", lambda **_: None)
+    service._retired_cache_writer = writer
+    service.state = "stopped"
+    monkeypatch.setattr(service, "_build", lambda: builds.append(True))
+
+    assert service.restart(LOOP) is not stuck
+    assert joins == [1.0]
+    assert builds == ([] if stuck else [True])
+    if stuck:
+        assert service._retired_cache_writer is writer
+        assert "cache is still stopping" in service.error
+    else:
+        assert service._retired_cache_writer is None

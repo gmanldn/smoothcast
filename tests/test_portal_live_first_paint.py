@@ -61,6 +61,7 @@ assert.equal($("playback").dataset.stale,"1");
 assert.match($("state").textContent,/^Last known · Playing · updating…$/);
 assert.equal($("title").textContent,"Big Buck Bunny");
 assert.equal($("receiver").textContent,"Playing on: Lounge TV · Video");
+assert.equal($("timelineStart").textContent,"0:00","cached known timeline starts at zero");
 assert.equal($("elapsed").textContent,"1:02","the clock is frozen at the last known position");
 assert.equal($("duration").textContent,"9:56");
 assert.equal($("seek").hidden,false);assert.equal($("progress").hidden,true);assert.equal($("seek").disabled,true);
@@ -197,12 +198,20 @@ def test_browser_live_renders_snapshot_then_reconciles_without_layout_shift():
             assert page.locator("#state").text_content().startswith("Last known")
             assert page.locator('[data-action="play_pause"]').is_disabled()
             before = page.locator("#playback").bounding_box()
+            heading_before = page.locator("#playback .room-heading").bounding_box()
+            assert page.locator("#timelineStart").text_content() == "0:00"
             release.set()
-            page.wait_for_function("!document.getElementById('playback').classList.contains('is-stale')", timeout=10000)
+            # Locator polling works with the production CSP, unlike a bare
+            # JavaScript expression passed to wait_for_function (uses eval).
+            page.locator("#playback:not(.is-stale)").wait_for(state="visible", timeout=10000)
+            page.locator("#playback.is-stale").wait_for(state="detached", timeout=10000)
             assert page.locator("#title").text_content() == "Big Buck Bunny"
             assert not page.locator('[data-action="play_pause"]').is_disabled()
             after = page.locator("#playback").bounding_box()
+            heading_after = page.locator("#playback .room-heading").bounding_box()
+            assert abs(heading_after["height"] - heading_before["height"]) < 2, (heading_before, heading_after)
             assert abs(after["height"] - before["height"]) < 2, (before, after)
+            assert page.locator("#timelineStart").text_content() == "0:00"
             assert not errors, errors
             browser.close()
     finally:

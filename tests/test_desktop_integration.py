@@ -168,7 +168,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertEqual(entry, desktop.desktop_entry(target / "smoothcast"))
 
     def test_default_install_wins_when_no_saved_location(self):
-        target = self._installation(self.home / ".local/opt/SmoothCast")
+        target = self._installation(self.home / ".local/opt/smoothcast")
         self.assertEqual(desktop.registration_root().resolve(), target.resolve())
 
     def test_installer_explicit_new_target_wins_before_pointer_commit(self):

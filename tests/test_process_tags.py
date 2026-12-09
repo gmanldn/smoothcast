@@ -80,7 +80,6 @@ def test_unknown_role_never_reads_a_process_environment(monkeypatch):
 
 def test_tag_and_inspection_paths_can_never_signal_any_process(monkeypatch):
     """Casting protection: tag creation/parse/inspection has no signalling capability."""
-    import inspect
     import os
     import signal
     import subprocess
@@ -125,9 +124,16 @@ def test_tag_and_inspection_paths_can_never_signal_any_process(monkeypatch):
     assert pi.start_time(5000) == 100.0
     assert pi.parse_tag(pi.tagged_environment("core", {})).role == "core"
     assert calls == []
-    # Source guard: only the explicitly named signalling functions may mention a signal call.
-    for fn in (pi.parse_tag, pi.tagged_environment, pi.inspect_tag, pi.snapshot,
-               pi.start_time, pi.matches, pi.role_of):
-        source = inspect.getsource(fn)
-        for banned in (".terminate(", ".kill(", "send_signal", "os.kill", "killpg", "subprocess"):
-            assert banned not in source, (fn.__name__, banned)
+    # Exercise role recognition and matching too while every signal API is trapped.
+    progress = "/synthetic/progress"
+    server = "/synthetic/server.py"
+    assert pi.role_of(identity.argv, server_script=server, progress_file=progress) is None
+    assert not pi.matches(identity, "encoder", expected_start=100.0,
+                          server_script=server, progress_file=progress)
+    owned = pi.Identity(5000, 100.0, ("ffmpeg", "-progress", progress), "owner")
+    assert pi.role_of(owned.argv, server_script=server, progress_file=progress) == "encoder"
+    assert pi.matches(owned, "encoder", expected_start=100.0, expected_argv=owned.argv,
+                      server_script=server, progress_file=progress)
+    assert not pi.matches(owned, "encoder", expected_start=101.0,
+                          server_script=server, progress_file=progress)
+    assert calls == []

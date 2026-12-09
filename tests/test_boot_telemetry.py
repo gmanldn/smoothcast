@@ -1,5 +1,6 @@
 """Service-runner boot telemetry (#3765): fakes only, injectable clocks, no gi, no network."""
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -100,8 +101,9 @@ def test_supervise_unasked_exit_is_class_left_unasked():
         def wait(self, timeout=None):
             return 0
     seen = []
-    code = daemon_service.supervise(P(), threading.Event(), err=open("/dev/null", "w"),
-                                    note_exit=lambda c, **kw: seen.append((c, kw)) or True)
+    with open(os.devnull, "w") as err:
+        code = daemon_service.supervise(P(), threading.Event(), err=err,
+                                        note_exit=lambda c, **kw: seen.append((c, kw)) or True)
     assert code == 75 and seen == [(0, {"requested": False, "shutdown_ms": None})]
 
 

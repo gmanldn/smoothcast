@@ -10,6 +10,8 @@ import os
 import socket
 import sys
 import stat
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -68,11 +70,15 @@ def test_user_identity_and_paths_need_no_getuid(windows):
 
 
 def test_posix_default_path_is_unchanged(monkeypatch):
+    from pathlib import PurePosixPath
     monkeypatch.setattr(ipc_platform, "is_windows", lambda: False)
+    # The pure path constructor models the selected POSIX branch even when
+    # Python itself is running on a Windows qualification host.
+    monkeypatch.setattr(ipc_platform, "Path", PurePosixPath)
     got = ipc_platform.default_endpoint_path({"XDG_RUNTIME_DIR": "/run/user/7"})
-    assert str(got) == "/run/user/7/smoothcast/core.sock"
+    assert got.as_posix() == "/run/user/7/smoothcast/core.sock"
     long = ipc_platform.default_endpoint_path({"XDG_RUNTIME_DIR": "/x" * 80})
-    assert str(long).startswith("/tmp/smoothcast-")
+    assert long.as_posix().startswith("/tmp/smoothcast-")
 
 
 def test_singleton_lock_refuses_a_second_holder_and_frees_on_release(windows):
@@ -109,12 +115,35 @@ def test_posix_directory_check_still_enforces_owner_and_mode(monkeypatch, tmp_pa
     monkeypatch.setattr(ipc_platform, "is_windows", lambda: False)
     d = tmp_path / "d"
     d.mkdir(mode=0o700)
-    ipc_platform.check_private_dir(d, os.getuid())
-    with pytest.raises(PermissionError):
-        ipc_platform.check_private_dir(d, os.getuid() + 1)
-    d.chmod(0o750)
-    with pytest.raises(PermissionError):
-        ipc_platform.check_private_dir(d, os.getuid())
+    if os.name == "nt":
+        # Windows cannot express a POSIX uid or mode via chmod. Drive the
+        # actual POSIX validation algorithm with explicit metadata instead.
+        owner, mode = 1000, [0o700]
+        original = Path.stat
+
+        def metadata(path, *args, **kwargs):
+            if path == d:
+                return SimpleNamespace(st_uid=owner, st_mode=stat.S_IFDIR | mode[0])
+            if path == d.parent:
+                return SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
+            return original(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(type(d), "stat", metadata)
+            ipc_platform.check_private_dir(d, owner)
+            with pytest.raises(PermissionError):
+                ipc_platform.check_private_dir(d, owner + 1)
+            mode[0] = 0o750
+            with pytest.raises(PermissionError):
+                ipc_platform.check_private_dir(d, owner)
+    else:
+        owner = os.getuid()
+        ipc_platform.check_private_dir(d, owner)
+        with pytest.raises(PermissionError):
+            ipc_platform.check_private_dir(d, owner + 1)
+        d.chmod(0o750)
+        with pytest.raises(PermissionError):
+            ipc_platform.check_private_dir(d, owner)
 
 
 @pytest.fixture
@@ -129,7 +158,13 @@ def test_loopback_transport_round_trip_with_private_token_file(tcp_server):
     srv = tcp_server
     data = json.loads(srv.path.read_bytes())
     assert set(data) == {"port", "token", "pid"} and len(data["token"]) == 64
-    assert stat.S_IMODE(srv.path.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(srv.path.stat().st_mode) == 0o600
+    else:
+        # Native Windows privacy is the per-profile ACL, not chmod bits.
+        assert srv.path.is_relative_to(paths.runtime_dir())
+        assert not srv.path.is_symlink()
+        ipc_platform.check_private_dir(srv.path.parent, ipc_platform.current_user())
     assert srv._sock.getsockname()[0] == "127.0.0.1"  # never a LAN interface
     reply = transport.request(srv.path, "play", {"media": "a.mp4"}, request_id=3)
     assert reply == {"v": 1, "id": 3, "ok": True, "result": {"echo": "play", "media": "a.mp4"}}
@@ -227,7 +262,14 @@ def test_published_endpoint_liveness_goes_through_the_platform_check(windows, mo
 
 def test_posix_pid_check_is_unchanged(monkeypatch):
     monkeypatch.setattr(ipc_platform, "is_windows", lambda: False)
-    assert ipc_platform.pid_alive(os.getpid()) is True
+    if os.name == "nt":
+        # Never call the POSIX signal probe on a real Windows process.
+        seen = []
+        monkeypatch.setattr(os, "kill", lambda pid, sig: seen.append((pid, sig)))
+        assert ipc_platform.pid_alive(os.getpid()) is True
+        assert seen == [(os.getpid(), 0)]
+    else:
+        assert ipc_platform.pid_alive(os.getpid()) is True
     monkeypatch.setattr(os, "kill", lambda *a: (_ for _ in ()).throw(ProcessLookupError()))
     assert ipc_platform.pid_alive(1) is False
 

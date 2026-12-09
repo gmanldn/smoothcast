@@ -51,7 +51,11 @@ def test_one_shared_definition_serves_the_home_button_and_the_settings_panel():
     page = portal._HTML
     assert page.count("async function scReloadWhenBack(") == 1
     assert "__SC_RELOAD_WHEN_BACK__" not in page and "async function reloadWhenBack" not in page
-    assert "scReloadWhenBack(()=>{busy=false;load()})" in page
+    # The room update button hands one reconcile callback to the shared definition
+    # (rollover fencing, #4804): it clears the busy flag and re-reads the build.
+    assert "scReloadWhenBack(back)" in page
+    back = page[page.index("const back=()=>{"):page.index("scReloadWhenBack(back)")]
+    assert "busy=false" in back and "void load()" in back
     panel = portal_host_maintenance.panel_html()
     assert "scReloadWhenBack(()=>{void loadUpdate()})" in panel
     assert "async function scReloadWhenBack" not in panel and "location.reload(),15000" not in panel
@@ -89,5 +93,33 @@ function reloadForChangedBuild(data){
   steps=Array(50).fill("invalid");let gaveUp=0;
   await scReloadWhenBack(()=>{gaveUp++});
   assert.equal(reloads,0);assert.equal(gaveUp,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_same_build_recovery_after_outage_preserves_existing_page():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=["down","invalid","up"];let recovered=0;
+  await scReloadWhenBack(()=>{recovered++});
+  assert.equal(reloads,0);assert.equal(recovered,1);assert.equal(calls,3);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""")
+
+
+def test_new_build_after_outage_waits_for_valid_identity():
+    _run(r"""
+function reloadForChangedBuild(data){
+  if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
+  return false;
+}
+(async()=>{
+  steps=["down","invalid","new"];let recovered=0;
+  await scReloadWhenBack(()=>{recovered++});
+  assert.equal(reloads,1);assert.equal(recovered,0);assert.equal(calls,3);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)

@@ -79,7 +79,24 @@ def test_provider_delegates_only_the_two_known_stages():
     with pytest.raises(AttributeError):
         provider.anything_else
     assert not hasattr(lr.LibraryDurationProvider(None, lambda: None), "youtube_duration")
-    assert getattr(lr.LibraryDurationProvider(object(), lambda: None), "title_duration", None) is None
+    assert not hasattr(provider, "anything_else")
+
+
+@pytest.mark.parametrize("base", [None, object()])
+def test_provider_without_acquisition_has_independent_title_catalogue(base, monkeypatch):
+    import link_acquisition
+
+    calls = []
+    def catalogue(query, cancelled):
+        assert not cancelled()
+        calls.append(query)
+        return 7123.0
+
+    monkeypatch.setattr(link_acquisition, "catalogue_title_duration", catalogue)
+    provider = lr.LibraryDurationProvider(base, lambda: None)
+    assert not hasattr(provider, "youtube_duration")
+    assert provider.title_duration(FILM, lambda: False) == 7123.0
+    assert calls == [FILM]
 
 
 class Indexer:

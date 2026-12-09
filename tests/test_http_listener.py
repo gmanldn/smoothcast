@@ -82,7 +82,8 @@ def test_every_product_listener_binds_without_a_name_lookup(no_name_lookup, tmp_
 
 def _stalled_sandbox():
     sandbox = e2e.Sandbox()
-    (sandbox.block / "sitecustomize.py").write_text(STALLED_DNS, encoding="utf-8")
+    (sandbox.block / "sitecustomize.py").write_text(
+        "from receiver_test_fence import install\ninstall()\n" + STALLED_DNS, encoding="utf-8")
     stalled = subprocess.run(
         [sys.executable, "-c", "import socket; print(socket.getfqdn.__name__)"],
         env=sandbox.env(), capture_output=True, text=True, timeout=30, check=False)

@@ -149,20 +149,23 @@ don't keep the preview window updated; on load look up the file and show cover a
 a smoothcast border; clicking the scrubber shows a still; playing keeps playing, stopped
 stays stopped."
 
-Owner ruling (2026-12-05, #4155): "the preview and transport front and centre of the
-design". The preview is a small 16:9 window (R1, 100-400px wide) that LEADS the Now
-Playing card, centred above the title, with timeline and transport directly below and
-on screen without scrolling. "Compact" applies to chrome, onboarding and title; it never
-means shrinking the preview to a side thumbnail. Pinned by
-`test_idle_preview_stays_visible_and_playback_precedes_onboarding` and
-`tests/test_portal_live_external.py::test_live_keeps_primary_actions_visible_and_discloses_fine_controls`;
-changing those bounds needs an explicit owner ruling.
-
 - R1 `test_R1_live_pane_has_preview_window_start_end_and_playhead`
 - R2 `test_R2_playhead_moves_live_for_local_files`, `test_R2_playhead_moves_live_on_external_streams` (end time reads "Live", bar indeterminate)
 - R3 `test_R3_preview_window_is_not_kept_updated_while_playing`
 - R4 `test_R4_cover_art_found_is_shown_with_smoothcast_border`, `test_R4_no_art_found_shows_bordered_placeholder_border_only_on_art`
 - R5 `test_R5_scrub_click_shows_a_real_still_without_border`, `test_R5a_scrub_while_playing_seeks_keeps_playing_and_still_stays`, `test_R5b_scrub_while_paused_stays_paused_and_shows_the_still`
+
+**Active preview (5 December 2026, #4155):** preview and transport front and centre; a bounded 16:9 preview leads the active Now Playing card, centred above its title, with timeline and transport below. The active preview is not a side thumbnail. `test_live_keeps_primary_actions_visible_and_discloses_fine_controls` pins this layout. The later idle branding contract remains separate.
+
+**Owner extension (6 December 2026, #4409):** adaptive idle vector branding fills
+its allocated grid (full width on narrow screens); restrained finite motion respects
+reduced motion, contrast and pane visibility. The source timeline labels start,
+current position and end independently; unknown length remains unknown.
+Explicit browser-local playback is a separate opt-in transport, never a TV command
+(#4410). The bounded queue crawler prepares reusable artwork, runtime, stills,
+subtitle tracks and permitted lyrics/catalogue metadata (#4411); enrich only verified
+media identities. Paused scrubs never resume playback; cached still first, exact
+settled frame next. See #4409 for proposed latency targets and full acceptance.
 
 The cover lookup is local to the host (poster/folder/cover image beside the file, embedded
 audio picture, filename title and year); nothing is fetched online (`src/portal_cover.py`,

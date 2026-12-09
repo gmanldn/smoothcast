@@ -16,10 +16,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import portal_upload_reuse
+import portal_page_js
 import portal_uploads
 from test_portal import PortalRig, decode, login
 
-SRC = Path(__file__).resolve().parents[1] / "src"
 DATA = bytes(range(256)) * 1031 + b"tail"  # > 192 KiB so all three samples differ
 FP = portal_uploads.sampled_fingerprint
 
@@ -74,7 +74,7 @@ def partials(rig):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_python_fingerprint_matches_the_browser_v3_hash(tmp_path):
-    source = (SRC / "portal_page_js.py").read_text("utf-8")
+    source = portal_page_js.JS
     marker = "const UPLOAD_FINGERPRINT_BYTES=64*1024;"
     js = marker + source.split(marker, 1)[1].split("async function matchesPendingFile", 1)[0]
     samples = [b"x", bytes(range(256)) * 100, DATA, os.urandom(3 * 64 * 1024 + 17)]
@@ -157,10 +157,36 @@ def test_batch_skips_only_the_matching_file(rig, tmp_path):
                   fingerprint=_fingerprint(new, tmp_path), queue=True)
     assert matched[0] == 200 and matched[1]["existing"]
     assert fresh[0] == 201 and "existing" not in fresh[1]
-    js = (SRC / "portal_page_js.py").read_text("utf-8")
-    branch = js.split('if(typeof state.existing==="string"){', 1)[1].split("const {id,chunk_size", 1)[0]
-    # The loop advances past this one file and keeps going with the rest.
-    assert "batchIndex++;" in branch and "continue;" in branch and "pendingUpload" not in branch
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_browser_existing_copy_advances_only_matching_batch_item():
+    js = portal_page_js.JS
+    start = js.index('if(typeof state.existing==="string"){')
+    branch = js[start:js.index("const {id,chunk_size", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let batchIndex=0,batchAdded=0,queueOnly=false,pendingUpload=null;
+const retired=[],sent=[],notes=[];
+function monitorText(){} function fileUnits(n){return String(n)}
+function transferEvent(){} function transferView(phase,received,size,note){assert.equal(phase,"deliver");assert.equal(received,size);notes.push(note)}
+function retireLocalUpload(i){retired.push(i)}
+const node={};const $=()=>node;
+function showError(){} async function refresh(){}
+const batch=[{existing:"saved",queue_only:true},{id:"new"}];
+while(batchIndex<batch.length){
+  const state=batch[batchIndex],file={size:5000};
+""" + branch + r"""
+  sent.push(state.id);batchIndex++;
+}
+assert.deepEqual(sent,["new"]);assert.deepEqual(retired,[0]);assert.equal(batchAdded,1);
+assert.equal(pendingUpload,null);assert.match(notes[0],/added to Up Next/);
+console.log("ok");
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
+                            timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
 
 
 def test_modified_stored_copy_is_not_reused(rig, tmp_path):
@@ -199,3 +225,173 @@ def test_recovered_receipt_is_rehashed_off_thread_before_reuse(tmp_path):
         assert restarted.find_existing("intruder", "film.mkv", len(DATA), fingerprint) is None
     finally:
         restarted.close()
+
+
+def test_checksum_worker_coalesces_and_can_restart_after_drain(tmp_path, monkeypatch):
+    import threading
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def verify(upload_id, scope):
+        assert not scope.cancelled
+        calls.append(upload_id)
+        if upload_id == "first":
+            entered.set()
+            assert release.wait(5)
+
+    monkeypatch.setattr(uploads, "_verify_stored", verify)
+    try:
+        uploads._schedule_verify("first")
+        assert entered.wait(5)
+        uploads._schedule_verify("first")
+        uploads._schedule_verify("second")
+        assert runtime.daemon_count == 1
+        release.set()
+        assert uploads.wait_for_verification(5)
+        uploads._schedule_verify("third")
+        assert uploads.wait_for_verification(5)
+        assert calls == ["first", "second", "third"]
+        assert not runtime.errors
+    finally:
+        release.set()
+        uploads.close()
+        assert runtime.shutdown(5)
+
+
+def test_checksum_worker_rejected_admission_is_retryable(tmp_path, monkeypatch):
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    assert runtime.shutdown()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    calls = []
+    monkeypatch.setattr(uploads, "_verify_stored", lambda upload_id, scope: calls.append(upload_id))
+    try:
+        uploads._schedule_verify("file")
+        assert uploads.wait_for_verification(0)
+        assert calls == []
+        runtime = task_runtime.Runtime(limits={"disk": 1})
+        uploads._schedule_verify("file")
+        assert uploads.wait_for_verification(5)
+        assert calls == ["file"]
+        uploads.close()
+        uploads._schedule_verify("ignored")
+        assert uploads.wait_for_verification(0)
+        assert calls == ["file"]
+    finally:
+        uploads.close()
+        assert runtime.shutdown(5)
+
+
+def test_checksum_worker_close_cancels_scope_without_waiting_for_hash(tmp_path, monkeypatch):
+    import threading
+    import task_runtime
+
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    entered, release, cancelled = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def verify(upload_id, scope):
+        calls.append(upload_id)
+        entered.set()
+        assert release.wait(5)
+        if scope.cancelled:
+            cancelled.set()
+
+    monkeypatch.setattr(uploads, "_verify_stored", verify)
+    try:
+        uploads._schedule_verify("first")
+        assert entered.wait(5)
+        uploads._schedule_verify("pending")
+        uploads.close()
+        assert uploads.wait_for_verification(0)
+        release.set()
+        assert cancelled.wait(5)
+        assert runtime.shutdown(5)
+        assert calls == ["first"]
+        assert not runtime.errors
+    finally:
+        release.set()
+        uploads.close()
+        runtime.shutdown(5)
+
+
+def test_exact_digest_lookup_requires_durable_owned_content(tmp_path):
+    import hashlib
+    from io import BytesIO
+
+    uploads = portal_uploads.UploadManager(tmp_path / "uploads")
+    try:
+        owner = "owner"
+        uid = uploads.create(owner, "original.mkv", len(DATA))["id"]
+        digest = hashlib.sha256(DATA).hexdigest()
+        assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
+        uploads.append(owner, uid, f"bytes 0-{len(DATA) - 1}/{len(DATA)}",
+                       len(DATA), BytesIO(DATA))
+        final, _, dispatch = uploads.finalize(owner, uid, queue_only=False)
+        assert dispatch
+        assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
+        uploads.finish_dispatch(owner, uid, accepted=True)
+        match = uploads.find_existing_by_digest(owner, len(DATA), digest)
+        assert match == {"id": uid, "name": "original.mkv", "path": final,
+                         "sha256": digest, "size": len(DATA)}
+        assert final.read_bytes() == DATA
+        before = uploads.status(owner, uid)
+        assert uploads.find_existing_by_digest("another-owner", len(DATA), digest) is None
+        assert uploads.find_existing_by_digest(owner, len(DATA) + 1, digest) is None
+        assert uploads.find_existing_by_digest(owner, len(DATA), "0" * 64) is None
+        assert uploads.find_existing_by_digest(owner, len(DATA), "invalid") is None
+        assert uploads.status(owner, uid) == before
+        os.utime(final, ns=(1, 1))
+        assert uploads.find_existing_by_digest(owner, len(DATA), digest) is None
+    finally:
+        uploads.close()
+
+
+def test_exact_digest_restart_requires_reverification_before_reuse(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+
+    root = tmp_path / "uploads"
+    digest = hashlib.sha256(DATA).hexdigest()
+    original = portal_uploads.UploadManager(root)
+    try:
+        uid = original.create("owner", "original.mkv", len(DATA))["id"]
+        original.append("owner", uid, f"bytes 0-{len(DATA) - 1}/{len(DATA)}",
+                        len(DATA), BytesIO(DATA))
+        original.finalize("owner", uid, queue_only=False)
+        original.finish_dispatch("owner", uid, accepted=True)
+        meta = root / f"{uid}.upload.json"
+        saved = json.loads(meta.read_text())
+        del saved["content"]
+        meta.write_text(json.dumps(saved))
+    finally:
+        original.close()
+
+    recovered = portal_uploads.UploadManager(root)
+    try:
+        queued = []
+        schedule = recovered._schedule_verify
+        monkeypatch.setattr(recovered, "_schedule_verify", queued.append)
+        assert recovered.find_existing_by_digest("intruder", len(DATA), digest) is None
+        assert recovered.find_existing_by_digest("owner", len(DATA), "0" * 64) is None
+        assert queued == []
+        assert recovered.find_existing_by_digest("owner", len(DATA), digest) is None
+        assert queued == [uid]
+        monkeypatch.setattr(recovered, "_schedule_verify", schedule)
+        schedule(uid)
+        assert recovered.wait_for_verification(10)
+        match = recovered.find_existing_by_digest("owner", len(DATA), digest)
+        assert match is not None and match["id"] == uid and match["sha256"] == digest
+        assert match["path"].read_bytes() == DATA
+        assert recovered.status("owner", uid)["receipt_saved"]
+    finally:
+        recovered.close()

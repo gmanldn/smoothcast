@@ -172,7 +172,7 @@ def test_casting_waits_and_reports_casting(gate):
     assert snap["auto_restart"] is True
     result = runner.apply(confirmed=True)  # the click never interrupts a live cast (#3989 pending)
     assert result["restarted"] is False and result["armed"] is True and not calls
-    assert "automatically when casting stops" in result["message"]
+    assert "playback is not interrupted" in result["message"]
     assert runner.snapshot()["restart_armed"] is True
     busy[0] = False
     assert runner.check()["state"] == "restarting"  # the armed restart needs no second click
@@ -247,23 +247,25 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.equal(btn.hidden,false);
   assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.dataset.updateReady,"ready");
-  assert.match(attrs["aria-label"],/^Update ready\\. .*automatically/);
+  assert.match(attrs["aria-label"],/^Update ready\\. Update prepared$/);
   assert.deepEqual(sent,[]);
   assert.deepEqual(events,[]);
-  // The persistent runner schedules itself; showing this state never writes or hides Live.
+  // Persistent scheduling stays safe: an explicit recheck never applies or bounces.
   await tick({state:"deferred",needs_restart:true,casting:true,auto_restart:true,home:{state:"deferred",headline:"Update prepared"}});
-  assert.equal(btn.textContent,"Update queued");
-  assert.equal(btn.hidden,true);
-  assert.equal(btn.disabled,true);
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,false);
   assert.equal(line.hidden,true);
+  applied={ok:true};
   await btn.click();
-  assert.deepEqual(sent,[]);
+  assert.deepEqual(sent,[{action:"check"}]);
   assert.deepEqual(events,[]);
+  sent.length=0;
   // A legacy runner can still be asked to schedule the update.
   await tick({state:"deferred",needs_restart:true,casting:true,home:{state:"deferred",headline:"Update prepared",action:"check"}});
-  assert.equal(btn.textContent,"Schedule update");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.dataset.updateReady,"cast");
-  assert.match(attrs["aria-label"],/^Schedule update\\. .*playback/);
+  assert.match(attrs["aria-label"],/^Update ready\\. Update prepared$/);
   assert.deepEqual(sent,[]);
   // a click during the cast arms the restart instead: no bounce, no splash, short message
   applied={ok:true,restarted:false,armed:true,message:"Restart armed: it happens automatically when casting stops."};
@@ -271,8 +273,11 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   await btn.click();
   assert.deepEqual(sent,[{}]);
   assert.deepEqual(events,[]);
-  assert.equal(btn.textContent,"Update queued");
-  assert.ok(attrs["aria-label"].includes("Applies automatically"));
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,false);
+  assert.equal(btn.dataset.updateAction,"check");
+  assert.ok(attrs["aria-label"].includes("Update ready"));
   assert.equal(line.hidden,true);
   // An explicitly requested non-supervisor restart still saves drafts.
   await tick({state:"available",can_update:true});
@@ -345,7 +350,7 @@ def test_preparation_runs_during_the_minimum_uptime_wait_but_the_bounce_waits(ga
     assert calls == ["prepare", "bounce", "quit"]
 
 
-def test_settle_failure_is_recorded_and_advance_continues(gate, monkeypatch):
+def test_settle_failure_is_recorded_and_restart_is_refused(gate, monkeypatch):
     import error_log
     logged, calls = [], []
     monkeypatch.setattr(error_log, "log_throttled",
@@ -358,4 +363,353 @@ def test_settle_failure_is_recorded_and_advance_continues(gate, monkeypatch):
     runner._settle = settle
     assert runner._advance() is False
     assert logged == [("update_settle", "app.update_prepare_failed")]
-    assert calls == [runner.runner.tip, "quit"]  # the gated bounce still ran
+    assert calls == []  # an unavailable proof cannot authorise a bounce
+
+
+@pytest.mark.parametrize("proof", [False, None, 1, "core"])
+def test_unproven_restart_never_falls_through_even_when_idle(gate, proof):
+    calls = []
+    runner = _runner(lambda: False, calls)
+    runner._settle = lambda _: False
+    runner._restart_required = lambda _: proof
+    runner._prepare = lambda _: calls.append("prepare") or True
+    assert runner.check()["state"] == "deferred"
+    assert runner.apply()["restarted"] is False
+    assert calls == []
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_failed_equivalent_settlement_does_not_bounce_when_idle(gate):
+    calls = []
+    runner = _runner(lambda: False, calls, scope="none")
+    runner._settle = lambda _: False
+    assert runner.check()["state"] == "deferred"
+    assert runner.apply()["restarted"] is False
+    assert calls == []
+
+
+def test_positive_restart_proof_allows_automatic_idle_bounce(gate):
+    calls = []
+    runner = _runner(lambda: False, calls)
+    runner._settle = lambda _: False
+    runner._restart_required = lambda tip: tip == "c" * 40
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["c" * 40, "quit"]
+
+
+@pytest.mark.parametrize("during", ["settle", "classify", "prepare", "admission"])
+def test_superseded_candidate_cannot_reuse_preparation(gate, during):
+    calls = []
+    old, new = "c" * 40, "d" * 40
+    runner = _runner(lambda: False, calls)
+
+    def supersede():
+        runner.runner.tip = new
+        return True
+
+    def step(name, result):
+        def run(tip):
+            assert tip == old
+            if name == during:
+                supersede()
+            return result
+        return run
+
+    runner._settle = step("settle", False)
+    runner._restart_required = step("classify", True)
+    runner._prepare = step("prepare", True)
+    if during == "admission":
+        def busy():
+            if runner._prepared == (old, None):
+                supersede()
+            return False
+        runner._busy = busy
+    assert runner.check()["state"] == "deferred"
+    assert runner.runner.tip == new and not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_check_and_apply_share_the_same_nonblocking_activation_fence(gate):
+    import threading
+
+    calls, failures = [], []
+    entered, release = threading.Event(), threading.Event()
+    runner = _runner(lambda: False, calls)
+
+    def settle(tip):
+        entered.set()
+        assert release.wait(5)
+        return False
+
+    def discover():
+        calls.append("check")
+
+    runner._settle = settle
+    runner.runner.check = discover
+
+    def cycle():
+        try:
+            runner.check()
+        except BaseException as exc:
+            failures.append(exc)
+
+    worker = threading.Thread(target=cycle)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        assert runner.check()["state"] == "deferred"
+        assert runner.apply()["restarted"] is False
+        assert calls == ["check"]
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive() and not failures
+    assert calls == ["check", "c" * 40, "quit"]
+
+
+@pytest.mark.parametrize("busy_value", [None, 0, "", [], {}])
+def test_unknown_activity_never_grants_idle_admission(gate, busy_value):
+    calls = []
+    runner = _runner(lambda: busy_value, calls)
+    assert runner.check()["casting"] is True
+    assert not calls
+
+
+def test_failed_proof_exception_never_bounces_idle_daemon(gate):
+    calls = []
+    runner = _runner(lambda: False, calls)
+
+    def failed(_):
+        raise OSError("proof unavailable")
+
+    runner._settle = failed
+    assert runner.check()["state"] == "deferred"
+    assert not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+def test_baseline_changes_during_preparation_require_new_receipt(gate):
+    baseline, calls = ["a" * 40], []
+    runner = _runner(lambda: False, calls)
+    runner._baseline = lambda: baseline[0]
+
+    def prepare(tip):
+        calls.append("prepare")
+        baseline[0] = "b" * 40
+        return True
+
+    runner._prepare = prepare
+    assert runner.check()["state"] == "deferred"
+    assert calls == ["prepare"]
+    runner._prepare = lambda tip: calls.append("prepare") or True
+    assert runner.check()["state"] == "restarting"
+    assert calls == ["prepare", "prepare", "c" * 40, "quit"]
+
+
+def test_baseline_changes_during_scope_proof_cannot_authorise_bounce(gate):
+    baseline, calls = ["a" * 40], []
+    runner = _runner(lambda: False, calls)
+    runner._baseline = lambda: baseline[0]
+
+    def prove(tip):
+        baseline[0] = "b" * 40
+        return True
+
+    runner._restart_required = prove
+    runner._prepare = lambda tip: calls.append("prepare") or True
+    assert runner.check()["state"] == "deferred"
+    assert not calls
+    assert gate.reserve(lambda: False)
+    gate.release()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed for the update client contract")
+def test_update_status_healthy_fast_and_http_failure_backoff():
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    prefix = prefix.replace(
+        "const fetch=async()=>({ok:true,json:async()=>payload});",
+        "let reads=0,healthy=true;const fetch=async path=>{if(path==='/api/update')reads++;"
+        "return {ok:healthy,json:async()=>payload}};")
+    check = r"""
+const base={ok:true,can_start:true,state:"current",home:{state:"current",action:"check"}};
+payload=base;
+async function tick(ms){now+=ms;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  await tick(0);assert.equal(reads,1);
+  await tick(4999);assert.equal(reads,1);
+  await tick(1);assert.equal(reads,2);
+  healthy=false;
+  await tick(5000);assert.equal(reads,3);
+  await tick(19999);assert.equal(reads,3);
+  await tick(1);assert.equal(reads,4);
+  await tick(39999);assert.equal(reads,4);
+  healthy=true;
+  await tick(1);assert.equal(reads,5);
+  await tick(4999);assert.equal(reads,5);
+  await tick(1);assert.equal(reads,6);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", prefix + _block() + check],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_ambiguous_update_response_and_unverified_rollover_are_not_success():
+    """A successful HTTP request is not evidence that a new build started (#4804)."""
+    prefix = HARNESS.split("BLOCK", 1)[0].replace(
+        "async function scReloadWhenBack(){waits++}",
+        "let recover;async function scReloadWhenBack(callback){waits++;recover=callback}")
+    script = r"""
+const base={ok:true,can_start:true,home:{state:"available",headline:"Update ready"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  for(const reply of [{ok:true},{ok:true,restarted:false},{ok:true,restarted:"true"},{ok:false,restarted:true}]){
+    await tick({state:"available",can_update:true});
+    applied=reply;
+    await btn.click();
+    assert.equal(waits,0);
+    assert.deepEqual(events,[]);
+    assert.equal(btn.disabled,false);
+  }
+  await tick({state:"available",can_update:true});
+  applied={ok:true,restarted:true};
+  await btn.click();
+  assert.equal(waits,1);
+  assert.deepEqual(events,["drafts","splash"]);
+  payload={...base,state:"restarting",home:{state:"restarting",headline:"Restarting",busy:true}};
+  recover();
+  await new Promise(setImmediate);
+  assert.equal(btn.textContent,"Restart not verified");
+  await tick({state:"restarting",home:{state:"restarting",headline:"Restarting",busy:true}});
+  assert.equal(waits,1,"same unverified restart must not replay the splash");
+  assert.deepEqual(events,["drafts","splash","ready"]);
+  await tick({state:"available",can_update:true});
+  assert.equal(btn.disabled,false);
+  await btn.click();
+  assert.equal(waits,2,"a newly admitted attempt can roll over");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed for the update client contract")
+def test_refresh_reconciles_new_session_without_click_or_public_poll_delay():
+    prefix = HARNESS.split("BLOCK", 1)[0].replace(
+        'let csrf="paired",stalePage=false;', 'let csrf=null,stalePage=false;').replace(
+        "const fetch=async()=>({ok:true,json:async()=>payload});",
+        """const reads=[];let finishPublic;
+const fetch=async path=>{
+  reads.push(path);
+  if(path==="/api/config")return new Promise(resolve=>{finishPublic=resolve});
+  return {ok:true,json:async()=>payload};
+};""")
+    script = r"""
+(async()=>{
+  payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check"}};
+  window.updateTick();
+  assert.deepEqual(reads,["/api/config"]);
+  csrf="paired";
+  window.updateTick();
+  assert.deepEqual(reads,["/api/config"],"single-flight preserved");
+  finishPublic({ok:false});
+  await new Promise(setImmediate);
+  assert.deepEqual(reads,["/api/config","/api/update"]);
+  assert.equal(btn.dataset.updateState,"current");
+  assert.deepEqual(sent,[],"refresh must not POST an update command");
+  now+=4999;window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,2);
+  now++;window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,3);
+  csrf="new-session";window.updateTick();await new Promise(setImmediate);
+  assert.equal(reads.length,4,"new session bypasses old cadence");
+  assert.deepEqual(sent,[]);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_manual_check_is_visibly_acknowledged_then_shows_the_result():
+    """Clicking "Check for updates" must not look like a no-op (#3987).
+
+    When the host is already current the label used to snap straight back with
+    no visible change, so a click appeared to do nothing. The pending label now
+    holds for its bounded window and the settled result is shown beneath it.
+    """
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    script = r"""
+const base={ok:true,can_start:true,home:{state:"current",headline:"Up to date",action:"check"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  // Up to date and idle: the control invites a check and is clickable.
+  await tick({state:"current"});
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.disabled,false);
+  // The click is acknowledged before the request (and its refresh) can answer.
+  applied={ok:true};
+  const click=btn.click();
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  await click;
+  assert.deepEqual(sent,[{action:"check"}]);
+  // The settled result stays visible instead of snapping back to the idle label.
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.statusDetail,"Checking…");
+  // Only once the bounded window ends does the control return to its idle label.
+  await tick({state:"current"});
+  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.disabled,false);
+  assert.equal(btn.dataset.statusDetail,"Up to date");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_queued_recheck_acknowledges_the_click_instead_of_looking_dead():
+    """The prepared-update recheck must show it did something (#3987).
+
+    "Update ready — recheck" fires a real manual check, but the label used to be
+    re-set to the same words before the request could paint, so a click on the
+    control the host sees after every prepared update looked like a no-op.
+    """
+    prefix = HARNESS.split("BLOCK", 1)[0]
+    script = r"""
+const base={ok:true,can_start:true,home:{state:"deferred",headline:"Update prepared",action:"check"}};
+async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
+(async()=>{
+  const queued={state:"deferred",needs_restart:true,auto_restart:true};
+  await tick(queued);
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.dataset.updateReady,"queued");
+  assert.equal(btn.disabled,false);
+  // The click is acknowledged before the request resolves.
+  applied={ok:true};
+  const click=btn.click();
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  await click;
+  // Still a recheck command, never an apply, and the acknowledgement is held.
+  assert.deepEqual(sent,[{action:"check"}]);
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateReady,"queued");
+  // The queued label returns once the bounded window ends.
+  await tick(queued);
+  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.disabled,false);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-"], input=prefix + _block() + script,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+

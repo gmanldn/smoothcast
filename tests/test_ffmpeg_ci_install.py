@@ -80,7 +80,7 @@ def test_mirror_failure_falls_back_to_original_runner_sources(failure):
 
     def run(argv, *, check):
         calls.append(argv)
-        if failure == "update" and "update" in argv:
+        if failure == "update" and "Dir::Etc::sourceparts=-" in argv and "update" in argv:
             raise subprocess.CalledProcessError(124, argv)
         if failure == "install" and "Dir::Etc::sourceparts=-" in argv and "install" in argv:
             raise subprocess.CalledProcessError(124, argv)
@@ -92,7 +92,11 @@ def test_mirror_failure_falls_back_to_original_runner_sources(failure):
         which=lambda name: "/usr/bin/" + name if installed[0] else None,
         run=run, release=RELEASE,
     ) == "runner-mirror"
-    fallback = calls[-1]
+    refresh, fallback = calls[-2:]
+    assert refresh[:3] == ["sudo", "timeout", str(ci.RUNNER_UPDATE_SECONDS)]
+    assert refresh[-1] == "update"
+    assert "APT::Update::Error-Mode=any" in refresh
+    assert not any(p.startswith("Dir::Etc::sourcelist=") for p in refresh)
     assert fallback[0:3] == ["sudo", "timeout", str(ci.RUNNER_MIRROR_SECONDS)]
     assert "Acquire::Retries=0" in fallback
     assert "Acquire::http::Timeout=20" in fallback
@@ -134,3 +138,17 @@ def test_workflow_retains_real_codec_and_caption_assertions():
     for codec in ("libx264", "mpeg4", "aac", "subtitles"):
         assert "grep -q " + codec in workflow
     assert "tests/test_subtitle_encoding.py tests/test_preflight.py tests/test_dlna.py" in workflow
+
+
+def test_stale_runner_index_refresh_failure_does_not_attempt_install():
+    calls = []
+
+    def run(argv, *, check):
+        calls.append(argv)
+        raise subprocess.CalledProcessError(100, argv)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        ci.ensure_ffmpeg(which=lambda _: None, run=run, release=RELEASE)
+    assert len(calls) == 2
+    assert all(args[-1] == "update" for args in calls)
+    assert "APT::Update::Error-Mode=any" in calls[-1]

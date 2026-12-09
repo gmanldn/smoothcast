@@ -1,6 +1,7 @@
 """Automatic node-port allocation and prebound socket adoption (#3858)."""
 import errno
 import socket
+import sys
 from types import SimpleNamespace
 
 
@@ -144,7 +145,10 @@ def _free_base():
 
 def _previous_generation(base):
     holder = socket.socket()
-    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if sys.platform == "win32":
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     holder.bind(("127.0.0.1", base))
     holder.listen(1)
     return holder
@@ -202,3 +206,19 @@ def test_missing_v2_helper_skips_every_helper_launch(monkeypatch):
     room, fallback = portal.bind_room_server(("192.168.1.9", 666), "123456", None)
     assert len(probes) == 1
     assert 8080 in attempts and fallback
+
+
+def test_two_live_rooms_cannot_bind_the_same_port():
+    first = portal._PortalHTTPServer(("127.0.0.1", 0), "123456", None)
+    try:
+        if sys.platform == "win32":
+            assert first.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE)
+            assert not first.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)
+        with pytest.raises(OSError) as blocked:
+            portal._PortalHTTPServer(first.server_address, "654321", None)
+        assert portal._port_is_taken(blocked.value)
+        # A failed rival must not invalidate the first listener.
+        with socket.create_connection(first.server_address, timeout=2):
+            pass
+    finally:
+        first.server_close()

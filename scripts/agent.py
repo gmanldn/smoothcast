@@ -37,7 +37,7 @@ import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
-from ci import regression_attribution  # noqa: E402
+from ci import regression_attribution, selective_receipt  # noqa: E402
 from ci import tmp_clean  # noqa: E402
 from ci import pipeline_lag  # noqa: E402
 
@@ -1834,12 +1834,8 @@ def coordinator_configured() -> bool:
 
 
 def use_integration_queue(explicit: bool = False) -> bool:
-    policy = os.environ.get("SC_INTEGRATION_QUEUE")
-    if explicit or policy == "1":
-        return True
-    if policy == "0":
-        return False
-    return coordinator_configured()
+    """Compatibility query only; all ticket shipments use the serial queue."""
+    return True
 
 
 def local_agent_ids() -> set[str]:
@@ -1997,7 +1993,9 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
-def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()) -> list[tuple[str, list[str]]]:
+def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
+                skip: list[str] = ()) -> list[tuple[str, list[str]]]:
+    """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
     py = [f for f in changed if f.endswith(".py") and (ROOT / f).exists()]
     steps: list[tuple[str, list[str]]] = []
     if py:
@@ -2005,8 +2003,9 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
         steps.append(("ruff", ["ruff", "check", *py]))
     if any(f in mypy_gated() for f in changed):
         steps.append(("mypy", ["mypy"]))
-    chosen = tests_for(changed, tests)
-    chosen += [t for t in extra if t not in chosen]
+    skipped = set(skip)
+    chosen = [t for t in tests_for(changed, tests) if t not in skipped]
+    chosen += [t for t in extra if t not in chosen and t not in skipped]
     if chosen:
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
@@ -2508,95 +2507,8 @@ def recover_pending_handover(task: dict) -> bool:
 
 
 def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, str]:
-    """Create a ticket PR and request automatic completion; never push develop."""
-    issue, branch = task["issue"], task.get("branch")
-    if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{issue}-"):
-        return False, "private worktree has no valid ticket branch; refusing develop publication"
-    listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                    "--base", "develop", "--state", "open", "--json", "number,url")
-    if listed.returncode:
-        return False, "cannot inspect existing ticket PR: " + (listed.stderr or listed.stdout).strip()[:300]
-    try:
-        prs = json.loads(listed.stdout)
-    except ValueError:
-        return False, "GitHub returned invalid open-PR metadata"
-    if not prs:
-        subject = git("log", "-1", "--format=%s", sha + "^").strip()
-        body = (f"Refs #{issue}\n\nTicket branch: `{branch}`\n"
-                f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
-                "This PR is automatically merged into `develop` when GitHub accepts it. "
-                "The final source-bound PATCH is part of this integration. The journal is generated from Git history.")
-        created = gh_cli("pr", "create", "--repo", REPO, "--base", "develop",
-                         "--head", branch, "--title", subject[:240], "--body", body)
-        if created.returncode:
-            listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                            "--base", "develop", "--state", "open", "--json", "number,url")
-            try:
-                prs = json.loads(listed.stdout) if listed.returncode == 0 else []
-            except ValueError:
-                prs = []
-            if not prs:
-                return False, "PR creation failed: " + (created.stderr or created.stdout).strip()[:300]
-        else:
-            url = created.stdout.strip()
-            suffix = url.rsplit("/", 1)[-1]
-            if suffix.isdigit():
-                prs = [{"number": int(suffix), "url": url}]
-            else:
-                listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                                "--base", "develop", "--state", "open", "--json", "number,url")
-                try:
-                    prs = json.loads(listed.stdout) if listed.returncode == 0 else []
-                except ValueError:
-                    prs = []
-    if not prs or type(prs[0].get("number")) is not int:
-        return False, "ticket PR was not confirmed; branch and worktree preserved"
-    pr = prs[0]["number"]
-    # A branch name alone does not authorise merging a PR into another ref.
-    target = gh_cli("pr", "view", str(pr), "--repo", REPO,
-                    "--json", "baseRefName,headRefName,headRefOid,state")
-    try:
-        meta = json.loads(target.stdout) if not target.returncode else {}
-    except ValueError:
-        meta = {}
-    if (not isinstance(meta, dict) or meta.get("baseRefName") != "develop"
-            or meta.get("headRefName") != branch or meta.get("headRefOid") != sha
-            or meta.get("state") not in {"OPEN", "MERGED"}):
-        return False, f"PR #{pr} target/head changed or unavailable; preserving worktree"
-    if meta.get("state") == "OPEN":
-        try:
-            git("fetch", "-q", "origin", "develop")
-        except SystemExit:
-            return False, f"PR #{pr}: cannot refresh develop; preserving worktree"
-        base = git("rev-parse", "origin/develop").strip()
-        fresh = subprocess.run(["git", "merge-base", "--is-ancestor", base, sha],
-                               cwd=ROOT, capture_output=True)
-        if fresh.returncode:
-            return False, f"PR #{pr}: develop advanced; rebase ticket before merge"
-    merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
-                    "--merge", "--auto", "--match-head-commit", sha, "--delete-branch")
-    view = gh_cli("pr", "view", str(pr), "--repo", REPO,
-                  "--json", "state,mergedAt,url")
-    if view.returncode:
-        return False, f"PR #{pr} exists; merge state unavailable; retry from this worktree"
-    try:
-        state = json.loads(view.stdout)
-    except ValueError:
-        return False, f"PR #{pr} exists; merge state response invalid"
-    # Never bypass required PR checks with owner/admin privileges.
-    if state.get("mergedAt") or state.get("state") == "MERGED":
-        try:
-            git("fetch", "-q", "origin", "develop")
-        except SystemExit:
-            return False, f"PR #{pr} reports merged; develop fetch unavailable"
-        integrated = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
-            cwd=ROOT, capture_output=True)
-        if integrated.returncode:
-            return False, f"PR #{pr} reports merged; source ancestry unconfirmed"
-        return True, f"PR #{pr} merged into develop"
-    detail = (merged.stderr or merged.stdout).strip()[:240]
-    return False, f"PR #{pr} is open with auto-merge requested; {detail or state.get('url', '')}"
+    """Retired classic merge entry point; preserve legacy work without publishing."""
+    return False, "classic shipment retired; explicit coordinator handoff required (#3910)"
 
 
 def recover_pending_pr(task: dict) -> bool:
@@ -2701,33 +2613,12 @@ def pending_pr_freshness(task: dict) -> str:
     return "stale"
 
 
-def resume_pending_shipment(task: dict) -> int | None:
-    """Resume delivery or permit reallocation only for a proven stale PR."""
-    state = pending_pr_freshness(task)
-    if state == "integrated":
+def resume_pending_shipment(task: dict) -> int:
+    """Reconcile integrated legacy receipts only; never reallocate or merge."""
+    if pending_pr_freshness(task) == "integrated":
         return 0 if recover_pending_pr(task) else 7
-    if state == "current":
-        try:
-            issue = gh(f"repos/{ISSUE_REPO}/issues/{task['issue']}")
-        except td.DigestError:
-            return 7
-        if not isinstance(issue, dict) or issue.get("state") != "open" or not ensure_live_task_claim(task, branch_diff()):
-            print("pending PR has no confirmed live issue claim; preserving receipt")
-            return 7
-        return 0 if recover_pending_pr(task) else 7
-    if state != "stale":
-        print("cannot establish pending PR freshness; preserving receipt")
-        return 7
-    if git("rev-parse", "HEAD").strip() != task["pending_pr"]["sha"]:
-        print("pending PR differs from local HEAD; preserving receipt for review")
-        return 7
-    newer = dict(task)
-    newer.pop("pending_pr", None)
-    if not persist_private_task(newer):
-        return 7
-    task.clear()
-    task.update(newer)
-    return None
+    print("legacy PR receipt preserved; explicit coordinator handoff required (#3910)")
+    return 7
 
 
 
@@ -3249,30 +3140,23 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
                 return 6
         before = git("rev-parse", "HEAD").strip()
-        # Source-only submissions are intentionally allowed to diverge from
-        # develop. The serial coordinator performs the one authoritative merge.
-        # A previously published PATCH needs the existing legacy recovery path;
-        # its allocation SHA is not a valid source-only receipt.
-        queue_mode = (use_integration_queue(getattr(a, "queue", False))
-                      and not ship_patch.is_generated_head(ROOT))
-        if queue_mode:
-            guard_base = git("merge-base", remote_before, before).strip()
-            if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
-                print("cannot establish source ancestry; preserving worktree")
+        # Queue-only: a missing or stopped coordinator is never authority to
+        # allocate a version. Published legacy metadata needs an explicit handoff.
+        if ship_patch.is_generated_head(ROOT) and before != remote_before:
+            if _git_rc("merge-base", "--is-ancestor", before, remote_before).returncode:
+                print("legacy allocated head preserved; explicit coordinator handoff required (#3910)")
+                return 7
+        guard_base = git("merge-base", remote_before, before).strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
+            print("cannot establish source ancestry; preserving worktree")
+            return 6
+        for path in ("src/version.py", "CHANGELOG.md"):
+            if git("log", "--full-history", "--no-merges", "--format=%H",
+                   f"{remote_before}..{before}", "--", path).strip():
+                print(f"RELEASE METADATA REFUSED: source history edits {path}")
                 return 6
-            for path in ("src/version.py", "CHANGELOG.md"):
-                if git("log", "--full-history", "--no-merges", "--format=%H",
-                       f"{remote_before}..{before}", "--", path).strip():
-                    print(f"RELEASE METADATA REFUSED: source history edits {path}")
-                    return 6
-            if guard_base != remote_before:
-                print("  source-only submission: coordinator will merge current develop")
-        else:
-            merged_ok, conflicted = merge_origin_develop(task["issue"])
-            if not merged_ok:
-                print(merge_conflict_help(conflicted))
-                return 4
-            guard_base = remote_before
+        if guard_base != remote_before:
+            print("  source-only submission: coordinator will merge current develop")
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
         if not changed:
             print("nothing to ship: HEAD equals origin/develop")
@@ -3297,8 +3181,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
-        if "src/version.py" in changed and (queue_mode or not published_head):
-            print("RELEASE METADATA REFUSED: final PATCH is allocated by ship, not source edits.")
+        if "src/version.py" in changed:
+            print("RELEASE METADATA REFUSED: final PATCH is allocated by the coordinator, not source edits.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
@@ -3334,7 +3218,14 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
             if note:
                 print(f"  {note}")
-            for label, cmd in plan_checks(changed, tests, near):
+            selected = tests_for(changed, tests)
+            selected += [t for t in near if t not in selected]
+            proven, to_run, reuse_note = ship_impact.reuse(selected)
+            if reuse_note:
+                print(f"  {reuse_note}")
+            if proven and not to_run:
+                print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
+            for label, cmd in plan_checks(changed, tests, near, skip=proven):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd)
                 if res is None:
@@ -3348,6 +3239,12 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                     continue
                 print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} "
                       f"({time.time() - started:.1f}s)")
+                if res.returncode == 0 and label.startswith("pytest"):
+                    # run_headless_check runs every file in its own process, so an exit of
+                    # zero proves each one: remember them for the next slice (#4943).
+                    remembered = ship_impact.record_passes([t for t in cmd if _TEST_FILE.match(t)])
+                    if remembered:
+                        print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:
                     ids = failing_ids(res.stdout)
                     verdicts = (attribute_failures(ids, res.stdout)
@@ -3381,121 +3278,14 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        if queue_mode:
-            receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
-                       "remote_sha": remote_branch_sha, "files": changed,
-                       "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red),
-                       "next": a.next}
-            if not queue_journal(task, receipt):
-                return 7
-            return resume_queued_shipment(task)
-        if published_head and not rebased and ship_patch.is_generated_head(ROOT):
-            sha = git("rev-parse", "HEAD").strip()  # adopted pushed PATCH commit: reuse it
-        else:
-            try:
-                sha = ship_patch.assign_shipment_patch(ROOT, remote_before)
-            except ship_patch.PatchAllocationError as exc:
-                print(f"PATCH ALLOCATION REFUSED: {exc}; source work preserved")
-                return 6
-        verification = shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red)
-        receipt = {"sha": sha, "files": changed,
-                   "verification": verification, "next": a.next}
-        if task is not None:
-            # Write-ahead journal: once git push starts, a process kill,
-            # timeout or lost response can make the remote outcome unknown.
-            # Persist the exact attempted SHA *before* crossing that boundary.
-            newer = dict(task, pending_push=receipt)
-            if not persist_private_task(newer):
-                print("PUSH REFUSED: could not durably record delivery intent; worktree preserved")
-                return 5
-            task.update(newer)
-        push_args = ["push", "origin"]
-        if remote_branch.returncode == 0:
-            push_args.insert(1, f"--force-with-lease=refs/heads/{branch}:{remote_branch_sha}")
-        push_args.append(f"HEAD:refs/heads/{branch}")
-        push = agent_network.remote_command(push_args, cwd=ROOT)
-        if push.returncode:
-            # A lost acknowledgement after a successful remote push is not a
-            # reason to replay commits. Fetch and inspect ancestry first.
-            fetch = agent_network.remote_command(["fetch", "-q", "origin", branch], cwd=ROOT)
-            if fetch.returncode:
-                print(f"push outcome uncertain for {sha[:12]}; remote fetch failed.")
-                if task is not None:
-                    print("uncertain push saved; rerun 'agent.py ship' to verify "
-                          "remote ancestry and complete its handover")
-                print(agent_network.failure_guidance("push", push))
-                print(agent_network.failure_guidance("fetch", fetch))
-                return 5
-            remote_now = git("rev-parse", f"refs/remotes/origin/{branch}", check=False).strip()
-            if remote_now != sha:
-                state, tip = remote_branch_tip(branch)  # re-verify before declaring failure
-                if state == "ok" and tip == sha:
-                    remote_now = sha
-            if remote_now != sha:
-                print("ticket branch push is unconfirmed; worktree preserved")
-                print(agent_network.failure_guidance("push", push))
-                return 5
-            print("ticket branch contains the commit: treating failed push acknowledgement as success")
-        merged, pr_status = complete_ticket_pr(task, sha, verification)
-        end_ship_lease()  # PR + auto-merge exist; the file lease is no longer needed
-        if not merged:
-            newer = dict(task)
-            newer.pop("pending_push", None)
-            newer["pending_pr"] = dict(receipt)
-            if not persist_private_task(newer):
-                print("branch pushed and PR created; delivery journal needs retry")
-                return 7
-            task.clear()
-            task.update(newer)
-            # A concurrently integrated PATCH makes our generated tail obsolete.
-            # Keep the exact receipt until fresh ancestry is known, then let the
-            # existing retry path recover only verified generated metadata.
-            try:
-                git("fetch", "-q", "origin", "develop")
-            except SystemExit:
-                return 7
-            freshness = pending_pr_freshness(task)
-            if freshness == "integrated":
-                return 0 if recover_pending_pr(task) else 7
-            if freshness == "stale" and attempt < 5:
-                print(f"  develop advanced during PR delivery; reallocating PATCH (retry {attempt + 1}/5)")
-                continue
-            print(f"ticket branch pushed; {pr_status}; rerun ship after PR completion to record handover")
+        receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
+                   "remote_sha": remote_branch_sha, "files": changed,
+                   "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red),
+                   "next": a.next}
+        if not queue_journal(task, receipt):
             return 7
-        handover_recorded = True
-        if task is not None:
-            # Remote acknowledgement confirms the write-ahead receipt.
-            # If the transition fails, the on-disk pending_push is sufficient
-            # to recover. Do not delete it or pretend the handover succeeded.
-            newer = dict(task, pending_handover=receipt)
-            newer.pop("pending_push", None)
-            if not persist_private_task(newer):
-                print(f"PUSH SUCCEEDED at {sha[:12]} but journal transition failed; "
-                      "rerun 'agent.py ship' in this worktree")
-                return 7
-            task.clear()
-            task.update(newer)
-            handover_recorded = publish_ship_handover(
-                task, sha, changed, verification, a.next)
-            if handover_recorded:
-                newer = dict(task)
-                newer.pop("pending_handover", None)
-                if persist_private_task(newer):
-                    task.pop("pending_handover", None)
-                else:
-                    print("handover confirmed but journal cleanup failed; "
-                          "rerun 'agent.py ship' to reconcile it")
-                    return 7
-        print(f"merged ticket PR at {sha[:12]} into develop (attempt {attempt}); {verification}")
-        if not handover_recorded:
-            print("PUSH SUCCEEDED but ISSUE HANDOVER IS PENDING; run 'agent.py ship' again "
-                  "from this worktree to reconcile the saved receipt")
-            return 7
-        if task is not None:
-            release_after_merge(task)
-        return 0
-    print("could not publish ticket branch after 5 attempts; preserve worktree and inspect its PR")
-    return 5
+        return resume_queued_shipment(task)
+    return 7
 
 
 def close_issue(number: int) -> None:
@@ -3857,7 +3647,11 @@ def qualification_run(sha: str) -> str | None:
         rows = jobs.get("jobs") if isinstance(jobs, dict) else None
         if not isinstance(rows, list) or len(rows) >= 100:
             continue
-        if run["conclusion"] == "success" and results_pass(rows, "Regressions / ", promote=True):
+        advisory_red = any(isinstance(job, dict)
+                           and job.get("name") in closure_evidence.STAGING_ADVISORIES
+                           and job.get("conclusion") == "failure" for job in rows)
+        if (run["conclusion"] == "success" or advisory_red) and results_pass(
+                rows, "Regressions / ", promote=True):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
         if run["conclusion"] == "failure" and baseline_promoted(rows, "Regressions / "):
             return f"https://github.com/{REPO}/actions/runs/{run['id']}"
@@ -3867,11 +3661,10 @@ def qualification_run(sha: str) -> str | None:
 def snapshot_run(sha: str, run_id: int) -> str | None:
     """This qualify-test run, while it is still running, once its suites produced JUnit (#3766).
 
-    The closure job runs inside the qualification it judges, so the run is not yet
-    ``completed``: require its exact develop identity and every portable regression
-    suite job finished as success or failure (cancelled, skipped or missing proves
-    nothing). Unrelated reds do not matter here; ``closure_evidence.check`` still
-    requires each receipt's own named tests to pass on every platform.
+    The closure job runs inside qualification. Require exact develop identity,
+    no observed acceptance suite still running, and at least one normal suite
+    completion. Missing/cancelled suites prove nothing; each required selector
+    must still have positive evidence in its declared platform report.
     """
     if type(run_id) is not int or run_id <= 0:
         return None
@@ -3887,9 +3680,26 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
         return None
     state = {str(j.get("name")): (j.get("status"), j.get("conclusion")) for j in rows if isinstance(j, dict)}
     suites = [f"Regressions / Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
-    if all(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
+    # Ticket closure can consume one completed platform or the complete browser
+    # aggregate. The evidence reader checks each named selector independently.
+    suites.append(closure_evidence.BROWSER_JOB)
+    if any(state.get(name, (None, None))[0] not in (None, "completed") for name in suites):
+        return None
+    if any(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
         return f"https://github.com/{REPO}/actions/runs/{run_id}"
     return None
+
+
+def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
+    """A run URL survives reruns; recheck the attempt before recording closure."""
+    if type(attempt) is not int or attempt <= 0:
+        return False
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    return (isinstance(run, dict) and run.get("id") == run_id
+            and run.get("head_sha") == sha and run.get("head_branch") == "develop"
+            and str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            and run.get("event") in ("push", "schedule", "workflow_dispatch")
+            and run.get("run_attempt") == attempt)
 
 
 def _gate_run(sha: str) -> str | None:
@@ -3931,7 +3741,7 @@ def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
             and results.get(f"{prefix}Regression suite (isolated GTK)") in (None, "success", "skipped")
             and not any(result in ("failure", "cancelled", "timed_out")
                         for name, result in results.items()
-                        if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
+                        if name not in closure_evidence.STAGING_ADVISORIES))
 
 
 def baseline_promoted(rows: list, prefix: str) -> bool:
@@ -3949,10 +3759,10 @@ def baseline_promoted(rows: list, prefix: str) -> bool:
             and results.get(QUALIFY_PROMOTED_JOB) == "success"
             and all(results.get(name) in ("success", "failure") for name in portable)
             and not any(result in ("cancelled", "timed_out") for name, result in results.items()
-                        if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB))
+                        if name not in closure_evidence.STAGING_ADVISORIES)
             # A red run with no red job is not a baseline promotion: unexplained, so no evidence.
             and any(result == "failure" for name, result in results.items()
-                    if name not in ("Close verified tickets (advisory)", closure_evidence.BROWSER_JOB)))
+                    if name not in closure_evidence.STAGING_ADVISORIES))
 
 
 def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
@@ -3982,6 +3792,33 @@ def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
 def _ancestor(older: str, newer: str) -> bool:
     return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer],
                           cwd=ROOT, capture_output=True).returncode == 0
+
+
+SNAPSHOT_CLOSURE_LIMIT = 100
+SNAPSHOT_SCAN_LIMIT = 300
+
+
+def deferred_queue(*, snapshot: bool = False) -> list[int]:
+    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling."""
+    numbers: list[int] = []
+    endpoint = (f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
+                "&per_page=100&sort=updated&direction=asc")
+    for page in range(1, (SNAPSHOT_SCAN_LIMIT // 100 if snapshot else 1) + 1):
+        rows = gh(endpoint if page == 1 else f"{endpoint}&page={page}")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot read deferred closure queue")
+        numbers.extend(row["number"] for row in rows if isinstance(row, dict)
+                       and "pull_request" not in row and type(row.get("number")) is int)
+        if len(rows) < 100:
+            break
+    else:
+        if snapshot:
+            print("::warning::deferred closure queue scan reached page budget; further candidates remain")
+    # Recover recent receipts whose advisory label write failed.
+    recent = {int(m[1]) for c in recent_comments()
+              for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
+              if c.get("author_association") == "OWNER"}
+    return list(dict.fromkeys(numbers + sorted(recent)))
 
 
 def cmd_reconcile(a: argparse.Namespace) -> int:
@@ -4023,17 +3860,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         return snapshot_run(tested, run_id) if run_id else regression_run(tested)
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        rows = gh(f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
-                  "&per_page=100&sort=updated&direction=asc")
-        if not isinstance(rows, list):
-            raise td.DigestError("cannot read deferred closure queue")
-        numbers = [row["number"] for row in rows if isinstance(row, dict)
-                   and "pull_request" not in row and type(row.get("number")) is int]
-        # Also recover recent receipts whose advisory label write failed.
-        recent = {int(m[1]) for c in recent_comments()
-                  for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
-                  if c.get("author_association") == "OWNER"}
-        numbers = list(dict.fromkeys(numbers + sorted(recent)))
+        numbers = deferred_queue(snapshot=bool(run_id and close_tested))
     if not numbers:
         print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
         return 0
@@ -4066,12 +3893,22 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     reports = None
     report_error = None
     closed: list[int] = []
-    batch = numbers[:max(1, min(a.limit, 30))]
+    # Qualification already paid for the expensive evidence. Do not spend its
+    # entire closure allowance on held/stale/claimed candidates at the queue head.
+    # Keep an independent hard scan bound and retain the normal interactive limit.
+    snapshot_sweep = bool(run_id and close_tested and run)
+    limit = max(1, min(a.limit, SNAPSHOT_CLOSURE_LIMIT if snapshot_sweep else 30))
+    batch = numbers[:SNAPSHOT_SCAN_LIMIT if snapshot_sweep else limit]
     latest_refs = None
-    if run and not a.close and len(batch) > 1:
+    eligible = [number for number in batch if number not in held]
+    if run and not a.close and len(eligible) > 1:
         snapshot = git("rev-parse", "origin/develop").strip()
-        latest_refs = latest_ticket_commits(batch, snapshot)
+        latest_refs = latest_ticket_commits(eligible, snapshot)
+    scanned = 0
     for number in batch:
+        if snapshot_sweep and len(closed) >= limit:
+            break
+        scanned += 1
         if number in held:
             print(f"#{number}: HOLD — a new failing test in this run touches this ticket's changes")
             continue
@@ -4097,7 +3934,9 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                     raise closure_evidence.EvidenceError(report_error)
                 if reports is None:
                     try:
-                        reports = closure_evidence.fetch_reports(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                        reader = (closure_evidence.fetch_snapshot_reports if snapshot_sweep
+                                  else closure_evidence.fetch_reports)
+                        reports = reader(REPO, tested, int(run.rsplit("/", 1)[-1]))
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise
@@ -4109,6 +3948,21 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             print(f"#{number}: JUnit verified — {evidence}")
         if not (a.close or close_tested):
             continue
+        acceptance_marker = ""
+        if snapshot_sweep:
+            request = _AWAIT_TESTS.search(body)
+            if request is None or int(request[1]) != number or request[2] != source:
+                print(f"#{number}: WAIT — missing matching deferred acceptance identity")
+                continue
+            try:
+                receipt = selective_receipt.make(repository=REPO, issue=number, source=source, snapshot=tested,
+                                                 acceptance=request[3], run_id=run_id,
+                                                 attempt=getattr(reports, "attempt", None),
+                                                 required=required, reports=reports)
+                acceptance_marker = "\n" + selective_receipt.marker(receipt)
+            except closure_evidence.EvidenceError as exc:
+                print(f"#{number}: WAIT — cannot record acceptance evidence: {exc}")
+                continue
         verification = (a.verification.strip() if a.close else
                         f"Finished ticket; required tests passed in the "
                         f"{'qualification snapshot' if run_id else 'green run'}'s exact-SHA JUnit: {evidence}")
@@ -4121,7 +3975,8 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             continue
         try:
             git("fetch", "-q", "origin", "develop")
-            if _closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run:
+            if (_closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run
+                    or (snapshot_sweep and not snapshot_attempt_matches(tested, run_id, receipt["attempt"]))):
                 print(f"#{number}: closure evidence changed; retry review")
                 if a.close:
                     return 3
@@ -4130,7 +3985,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
             posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
                         f"Verification: {verification}\n"
-                        f"JUnit: {evidence}\nCI: {run}\n{marker}")
+                        f"JUnit: {evidence}\nCI: {run}\n{marker}{acceptance_marker}")
             if not isinstance(posted, dict) or type(posted.get("id")) is not int:
                 raise td.DigestError("GitHub did not confirm closure evidence")
             close_issue(number)
@@ -4141,6 +3996,9 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if a.close:
             return 0
     if close_tested:
+        if snapshot_sweep:
+            print(f"qualification closure: scanned {scanned}/{len(numbers)} candidates; "
+                  f"closed {len(closed)}/{limit} (scan cap {SNAPSHOT_SCAN_LIMIT})")
         print(f"closed {len(closed)} finished and tested ticket(s)"
               + (": " + " ".join(f"#{n}" for n in closed) if closed else ""))
         return 0
@@ -4684,7 +4542,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--message", default="", help="commit tracked edits in a private worktree with this message")
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
-    s.add_argument("--queue", action="store_true", help="hand source-only PR to the serial integration coordinator")
+    s.add_argument("--queue", action="store_true", help="deprecated compatibility flag; all shipments use the serial coordinator")
     s.add_argument("--assign-patch", action="store_true",
                    help="deprecated compatibility flag; ticket shipping never allocates PATCH")
     s.add_argument("--skip-checks", action="store_true",
@@ -4716,7 +4574,7 @@ def build_parser() -> argparse.ArgumentParser:
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
     reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
-    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per sweep (1-30)")
+    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per review (1-30) or closures per CI snapshot (1-100)")
     reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
     reconcile.add_argument("--check-tests", action="store_true",
                            help="download exact-run JUnit once and check named cases for the sweep")

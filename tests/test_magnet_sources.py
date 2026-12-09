@@ -166,3 +166,52 @@ def test_settings_save_applies_both_parts_when_both_writes_succeed(tmp_path):
                                    "trackers": ["https://tracker.example.org/announce"],
                                    "use_harvested_trackers": False}, policy=policy, book=Book())
     assert policy.read() == clean and clean["dht"] is False and Book.enabled is False
+
+
+def test_bundled_tracker_defaults_are_distinct_canonical_https_and_preserve_owner_settings(tmp_path):
+    import tracker_book
+    seeds = magnet_sources.RECOMMENDED_TRACKERS
+    assert len(seeds) == 8 == len(set(seeds))
+    assert len(seeds) < magnet_sources.MAX_TRACKERS
+    assert all(url.startswith("https://") and tracker_book.canonical(url) == url for url in seeds)
+    settings = magnet_sources.Policy(tmp_path / "policy.json")
+    assert settings.read()["trackers"] == list(seeds)
+    settings.save({**settings.read(), "trackers": []})
+    assert settings.read()["trackers"] == []
+
+
+def test_custom_tracker_capacity_preserves_managed_budget(tmp_path):
+    import tracker_book
+    custom = [f"https://custom{i}.example.org/announce" for i in range(32)]
+    managed = [f"https://managed{i}.example.org/announce" for i in range(100)]
+    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": custom}
+    store = magnet_sources.Policy(tmp_path / "policy.json")
+    assert store.save(policy)["trackers"] == custom
+    assert store.read() == policy
+    endpoints = magnet_sources.tracker_options(policy, managed)[1].split("=", 1)[1].split(",")
+    assert endpoints == custom + managed[:tracker_book.MAX_ACTIVE - len(custom)]
+    with pytest.raises(ValueError, match="32"):
+        store.save({**policy, "trackers": custom + managed[:1]})
+    assert store.read() == policy
+
+
+def test_tracker_draft_merge_is_bounded_and_deduplicates_before_save():
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = magnet_sources.settings_script()
+    pure = script[script.index("function trackerCandidate("):script.index("function setTrackerDraft(")]
+    checks = r"""
+const assert=require("node:assert/strict");
+const a="https://tracker.example.org/announce",b="udp://tracker.example.org:6969/announce";
+assert.deepEqual(mergeTrackerDraft([a],["https://TRACKER.example.org:443/announce",b],32),{entries:[a,b],error:null});
+assert.deepEqual(mergeTrackerDraft([a],[b],1).entries,[a]);
+assert.ok(mergeTrackerDraft([a],[b],1).error);
+for(const bad of ["https://a.local/announce","https://user:pw@tracker.example.org/announce","https://tracker.example.org/announce?token=x","udp://tracker.example.org/announce","https://tracker.example.org:99999/announce"]){
+  assert.ok(mergeTrackerDraft([a],[bad],32).error,bad);
+  assert.deepEqual(mergeTrackerDraft([a],[bad],32).entries,[a]);
+}
+assert.deepEqual(mergeTrackerDraft([],[],32),{entries:[],error:null});
+"""
+    subprocess.run(["node", "-"], input=pure+checks, text=True, check=True, timeout=10)

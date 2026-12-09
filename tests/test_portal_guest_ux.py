@@ -66,7 +66,10 @@ def test_room_actions_have_touch_help_and_keep_existing_js_contract():
     assert 'id="uploadQueue" type="checkbox" checked' in text
     assert 'id="seek" type="range"' in text
     assert 'id="volume" type="range"' in text
-    assert 'set(button,"title",labels[i])' in text
+    assert 'attr(button,"aria-label",labels[i])' in text
+    assert 'set(button,"title",tips[i])' in text
+    assert "Move this item one position later in the shared queue." in text
+    assert "this is not the upload cancellation control." in text
     actions = {a["data-action"] for tag, a in page.elements if "data-action" in a}
     assert {"play_pause", "stop", "previous", "next"} == actions
     for required in ("people", "peers", "networkActivityRows", "activity", "findChips",
@@ -307,7 +310,11 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
     expired = _fn("expireSession")
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
+    assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
     assert 'id="queueHeading" tabindex="-1"' in portal._HTML
+    assert '">Queue</h2>' in portal._HTML
+    assert portal._HTML.index('id="queue"') < portal._HTML.index('id="selectVisibleQueue"')
+    assert 'id="homeHeading" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
         pytest.skip("Node.js required to test focus transitions")
     harness = r"""
@@ -655,7 +662,14 @@ def test_network_navigation_is_available_even_without_remote_mesh():
     page = room_html()
     assert "meshNavLink" in page.ids and "meshPanel" in page.ids
     assert "meshPanel" in page.anchors
-    assert '<a id="meshNavLink" href="#meshPanel">Mesh</a>' in portal._HTML
+    from test_portal_pane_contract import room_nav_links
+
+    mesh = [(attrs, label) for attrs, label, _ in room_nav_links(portal._HTML)
+            if attrs.get("href") == "#meshPanel"]
+    assert len(mesh) == 1
+    assert mesh[0][0].get("id") == "meshNavLink"
+    assert mesh[0][1] == "Mesh"
+    assert "hidden" not in mesh[0][0]
     panel = panel_html()
     assert 'panel.hidden=false;showNetworkNavigation(true)' in panel
     assert 'panel.hidden=true;showNetworkNavigation(false)' in panel
@@ -716,7 +730,16 @@ def test_optional_panels_are_dashboard_children_and_not_login_siblings():
     assert document.parents["meshDetails"] == "meshPanel"
     assert document.parents["localLivePanel"] == "meshPanel"
     assert document.parents["shortcutsHelp"] is None
-    assert document.parents["uploadCard"] == "queuePanel"
+    # The contribution workspace is a visual grouping, never a separate room pane.
+    assert document.parents["queuePanel"] == "dashboard"
+    assert document.parents["queueManagement"] == "queuePanel"
+    assert document.parents["queueContribution"] == "queuePanel"
+    assert document.parents["uploadCard"] == "queueContribution"
+    assert document.parents["linkAcquisition"] == "queueContribution"
+    assert document.parents["videoFile"] == "uploadCard"
+    assert document.parents["queueTransferDiagnostics"] == "uploadCard"
+    assert document.parents["transferJourney"] == "queueTransferDiagnostics"
+    assert document.parents["linkForm"] == "linkAcquisition"
     assert document.parents["login"] is None  # main has no id; login is outside dashboard
     assert '#dashboard>#screensPanel' in portal._HTML
     assert '#dashboard>#meshPanel' in portal._HTML
@@ -942,8 +965,14 @@ def test_guest_visible_text_uses_plain_words():
     offenders = [text for text in page.text if jargon.search(text)]
     assert offenders == []
     html = portal._page().decode("utf-8")
-    assert '<details class="tech-details" id="transferTech"><summary>Technical details</summary>' in html
-    assert 'id="transferTech" open' not in html  # collapsed by default
+    # Assert the disclosure semantics, not the order or exact set of attributes.
+    details = [attrs for tag, attrs in room_html().elements
+               if tag == "details" and attrs.get("id") == "transferTech"]
+    assert len(details) == 1
+    assert "tech-details" in details[0].get("class", "").split()
+    assert "open" not in details[0]  # collapsed by default, regardless of attribute order
+    assert re.search(r'<details\b[^>]*\bid="transferTech"[^>]*>\s*'
+                     r'<summary(?:\s[^>]*)?>\s*Technical details\s*</summary>', html)
 
 
 def test_mesh_stream_rows_show_total_runtime_even_without_a_position():
@@ -1005,9 +1034,12 @@ class Node{
   constructor(){this.children=[];this.dataset={};this.textContent="";this.hidden=false;this.max=1;this.value=0;this.className=""}
   get firstChild(){return this.children[0]||null}
   append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n)}}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes)}
   setAttribute(){}
   addEventListener(){}
   getAttribute(){return null}
+  hasAttribute(name){return name==="value"&&this.value!==undefined}
+  removeAttribute(name){if(name==="value")this.value=undefined}
   querySelectorAll(){return this.children.filter(n=>n.className.includes("pinned"))}
   querySelector(){return null}
   insertBefore(n,b){moves++;if(n.parent)n.remove();n.parent=this;this.children.splice(b?this.children.indexOf(b):this.children.length,0,n)}
@@ -1015,11 +1047,17 @@ class Node{
 }
 const queueElement=new Node(),document={createElement(){made++;return new Node()}};
 // Model the new persistent header as well as the existing queue DOM.
-const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,new Node()]));
+// The badge counts attribute writes: an unchanged repaint must write nothing (MutationObserver loop class, #4041).
+let badgeWrites=0;
+class Badge extends Node{
+  get hidden(){return this._hidden}set hidden(v){badgeWrites++;this._hidden=v}
+  get title(){return this._title||""}set title(v){badgeWrites++;this._title=v}
+}
+const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,id==="barTransfers"?new Badge():new Node()]));
 const $=id=>header.get(id)||null;
 const monitorText=(id,text)=>{const node=$(id);if(node)node.textContent=String(text)};
 const requestAnimationFrame=f=>{f();return 0};
-const mediaKindLabel=x=>x,fileUnits=x=>String(x);
+const mediaKindLabel=x=>x||"",fileUnits=x=>String(x);
 const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"",clock=x=>String(x),performance={now:()=>0};
 let cancelUpload=false,batchTotal=0;
 """
@@ -1029,13 +1067,20 @@ const b={...a,id:"b",title:"Second",intent:"queue"};
 const q=queueElement;
 renderRoomTransfers({room_transfers:[a,b]});
 const first=q.children[0],second=q.children[1],count=made,initialMoves=moves;
+const facts=first.children[3].children[0],progressCell=facts.children[1];
 assert.equal(first.children[1].firstChild.textContent,"Uploading 0%");
 assert.equal($("barTransfers").hidden,false);
 assert.equal($("barTransferCount").textContent,"2 ↑");
 assert.equal($("barTransferProgress").textContent,"0%");
+const writes=badgeWrites;
+renderRoomTransfers({room_transfers:[a,b]});
+assert.equal(badgeWrites,writes,"an unchanged repaint must not rewrite the header badge");
 renderRoomTransfers({room_transfers:[{...a,received:60,stage:"receiving"},b]});
 assert.equal(made,count);assert.equal(moves,initialMoves);
 assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
+assert.equal(first.children[3].children[0],facts);
+assert.equal(facts.children[1],progressCell);
+assert.match(progressCell.children[1].textContent,/60%/);
 assert.equal(first.children[1].firstChild.textContent,"Uploading 60%");
 assert.equal($("barTransferProgress").textContent,"30%");
 renderRoomTransfers({room_transfers:[b]});
@@ -1102,7 +1147,13 @@ def test_home_is_media_first_without_duplicate_receiver_card():
     page = room_html()
     assert "homeTarget" not in page.ids
     assert "homeNowPlaying" not in page.ids
-    for name in ("homePanel", "playback", "uploadCastNow", "quickQueueUpload",
+    assert "quickQueueUpload" not in page.ids
+    assert "Add to Up Next" in page.text
+    assert ("button", {"id": "homeAddToggle", "aria-controls": "homeActions"}) in [
+        (tag, {k: v for k, v in attrs.items() if k in ("id", "aria-controls")})
+        for tag, attrs in page.elements if attrs.get("id") == "homeAddToggle"
+    ]
+    for name in ("homePanel", "playback", "uploadCastNow", "homeAddToggle", "identifyExternal",
                  "queue", "queueCount", "homePeople", "roomInvite",
                  "advancedPanel", "localLivePanel", "homeYoutube", "homeMagnet"):
         assert name in page.ids
@@ -1215,7 +1266,7 @@ def test_web_skip_thirty_buttons_are_wired_to_fenced_seek():
 
 def test_empty_states_tell_new_guests_what_to_do_next():
     source = portal._page().decode("utf-8")
-    up_next = "Up Next is empty. Find something to play and add it; everyone in the room will see it."
+    up_next = "Queue is empty. Add media above."
     # The static markup and the JS renderer must agree so the text never flickers.
     assert source.count(up_next) == 2
     assert "Nothing in Up Next yet" not in source
@@ -1234,7 +1285,7 @@ def test_home_workspace_preserves_all_media_actions_and_queue():
     page = room_html()
     classes = {attrs.get("class") for _, attrs in page.elements}
     assert {"home-workspace", "home-player-column"} <= classes
-    assert {"uploadCastNow", "homeChooseScreen", "quickQueueUpload", "subtitlesOpen",
+    assert {"uploadCastNow", "homeChooseScreen", "homeAddToggle", "identifyExternal", "subtitlesOpen",
             "homeUpload", "homeYoutube", "homeMagnet", "homeFind", "queuePanel",
             "linkAcquisition", "uploadCard", "queueIncomingPanel", "playback"} <= set(page.ids)
     assert len(page.ids) == len(set(page.ids))

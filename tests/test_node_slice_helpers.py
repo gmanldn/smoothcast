@@ -73,6 +73,13 @@ def harness_strings(func):
                      if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
 
+def module_harness(tree):
+    """Module-level string constants: shared node preludes such as ``DOM = r\"\"\"...\"\"\"``."""
+    return "\n".join(n.value.value for n in tree.body
+                     if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+                     and isinstance(n.value.value, str))
+
+
 def _defined(name, text):
     return bool(re.search(
         rf"(?:function\*?\s+|class\s+|(?:const|let|var)\s+){name}\b|"
@@ -88,16 +95,40 @@ def missing_helpers(slice_texts, harness, helpers):
     return sorted(n for n in called & helpers if not _defined(n, combined))
 
 
+def _node_fed(tree):
+    """Functions whose slices can reach a node run.
+
+    A function runs node when it touches ``subprocess``; slices reach node through a function
+    that runs it, calls one, or is called by one (``_node`` calling ``_script``). A test that
+    only asserts on source text never feeds node, so a helper absent from its slice cannot
+    raise a ReferenceError.
+    """
+    funcs = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    calls = {f.name: {n.func.id for n in ast.walk(f)
+                      if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)} for f in funcs}
+    runners = {f.name for f in funcs
+               if any(isinstance(n, ast.Name) and n.id == "subprocess" for n in ast.walk(f))}
+    fed, grew = set(runners), True
+    while grew:
+        callers = {name for name, called in calls.items() if called & fed}
+        callees = set().union(*(calls.get(name, set()) for name in fed & runners | callers & fed))
+        new = fed | callers | (callees & calls.keys())
+        grew, fed = new != fed, new
+    return fed
+
+
 def find_gaps(source, script=SCRIPT, filename="<test>"):
     helpers = page_helpers(script)
     gaps = []
-    for func in ast.walk(ast.parse(source)):
-        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    tree = ast.parse(source)
+    fed, shared = _node_fed(tree), module_harness(tree)
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) or func.name not in fed:
             continue
         texts = slices_in(func, script)
         if not texts:
             continue
-        for name in missing_helpers(texts, harness_strings(func), helpers):
+        for name in missing_helpers(texts, harness_strings(func) + "\n" + shared, helpers):
             gaps.append(f"{filename}::{func.name}::{name}")
     return sorted(set(gaps))
 
@@ -127,54 +158,10 @@ KNOWN_GAPS = {
     "test_portal_host_welcome.py::test_join_copy_survives_room_renders_for_the_owner_only::initials",
     "test_portal_host_welcome.py::test_join_copy_survives_room_renders_for_the_owner_only::loadHostSettings",
     "test_portal_host_welcome.py::test_join_copy_survives_room_renders_for_the_owner_only::loadMagnetSettings",
-    # test_portal_live_external.py::test_transport_is_optimistic_...: the slice of applyStatus
-    # is never executed. The test only asserts substrings of it (and of SCRIPT) in Python, no
-    # node run, so the helpers it mentions cannot be "missing" at runtime and a harness would
-    # have nothing to stub.
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::acceptRoomSnapshot",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::applyAccentPreset",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::clearLiveSnapshotMarker",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::clock",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::liveView",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::matchingBuild",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::mediaKindLabel",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::monitorText",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::noteRecovery",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::nowPlayingTitle",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::playbackFeedback",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::projectPosition",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderExternalCast",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderExtraTransport",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderLibraryCopies",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderLinkJobs",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderNetworkActivity",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderPeers",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderPlaybackToggle",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderQueueDestination",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderRecoveryStrip",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderRoom",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderRoomTransfers",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderSharedQueue",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::renderStreamHealth",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::showJoinedRoom",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::syncMediaSession",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::syncScrubPreview",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::trackPlayhead",
-    "test_portal_live_external.py::test_transport_is_optimistic_and_external_gates_reach_every_entry_point::upNextStart",
-    "test_portal_queue_first.py::test_destination_and_link_controls_without_receiver_or_provider::clock",
-    "test_portal_queue_first.py::test_destination_and_link_controls_without_receiver_or_provider::monitorText",
-    "test_portal_queue_first.py::test_destination_and_link_controls_without_receiver_or_provider::renderGlanceQueue",
-    "test_portal_queue_first.py::test_destination_and_link_controls_without_receiver_or_provider::renderQueue",
     "test_portal_queue_first.py::test_room_heading_and_rename_controls_follow_host_permission::ago",
     "test_portal_queue_first.py::test_room_heading_and_rename_controls_follow_host_permission::describe",
     "test_portal_queue_first.py::test_room_heading_and_rename_controls_follow_host_permission::initials",
     "test_portal_queue_first.py::test_room_heading_and_rename_controls_follow_host_permission::loadMagnetSettings",
-    "test_portal_room_panel.py::test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll::ago",
-    "test_portal_room_panel.py::test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll::describe",
-    "test_portal_room_panel.py::test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll::initials",
-    "test_portal_room_panel.py::test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll::makeRoomCard",
-    "test_portal_room_panel.py::test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll::roomHints",
-    "test_portal_room_panel.py::test_room_sits_right_of_queue_on_wide_screens_and_no_extra_poll::setText",
     "test_portal_transfer_journey.py::test_browser_range_source_rejects_out_of_bounds_and_expired_session::retryAfterSeconds",
     "test_portal_transfer_journey.py::test_browser_range_source_serves_only_requested_file_bytes::retryAfterSeconds",
     "test_portal_transfer_journey.py::test_real_browser_progress_code_reports_only_acknowledged_bytes::clock",
@@ -185,46 +172,11 @@ KNOWN_GAPS = {
     "test_portal_transfer_journey.py::test_status_poll_applies_queue_snapshot_during_transport_command::retryAfterSeconds",
     "test_portal_transfer_journey.py::test_status_poll_applies_queue_snapshot_during_transport_command::setRoomLive",
     "test_portal_transfer_journey.py::test_upload_stage_reset_gracefully_handles_minimal_status_dom::clock",
-    "test_queue_cancel_transferring.py::_script::fileUnits",
-    "test_queue_cancel_transferring.py::_script::meterTransfer",
-    "test_queue_cancel_transferring.py::_script::post",
-    "test_queue_cancel_transferring.py::_script::refresh",
-    "test_queue_cancel_transferring.py::_script::transferLine",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::ago",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::describe",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::initials",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::loadHostSettings",
     "test_room_name.py::test_live_room_label_updates_join_title_without_rebuilding::loadMagnetSettings",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::acceptRoomSnapshot",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::announceQueueMove",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::applyAccentPreset",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::expireSession",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::matchingBuild",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::mediaKindLabel",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::nowPlayingTitle",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::paintPlayhead",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::playheadPosition",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::post",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::projectPosition",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::rejoinAfterRestart",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::rejoinName",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::reloadForChangedBuild",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::renderLibraryCopies",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::renderLinkJobs",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::renderPlaybackToggle",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::renderQueue",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::retryAfterSeconds",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::schedulePlayhead",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::scheduleRefresh",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::showJoinedName",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::showJoinedRoom",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::showUpdateNotice",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::stopPlayhead",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::syncRemoteWakeLock",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::trackPlayhead",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::upNextStart",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::updateLinkControls",
-    "test_transfer_live_stats.py::test_transfer_line_renders_elapsed_rate_bytes_eta_and_honest_unknowns::waitCopy",
 }
 
 
@@ -255,6 +207,7 @@ def test_x():
     helpers = SCRIPT[SCRIPT.index("function waitCopy"):SCRIPT.index("async function post")]
     post = SCRIPT[SCRIPT.index("async function post"):SCRIPT.index("let csrf")]
     harness = "function showUpdateNotice(){}"
+    subprocess.run(["node", "-"], input=harness + helpers + post)
 '''
 
 
@@ -262,6 +215,22 @@ def test_guard_flags_a_helper_missing_from_the_slice():
     gaps = find_gaps(FAKE_TEST, FAKE_SCRIPT, "test_fake.py")
     assert gaps == ["test_fake.py::test_x::retryAfterSeconds"]
     assert "retryAfterSeconds()" in explain(gaps[0]) and "test_fake.py" in explain(gaps[0])
+
+
+def test_guard_follows_slices_through_node_helpers_and_ignores_source_text_checks():
+    via_helper = """
+def _script():
+    return SCRIPT[SCRIPT.index("function waitCopy"):SCRIPT.index("async function post")]
+
+def _node(checks):
+    subprocess.run(["node", "-"], input=_script() + checks)
+"""
+    assert find_gaps(via_helper, FAKE_SCRIPT, "t.py") == ["t.py::_script::retryAfterSeconds"]
+    text_only = """
+def test_copy():
+    assert "retryAfterSeconds" in SCRIPT[SCRIPT.index("function waitCopy"):SCRIPT.index("async function post")]
+"""
+    assert find_gaps(text_only, FAKE_SCRIPT, "t.py") == []
 
 
 def test_guard_accepts_slice_that_includes_or_stubs_the_helper():

@@ -23,7 +23,8 @@ METHODS = main_window_methods()
 
 def lifecycle_type():
     """Execute only extracted lifecycle methods against a test double."""
-    names = ("_on_close", "_finish_delayed_close", "_stop_portal", "_stop_sc_core")
+    names = ("_on_close", "_finish_delayed_close", "_stop_portal", "_stop_sc_core",
+             "_keep_uploads", "_close_kept_uploads")
     code = "class Lifecycle:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(METHODS[name]), "    ") for name in names
     )
@@ -351,6 +352,38 @@ class GuardTests(unittest.TestCase):
         finally:
             release.set()
             self.assertTrue(finished.wait(1))
+
+    @requires_gui_modules("cast_portal.py")
+    def test_portal_rebind_retains_the_live_upload_manager_until_final_close(self):
+        obj = window()
+        manager = mock.Mock()
+        portal = mock.Mock(server=SimpleNamespace(uploads=manager))
+        portal.stop.side_effect = lambda: (
+            portal.server.uploads.close() if portal.server.uploads is not None else None)
+        obj._portal = portal
+        with mock.patch("cast_mesh.stop"):
+            obj._stop_portal()
+            self.assertIsNone(portal.server.uploads)
+            self.assertIs(obj._portal_kept_uploads, manager)
+            manager.close.assert_not_called()
+            obj._closing = True
+            obj._stop_portal()
+            self.assertIsNone(obj._portal_kept_uploads)
+            manager.close.assert_called_once_with()
+
+    @requires_gui_modules("cast_portal.py")
+    def test_final_shutdown_closes_retained_and_current_upload_managers(self):
+        obj = window()
+        kept, active = mock.Mock(), mock.Mock()
+        obj._portal_kept_uploads = kept
+        obj._portal = mock.Mock(server=SimpleNamespace(uploads=active))
+        obj._portal.stop.side_effect = active.close
+        obj._closing = True
+        with mock.patch("cast_mesh.stop"):
+            obj._stop_portal()
+        self.assertIsNone(obj._portal_kept_uploads)
+        kept.close.assert_called_once_with()
+        active.close.assert_called_once_with()
 
     def test_cast_startup_clears_guard_in_both_callbacks(self):
         cast = METHODS["_cast_path"]

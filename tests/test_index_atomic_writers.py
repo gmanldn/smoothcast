@@ -52,13 +52,26 @@ def test_media_put_is_atomic_and_keeps_format(tmp_path, monkeypatch):
 def test_browser_marker_is_atomic_and_keeps_format(tmp_path, monkeypatch):
     marker = tmp_path / "state" / "browser-open.json"
     opened = []
+    token = "a" * 32
+    monkeypatch.setattr(browser_single_open.secrets, "token_hex", lambda _: token)
     guard = browser_single_open.single_open(lambda url: opened.append(url) or True, marker=marker,
                                             clock=lambda: 1000.0, env={})
     assert guard("http://x/") is True
-    assert marker.read_text("utf-8") == json.dumps({"at": 1000.0, "url": "http://x/"})
+    assert opened == ["http://x/#sc-launch=" + token]
+    previous = marker.read_bytes()
+    assert json.loads(previous) == {"at": 1000.0, "url": "http://x/", "token": token, "request": ""}
+    lock = marker.with_name(marker.name + ".lock")
+    assert lock.is_file()
     _die_before_rename(monkeypatch)
-    later = browser_single_open.single_open(lambda url: opened.append(url) or True, marker=marker,
-                                            clock=lambda: 5000.0, env={})
-    assert later("http://y/") is True          # a failed marker write never blocks the launch
-    assert json.loads(marker.read_text("utf-8")) == {"at": 1000.0, "url": "http://x/"}
-    assert [p.name for p in marker.parent.iterdir()] == [marker.name]
+    # Both a failed refresh of a live lease and a failed replacement of an
+    # expired lease preserve the complete previous record byte for byte.
+    monkeypatch.setattr(browser_single_open.secrets, "token_hex", lambda _: "b" * 32)
+    for now in (1001.0, 5000.0):
+        later = browser_single_open.single_open(lambda url: opened.append(url) or True, marker=marker,
+                                                clock=lambda: now, env={})
+        assert later("http://y/") is True
+        assert opened[-1] == "http://y/"
+        assert marker.read_bytes() == previous
+        # The stable lock inode is deliberate, not an orphaned temporary file.
+        assert sorted(p.name for p in marker.parent.iterdir()) == sorted([marker.name, lock.name])
+    assert len(opened) == 3

@@ -1,5 +1,6 @@
 """One tab per interactive launch (#3841): fake opener, fake clock, no real browser."""
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def _guard(tmp_path, env=None, clock=None):
 def test_first_launch_opens_once(tmp_path):
     guard, opened = _guard(tmp_path)
     assert guard(URL) is True
-    assert opened == [URL]
+    assert len(opened) == 1 and opened[0].startswith(URL + "#sc-launch=")
 
 
 def test_repeated_launch_within_ttl_opens_nothing_more(tmp_path):
@@ -41,7 +42,7 @@ def test_repeated_launch_within_ttl_opens_nothing_more(tmp_path):
     clock.now += browser_open.OPEN_TTL_S - 1
     assert guard(URL) is True
     assert guard("http://smoothcast.local/") is True
-    assert opened == [URL]
+    assert len(opened) == 1 and opened[0].startswith(URL + "#sc-launch=")
 
 
 def test_launch_after_ttl_opens_again(tmp_path):
@@ -50,7 +51,7 @@ def test_launch_after_ttl_opens_again(tmp_path):
     guard(URL)
     clock.now += browser_open.OPEN_TTL_S + 1
     guard(URL)
-    assert opened == [URL, URL]
+    assert len(opened) == 2 and all(url.startswith(URL + "#sc-launch=") for url in opened)
 
 
 def test_two_launcher_processes_share_one_marker(tmp_path):
@@ -60,7 +61,7 @@ def test_two_launcher_processes_share_one_marker(tmp_path):
                                       marker=tmp_path / "state" / "m.json", clock=clock, env={})
     first(URL)
     second(URL)
-    assert opened == [URL]
+    assert len(opened) == 1 and opened[0].startswith(URL + "#sc-launch=")
 
 
 def test_headless_env_never_opens(tmp_path):
@@ -76,7 +77,7 @@ def test_failed_open_does_not_burn_the_ttl(tmp_path):
                                      marker=tmp_path / "m.json", clock=Clock(), env={})
     guard(URL)
     guard(URL)
-    assert calls == [URL, URL]
+    assert len(calls) == 2 and all(url.startswith(URL + "#sc-launch=") for url in calls)
 
 
 def test_unwritable_marker_still_opens(tmp_path):
@@ -94,7 +95,7 @@ def test_both_launcher_paths_announce_through_one_guard(tmp_path, monkeypatch):
     guard, opened = _guard(tmp_path)
     daemon_launch.announce(ENDPOINT, out=io.StringIO(), opener=guard, open_browser=True)
     daemon_launch.announce(ENDPOINT, out=io.StringIO(), opener=guard, open_browser=True)
-    assert opened == [URL]
+    assert len(opened) == 1 and opened[0].startswith(URL + "#sc-launch=")
 
 
 def test_quiet_and_browser_free_announce_never_open(tmp_path, monkeypatch):
@@ -121,3 +122,24 @@ def test_restart_bounce_is_quiet(tmp_path, monkeypatch):
     monkeypatch.setattr(update_action.subprocess, "Popen", lambda args, **kw: seen.append(args))
     assert update_action.spawn_relaunch(tmp_path)
     assert seen[1][-1] == "--minimised"
+
+
+def test_live_tab_renews_lease_and_later_launch_requests_refresh(tmp_path):
+    from browser_single_open import heartbeat
+    clock = Clock()
+    guard, opened = _guard(tmp_path, clock=clock)
+    marker = tmp_path / "state" / "m.json"
+    guard(URL)
+    token = opened[0].split("#sc-launch=")[1]
+    assert heartbeat(token, marker=marker, clock=clock) == ""
+    for _ in range(5):
+        clock.now += 60
+        assert heartbeat(token, marker=marker, clock=clock) == ""
+    assert guard(URL) is True and len(opened) == 1
+    request = heartbeat(token, marker=marker, clock=clock)
+    assert request and request != token
+    assert heartbeat("f" * 32, marker=marker, clock=clock) is None
+    assert json.loads(marker.read_text())["token"] == token
+    clock.now += browser_open.OPEN_TTL_S + 1
+    assert guard(URL) is True and len(opened) == 2
+    assert heartbeat(token, marker=marker, clock=clock) is None

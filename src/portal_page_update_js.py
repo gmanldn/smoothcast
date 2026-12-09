@@ -1,0 +1,233 @@
+"""Update control and reload-draft script, concatenated into the room page."""
+
+JS = r"""(function(){
+  const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
+  let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,checkShown=0,updateFailures=0;
+  // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
+  let rolling=false,rolloverAttempted=false;
+  function rollOver(){
+    if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
+    window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
+    const back=()=>{rolling=false;busy=false;window.scBootReady?.();
+      showError("errorDash","Update restart was not verified. Checking the running build again.");void load()};
+    if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
+  }
+  function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
+  function show(d){
+    if(!d||!d.ok){
+      btn.hidden=false;btn.disabled=true;btn.dataset.statusTone="warn";btn.dataset.statusDetail="Reconnecting";
+      delete btn.dataset.updateAction;delete btn.dataset.updateReady;delete btn.dataset.stash;
+      name("Update status unavailable","Open Settings or retry after reconnecting.");
+      btn.title="Update status unavailable. Open Settings or retry after reconnecting.";
+      if(line)line.hidden=true;
+      return;
+    }
+    if(d.state!=="restarting"&&!rolling)rolloverAttempted=false;
+    // Every branch whose control fires a manual check must acknowledge the click;
+    // one shared bounded window keeps the label honest after it ends (#3987).
+    const manualChecking=Date.now()<checkShown;
+    const badge=document.getElementById("scVersion"),label=d.display_identity?.label;
+    {const id=d.display_identity||{},ver=typeof id.version==="string"&&id.version?id.version:null,rev=typeof id.revision==="string"&&/^[0-9a-f]{7,40}$/i.test(id.revision)?id.revision.slice(0,7):null;
+      window.scNoteRecovery?.({version:ver?(ver.startsWith("v")?ver:"v"+ver):null,build:rev,update:d.state==="restarting"?"restarting":null,
+        target_version:typeof d.target_version==="string"&&d.target_version?d.target_version:null,service:d.install?.available===true})}
+    if(badge&&typeof label==="string"&&label.length<=160&&badge.textContent!==label){
+      badge.textContent=label;badge.setAttribute("aria-label","Host version "+label);
+    }
+    const h=d.home;delete btn.dataset.stash;stashFiles=d.can_stash?(d.dirty_files||[]):[];
+    if(line){line.hidden=true;line.textContent="";delete line.dataset.tone}
+    delete btn.dataset.statusDetail;delete btn.dataset.statusTone;
+    if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
+    const inst=d.install;
+    if(line&&inst&&inst.available&&inst.restart_needed&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
+    else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
+    // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
+    const rt=d.runtime,runtimeStale=rt?.stale===true&&(!h||["idle","current"].includes(h.state));
+    if(line&&runtimeStale){line.hidden=false;line.dataset.tone="warn";line.textContent=(typeof rt.headline==="string"&&rt.headline?rt.headline:"Running build needs a restart")+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
+    if(line&&d.state==="current"&&d.display_identity?.applied===true)line.hidden=true;
+    btn.title=d.message||"";
+    btn.dataset.updateState=d.state||"";
+    delete btn.dataset.updateAction;delete btn.dataset.updateReady;btn.removeAttribute?.("aria-label");
+    if(!d.can_start&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
+    if(d.state==="available"&&d.can_start&&d.can_update!==false){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
+    // The installed supervisor already retries at idle. A host may request
+    // a fresh check, but cannot bypass the playback/transfer fence here.
+    else if(d.state==="deferred"&&d.needs_restart===true&&(d.auto_restart===true||d.restart_armed===true)){
+      // "Update ready — recheck" still fires a manual check: without this window the
+      // label never changed, so a click looked like it did nothing (#3987).
+      btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.dataset.updateReady="queued";
+      if(d.can_start)btn.dataset.updateAction="check";
+      const detail=d.message||"Applies automatically when the room is ready";
+      name(manualChecking?"Checking updates…":(d.can_start?"Update ready — recheck":"Update ready"),
+           manualChecking?"Asking the host for a fresh check":detail);
+      btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
+      if(line)line.hidden=true;
+    }
+    else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
+    else if(d.state==="deferred"&&d.can_start){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(d.needs_restart===false?"Applying update":"Update ready",d.message||"Applies automatically when the room is ready")}
+    else if(d.state==="updating"||d.state==="restarting"){btn.hidden=false;btn.disabled=true;name(d.state==="updating"?"Updating…":rolloverAttempted&&!rolling?"Restart not verified":"Restarting…","Update in progress");if(d.state==="restarting")rollOver()}
+    else if(d.state==="blocked"&&d.can_start&&d.can_stash){btn.hidden=false;btn.disabled=busy;btn.textContent="Stash my changes and update";btn.dataset.stash="1"}
+    else if(d.state==="blocked"&&d.can_start){btn.hidden=false;btn.disabled=true;btn.textContent="Update unavailable"}
+    else if(d.can_start&&d.state==="checking"){
+      btn.hidden=false;btn.disabled=true;btn.textContent="Checking updates…";
+    }
+    else if(d.can_start&&h?.action==="check"){
+      btn.hidden=false;btn.disabled=busy||manualChecking;
+      btn.textContent=manualChecking?"Checking updates…":h.action_label||"Check for updates";btn.dataset.updateAction="check";
+    }
+    else btn.hidden=true;
+    // Move routine state and full diagnostic copy into the header control.
+    const detail=line?.textContent||d.message||"";
+    const tone=line?.dataset.tone||h?.tone||"";
+    if(btn.hidden){
+      btn.hidden=false;btn.disabled=true;
+      name(d.state==="unavailable"?"Updates unavailable":d.state==="current"&&runtimeStale?"Restart needed":h?.headline||(d.state==="current"?"Up to date":"Update status"),detail);
+    }
+    if(d.state==="current"){
+      const restart=runtimeStale||inst?.available&&inst.restart_needed;
+      const pending=!restart&&manualChecking;
+      btn.dataset.statusDetail=restart?"Restart needed":pending?"Checking…":tone==="warn"?"See details":"Up to date";
+      btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
+    }
+    else if(d.state==="available"||d.state==="deferred"){
+      btn.dataset.statusDetail=d.target_version||"Ready";
+      btn.dataset.statusTone="warn";
+    }else if(d.state==="checking"||d.state==="updating"||d.state==="restarting"){
+      btn.dataset.statusDetail="In progress";
+    }else if(tone==="warn"){btn.dataset.statusDetail="See details";btn.dataset.statusTone="warn"}
+    if(tone==="warn")btn.dataset.statusTone="warn";
+    btn.title=[btn.title,detail].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" — ");
+    if(detail)btn.setAttribute("aria-label",btn.textContent+". "+detail);
+    if(line)line.hidden=true;
+    const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
+  }
+  async function load(){
+    if(document.hidden||stalePage||loading)return;
+    loading=true;
+    const session=csrf;
+    let settle;window.scUpdateInflight=new Promise(done=>{settle=done});
+    const controller=new AbortController();
+    const deadline=setTimeout(()=>controller.abort(),8000);
+    try{
+      if(!session){
+        const r=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(session!==csrf)return;
+        if(r.ok){const d=await r.json();if(session!==csrf)return;updateFailures=0;reloadForChangedBuild(d)}
+        else updateFailures=Math.min(updateFailures+1,3);
+        return;
+      }
+      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders,signal:controller.signal});
+      const d=await r.json();
+      if(session!==csrf)return;
+      updateFailures=r.ok?0:Math.min(updateFailures+1,3);
+      if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};
+      if(reloadForChangedBuild(d))return;
+      show(r.ok?d:null);
+      if(!r.ok){
+        // A restarted host may have invalidated the old session. Check the
+        // public build endpoint rather than depending on room traffic.
+        const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(config.ok){const data=await config.json();if(session===csrf)reloadForChangedBuild(data)}
+      }
+    }catch(_){if(session===csrf){updateFailures=Math.min(updateFailures+1,3);if(csrf&&!stalePage)show(null)}}
+    finally{
+      if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
+      // A refresh can restore a session while the public identity read is
+      // still pending. Immediately reconcile the new session, not its old backoff.
+      // A session that was lost (logout) must not re-arm the poll: the page has
+      // already torn its timers down, so only a restored session reconciles here.
+      if(session!==csrf&&csrf)window.updateTick();
+    }
+  }
+  // A response may overlap an older status poll. Wait for that bounded
+  // poll, then reconcile with a new GET instead of replaying the command.
+  async function refreshAfterCommand(){
+    const pending=window.scUpdateInflight;
+    if(pending)await pending;
+    busy=false;
+    return load();
+  }
+  btn.addEventListener("click",async()=>{
+    if(busy||btn.disabled||btn.hidden)return;
+    busy=true;btn.disabled=true;
+    try{
+      if(btn.dataset.updateAction==="check"){
+        // Arm the visible pending window before the request, so a click is
+        // acknowledged even when the check answers instantly (#3987).
+        btn.textContent="Checking updates…";
+        checkUntil=Date.now()+15000;checkShown=Date.now()+3000;
+        await post("/api/update",{action:"check"});
+        return refreshAfterCommand();
+      }
+      if(btn.dataset.stash){
+        const shown=stashFiles.slice(0,5).join(", ")+(stashFiles.length>5?" and "+(stashFiles.length-5)+" more":"");
+        if(!confirm("These local changes will be stashed (kept, not discarded) so SmoothCast can update: "+shown+". If the update fails they are restored. Continue?")){return refreshAfterCommand()}
+        const s=await post("/api/update",{action:"stash_update",confirmed:true});
+        if(s?.ok!==true||s.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
+        btn.textContent="Restarting…";showError("errorDash",s.message||"Restarting SmoothCast…");
+        rollOver();return;
+      }
+      let d=await post("/api/update",{});
+      if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return refreshAfterCommand()}d=await post("/api/update",{confirmed:true})}
+      if(d.armed===true){btn.dataset.statusDetail="Scheduled";btn.title=d.message||"Applies automatically when the room is ready.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true}
+      if(d?.ok!==true||d.restarted!==true){checkUntil=Date.now()+15000;return refreshAfterCommand()}
+      btn.textContent="Restarting…";
+      showError("errorDash",d.message||"Restarting SmoothCast…");
+      rollOver();
+    }catch(e){
+      showError("errorDash",e.message);
+      btn.dataset.statusTone="warn";btn.dataset.statusDetail="Retry";btn.title=e.message||"Update request failed.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true;
+      // A timeout or lost response does not prove the server rejected it.
+      // Keep the action fenced until fresh status makes it available again.
+      // The optimistic acknowledgement belongs only to a successful check.
+      checkShown=0;btn.disabled=true;
+      await refreshAfterCommand();
+    }
+  });
+  // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
+  let last=-Infinity,lastSession=null;
+  window.updateTick=function(){
+    if(document.hidden||stalePage||loading)return;
+    if(lastSession!==csrf){lastSession=csrf;last=-Infinity;updateFailures=0}
+    const n=Date.now();if(n-last<(updateFailures?Math.min(60000,10000*2**updateFailures):5000))return;last=n;void load();
+  };
+  // Independent of SSE traffic: an idle room and an unjoined tab both
+  // discover changes, including after losing a session during restart.
+  setInterval(window.updateTick,5000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden){last=-Infinity;window.updateTick()}});
+  window.addEventListener("online",()=>{last=-Infinity;window.updateTick()});
+})();
+
+// Session-local restoration of harmless navigation state. File handles and
+// unsaved settings are not serializable: block auto reload rather than replay.
+(()=>{
+  const key="sc_reload_draft_v1",find=$("findInput");
+  let restored=null,read=false;
+  const dirty=new Set();
+  window.scMarkDraft=control=>{if(control)dirty.add(control)};
+  window.scDraftSaved=control=>dirty.delete(control);
+  document.addEventListener("input",event=>{
+    const t=event.target;
+    // Navigation is not a pending write; a link draft is tracked by its actual value.
+    if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
+        !["settingsFilter","settingsGroupSelect","linkInput"].includes(t.id))window.scMarkDraft(t);
+  });
+  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim();
+  window.scSaveDrafts=()=>{
+    try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
+      hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
+  };
+  window.scRestoreDrafts=()=>{
+    if(read)return;read=true;
+    try{
+      const value=JSON.parse(sessionStorage.getItem(key)||"null");sessionStorage.removeItem(key);
+      if(!value||value.hash!==location.hash)return;
+      restored=value;
+      if(find&&typeof value.find==="string"&&value.find){find.value=value.find.slice(0,512);find.dispatchEvent(new Event("input"))}
+    }catch(_){}
+  };
+  window.scRestoreScroll=()=>{
+    if(restored&&Number.isFinite(restored.scroll))window.scrollTo({top:Math.max(0,restored.scroll),behavior:"auto"});
+    restored=null;
+  };
+})();
+"""

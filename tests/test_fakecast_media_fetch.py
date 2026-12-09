@@ -77,6 +77,73 @@ def test_fetches_playlist_and_byte_range_segments_with_cast_mime_and_no_cors(med
     assert elapsed >= 0.02
 
 
+def test_fetch_network_error_preserves_reason_type_without_raw_message(monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+
+    def refused(*_args, **_kwargs):
+        raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+
+    monkeypatch.setattr(fetcher._opener, "open", refused)
+    with pytest.raises(MediaFetchError) as raised:
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert str(raised.value) == "HTTP fetch failed (network: URLError/ConnectionRefusedError errno=111)"
+
+
+def test_transient_network_error_retries_once_then_succeeds(media_endpoint, monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+    real_open = fetcher._opener.open
+    calls: list[tuple] = []
+
+    def flaky(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise URLError(ConnectionResetError(104, "transient reset"))
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(fetcher._opener, "open", flaky)
+    body, content_type, _cors = fetcher._get(media_endpoint)
+    assert content_type == "application/vnd.apple.mpegurl"
+    assert body  # the retried request returned the real playlist
+    assert len(calls) == 2  # one transient abort plus exactly one retry
+
+
+def test_persistent_network_error_surfaces_after_one_retry(monkeypatch):
+    from urllib.error import URLError
+
+    fetcher = HlsFetcher()
+    calls: list[int] = []
+
+    def refused(*_args, **_kwargs):
+        calls.append(1)
+        raise URLError(ConnectionRefusedError(111, "private diagnostic text"))
+
+    monkeypatch.setattr(fetcher._opener, "open", refused)
+    with pytest.raises(MediaFetchError) as raised:
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert len(calls) == 2  # one bounded retry, then an honest failure
+    assert str(raised.value) == "HTTP fetch failed (network: URLError/ConnectionRefusedError errno=111)"
+
+
+def test_http_status_error_is_never_retried(monkeypatch):
+    from urllib.error import HTTPError
+
+    fetcher = HlsFetcher()
+    calls: list[int] = []
+
+    def not_found(*_args, **_kwargs):
+        calls.append(1)
+        raise HTTPError("http://127.0.0.1:12345/test.m3u8", 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(fetcher._opener, "open", not_found)
+    with pytest.raises(MediaFetchError, match="404"):
+        fetcher._get("http://127.0.0.1:12345/test.m3u8")
+    assert len(calls) == 1  # a responder status is a result, not a transient abort
+
+
 def test_rejects_non_loopback_segment_before_network_access(media_endpoint):
     playlist_url = media_endpoint
     body, _content_type, _cors = HlsFetcher()._get(playlist_url)

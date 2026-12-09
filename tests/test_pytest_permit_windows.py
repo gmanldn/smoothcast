@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import os
 import sys
 import types
 from pathlib import Path
@@ -21,15 +22,18 @@ def _import_without_fcntl(monkeypatch):
             return fake_msvcrt
         return real_import(name, *args, **kwargs)
 
-    held: set[int] = set()
+    held: dict[tuple[int, int], int] = {}
 
     def locking(fd, mode, nbytes):
+        assert nbytes == 1
+        stat = os.fstat(fd)
+        identity = (stat.st_dev, stat.st_ino)
         if mode == fake_msvcrt.LK_NBLCK:
-            if fd in held:
+            if identity in held:
                 raise OSError("locked")
-            held.add(fd)
+            held[identity] = fd
         elif mode == fake_msvcrt.LK_UNLCK:
-            held.discard(fd)
+            assert held.pop(identity) == fd
 
     fake_msvcrt = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=locking)
     # Only the plugin modules see the fake; stdlib (subprocess) keeps its real platform view.
@@ -37,7 +41,7 @@ def _import_without_fcntl(monkeypatch):
     monkeypatch.delitem(sys.modules, "fcntl", raising=False)
     monkeypatch.setattr(builtins, "__import__", fake_import)
     for name in ("process_budget", "pytest_permit"):
-        sys.modules.pop(name, None)
+        monkeypatch.delitem(sys.modules, name, raising=False)
     budget = importlib.import_module("process_budget")
     permit = importlib.import_module("pytest_permit")
     monkeypatch.setattr(builtins, "__import__", real_import)
@@ -71,9 +75,26 @@ def test_host_gate_without_fcntl_or_getloadavg(monkeypatch):
             sys.modules.pop(name, None)
 
 
-def test_permit_plugin_never_names_fcntl_directly():
-    # A POSIX-only import would stop pytest loading the plugin on Windows and drop every
-    # lane's JUnit (#4018); the portable lock lives in process_budget.
-    source = (ROOT / "scripts" / "ci" / "pytest_permit.py").read_text(encoding="utf-8")
-    code = "\n".join(line.split("#", 1)[0] for line in source.splitlines())
-    assert "fcntl" not in code
+def test_identical_runs_exclude_each_other_without_fcntl(monkeypatch, tmp_path):
+    budget, permit = _import_without_fcntl(monkeypatch)
+    first = other = again = None
+    try:
+        assert budget.fcntl is None
+        first = permit.serialize_identical("same", wait=0, root=tmp_path)
+        assert first is not None
+        messages = []
+        assert permit.serialize_identical("same", wait=0, root=tmp_path,
+                                          say=messages.append) is None
+        assert len(messages) == 1 and "already running" in messages[0]
+        other = permit.serialize_identical("different", wait=0, root=tmp_path)
+        assert other is not None
+        budget._unlock(first)
+        assert first.closed
+        again = permit.serialize_identical("same", wait=0, root=tmp_path)
+        assert again is not None
+    finally:
+        for handle in (first, other, again):
+            if handle is not None and not handle.closed:
+                budget._unlock(handle)
+        for name in ("process_budget", "pytest_permit"):
+            sys.modules.pop(name, None)

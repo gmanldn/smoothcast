@@ -7,7 +7,20 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_portable_job_is_bounded_without_skipping_py310_or_py313():
     source = (ROOT / ".github/workflows/verify.yml").read_text("utf-8")
     job = source.split("  portable-tests:", 1)[1].split("  portable-tests-native:", 1)[0]
-    assert "timeout-minutes: 20" in job
+    # Keep the outer deadline above each bounded suite, with time reserved
+    # for the watchdog probe, setup and failure-evidence publication (#4857).
+    assert "\n    timeout-minutes: 35\n" in job
+    assert job.count("\n        timeout-minutes: 28\n") == 2
+    assert "\n        timeout-minutes: 2\n" in job
+    assert "python scripts/ci/native_watchdog_probe.py" in job
+    assert "pytest-timeout>=2.3,<3" in job
+    assert job.count("--timeout=180 --timeout-method=thread --max-worker-restart=8") == 2
+    assert job.count("--junitxml=verify-results.xml") == 2
+    assert "--cov-fail-under=38" in job
+    assert "--fail-under=97" in job
+    assert "verify-identity.txt" in job
+    assert "GITHUB_RUN_ATTEMPT" in job
+    assert "overwrite: true" in job
     assert "python-version: ['3.10', '3.13']" in job
     assert "python -m pytest -q tests" in job
     # xdist runs the whole suite in parallel; keep both matrix legs and coverage

@@ -233,7 +233,7 @@
               "maxLength": 256,
               "type": "string"
             },
-            "maxItems": 8,
+            "maxItems": 32,
             "type": "array"
           },
           "use_harvested_trackers": {
@@ -2930,6 +2930,15 @@
             "in": "query",
             "name": "revalidate",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "artwork",
+            "required": false,
             "schema": {
               "type": "string"
             }

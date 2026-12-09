@@ -262,8 +262,11 @@ def test_work_domains_are_inherited_by_the_owner_adapter_without_importing_gtk()
     discovery_source = (root / "src" / "headless_discovery.py").read_text("utf-8")
     discovery_core = (root / "src" / "device_discovery_core.py").read_text("utf-8")
     # The daemon's scan scheduler runs on the directory's own background runner (never the owner
-    # thread) and its protocol scans go through the shared runtime's bounded "network" workers.
-    assert 'self._run(self._source, done=self._scan_done, failed=self._scan_failed, domain="discovery")' in discovery_source
+    # thread), its completion is generation-fenced, and protocol scans run separately.
+    assert 'self._run(self._source, done=lambda devices: self._finish_scan(ticket, devices),' in discovery_source
+    assert 'failed=lambda message: self._finish_scan(ticket, failure=message),' in discovery_source
+    assert 'ticket is not self._scan_ticket' in discovery_source
+    assert 'runtime.submit("network_probe"' in discovery_source
     assert "run: Callable[..., None] = _background" in discovery_source
     assert "device_discovery_core.scan_receivers(" in discovery_source
     assert 'runtime.submit("discovery_protocol"' in discovery_core

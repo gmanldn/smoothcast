@@ -303,7 +303,8 @@ class MeshLibrary:
         return sources[0] if sources else None
 
     def fetch_remote(self, key: str, source: dict, cancelled: Callable[[], bool] = lambda: False,
-                     budget_gb: float = 20.0, keep: set[str] | None = None) -> Path:
+                     budget_gb: float = 20.0, keep: set[str] | None = None,
+                     progress: Callable[[int | None, int | None, str], None] | None = None) -> Path:
         """Copy the file into the house cache (verified), trying other computers on failure.
 
         When a shared :class:`lan_budget.SharedBudget` was supplied, each socket
@@ -315,9 +316,14 @@ class MeshLibrary:
         admit = self._budget.admit if self._budget is not None else None
         for candidate in candidates:
             try:
+                name = candidate.get("name") or "another computer"
+                if progress is not None:
+                    progress(None, None, name)
                 path = house_fetch.fetch(candidate["url"], key, self.cache_dir,
                                          suffix=candidate["suffix"], cancelled=cancelled,
-                                         admit_read=admit)
+                                         admit_read=admit,
+                                         progress=(lambda have, total: progress(have, total, name))
+                                         if progress is not None else None)
             except house_fetch.FetchError as exc:
                 if cancelled():
                     raise

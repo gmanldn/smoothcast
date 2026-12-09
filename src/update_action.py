@@ -289,7 +289,7 @@ class UpdateRunner:
         out = self.apply(confirmed=play_confirmed)
         if out.get("ok"):
             self._stashed = False
-            return {"ok": True, "message": out["message"] + f" Your changes are kept in 'git stash' ({', '.join(files[:3])}).",
+            return {**out, "message": out["message"] + f" Your changes are kept in 'git stash' ({', '.join(files[:3])}).",
                     "stashed": files}
         restored = self._restore_stash()
         if out.get("needs_confirmation"):   # nothing applied yet: put state back so the user can retry
@@ -350,4 +350,4 @@ class UpdateRunner:
             return {"ok": False, "message": self.message}
         if not (keep and self._bounce):   # bounce.py quits the primary itself on a handoff
             self._quit()
-        return {"ok": True, "message": self.message}
+        return {"ok": True, "restarted": True, "message": self.message}

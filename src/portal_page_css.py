@@ -1,6 +1,8 @@
 """Stylesheet of the room page (#689): split out of portal.py, served inline."""
 from __future__ import annotations
 
+import portal_page_responsive_css
+
 # /*TOKENS*/ is replaced by portal.py with the design-token CSS.
 CSS = r"""
 :root{font:16px system-ui,sans-serif;color-scheme:light dark}/*TOKENS*/
@@ -36,7 +38,8 @@ nav{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);margin:var(--sc-space-md)
 
 /* Guest-first room layout: semantic tokens, progressive disclosure and touch-safe help. */
 [hidden]{display:none!important}
-main{max-width:1120px;padding:clamp(12px,3vw,28px)}
+/* Owner request: every pane fills the window width instead of a centred 1120px column. */
+main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 .site-mark{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:var(--sc-radius-md);background:var(--accent);color:var(--on-accent);font-size:1.6rem;font-weight:800}
 .eyebrow{font-size:.74rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 #login{max-width:660px;margin:24px auto}
@@ -85,7 +88,7 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 #playback #volume{margin-top:5px}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
-#findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:clamp(12px,2.5vw,22px);margin:14px 0 18px;min-width:0}
+#findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:clamp(var(--sc-space-md),2.5vw,var(--sc-space-xl));margin:14px 0 18px;min-width:0}
 #findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--sc-space-sm);align-items:center}
 #findPanel #findInput{min-width:0;margin:0;font-size:1.05rem;min-height:48px;background:var(--card)}
 #findPanel #findClear,#findPanel #findSubmit{min-height:48px;padding-inline:var(--sc-space-md)}
@@ -122,14 +125,15 @@ main{max-width:1120px;padding:clamp(12px,3vw,28px)}
 @media(max-width:360px){#findPanel .find-field{grid-template-columns:minmax(0,1fr)}#findPanel #findClear{width:100%}}
 #findChips button[aria-pressed="true"]{outline:2px solid var(--focus);outline-offset:1px}
 #queuePanel{border-top:3px solid var(--accent)}
-#queuePanel .contribute{margin:0 0 var(--sc-space-lg);padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input)}
-#queuePanel .contribute h3{margin:0;font-size:1.1rem}
-#queuePanel .queue-add-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:var(--sc-space-sm);margin-top:10px}
-#queuePanel .queue-add-links a{display:flex;flex-direction:column;justify-content:center;gap:3px;min-height:64px;padding:var(--sc-space-md);border:1px solid var(--border);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);text-decoration:none;overflow-wrap:anywhere}
+#queuePanel .contribute{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:var(--hair);min-width:0}
+#queuePanel #contributeHeading{font-size:.85rem;color:var(--muted);white-space:nowrap}
+#queuePanel .queue-add-links{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs);min-width:0}
+#queuePanel .queue-add-links a{display:flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);text-decoration:none;overflow-wrap:anywhere;font-size:.85rem;line-height:1.25;text-align:center}
+#queuePanel .queue-add-links a[hidden]{display:none}
 #queuePanel .queue-add-links a:first-child{border-color:var(--accent)}
-#queuePanel .queue-add-links a:hover{background:var(--nav-hover)}
+#queuePanel .queue-add-links a:hover{background:var(--nav-hover);border-color:var(--accent)}
 #queuePanel .queue-add-links a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-#queuePanel .queue-add-links span{font-size:.82rem;color:var(--muted);line-height:1.4}
+@media(max-width:560px){#queuePanel .queue-add-links{flex-basis:100%}#queuePanel .queue-add-links a{flex:1 1 auto}}
 #queuePanel #linkAcquisition{margin-top:var(--sc-space-md);min-width:0;box-shadow:none;border:1px solid var(--line);padding:var(--sc-space-md)}
 #linkAcquisition>summary{font-weight:750;cursor:pointer;min-height:44px;align-content:center}
 #linkForm{display:grid;gap:var(--sc-space-sm)}#linkForm label{margin:0}#linkForm input[type="text"]{min-width:0}#linkForm button{justify-self:start;max-width:100%}
@@ -370,6 +374,18 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .preference-map li span{color:var(--muted);font-size:.92em}
 .host-setting-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--sc-space-md)}
 .host-setting{display:grid;gap:6px;align-content:start}
+.tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
+.tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm)}
+.tracker-manager textarea{box-sizing:border-box;width:100%;min-width:0;resize:vertical}
+.tracker-manager .tracker-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);flex-wrap:wrap;padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+.tracker-url{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;font-family:ui-monospace,monospace}
+.tracker-row-actions{display:flex;gap:var(--sc-space-xs);flex-wrap:wrap}
+.tracker-row-actions button{min-height:32px}
+.tracker-manager details{min-width:0}
+.tracker-manager details>summary{cursor:pointer;padding:6px 0}
+#magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
+#magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain}
+@media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}}
 .host-setting select{width:100%;min-height:40px}
 #homePanel .home-action{min-height:44px;flex-direction:row;align-items:center;gap:var(--sc-space-sm);padding:9px 10px;border-color:var(--line);background:transparent;transition:none}
 #homePanel .home-action:hover,#homePanel .home-action:active{transform:none}
@@ -497,11 +513,11 @@ body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;heigh
 #dashboard nav{justify-self:start;max-width:100%;margin:var(--sc-space-sm) 0 2px;padding:5px;gap:2px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--card);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);scrollbar-width:none}
 #dashboard nav a{min-height:44px;padding:0 17px;border:0;border-radius:var(--sc-radius-pill);font-size:.9rem;font-weight:620;color:var(--muted)}
 #dashboard nav a:hover{background:var(--tint);color:var(--text)}
-#dashboard nav a[aria-current="page"]{background:var(--accent);color:var(--on-accent);font-weight:720}
+#dashboard nav a[aria-current="page"]{background:var(--accent);color:var(--on-accent);font-weight:800}
 @media(max-width:560px){#dashboard nav{margin-inline:0;border-radius:var(--sc-radius-lg)}#dashboard nav a{padding:0 13px}}
 @media(prefers-reduced-transparency:reduce){#dashboard nav,.bar-now{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}header.app-bar{background:var(--bg)}}
 /* Surfaces: a pane is a card; anything inside a pane is a flat inset. */
-#dashboard>section,#login,.invite{border:var(--hair);border-radius:var(--r-lg);background-color:var(--card);padding:clamp(16px,2.6vw,26px);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 5%,transparent) inset,0 18px 40px var(--shadow)}
+#dashboard>section,#login,.invite{border:var(--hair);border-radius:var(--r-lg);background-color:var(--card);padding:clamp(var(--sc-space-lg),2.6vw,26px);box-shadow:0 1px 0 color-mix(in srgb,var(--text) 5%,transparent) inset,0 18px 40px var(--shadow)}
 #dashboard>#queuePanel{border-top:var(--hair)}
 #dashboard>#homePanel{display:grid;gap:14px;padding:0;border:0;background:transparent;box-shadow:none}
 #dashboard>section section,#dashboard>section section section,#queuePanel .contribute,#queuePanel #uploadCard,#queuePanel #linkAcquisition,#findPanel .find-source,#findPanel #findEmpty,.transfer-journey,.preference-map,#advancedPanel .settings-scope-list,#queuePanel .queue-transfer-summary{border:var(--hair);border-radius:var(--r-md);background:var(--input);box-shadow:none}
@@ -704,8 +720,9 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #advancedPanel .settings-jump-links a[aria-current="true"]{border-color:var(--accent);font-weight:700}
 #advancedPanel .settings-jump .settings-jump-select{display:none}
 #advancedPanel .settings-jump-links a[hidden],#advancedPanel .sc-filtered,#advancedPanel .sc-pane-off{display:none!important}
-@media(max-width:760px){#advancedPanel{grid-template-columns:minmax(0,1fr)}#advancedPanel>*,#advancedPanel>.settings-jump{grid-column:1}#advancedPanel>.settings-jump{grid-row:auto;position:static}#advancedPanel .settings-jump-links{display:none}#advancedPanel .settings-jump label.settings-jump-select,#advancedPanel .settings-jump select.settings-jump-select{display:block}#advancedPanel .settings-jump select.settings-jump-select{min-height:44px}}
+@media(max-width:760px){#advancedPanel{grid-template-columns:minmax(0,1fr)}#advancedPanel>*,#advancedPanel>.settings-jump{grid-column:1}#advancedPanel>.settings-jump{grid-row:auto;position:static}#advancedPanel .settings-jump-links{display:none}#advancedPanel .settings-jump label.settings-jump-select,#advancedPanel .settings-jump select.settings-jump-select{display:block}#advancedPanel .settings-jump input,#advancedPanel .settings-jump select.settings-jump-select{min-height:44px}}
 #advancedPanel [id^="settings-"],#advancedPanel #hostFolders,#advancedPanel #hostMaintenance,#advancedPanel #hostTransfer,#advancedPanel #hostLocalSettings,#advancedPanel #roomAccessPanel,#advancedPanel #hostReceiversPanel,#advancedPanel #magnetSettingsPanel,#advancedPanel #settingsYou{scroll-margin-top:72px}
+#advancedPanel #hostFolders,#advancedPanel #hostFolderBrowser{overflow-wrap:anywhere}
 #hostLocalSettings ul{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px var(--sc-space-xl)}
 /* Inline first paint and readiness fade; no external asset or forced minimum. */
 #scBoot[hidden]{display:none}
@@ -721,6 +738,7 @@ html.sc-boot #scBoot{visibility:visible}
 @media(prefers-reduced-motion:reduce){#scBoot.sc-boot-fade{transition:none}}
 """
 
+CSS += portal_page_responsive_css.CSS
 # Phone widths (#3442): every control in the room's main views is at least a
 # 44 px touch target. Links keep their look; only their hit area grows.
 CSS += r"""
@@ -776,7 +794,7 @@ CSS += r"""
 #appBar .brand .site-mark svg{width:34px;height:34px}
 #appBar .brand h1{font-size:1.35rem}
 #appBar .brand .sc-version{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
-#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:44px;max-width:12rem;min-height:44px;padding:4px 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
+#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:44px;max-width:12rem;min-height:44px;padding:var(--sc-space-xs) 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
 /* issue 3987: small top-right control; a downloaded update glows orange (--warn). */
 #appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 1px var(--warn),0 0 10px color-mix(in srgb,var(--warn) 45%,transparent);animation:scUpdateGlow 2.4s ease-in-out infinite alternate}
 @keyframes scUpdateGlow{from{box-shadow:0 0 0 1px var(--warn),0 0 4px color-mix(in srgb,var(--warn) 25%,transparent)}to{box-shadow:0 0 0 1px var(--warn),0 0 14px color-mix(in srgb,var(--warn) 60%,transparent)}}
@@ -794,7 +812,7 @@ CSS += r"""
   #appBar:has(#updateBtn:not([hidden])) .bar-now{display:none}
 }
 #queuePanel #queue{gap:0;border-block:var(--hair)}
-#queuePanel #queue>.queue-item{padding:8px 4px;gap:6px;border:0;border-bottom:var(--hair);border-radius:0;background:transparent}
+#queuePanel #queue>.queue-item{padding:var(--sc-space-sm) var(--sc-space-xs);gap:6px;border:0;border-bottom:var(--hair);border-radius:0;background:transparent}
 #queuePanel #queue>.queue-item:first-child{border-top:0}
 #queuePanel #queue>.queue-item:last-child{border-bottom:0}
 #queuePanel #queue>.queue-item.now,#queuePanel #queue>.queue-item[aria-current="true"]{border-left:3px solid var(--accent);padding-left:10px;background:color-mix(in srgb,var(--accent) 7%,transparent)}
@@ -803,10 +821,10 @@ CSS += r"""
 #queuePanel [data-queue-id] .queue-select{grid-row:1/3}
 #queuePanel [data-queue-id] .muted{line-height:1.4}
 #queuePanel #queue>.queue-item:not(.pinned) .queue-actions{padding:0 0 0 44px;gap:3px}
-#queuePanel .queue-actions button{padding:4px 8px;font-size:.76rem}
+#queuePanel .queue-actions button{padding:var(--sc-space-xs) var(--sc-space-sm);font-size:.76rem}
 #queuePanel .queue-actions button[data-queue-action="remove"]{margin-left:0}
 #queuePanel .queue-actions button[data-queue-action="play"]{background:transparent;color:var(--accent);border:1px solid var(--line)}
-#queuePanel .queue-toolbar{gap:4px}
+#queuePanel .queue-toolbar{gap:var(--sc-space-xs)}
 #queuePanel #queueSelectionCount{flex:0 1 auto}
 #queuePanel{container-type:inline-size;container-name:queue-pane}
 @container queue-pane (min-width:650px){
@@ -840,3 +858,7 @@ CSS += r"""
 from portal_page_live_css import LIVE_CSS  # noqa: E402
 
 CSS += LIVE_CSS
+
+from portal_page_finish_css import CSS as FINISH_CSS  # noqa: E402
+
+CSS += FINISH_CSS

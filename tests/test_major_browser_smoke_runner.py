@@ -105,6 +105,7 @@ class _Run:
             out = " M src/portal.py\n" if self.dirty else ""
         else:
             self.pytest_env = kwargs["env"]
+            self.pytest_command = command
             junit = Path(next(a for a in command if a.startswith("--junitxml="))[len("--junitxml="):])
             junit.write_text(f'<testsuite tests="{self.tests}" failures="0" errors="0" '
                              f'skipped="{self.skipped}"/>', encoding="utf-8")
@@ -195,3 +196,147 @@ def test_stale_report_is_removed_before_pytest(monkeypatch, tmp_path, capsys):
 def test_invalid_counters_fail_even_without_xml():
     assert not smoke.verdict(0, smoke.Counts(1, -1, 0, 0))[0]
     assert not smoke.verdict(0, smoke.Counts(1, 0, 2, 0))[0]
+
+
+def test_shards_partition_every_gate_file_exactly_once():
+    files = smoke.gate_files()
+    shards = [smoke.shard_files(i) for i in range(1, smoke.BROWSER_SHARDS + 1)]
+    assert sorted(file for shard in shards for file in shard) == sorted(files)
+    assert all(shards)
+    assert max(map(len, shards)) - min(map(len, shards)) <= 1
+    with pytest.raises(ValueError):
+        smoke.shard_files(0)
+
+
+def test_shard_success_is_not_release_sign_off(monkeypatch, tmp_path, capsys):
+    assert _main(monkeypatch, tmp_path, _Run(), ("--shard", "1")) == 0
+    out = capsys.readouterr().out
+    assert f"SHARD 1/{smoke.BROWSER_SHARDS} OK" in out and "not release sign-off" in out and " PASS " not in out
+
+
+def _shard_evidence(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    files = [f"tests/test_example_{i}.py" for i in range(9)]
+    monkeypatch.setattr(smoke, "gate_files", lambda: files)
+    sha = "a" * 40
+    root = tmp_path / "pieces"
+    root.mkdir()
+    for i in range(1, smoke.BROWSER_SHARDS + 1):
+        shard = smoke.shard_files(i)
+        folder = root / f"browser-piece-{sha}.2.{i}"
+        folder.mkdir()
+        suite = ET.Element("testsuite", tests=str(len(shard)), failures="0", errors="0", skipped="0")
+        for file in shard:
+            ET.SubElement(suite, "testcase", classname=Path(file).stem, name="test_case")
+        ET.ElementTree(suite).write(folder / "browser-journeys.xml")
+    return root, sha
+
+
+def test_merge_exact_shards_preserves_every_case(tmp_path, monkeypatch):
+    root, sha = _shard_evidence(tmp_path, monkeypatch)
+    output = tmp_path / "combined.xml"
+    assert smoke.merge_shards(root, output, sha, "2") == smoke.Counts(9, 0, 0, 0)
+    assert smoke.verdict(0, smoke.parse_junit(output))[0]
+
+
+@pytest.mark.parametrize("defect", ["missing", "wrong-attempt", "duplicate", "omitted", "false-green", "empty"])
+def test_merge_refuses_incomplete_or_inconsistent_evidence(tmp_path, monkeypatch, defect):
+    import xml.etree.ElementTree as ET
+    import shutil
+
+    root, sha = _shard_evidence(tmp_path, monkeypatch)
+    folder = root / f"browser-piece-{sha}.2.1"
+    report = folder / "browser-journeys.xml"
+    if defect == "missing":
+        shutil.rmtree(folder)
+    elif defect == "wrong-attempt":
+        folder.rename(root / f"browser-piece-{sha}.1.1")
+    else:
+        suite = ET.parse(report).getroot()
+        cases = list(suite)
+        if defect == "duplicate":
+            suite.append(cases[0])
+            suite.set("tests", str(len(suite)))
+        elif defect == "omitted":
+            suite.remove(cases[0])
+            suite.set("tests", str(len(suite)))
+        elif defect == "false-green":
+            ET.SubElement(cases[0], "failure")
+        else:
+            suite.clear()
+        ET.ElementTree(suite).write(report)
+    with pytest.raises((ValueError, KeyError)):
+        smoke.merge_shards(root, tmp_path / "combined.xml", sha, "2")
+
+
+def test_merge_preserves_red_evidence_and_refuses_signoff(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    root, sha = _shard_evidence(tmp_path, monkeypatch)
+    report = root / f"browser-piece-{sha}.2.1" / "browser-journeys.xml"
+    suite = ET.parse(report).getroot()
+    ET.SubElement(suite[0], "skipped")
+    suite.set("skipped", "1")
+    ET.ElementTree(suite).write(report)
+    output = tmp_path / "combined.xml"
+    counts = smoke.merge_shards(root, output, sha, "2")
+    assert counts == smoke.Counts(9, 0, 0, 1)
+    assert not smoke.verdict(0, counts)[0]
+
+
+def test_weighted_browser_shards_balance_longest_files_first(monkeypatch):
+    import json
+
+    files = [f"tests/test_example_{i}.py" for i in range(8)]
+    costs = dict(zip(files, [90, 80, 70, 60, 60, 50, 40, 30]))
+    monkeypatch.setattr(smoke, "gate_files", lambda: files)
+    monkeypatch.delenv("SMOOTHCAST_BROWSER_WEIGHTS", raising=False)
+    unweighted = [sum(costs[file] for file in smoke.shard_files(i, count=4)) for i in range(1, 5)]
+    monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS",
+                       json.dumps({Path(file).stem: value for file, value in costs.items()}))
+    groups = [smoke.shard_files(i, count=4) for i in range(1, 5)]
+    assert sorted(file for group in groups for file in group) == sorted(files)
+    assert max(sum(costs[file] for file in group) for group in groups) < max(unweighted)
+    assert groups == [smoke.shard_files(i, count=4) for i in range(1, 5)]
+
+
+def test_timing_history_is_optional_and_bounded(monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_BROWSER_WEIGHTS", '{"test_missing":100,"test_bad":NaN}')
+    assert smoke.shard_files(1) == smoke.gate_files()[::smoke.BROWSER_SHARDS]
+    assert smoke.timing_weights('{"test_a":1.5,"test_b":-1,"test_c":true,"test_d":1e99}') == {"test_a":1.5}
+    assert smoke.timing_weights("invalid") == {}
+    assert smoke.timing_weights(" " * 16385) == {}
+
+
+def test_timing_export_includes_red_costs_but_excludes_skipped_modules(tmp_path):
+    import json
+
+    report = tmp_path / "combined.xml"
+    report.write_text('<testsuite tests="3" failures="1" errors="0" skipped="1">'
+                      '<testcase classname="tests.test_green" name="test_ok" time="12.5"/>'
+                      '<testcase classname="tests.test_red" name="test_bad" time="0.1"><failure/></testcase>'
+                      '<testcase classname="tests.test_skip" name="test_skip" time="0"><skipped/></testcase>'
+                      '</testsuite>', encoding="utf-8")
+    assert json.loads(smoke.export_timings(report)) == {"test_green": 12.5, "test_red": 0.1}
+
+
+@pytest.mark.parametrize("targets, argv, parallel", [
+    (["tests/test_major_browser_journeys_requests.py"], ["--shard", "1"], True),
+    (["tests/test_major_browser_journeys_requests.py", "tests/test_portal_queue_browser.py"],
+     ["--shard", "1"], False),
+    (["tests/test_portal_queue_browser.py"], ["--shard", "1"], False),
+    (["tests/test_major_browser_journeys_requests.py"], [], False),
+])
+def test_only_isolated_request_budget_shard_runs_in_parallel(monkeypatch, tmp_path,
+                                                              targets, argv, parallel):
+    monkeypatch.setattr(smoke, "shard_files", lambda _index: targets)
+    monkeypatch.setattr(smoke, "gate_files", lambda: targets)
+    run = _Run()
+    assert _main(monkeypatch, tmp_path, run, argv) == 0
+    command = run.pytest_command
+    assert command[-len(targets):] == targets
+    if parallel:
+        assert command[-len(targets) - 4:-len(targets)] == ["-n", "4", "--dist", "load"]
+    else:
+        assert "-n" not in command and "--dist" not in command

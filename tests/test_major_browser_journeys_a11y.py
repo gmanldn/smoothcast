@@ -49,7 +49,11 @@ LIB = r"""
     return 0.2126*ch[0] + 0.7152*ch[1] + 0.0722*ch[2]; };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05)/(Math.min(x, y) + 0.05); };
   const shown = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.closest('[hidden],[inert],[aria-hidden=true]'); };
+    if (!(r.width > 0 && r.height > 0) || s.visibility === 'hidden' || el.closest('[hidden],[inert],[aria-hidden=true]')) return false;
+    // Collapsed queue rows keep their subtree laid out inside a clipped 0fr
+    // wrapper while animating opacity to 0; their text is not shown to anyone.
+    for (let e = el; e; e = e.parentElement) if (Number(getComputedStyle(e).opacity) === 0) return false;
+    return true; };
   const disabled = el => Boolean(el.closest('button:disabled,input:disabled,select:disabled,textarea:disabled,fieldset:disabled,[aria-disabled=true]'));
   // Every backdrop the text can sit on: each background layer from the root up, a gradient
   // contributing each stop, so the worst stop decides. An image we cannot read is unknown.
@@ -403,6 +407,15 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
                 page.wait_for_timeout(200)
                 checked = _contrast(page, "body", f"{scheme} {viewport} {panel}", problems, used)
                 assert checked > 5, f"{panel}: only {checked} text runs measured"
+                if panel == "mediaPanel":
+                    # A selected count must keep the selected text/background
+                    # contrast, not lose it to a foreground-colour tint.
+                    for kind in ("Music", "Pictures", "Other", "Video"):
+                        tab = page.locator(f"#mediaTab{kind}")
+                        tab.click()
+                        assert tab.get_attribute("aria-selected") == "true"
+                        assert _contrast(page, f"#mediaTab{kind}",
+                                         f"{scheme} {viewport} selected {kind}", problems, used) >= 2
 
             # Populated and pressed states: Find groups with seed text, a pressed chip, status text.
             ann.open("findPanel")
@@ -441,6 +454,7 @@ def test_room_dialogs_take_focus_meet_contrast_and_return_focus_on_escape(scheme
             _lib(page)
             problems: list[str] = []
             used: set[str] = set()
+            page.locator("#npFine > summary").click()
             openers = {"subtitlesOpen": "subtitlesDialog", "pictureOpen": "pictureDialog"}
             for opener, dialog in openers.items():
                 button = page.locator(f"#{opener}")
@@ -471,5 +485,25 @@ def test_room_dialogs_take_focus_meet_contrast_and_return_focus_on_escape(scheme
 
             assert not problems, "\n".join(problems)
             ann.assert_clean()
+    finally:
+        room.close()
+
+
+def test_live_desktop_uses_workspace_and_keeps_title_compact():
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", (1760, 900))
+            guest.open("homePanel")
+            page = guest.page
+            main_width = page.locator("main").bounding_box()["width"]
+            assert main_width >= 0.90 * 1760
+            assert page.locator("#title").evaluate(
+                "el => parseFloat(getComputedStyle(el).fontSize)") <= 24
+            guest.open("queuePanel")
+            # Owner now requires every pane to occupy the same workspace.
+            assert abs(page.locator("main").bounding_box()["width"] - main_width) <= 2
+            assert page.locator("#queuePanel").bounding_box()["width"] >= 0.90 * 1760
+            guest.assert_clean()
     finally:
         room.close()

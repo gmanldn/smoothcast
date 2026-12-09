@@ -155,3 +155,82 @@ def test_stalled_login_returns_to_usable_join_form(autojoin):
             browser.close()
     finally:
         rig.close()
+
+
+def test_confirmed_host_version_advances_in_place_without_reload():
+    """Drive actual page code with controlled update API responses, not real hardware."""
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    from portal import page_build, CLIENT_SCHEMA
+    identity = {"version": "2.6.511", "revision": "a" * 40,
+                "label": "v2.6.511", "applied": False}
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+
+            def update(route):
+                route.fulfill(json={"ok": True, "state": "current", "can_start": False,
+                                    "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                                    "display_identity": dict(identity)})
+
+            page.route("**/api/update", update)
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Version regression")
+            page.locator("#loginForm button").click()
+            expect(page.locator("#dashboard")).to_be_visible()
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(page.locator("#scVersion")).to_have_text("v2.6.511", timeout=20000)
+            page.evaluate("window.__versionRegressionDocument = 'same document'")
+            identity.update(version="2.6.529", revision="b" * 40,
+                            label="v2.6.529", applied=True)
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            expect(page.locator("#scVersion")).to_have_text("v2.6.529", timeout=20000)
+            expect(page.locator("#scVersion")).to_have_attribute("aria-label", "Host version v2.6.529")
+            assert page.evaluate("window.__versionRegressionDocument") == "same document"
+            assert not errors, errors
+            context.close()
+            browser.close()
+    finally:
+        rig.close()
+
+
+def test_relaunch_refreshes_existing_tab_without_opening_another(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    import browser_single_open as lease
+
+    marker = tmp_path / "browser-open.json"
+    monkeypatch.setattr(lease, "marker_path", lambda: marker)
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(service_workers="block")
+            opened = []
+            def open_tab(url):
+                page = context.new_page()
+                opened.append(page)
+                page.goto(url, wait_until="domcontentloaded")
+                return True
+            guard = lease.single_open(open_tab, marker=marker, env={})
+            assert guard(origin + "/")
+            page = opened[0]
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_tab')")
+            page.evaluate("window.scLauncherTestSentinel = true")
+            assert guard(origin + "/")
+            page.wait_for_function("() => !window.scLauncherTestSentinel", timeout=20000)
+            assert len(context.pages) == 1 and len(opened) == 1
+            page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_refresh')")
+            browser.close()
+    finally:
+        rig.close()

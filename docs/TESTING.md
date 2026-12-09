@@ -1,37 +1,34 @@
 # Testing SmoothCast
 
-## Optional manual validation
+## Current workflow
 
-Ticket code is integrated through automatically completed PRs targeting
-`develop`; agents do not push directly to it. The push-triggered `Develop
-regression gate` runs the exact-SHA Linux, macOS and Windows test matrix plus
-Windows artifact qualification. Its `Exact-SHA regression verdict` job is the
-authoritative software gate; optional local tests do not replace it. The
-separate `Verify SmoothCast` workflow is manually dispatched and diagnostic.
-An untested, pending or failed commit must be labelled **unverified** or
-**failed**, never green. See [exact-head regression diagnostic](CI_HEAD_VERDICT.md).
-
-When validation is requested, use targeted headless checks first:
+Ticket source is submitted in a private `sc/issue-N-*` branch and PR to
+`develop`. Only the serial coordinator allocates the source-bound PATCH and
+merges. The cheap per-push checks are not the full hosted qualification:
+`qualify-test.yml` serially runs full regressions, Verify and browser journeys
+against an immutable exact SHA; CI alone advances `test`. Owner-only main.
+See [release flow](RELEASE_FLOW.md) and #4787 for the 2.7 freeze.
 
 ```sh
 python3 -m compileall -q src scripts setup tests
-python3 -m py_compile smoothcast
-ruff check src scripts setup tests smoothcast setup.py
+ruff check src scripts setup tests
 mypy
 python3 -m pytest -q tests/test_relevant_feature.py
-# Optional large/manual verification run:
+# Explicit full headless suite, within host resource limits:
 python3 -m pytest -q tests -n auto
 ```
 
-`python3 scripts/agent.py ship --skip-checks` publishes the ticket branch and
-requests automatic PR merge with optional local checks marked unverified;
-plain `ship` retains optional affected checks. PATCH and changelog bookkeeping
-runs on the private ticket branch before PR integration. PATCH allocation
-failure alone falls back to the unchanged valid version and does not block
-source integration.
-Never open or focus the real GUI, control a television, or treat green
-automated tests as physical-device qualification. See
-[agent testing safety](agents/testing.md).
+Use targeted headless checks; record unrun checks UNVERIFIED.
+`agent.py ship --skip-checks` does not waive identity, lease or integration
+guards. Never launch the real app, access live media or control real receivers.
+The normal runtime is GTK-free. References to retired GTK tooling below are
+historical test-development context, not launch instructions.
+
+Local batch certification reuses positive dependency-keyed evidence (#4790,
+#4935); partially completed, skipped or ambiguous results are not reusable
+passes. Hosted strict 2.7 qualification still runs its mandatory suites and
+requires exact-run evidence; never substitute cached booleans. See
+[agent safety](agents/testing.md).
 
 ## Google Cast protocol fake
 
@@ -132,21 +129,13 @@ importable rather than the CI flag: where PyGObject loads, the skip is disabled,
 install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
 import in its own step, so a machine without GTK can never silently report GTK tests as passed.
 
-## Optional isolated public GTK lane
+## No GTK lane
 
 The required hosted regression suite uses Python 3.13 without PyGObject on
-Linux, macOS and Windows. The optional full GTK lane is disabled by default.
-Enable it only with a dedicated, disposable, isolated public CI worker carrying
-the `smoothcast-public-isolated` label. Never register a
-private development runner with this public repository, or share its host
-account, credentials, home directory or caches. Event filters alone are not
-a security boundary.
-
-The repository variable `SELFHOSTED_GTK=1` enables the additional lane. Once
-enabled its failure fails the exact-SHA verdict. Public customers do not need
-private infrastructure to build, test or use SmoothCast. Private reviewed
-native verification may provide early feedback but cannot qualify a public
-deployment; the hosted Linux, macOS and Windows verdict remains authoritative.
+Linux, macOS and Windows, and asserts `gi` is absent. There is no isolated GTK
+lane, private runner or `SELFHOSTED_GTK` variable (removed with #3813). Public
+customers do not need private infrastructure to build, test or use SmoothCast;
+the hosted Linux, macOS and Windows verdict is authoritative.
 
 ## Per-feature test notes
 
@@ -257,3 +246,34 @@ deferred-closure receipt that names one without a platform can never close. Name
 failed, errored or skipped case still refuses, and the error says which. That job runs
 `major_browser_smoke.py` on hosted Ubuntu with Chromium, never gates promotion and
 never disqualifies the run. Portable selectors still need all three platforms.
+
+## Live-node verification and host constraints
+
+**Verified facts — do not re-investigate:**
+
+- The every-30 s self-update only **stages**: its journal says *"boot service owns restart
+  authority; disable it for maintenance. No update applied."* The gate
+  (`setup/auto_update.py:decide_flip`) returns `wait` for a running primary (#1973/#2438) and
+  applies a `restart_scope=="none"` candidate with no process action (#1976), so staging a
+  develop build never drops a live stream.
+- Promotion CI (qualify, regressions, browser journeys) runs on **GitHub-hosted** runners, not
+  here; the self-hosted runner serves the private `gmanldn/smoothcast-runner` repo only.
+
+**Confirm a clean session:** `systemctl --user show smoothcast-core -p NRestarts -p
+ActiveEnterTimestamp` and `journalctl --user -u smoothcast-core --since <start>` — a clean run
+adds no `smoothcast-core` restart.
+
+**Known gap (owner-level):** `earlyoom` here is `--prefer ^(python3|...)$` and the node runs as
+`python3` (`oom_score_adj=200`), so heavy local load under memory pressure can get it killed
+and drop the stream; keep local load minimal until the core is excluded from `earlyoom`.
+
+
+## Fake receiver test harness
+
+**Fake receivers (#278):** `tests/fake_receivers.py` provides `FakeDlnaRenderer`
+(loopback HTTP/SOAP; `allow_loopback()`) and `FakeCast` (POSIX `catt` stand-in).
+Clock: `advance(seconds)`; script `fail`/`drop`/`go_offline`/`delay`; inspect
+`calls`. Six DLNA profiles and loopback-only `fetch_media()` cover token media.
+SSDP discovery uses loopback; CLI: `python3 tests/fake_receivers.py --help`. See
+the [profile guide](fake_receivers.md); device testing remains required.
+

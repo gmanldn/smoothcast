@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 import math
 from typing import Literal
 
-from upgrade_plan import _MESSAGES as _MESH_MESSAGES, Admission, _valid_sha
+from upgrade_contract import _MESSAGES as _MESH_MESSAGES, Admission, _valid_sha
 
 _MESSAGES = {
     **_MESH_MESSAGES,

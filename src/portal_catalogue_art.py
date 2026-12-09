@@ -1,0 +1,195 @@
+"""Exact public catalogue artwork for external playback; never fetch a stream.
+
+Uses the existing title-lookup consent and pinned catalogue HTTPS transport.
+Images are from narrowly validated catalogue CDN paths, not receiver URLs.
+Positive results are private, bounded and reusable across restarts.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+import hashlib
+import json
+import os
+import re
+import time
+from urllib.parse import urlencode, urlsplit
+
+import catalogue_https
+import portal_cover
+
+
+def _normal(value):
+    return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
+
+
+def image_url(value):
+    """Allow only public image paths emitted by the two catalogue providers."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.query or parts.fragment:
+        return None
+    if (re.fullmatch(r"is[1-5]-ssl\.mzstatic\.com", parts.netloc)
+            and re.fullmatch(r"/image/thumb/(?:[A-Za-z0-9_-]+/){2,12}[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png)/\d{2,4}x\d{2,4}bb(?:-\d+)?\.jpg", parts.path)
+            and all(part not in {".", ".."} for part in parts.path.split("/"))):
+        return "https://" + parts.netloc + parts.path.rsplit("/", 1)[0] + "/600x600bb.jpg"
+    if (parts.netloc == "static.tvmaze.com"
+            and re.fullmatch(r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/\d{1,10}/\d{1,12}\.jpg", parts.path)):
+        return value
+    return None
+
+
+def catalogue_url(query, fetch, cancelled):
+    """Exact film/year or unique series/episode only; never first result guesses."""
+    kind, name, first, second = query
+    if cancelled():
+        return None
+    if kind == "film":
+        rows = fetch("https://itunes.apple.com/search?" + urlencode(
+            {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
+        rows = rows.get("results") if isinstance(rows, dict) else None
+        if not isinstance(rows, list):
+            return None
+        matches = [r for r in rows[:50] if isinstance(r, dict)
+                   and r.get("kind") == "feature-movie"
+                   and _normal(r.get("trackName")) == _normal(name)
+                   and isinstance(r.get("releaseDate"), str)
+                   and r["releaseDate"][:4] == str(first)]
+        # A conflicting artwork identity is ambiguous even if runtimes agree.
+        urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
+                      if (url := image_url(r.get(field)))), None) for r in matches}
+        return next(iter(urls)) if len(urls) == 1 else None
+    if kind != "episode":
+        return None
+    qualified = re.fullmatch(r"(.+) \(((?:19[2-9]|20[0-4])\d)\)", name)
+    show_name = qualified[1] if qualified else name
+    rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": show_name}))
+    if not isinstance(rows, list):
+        return None
+    shows = [r["show"] for r in rows[:50] if isinstance(r, dict)
+             and isinstance(r.get("show"), dict)
+             and _normal(r["show"].get("name")) == _normal(show_name)
+             and type(r["show"].get("id")) is int and 0 < r["show"]["id"] <= 999999999
+             and (not qualified or str(r["show"].get("premiered", ""))[:4] == qualified[2])]
+    if len(shows) != 1 or cancelled():
+        return None
+    show = shows[0]
+    episode = fetch(f"https://api.tvmaze.com/shows/{show['id']}/episodebynumber?"
+                    + urlencode({"season": first, "number": second}))
+    if not isinstance(episode, dict) or episode.get("season") != first or episode.get("number") != second:
+        return None
+    for entry in (episode, show):
+        image = entry.get("image")
+        if isinstance(image, dict):
+            url = image_url(image.get("original")) or image_url(image.get("medium"))
+            if url:
+                return url
+    return None
+
+
+def _image_variants(url):
+    """Retry only a smaller rendition of the very same qualified Apple image."""
+    yield url
+    if url.endswith("/600x600bb.jpg") and image_url(url) == url:
+        yield url.rsplit("/", 1)[0] + "/100x100bb.jpg"
+
+
+def _approved_image_variant(url):
+    canonical = image_url(url)
+    return canonical is not None and url in _image_variants(canonical)
+
+
+def _pinned_image(url, cancelled, deadline):
+    """No redirect, proxy, arbitrary DNS target or unbounded image response."""
+    if not _approved_image_variant(url):
+        return None
+    parts = urlsplit(url)
+    conn = catalogue_https._PinnedHTTPS(parts.netloc, deadline, cancelled)
+    try:
+        conn.connect()
+        sock = conn.sock
+        sock.settimeout(catalogue_https._remaining(deadline, cancelled))
+        conn.request("GET", parts.path, headers={"Accept": "image/jpeg,image/png",
+                     "Accept-Encoding": "identity", "User-Agent": catalogue_https.USER_AGENT,
+                     "Connection": "close"})
+        with conn.getresponse() as response:
+            if (response.status != 200
+                    or response.getheader("Content-Encoding", "identity").lower() != "identity"):
+                return None
+            limit = portal_cover.MAX_ART_BYTES
+            length = response.getheader("Content-Length")
+            if length is not None and (not re.fullmatch(r"\d{1,10}", length) or int(length) > limit):
+                return None
+            data = bytearray()
+            while len(data) <= limit:
+                sock.settimeout(catalogue_https._remaining(deadline, cancelled))
+                block = response.read1(min(65536, limit + 1 - len(data)))
+                if not block:
+                    break
+                data.extend(block)
+            return bytes(data) if len(data) <= limit and not cancelled() else None
+    finally:
+        conn.close()
+
+
+@lru_cache(maxsize=1)
+def _cache():
+    import paths
+    from portal_cover_cache import PreparedCoverCache
+    return PreparedCoverCache(paths.cache_dir() / "catalogue-art")
+
+
+def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=None):
+    """Run on the existing network lane, with a 12-second total budget."""
+    if cancelled() or not query or query[0] not in {"film", "episode"}:
+        return None
+    cache = cache if cache is not None else _cache()
+    key = hashlib.sha256(repr((1, query)).encode("utf-8")).hexdigest()
+    target = cache.root / (key + ".art")
+    hit = None if cache.root.is_symlink() else portal_cover._read(target)
+    if hit is not None:
+        return hit if not cancelled() else None
+    try:
+        from link_acquisition import _archive_fetch
+        verified = getattr(provider, "_read_only_verified", None)
+        curl = getattr(provider, "archive_curl", None)
+        isolated = bool(callable(verified) and verified("curl", curl))
+        if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+            return None
+        deadline = time.monotonic() + 12
+        def get(url):
+            catalogue_https.endpoint(url)
+            end = min(deadline, time.monotonic() + 4)
+            if cancelled() or time.monotonic() >= end:
+                return None
+            if isolated:
+                return json.loads(_archive_fetch(provider.launcher, curl, url,
+                                  catalogue_https.MAX_BYTES, cancelled, end))
+            return catalogue_https.fetch_json(url, cancelled, end)
+        def image(url):
+            if not _approved_image_variant(url) or cancelled() or time.monotonic() >= deadline:
+                return None
+            if isolated:
+                return _archive_fetch(provider.launcher, curl, url,
+                                      portal_cover.MAX_ART_BYTES, cancelled, deadline)
+            return _pinned_image(url, cancelled, deadline)
+        url = catalogue_url(query, fetch or get, cancelled)
+        if not url or cancelled():
+            return None
+        for variant in _image_variants(url):
+            if cancelled() or time.monotonic() >= deadline:
+                return None
+            try:
+                data = (fetch_image or image)(variant)
+            except Exception:  # noqa: BLE001 - one failed rendition need not prevent fallback
+                continue
+            mime = portal_cover._sniff(data) if isinstance(data, bytes) and len(data) <= portal_cover.MAX_ART_BYTES else None
+            if mime and not cancelled():
+                cache._save(target, data)
+                return portal_cover.Art(data, mime) if not cancelled() else None
+        return None
+    except Exception:  # noqa: BLE001 - optional metadata must never interrupt playback
+        return None

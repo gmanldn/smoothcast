@@ -35,6 +35,23 @@ SOURCES = {
     "ngosang-best": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt", 2.0),
     "ngosang-all": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt", 1.0),
 }
+# Release bootstrap reviewed 2026-12-05 against both published feeds above.
+# These are historical list observations, never local reachability or seed counts.
+BOOTSTRAP_OBSERVED_AT = 1796428800
+BOOTSTRAP_TRACKERS = (
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "udp://tracker.corpscorp.online:80/announce",
+    "udp://tracker.ducks.party:1984/announce",
+    "udp://tracker-udp.gbitt.info:80/announce",
+    "http://bt1.archive.org:6969/announce",
+    "http://bt2.archive.org:6969/announce",
+    "https://1.tracker.eu.org/announce",
+    "https://tracker.vectahosting.eu/announce",
+)
 _MAX_WEIGHT = sum(w for _, w in SOURCES.values())
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z", re.ASCII)
 _PATH = re.compile(r"/[A-Za-z0-9._/-]{0,64}\Z", re.ASCII)
@@ -154,6 +171,29 @@ class Book:
         elapsed = now - row["last_failure"]
         return elapsed < 0 or elapsed >= delay  # a clock reset never mutes a tracker forever
 
+    def bootstrap(self) -> None:
+        """Install release observations once, without claiming a successful refresh."""
+        data = self.store.read()
+        if data.get("enabled", True) is not True or "trackers" in data:
+            return
+        now = self.clock()
+
+        def update(latest):
+            # Recheck inside Store's transaction: a concurrent refresh or owner
+            # opt-out must not be overwritten by release defaults.
+            if latest.get("enabled", True) is not True or "trackers" in latest:
+                return
+            observed = min(now, BOOTSTRAP_OBSERVED_AT)
+            rows = {}
+            for url in BOOTSTRAP_TRACKERS[:MAX_BOOK]:
+                if canonical(url) == url:
+                    row = _entry(None)
+                    row["first_seen"] = row["last_seen"] = observed
+                    rows[url] = row
+            latest["trackers"] = rows
+
+        self.store.update(update)
+
     def ranked(self) -> list[tuple[str, float]]:
         now = self.clock()
         rows = self._rows(self.store.read())
@@ -163,6 +203,7 @@ class Book:
     def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int = MAX_ACTIVE,
                 schemes=("http", "https", "udp")) -> list[str]:
         """Owner-entered trackers first, then the best harvested ones in priority order."""
+        self.bootstrap()
         result: list[str] = []
         for url in owner:
             if url not in result:
@@ -256,12 +297,19 @@ class Book:
         self.store.update(update)
 
     def snapshot(self) -> dict:
+        self.bootstrap()
         data = self.store.read()
-        ranked = self.ranked()
+        rows = self._rows(data)
+        now = self.clock()
+        ranked = [(u, round(score(row, now), 2)) for u, row in
+                  sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))][:MAX_BOOK]
         return {"enabled": data.get("enabled", True) is True, "count": len(ranked),
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
-                "top": [{"url": u, "score": s} for u, s in ranked[:10]]}
+                "top": [{"url": u, "score": s} for u, s in ranked[:10]],
+                "entries": [{"url": u, "score": s, "ready": self.ready(rows[u], now),
+                             "last_seen": rows[u]["last_seen"]}
+                            for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
 def refresh(fetch, book: Book | None = None) -> int:

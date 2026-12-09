@@ -8,7 +8,7 @@ import hashlib
 from http.client import HTTPConnection
 import json
 import math
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import os
 import platform
 import random
@@ -30,6 +30,7 @@ except ImportError:  # resource is not available on Windows.
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import transfer_metrics
+from http_listener import ThreadingHTTPServer
 
 SIZES = {"64k": 64 * 1024, "2m": 2 * 1024**2, "64m": 64 * 1024**2,
          "1g": 1024**3}
@@ -299,6 +300,16 @@ def _disk_backed_upload(data_path: Path) -> dict:
                            *([f"upload files remained after cleanup: {leftovers}"] if leftovers else [])]}
 
 
+def _publish_benchmark_segment(path: Path, payload: bytes) -> None:
+    """Model FFmpeg's temp-file publication: never expose an incomplete segment."""
+    pending = path.with_suffix(path.suffix + ".tmp")
+    try:
+        pending.write_bytes(payload)
+        os.replace(pending, path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                        player_buffer_s: float, inject_player_stall_ms: float,
                        inject_slow_producer_ms: float = 0.0) -> dict:
@@ -332,6 +343,8 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
     reservations = []
     instance = None
     serve_thread = None
+    producer = None
+    producer_stop = Event()
     original_root = hls_server.ROOT
     with tempfile.TemporaryDirectory(prefix="smoothcast-active-hls-") as directory:
         root = Path(directory)
@@ -344,14 +357,12 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         "#EXT-X-MEDIA-SEQUENCE:0"]
             segment_names = [f"segment-{token}-{index:05d}.ts"
                              for index in range(HLS_SEGMENT_COUNT)]
-            producer_stop = Event()
-
             def produce() -> None:
                 for index, name in enumerate(segment_names):
                     if inject_slow_producer_ms and index and producer_stop.wait(
                             inject_slow_producer_ms / 1000):
                         return
-                    (hls_root / name).write_bytes(segment_payload)
+                    _publish_benchmark_segment(hls_root / name, segment_payload)
 
             for name in segment_names:
                 playlist.extend((f"#EXTINF:{HLS_SEGMENT_SECONDS:.1f},", name))
@@ -436,6 +447,8 @@ def _active_hls_upload(data_path: Path, clients: int, seed: int, *,
                         upload_latencies.extend(samples)
         finally:
             producer_stop.set()
+            if producer is not None:
+                producer.join(timeout=5)
             if instance is not None:
                 instance.shutdown()
                 instance.server_close()

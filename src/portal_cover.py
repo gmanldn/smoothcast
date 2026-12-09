@@ -15,12 +15,10 @@ import re
 import secrets
 from threading import Lock
 import time
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    from portal_cover_external import ExternalCover
+from portal_cover_external import MAX_ART_BYTES as MAX_ART_BYTES, Art as Art, ExternalCover, _sniff
 
-MAX_ART_BYTES = 1_572_864
 _STEMS = ("poster", "folder", "cover", "front", "movie", "thumb")
 _EXTS = (".jpg", ".jpeg", ".png")
 _NOISE = re.compile(
@@ -28,11 +26,6 @@ _NOISE = re.compile(
     r"hevc|aac\d*|ac3|dts|remux|proper|repack|extended|unrated)\b.*$", re.I)
 _EPISODE = re.compile(r"\bS(\d{1,3})E(\d{1,3})\b.*$", re.I)
 _YEAR = re.compile(r"[\s.(\[_-]((?:19|20)\d\d)(?=[\s.)\]_-]|$)")
-
-
-class Art(NamedTuple):
-    data: bytes
-    mime: str
 
 
 class Cover(NamedTuple):
@@ -60,13 +53,6 @@ def parse_title(name: str) -> tuple[str, int | None]:
     return (text or str(name))[:120], year
 
 
-def _sniff(data: bytes) -> str | None:
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    return None
-
 
 def _read(path: Path) -> Art | None:
     try:
@@ -80,15 +66,19 @@ def _read(path: Path) -> Art | None:
     return Art(data, mime) if mime else None
 
 
-def find_art(cover: Cover, *, embedded=None) -> Art | None:
-    """Sidecar, embedded audio art or one bounded non-black video still."""
+def find_sidecar(cover: Cover) -> Art | None:
+    """Sidecar precedence is path-specific, so always check it afresh."""
     folder, stem = cover.path.parent, cover.path.stem
     for name in (f"{stem}-poster", stem, *_STEMS):
         for ext in _EXTS:
             art = _read(folder / (name + ext))
             if art is not None:
                 return art
-    # No artwork: decode only once, on the existing bounded cover worker.
+    return None
+
+
+def generate_art(cover: Cover, *, embedded=None) -> Art | None:
+    """One bounded local decode; no sidecar lookup or remote acquisition."""
     # For audio, never decode a motion-video frame; honour the cover setting.
     if cover.audio and not cover.embedded:
         return None
@@ -107,6 +97,11 @@ def find_art(cover: Cover, *, embedded=None) -> Art | None:
     return Art(data, mime) if mime else None
 
 
+def find_art(cover: Cover, *, embedded=None) -> Art | None:
+    """Sidecar, embedded audio art or one bounded non-black video still."""
+    return find_sidecar(cover) or generate_art(cover, embedded=embedded)
+
+
 class CoverBridge:
     """One lazy lookup per published media; HTTP workers see only the opaque token."""
 
@@ -118,12 +113,14 @@ class CoverBridge:
         self._result: tuple[str, Art | None] | None = None
         self._attempts = 0
         self._retry_at = 0.0
+        self._admission_rejected = False
 
     def publish(self, cover: Cover | ExternalCover | None, *, start=None, resolve=None,
                 retry_after: float = 0.0) -> str | None:
         with self._lock:
             if cover == self._cover:
-                if (cover is None or retry_after <= 0 or self._result is None
+                if (cover is None or (retry_after <= 0 and not self._admission_rejected)
+                        or self._result is None
                         or self._result[1] is not None or self._attempts >= 3
                         or time.monotonic() < self._retry_at):
                     return self._token
@@ -134,14 +131,19 @@ class CoverBridge:
             self._cover = cover
             self._token = secrets.token_hex(16) if cover is not None else None
             self._result = None
+            self._admission_rejected = False
             token = self._token
         if cover is not None:
             try:
                 (start or self._start)(lambda: self._lookup(token, cover, resolve))
             except Exception:  # noqa: BLE001 - rejected work must not break status
                 with self._lock:
-                    if token == self._token:
+                    if token == self._token and self._result is None:
                         self._result = (token, None)
+                        self._admission_rejected = True
+                        # A local scheduler refusal is not a completed artwork miss.
+                        # Keep the external policy's longer retry interval intact.
+                        self._retry_at = max(self._retry_at, time.monotonic() + 2.0)
         return token
 
     def _lookup(self, token: str, cover: Cover | ExternalCover, resolve=None) -> None:

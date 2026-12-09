@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import portal_join
 import portal_media
+import portal_local_preview_http
 import portal_screen_page
 import portal_screens
 import portal_routing
@@ -120,7 +121,7 @@ def route(handler, method: str, path: str) -> bool:
             handler._send(200, png, content_type="image/png")
         return True
     if path == "/screen" and method == "GET":
-        handler._send(200, portal_screen_page.screen_page(),
+        handler._send(200, portal_screen_page.screen_page(pin_required=handler.server.pin_required),
                       content_type="text/html; charset=utf-8")
         return True
     if path == "/api/screens" and method in {"GET", "POST"}:
@@ -260,7 +261,7 @@ def _queue_rows(handler) -> list[dict]:
             and isinstance(row.get("id"), str)] if isinstance(rows, list) else []
 
 
-def _resolve(handler, item: str, *, allow_cached: bool = True) -> dict:
+def _resolve(handler, item: str, *, allow_cached: bool = True, cache_result: bool = True) -> dict:
     """Ask the GTK owner for a queue item's path; validate it before use."""
     if allow_cached:
         cached = handler.server.media_paths.get(item)
@@ -271,7 +272,8 @@ def _resolve(handler, item: str, *, allow_cached: bool = True) -> dict:
     if (not isinstance(info, dict) or not isinstance(info.get("path"), str)
             or not info["path"]):
         raise portal_media.MediaError(404, "That item is no longer in the queue")
-    handler.server.media_paths.put(item, info)
+    if cache_result:
+        handler.server.media_paths.put(item, info)
     return info
 
 
@@ -364,10 +366,11 @@ def _remove(handler, screen_id: str) -> None:
 
 
 def _media(handler, item: str, head: bool) -> None:
-    info = _resolve(handler, item)
+    query = _query(handler)
+    local = "preview" in query
+    info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
-    query = _query(handler)
     mode = (query.get("mode") or [""])[0]
     start = 0.0
     try:
@@ -395,6 +398,9 @@ def _media(handler, item: str, head: bool) -> None:
     # short request timeout used for ordinary API calls.
     handler.connection.settimeout(_STREAM_TIMEOUT)
     handler.close_connection = True
+    if local:
+        portal_local_preview_http.serve(handler, info, query, head=head, write_headers=write_headers)
+        return
     with portal_media.stream_slot():
         if mode == "transcode":
             mime = "video/mp4" if kind == "video" else "audio/mp4"

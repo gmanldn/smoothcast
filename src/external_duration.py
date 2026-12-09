@@ -38,6 +38,7 @@ class _Entry:
     result: ExternalDuration | None
     expires: float
     inflight: bool
+    misses: int = 0
 
 
 class DurationResolver:
@@ -45,6 +46,7 @@ class DurationResolver:
 
     def __init__(self, lookup: Lookup, start: Start, *, clock: Clock = time.monotonic,
                  ttl: float = DEFAULT_TTL, negative_ttl: float = DEFAULT_NEGATIVE_TTL,
+                 negative_ttl_max: float | None = None,
                  max_entries: int = DEFAULT_MAX_ENTRIES,
                  max_inflight: int = DEFAULT_MAX_INFLIGHT,
                  generation_aware: bool = False) -> None:
@@ -56,6 +58,8 @@ class DurationResolver:
         self._clock = clock
         self._ttl = max(0.0, float(ttl))
         self._negative_ttl = max(0.0, float(negative_ttl))
+        self._negative_ttl_max = (self._negative_ttl if negative_ttl_max is None else
+                                  max(self._negative_ttl, float(negative_ttl_max)))
         self._max_entries = max(1, int(max_entries))
         self._max_inflight = max(1, int(max_inflight))
         self._lock = threading.Lock()
@@ -73,7 +77,9 @@ class DurationResolver:
             if entry is None or entry.inflight or entry.generation != generation:
                 return None
             if entry.expires <= now:
-                self._entries.pop(identity, None)
+                # Keep expired misses until the next attempt to retain backoff.
+                if entry.result is not None:
+                    self._entries.pop(identity, None)
                 return None
             return entry.result
 
@@ -95,9 +101,10 @@ class DurationResolver:
             key = (identity, generation)
             if key in self._running or len(self._running) >= min(self._max_inflight, self._max_entries):
                 return False
+            misses = entry.misses if entry is not None and entry.generation == generation else 0
             self._running.add(key)
             self._entries[identity] = _Entry(generation=generation, result=None,
-                                             expires=now + self._ttl, inflight=True)
+                                             expires=now + self._ttl, inflight=True, misses=misses)
             self._trim_locked(now)
         try:
             admitted = self._start(lambda: self._finish(identity, generation))
@@ -108,8 +115,7 @@ class DurationResolver:
                 self._running.discard((identity, generation))
                 current = self._entries.get(identity)
                 if current is not None and current.generation == generation and current.inflight:
-                    current.inflight = False
-                    current.expires = self._clock() + self._negative_ttl
+                    self._miss(current, self._clock())
             return False
         return True
 
@@ -128,10 +134,23 @@ class DurationResolver:
             entry = self._entries.get(identity)
             if entry is None or entry.generation != generation:
                 return  # a newer generation superseded this lookup; drop the result
-            entry.result = result
-            entry.inflight = False
-            entry.expires = now + (self._ttl if result is not None else self._negative_ttl)
+            if result is None:
+                self._miss(entry, now)
+            else:
+                entry.result = result
+                entry.inflight = False
+                entry.misses = 0
+                entry.expires = now + self._ttl
             self._trim_locked(now)
+
+    def _miss(self, entry: _Entry, now: float) -> None:
+        # First recovery is quick; persistent provider outages or unavailable
+        # titles back off without launching a lookup at every receiver poll.
+        delay = min(self._negative_ttl_max, self._negative_ttl * 2 ** min(entry.misses, 20))
+        entry.misses = min(entry.misses + 1, 20)
+        entry.result = None
+        entry.inflight = False
+        entry.expires = now + delay
 
     def _trim_locked(self, now: float) -> None:
         if len(self._entries) <= self._max_entries:

@@ -41,13 +41,20 @@ def clear(host, ports: QueuePorts, *, expected_revision: int | None = None) -> b
     return True
 
 
-def enqueue(host, ports: QueuePorts, paths: list[str]) -> None:
+def enqueue(host, ports: QueuePorts, paths: list[str], *,
+            position: int | None = None,
+            expected_revision: int | None = None) -> None:
     added = 0
     before = set(host.queue)
     if not ports.pin_paths(paths):
         host.toast("Uploaded media is no longer available", error=True)
         return
-    events = ports.submit("add", paths)
+    # A placement puts the new items after the current one (#4407); no position
+    # keeps the classic append. Both are one durable, revision-fenced event.
+    events = (ports.submit("add", paths, expected_revision=expected_revision)
+              if position is None
+              else ports.submit("add_at", paths, position,
+                                expected_revision=expected_revision))
     for path in [p for e in events for p in e.data if p not in before]:
         record = getattr(host, "_portal_record_contribution", None)
         if callable(record):

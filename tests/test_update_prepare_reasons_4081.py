@@ -145,4 +145,124 @@ def test_unreadable_baseline_does_not_stick_the_latch():
     runner, calls = _latched(_raise(OSError("gone")))
     runner.check()
     runner.check()
-    assert calls == [TIP, TIP]
+    assert calls == []  # an unverifiable baseline cannot authorise preparation or bounce
+    assert runner.snapshot()["bounce_blocked"] == "candidate_changed"
+
+
+def test_restart_proof_uses_loaded_generation_when_selection_is_ahead(monkeypatch, tmp_path):
+    import version
+    import os
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "selected_revision", lambda _: NEW)
+    monkeypatch.setattr(updater, "_silent_primary", lambda *a, **kw: (os.getpid(), "birth", OLD))
+    calls = []
+
+    def scope(installed, stage, *, loaded_commit=None):
+        calls.append(loaded_commit)
+        return {"scope_for": TIP, "scope_against": loaded_commit, "scope": "core",
+                "reason": "loaded_path_changed"}
+
+    monkeypatch.setattr(updater, "scope_for_stage", scope)
+    assert updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+    assert calls == [OLD]
+    # An already selected target still requires its actual changed code to run.
+    monkeypatch.setattr(updater, "selected_revision", lambda _: TIP)
+    assert updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+    monkeypatch.setattr(updater, "_silent_primary", lambda *a, **kw: None)
+    assert not updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+
+
+@pytest.mark.parametrize("reason", ["non_loaded_only", "unreadable_running_tree", "invalid_manifest"])
+def test_restart_proof_rejects_nonpositive_change_evidence(monkeypatch, tmp_path, reason):
+    import version
+    import os
+    monkeypatch.setattr(version, "RUNNING_REVISION", OLD)
+    monkeypatch.setattr(updater, "selected_revision", lambda _: TIP)
+    monkeypatch.setattr(updater, "_silent_primary", lambda *a, **kw: (os.getpid(), "birth", OLD))
+    monkeypatch.setattr(updater, "scope_for_stage", lambda *a, **kw: {
+        "scope_for": TIP, "scope_against": OLD, "scope": "core", "reason": reason})
+    assert not updater.service_restart_proof(tmp_path, tmp_path / TIP[:12], TIP)
+
+
+def test_already_selected_recovery_still_needs_proof_and_preflight(happy, logged, monkeypatch):
+    monkeypatch.setattr(updater, "selected_revision", lambda _: TIP)
+    monkeypatch.setattr(updater, "_selected_restart_recovery", lambda *a: False)
+    assert happy() is False
+    assert update_admission.prepare_refusal.reason == "already_installed"
+    monkeypatch.setattr(updater, "_selected_restart_recovery", lambda *a: True)
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: False)
+    assert happy() is False
+    assert update_admission.prepare_refusal.reason == "health_probe"
+    monkeypatch.setattr(updater, "health_probe", lambda *a, **kw: True)
+    monkeypatch.setattr(updater, "prepare_generation", lambda *a, **kw: pytest.fail("already exported"))
+    assert happy() is True
+    assert update_admission.prepare_refusal.reason is None
+
+def test_real_wiring_reprepares_and_activates_after_the_installed_baseline_moves(happy, monkeypatch, tmp_path):
+    """Behavioural latch proof through the public build_runner path (no new argument is used).
+
+    Prepared against baseline A; the installed build becomes B before the bounce window opens;
+    the same candidate must be prepared again against B and then activate."""
+    import cache_privacy
+    import install_location
+    import update_installed
+    import update_managed
+    base, prepared, claimed = [OLD], [], []
+    monkeypatch.setattr(updater, "selected_revision", lambda installed: base[0])
+    monkeypatch.setattr(updater, "prepare_generation",
+                        lambda installed, stage, tip, log=print: prepared.append(base[0]) or True)
+    monkeypatch.setattr(cache_privacy, "write_private_json_atomic", lambda path, data: None)
+
+    def claim(installed, stage_root, tip):
+        claimed.append(tip)
+        return len(claimed) > 1  # the first window is refused; the baseline moves meanwhile
+
+    monkeypatch.setattr(updater, "claim_service_bounce", claim)
+    monkeypatch.setattr(updater, "service_stage_root", lambda: tmp_path)
+    monkeypatch.setattr(updater, "settle_generation", lambda *a, **k: False)
+    monkeypatch.setattr(updater, "service_restart_proof", lambda *a: True)
+    monkeypatch.setattr(updater, "update_tip", lambda *a, **k: TIP)
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda root: True)
+    monkeypatch.setenv("SMOOTHCAST_PNODE_STAGE_OWNER", "1")
+    fake = SimpleNamespace(tip=TIP, check=lambda: None, snapshot=lambda: {"state": "available"})
+    monkeypatch.setattr(update_installed, "InstalledRunner", lambda *a, **k: fake)
+    modules = {"auto_update": updater, "install_location": install_location}
+    monkeypatch.setattr(update_managed, "_load_setup_module",
+                        lambda root, *names: modules[names[0]] if len(names) == 1 or names[0] == "auto_update" else None)
+    monkeypatch.setattr(update_admission, "shared", update_admission.Admission())
+    init = portal_update_runner.PersistentStageRunner.__init__
+    monkeypatch.setattr(portal_update_runner.PersistentStageRunner, "__init__",
+                        lambda self, *a, **k: init(self, *a, **{**k, "min_uptime": 0}))
+    quit_calls = []
+    runner = portal_update_runner.build_runner({}, root=tmp_path, busy=lambda: False,
+                                               quit_app=lambda: quit_calls.append(1), idle_only=True)
+    assert isinstance(runner, portal_update_runner.PersistentStageRunner)
+    runner.check()
+    assert (prepared, claimed, quit_calls) == ([OLD], [TIP], [])  # prepared at A, bounce refused
+    base[0] = NEW
+    runner.check()
+    assert prepared == [OLD, NEW]  # re-prepared against the moved baseline
+    assert (claimed, quit_calls) == ([TIP, TIP], [1])  # and then activated
+
+
+def test_runner_exports_have_one_authoritative_implementation():
+    import portal_persistent_update
+    import update_runner_wrappers
+    assert portal_update_runner.PersistentStageRunner is portal_persistent_update.PersistentStageRunner
+    assert portal_update_runner.IdleDaemonRunner is update_runner_wrappers.IdleDaemonRunner
+    assert portal_update_runner.RetryableInitRunner is update_runner_wrappers.RetryableInitRunner
+
+
+def test_no_restart_scope_never_promises_or_arms_restart():
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "none"})
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, busy=lambda: True, settle=lambda _: False,
+        bounce=lambda _: pytest.fail("must not bounce"), quit_app=lambda: pytest.fail("must not quit"))
+    runner.check()
+    snap = runner.snapshot()
+    assert snap["needs_restart"] is False and snap["bounce_blocked"] == "settlement_pending"
+    assert "without restarting" in snap["message"]
+    result = runner.apply()
+    assert result["armed"] is False and result["restarted"] is False
+    assert "without restarting" in result["message"]

@@ -2,7 +2,9 @@
 
 **Media Engineered Beautifully - Automatically**
 
-A Chromecast and DLNA media companion with live compressor metering, dialogue auto-fix, and zero flicker. The web room is the primary interface and is being brought to full parity (#2007, #2094, #2156); the GTK4/libadwaita desktop window is legacy and still ships today as the host app that starts the web room. Owner decision: the end state is a headless daemon by default, with MPRIS ported and the tray, notifications, global shortcuts and desktop drag-drop dropped, and no `--gtk` opt-in or automatic fallback (plan: [GTK retirement](docs/GTK_RETIREMENT.md), #2007; not yet shipped).
+A headless media service for Chromecast, DLNA and browser screens, with one responsive web UI. The canonical launcher `sc.py` starts or attaches to the windowless daemon and opens the browser; GTK is not a runtime prerequisite, and there is no native-window fallback (#2007). Linux MPRIS uses dbus-fast. Tray, desktop notifications, global shortcuts and native drag/drop were retired. See [architecture](docs/MESH2_LIFECYCLE.md), [manual](docs/SmoothCast_Manual.md) and [release flow](docs/RELEASE_FLOW.md).
+
+**Release status (9 December 2026):** the 2.7.0 release is in qualification preparation, not published. The latest confirmed promoted baseline at this review was 2.6.820; inspect [live qualification runs](https://github.com/gmanldn/smoothcast/actions/workflows/qualify-test.yml) for subsequent evidence. The installed updater follows official `develop`, not `test`. [Platform evidence](docs/PLATFORM_STATUS.md).
 
 ## Why SmoothCast
 
@@ -28,18 +30,15 @@ See [what makes SmoothCast different](docs/PRODUCT.md) for the roles and guarant
 - **Shared room with optional House PIN** — everyone on the local network can join with their name, see who is present, add videos to the shared queue, vote, reorder/remove/play titles, and control play/pause, skip, seek and volume from a phone
 - **Responsive window** — sizes itself to the monitor, stacks cards as the window narrows, wraps playback buttons, and scrolls the full page vertically rather than clipping
 - **Refined media-console interface** — purpose-built Now Playing slate, primary Open video action, readable transport controls, compact queue and activity empty states, live device badges, grouped sound/video/subtitles settings and structured technical diagnostics
-- **Desktop notifications** — posts a Gio notification when a cast finishes, fails or the receiver disappears, but never while the window is focused; Preferences > Playback > Notifications turns it off and the choice is stored as `"notifications"` in `config.json`
-- **Fullscreen idle chrome** — hides the header bar after ~2.5 s without input while fullscreen and focused, then restores it on pointer motion, key presses, focus or accessibility changes; leaving fullscreen always restores the chrome
 - **Audio-only queue and casting** — MP3, AAC/M4A, FLAC, Ogg/Opus, WAV and AIFF files are probed and queued with duration and codec details; Google Cast uses an AAC-only HLS transcode path with no placeholder video
 - **HLS transcoding** — Linux VAAPI H.264 encoding with a bounded software fallback for video; macOS/Windows start with software libx264; audio-only sources skip video planning and encoding; selects the LAN source IP routed to the Chromecast
 - **Direct play** — untouched passthrough for compatible files; playback speed/rotation automatically switch to the transcode path
-- **Remote URL casting** — Open URL validates HTTP(S) addresses and calls catt asynchronously; known site pages (YouTube, Vimeo and similar) are rejected with an actionable "paste a direct media URL" message instead of being claimed as supported, and invalid URLs or device errors are reported instead of treating the URL as a local file
+- **Remote media and acquisition** — direct HTTP(S) media and explicitly supported YouTube/magnet workflows use separate validated routes; external acquisition requires applicable policy and worker qualification. See [LAN portal](docs/LAN_PORTAL.md#youtube-and-bittorrent-link-acquisition-587). Only acquire media you are entitled to.
 - **Subtitle support** — load an explicit .srt/.vtt/.ttml file, auto-match sidecars, choose an embedded MKV text track, or burn captions into H.264 video
 - **Loudness normalisation (optional)** — EBU R128 programme (-16 LUFS) or album (-18 LUFS) targets with true-peak limiting (-1.5 dBFS) for transcoded audio; off by default, configurable in the Playback settings card, and never changes system volume
 - **Searchable queue** — Ctrl+F filters filenames and folder paths. Drag a row by its handle or use the arrow buttons to change playback order. Save the queue as an M3U playlist to keep that order for later.
 - **Queue / Up Next and repeat-one** — advance or loop when the TV reports completion; old stream cleanup finishes before restarting
 - **Reliable M3U playlists and resume** — atomic save/load, deduplication and missing-file handling; remembered positions never override an explicit rewind
-- **Keyboard shortcuts and capture** — GTK4-compatible fullscreen, working Clear recent files action, and non-blocking, collision-safe FFmpeg screenshots (always-on-top is compositor-controlled)
 
 ## Release packages — PyInstaller
 
@@ -60,18 +59,18 @@ python3 sc.py
 
 On Windows, use `py -3 sc.py` if Python is installed through the Windows launcher. Git is not required for an extracted ZIP. The first run prepares the isolated runtime and registered application directory; native dependencies require network access and may require OS package-manager approval. Subsequent runs activate the registered installation. Archive sources cannot prove Git ancestry, so an existing registered installation is retained rather than silently overwritten.
 
-The web room URL is printed in the terminal when available. If the desktop process crashes after launch, a local recovery web URL is printed instead. That page reports the failure and is not a functioning casting room. Ctrl+C stops recovery.
+The web room URL is printed in the terminal when available. If the service fails during startup, a local recovery web URL is printed instead. That page reports the failure and is not a functioning casting room. Ctrl+C stops recovery.
 
 Platform-specific setup scripts under `setup/` remain available for explicit installation, dependency repair and Python provisioning. See [setup/README.md](setup/README.md). Native shortcuts open the installed `sc.py`. Version lookup remains side-effect free: `python3 sc.py --version` (Unix), `py -3 sc.py --version` (Windows).
 
-**Cross-platform status:** Linux is the existing working implementation. The Windows and macOS native setup/bootstrap paths are now implemented and covered by portable tests, but have **not** yet passed end-to-end GUI and Chromecast tests on those machines. Windows uses MSYS2 UCRT64, whose Python extension packaging differs from official CPython; the `catt` installation may require follow-up dependency work. Both systems initially use software libx264 rather than Linux VAAPI. See the dated [platform status matrix](docs/PLATFORM_STATUS.md) for the current CI evidence and unverified native checks.
+**Cross-platform status:** Linux, macOS and Windows have automated setup and installed-wheel contracts. Native Linux/Windows regression evidence and the temporary macOS advisory exception are documented in [platform status](docs/PLATFORM_STATUS.md). Physical receiver and packaged-install acceptance remain separate.
 
 ### FFmpeg compatibility
 
 SmoothCast requires **FFmpeg 5.0 or newer** for its HLS encoding and
 MKV decoder pipeline: it uses `-readrate` and the scale filter's
 `force_divisible_by` option. A fast, bounded `ffmpeg -version` check runs
-off the GTK thread **before any existing receiver is stopped** for a new
+off the interactive control path **before any existing receiver is stopped** for a new
 cast or HLS restart. An outdated, missing, hung or unrecognised FFmpeg build
 produces an actionable error rather than a partially started stream.
 The normal platform setup scripts provision FFmpeg; if your distribution
@@ -79,7 +78,7 @@ ships an older release, upgrade the FFmpeg package before casting.
 
 ### Development installs with pip
 
-For an environment where GTK4/libadwaita and FFmpeg are already available, the Python package can be installed with `python -m pip install -e .`. Plain `pip install` cannot provide the required native GTK stack; the platform setup scripts are the recommended first-install path.
+For development, install with `python -m pip install -e '.[dev]'` in an isolated Python environment. Native media tools are provisioned separately; the canonical source launcher or platform setup scripts remain the recommended first-install path. GTK is not required.
 
 ## Try it in 30 seconds (no TV needed)
 
@@ -90,8 +89,9 @@ python3 sc.py --demo
 Demo mode starts the real app in a throwaway profile with generated sample
 media (FFmpeg) and an in-process fake Chromecast. It is **loopback-only**: it
 never discovers or contacts real receivers, never touches your settings or a
-running SmoothCast, and deletes everything when you quit. It needs FFmpeg and an
-X11/XWayland display. A DEMO badge marks the window.
+running SmoothCast, and deletes everything when you quit. It uses FFmpeg and a browser; no native window or display-server dependency is required by the daemon.
+
+> **Reference history:** the detailed feature and command notes below include pre-cutover GTK-era descriptions. Native window/menu instructions and obsolete setup/testing commands are historical, not current operating instructions. Use the web UI, [setup guide](setup/README.md), [manual source](docs/SmoothCast_Manual.md) and [testing guide](docs/TESTING.md) for current entry points. Physical device claims require separate evidence.
 
 ## Cast targets, MKV codecs and subtitle files
 

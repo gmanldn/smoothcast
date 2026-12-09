@@ -33,13 +33,47 @@ REQUIRED_JOBS = tuple(f"Regressions / Regression suite ({os})"
                       for os in ("ubuntu-24.04", "macos-15", "windows-2025"))
 # Aggregators fail only because another job failed; they never carry ids.
 AGGREGATE_JOBS = ("Regressions / Exact-SHA regression verdict",)
-# These exact jobs are orchestration or explicitly nonblocking in the workflow.
-# In particular the promoter is still running when it asks for its own verdict.
+# The workflow's own marker for an admitted run that wrote no promotion receipt:
+# an infrastructure refusal, never a verdict about the snapshot (#4833).
+INCOMPLETE_JOB = "Record incomplete qualification (no promotion)"
+MACOS_NATIVE_JOB = REQUIRED_JOBS[1]
+MACOS_ADVISORY_JOB = "Regressions / Native macOS advisory (2.7.0)"
+BROWSER_SHARD_JOBS = tuple(f"Browser shard ({index})" for index in range(1, 9))
+# These jobs are orchestration or nonblocking for baseline-relative staging.
+# Browser/strict jobs are checked separately by the strict release verdict.
 ADVISORY_JOBS = frozenset({
     "Plan qualification", "Close verified tickets (advisory)",
-    "Browser journeys (advisory evidence)", "Promote test or record red",
-    "Mark covered tickets tested", "Verify / Startup import budget (GTK, non-blocking)",
+    "Browser journeys (advisory evidence)", "Browser journeys (release evidence)",
+    # The aggregate browser gate remains authoritative for strict qualification.
+    *BROWSER_SHARD_JOBS,
+    "Strict release qualification verdict", "Promote test or record red",
+    "Early portable rejection proof", "Dispatch recovery for definitively red candidate",
+    INCOMPLETE_JOB,
+    "Mark covered tickets tested", "Verify / Startup import budget (non-blocking)",
+    MACOS_ADVISORY_JOB,
 })
+
+
+# Unlike baseline staging, release qualification requires these named jobs to
+# have actually executed successfully; aggregate success cannot excuse a skip.
+STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS,
+                       "Browser journeys (release evidence)", *BROWSER_SHARD_JOBS,
+                       "Verify / Fake Cast reliability benchmark",
+                       "Verify / Portable regressions (Python 3.10)",
+                       "Verify / Portable regressions (Python 3.13)",
+                       *(f"Verify / Setup contract ({os})" for os in
+                         ("ubuntu-24.04", "macos-15", "windows-2025")),
+                       *(f"Verify / Installed wheel contract ({os})" for os in
+                         ("ubuntu-24.04", "macos-15", "windows-2025")))
+
+
+def strict_required_failures(jobs: Mapping[str, Optional[str]], *,
+                             macos_advisory: bool = False) -> list[str]:
+    """Missing, skipped, unfinished and failing required jobs all block release."""
+    return [f"{job}: {jobs.get(job) or 'missing/unfinished'}"
+            for job in STRICT_RELEASE_JOBS
+            if not (macos_advisory and job == MACOS_NATIVE_JOB)
+            and jobs.get(job) != "success"]
 
 
 def gating_jobs(jobs: Mapping[str, Optional[str]]) -> dict:
@@ -144,7 +178,8 @@ def widened(old: Baseline, new: Baseline) -> dict:
 def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[frozenset]],
              baseline: Optional[Baseline], *, strict: bool = False,
              required: Iterable[str] = REQUIRED_JOBS,
-             aggregate: Iterable[str] = AGGREGATE_JOBS) -> Verdict:
+             aggregate: Iterable[str] = AGGREGATE_JOBS,
+             macos_advisory: bool = False) -> Verdict:
     """Is the snapshot green relative to the baseline at the test tip? Pure.
 
     ``jobs`` maps job name to its conclusion; ``junit`` maps job name to its
@@ -152,6 +187,9 @@ def evaluate(jobs: Mapping[str, Optional[str]], junit: Mapping[str, Optional[fro
     """
     jobs = gating_jobs(jobs)
     required = set(required)
+    if macos_advisory:
+        required.discard(MACOS_NATIVE_JOB)
+        jobs.pop(MACOS_NATIVE_JOB, None)
     reasons, new, failing = [], {}, {}
     soft = []
     known = 0

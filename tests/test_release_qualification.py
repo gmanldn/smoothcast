@@ -205,3 +205,70 @@ def test_major_transition_compares_against_main_and_fails_safe(monkeypatch):
 
     monkeypatch.setattr(qualification.subprocess, "run", boom)
     assert qualification.major_transition("2.6.0") is True
+
+
+def _strict_27_record():
+    data = manifest()
+    qualification.init_release(data, "2.7.0", SHA)
+    entry = data["releases"]["2.7.0"]
+    entry["checks"] = {key: passing(key) for key in qualification.CHECKS
+                       if qualification.is_required(key, False, "2.7.0")
+                       and key != "browser-journeys"}
+    entry["checks"]["browser-journeys"] = _journeys_pass(
+        notes=f"major-browser-smoke: PASS sha={SHA} version=v2.7.0: 40 of 40 journeys passed")
+    return data, entry
+
+
+@pytest.mark.parametrize("gate", sorted(qualification.STRICT_27 - {"regression-macos"}))
+def test_27_each_automated_gate_is_required_and_missing_or_stale_blocks(gate):
+    data, entry = _strict_27_record()
+    assert qualification.summary(data, "2.7.0")["ready"]
+    evidence = entry["checks"].pop(gate)
+    missing = qualification.summary(data, "2.7.0")
+    assert missing["required"][gate] and not missing["ready"]
+    evidence["commit"] = OTHER_SHA
+    if gate == "browser-journeys":
+        evidence["notes"] = f"major-browser-smoke: PASS sha={OTHER_SHA} version=v2.7.0: 40 of 40 journeys passed"
+    entry["checks"][gate] = evidence
+    stale = qualification.summary(data, "2.7.0")
+    assert stale["statuses"][gate] == "stale" and not stale["ready"]
+
+
+@pytest.mark.parametrize("gate", sorted(qualification.STRICT_27 - {"regression-macos"}))
+def test_27_required_automated_gate_cannot_be_unsupported(gate):
+    data, entry = _strict_27_record()
+    entry["checks"][gate] = {"status": "unsupported", "notes": "not run"}
+    with pytest.raises(qualification.QualificationError, match="mandatory"):
+        qualification.summary(data, "2.7.0")
+
+
+def test_27_missing_physical_hardware_is_not_a_release_blocker_but_known_failure_is():
+    data, entry = _strict_27_record()
+    state = qualification.summary(data, "2.7.0")
+    assert state["ready"] and not state["required"]["cast-chromecast"]
+    assert state["statuses"]["cast-chromecast"] == "pending"
+    assert "Missing physical hardware evidence is not a release blocker" in qualification.markdown(state)
+    entry["checks"]["cast-chromecast"] = dict(passing("cast-chromecast"), status="fail")
+    assert not qualification.summary(data, "2.7.0")["ready"]
+
+
+def test_27_policy_applies_to_27_patches_not_historical_release_records():
+    assert qualification.is_required("browser-journeys", False, "2.7.1")
+    assert not qualification.is_required("cast-chromecast", False, "2.7.1")
+    assert not qualification.is_required("regression-linux", False, "2.6.999")
+    assert qualification.is_required("cast-chromecast", False, "2.6.999")
+
+
+
+def test_270_native_macos_deferred_status_not_claimed_pass_and_271_restores_gate():
+    data, entry = _strict_27_record()
+    state = qualification.summary(data, "2.7.0")
+    assert state["ready"] and not state["required"]["regression-macos"]
+    assert state["statuses"]["regression-macos"] == "pending"
+    entry["checks"]["regression-macos"] = dict(passing("regression-macos"), status="fail")
+    state = qualification.summary(data, "2.7.0")
+    assert state["ready"] and state["statuses"]["regression-macos"] == "fail"
+    assert "native macOS qualification is advisory" in qualification.markdown(state)
+    assert qualification.is_required("regression-macos", False, "2.7.1")
+    assert qualification.is_required("setup-macos", False, "2.7.0")
+    assert qualification.is_required("wheel-macos", False, "2.7.0")

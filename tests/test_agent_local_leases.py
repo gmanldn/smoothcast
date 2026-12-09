@@ -51,3 +51,57 @@ def test_local_table_unavailable_falls_back_safely(tmp_path):
     corrupt.acquire(2, "a", 15, now=1)
     (tmp_path / "ok" / "issue-2.json").write_text("{not json")
     assert corrupt.acquire(2, "b", 15, now=2) == ("ok", "b")
+
+
+def test_concurrent_local_claims_have_exactly_one_owner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    table = L.LocalLeaseTable(tmp_path / "leases")
+    start = Barrier(8)
+
+    def claim(index):
+        start.wait(timeout=5)
+        return table.acquire(42, f"agent-{index}", 15, now=1000)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(claim, range(8)))
+    winners = [owner for status, owner in results if status == "ok"]
+    assert len(winners) == 1
+    assert results.count(("held", winners[0])) == 7
+    assert table.holder(42, now=1001) == winners[0]
+    assert table.release(42, winners[0])
+    assert table.acquire(42, "next", 15, now=1002) == ("ok", "next")
+
+
+def test_concurrent_ship_queue_assigns_unique_sequence_numbers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    queue = L.ShipQueue(tmp_path / "queue.json", alive=lambda *_: True)
+    start = Barrier(8)
+
+    def join(index):
+        start.wait(timeout=5)
+        return queue.join(f"agent-{index}", index + 1, ["src/shared.py"])
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        sequences = list(pool.map(join, range(8)))
+    assert sorted(sequences) == list(range(1, 9))
+    waiting = queue.ahead("outsider", {"src/shared.py"})
+    assert [entry["seq"] for entry in waiting] == list(range(1, 9))
+    assert not queue.ahead("outsider", {"src/other.py"})
+    for entry in waiting:
+        queue.leave(entry["agent"])
+    assert queue.ahead("outsider", {"src/shared.py"}) == []
+
+
+def test_table_lock_releases_after_exception(tmp_path):
+    import pytest
+
+    path = tmp_path / "lock"
+    with pytest.raises(RuntimeError, match="write failed"):
+        with L._table_lock(path):
+            raise RuntimeError("write failed")
+    with L._table_lock(path):
+        assert path.is_file()

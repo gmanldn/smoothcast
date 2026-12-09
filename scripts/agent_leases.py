@@ -10,6 +10,8 @@ Pure helpers plus a small lifecycle class; GitHub I/O is injected by agent.py.
 from __future__ import annotations
 
 import atexit
+import contextlib
+import errno
 import json
 import os
 import signal
@@ -37,10 +39,45 @@ def clamp_work_ttl(raw) -> int:
         return WORK_TTL_MAX
 
 
+# A single platform-aware kernel lock for both local coordination tables.
+# Never delete the lock file: all participants must lock the same file identity.
+LOCAL_LOCK_WAIT = 5.0
+
+
+@contextlib.contextmanager
+def _table_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        if _IS_WINDOWS:
+            import msvcrt
+            deadline = time.monotonic() + LOCAL_LOCK_WAIT
+            while True:
+                os.lseek(fd, 0, os.SEEK_SET)
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("local lease table lock is busy") from exc
+                    time.sleep(min(0.025, remaining))
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        # The OS releases the byte-range lock/flock on close, even on failure.
+        os.close(fd)
+
+
 class LocalLeaseTable:
     """Host-wide per-issue lease table in the git common dir (#3269).
 
-    Fast path for agents on one machine: flock-serialised, no GitHub round trip. The
+    Fast path for agents on one machine: kernel-lock serialised, no GitHub round trip. The
     issue comment stays the cross-host record. Any I/O trouble reports "unavailable"
     and the caller falls back to the comment protocol. Only TTL expiry frees a lease
     (agent.py processes are short-lived, so pid liveness proves nothing); an owner may
@@ -68,19 +105,7 @@ class LocalLeaseTable:
         return None
 
     def _locked(self):
-        import contextlib
-        import fcntl
-
-        @contextlib.contextmanager
-        def ctx():
-            self.root.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.root / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                yield
-            finally:
-                os.close(fd)  # closing drops the flock
-        return ctx()
+        return _table_lock(self.root / ".lock")
 
     def acquire(self, issue: int, agent: str, ttl_min: int, now: float | None = None) -> tuple[str, str]:
         """("ok", me) | ("held", other) | ("unavailable", "")."""
@@ -360,7 +385,7 @@ def ship_wait_budget(env=None) -> float:
 
 
 class ShipQueue:
-    """Host-wide FIFO of ships waiting for overlapping leases (flock'd JSON, git common dir).
+    """Host-wide FIFO of ships waiting for overlapping leases (locked JSON, git common dir).
 
     Entries are keyed by agent id and ordered by a monotonic ticket. A waiter
     may proceed only when no live earlier entry overlaps its files. Dead or
@@ -374,19 +399,7 @@ class ShipQueue:
         self.clock = clock
 
     def _locked(self):
-        import contextlib
-        import fcntl
-
-        @contextlib.contextmanager
-        def ctx():
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                yield
-            finally:
-                os.close(fd)
-        return ctx()
+        return _table_lock(self.path.with_name(self.path.name + ".lock"))
 
     def _load(self) -> dict:
         try:

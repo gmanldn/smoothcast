@@ -185,7 +185,7 @@ def test_acquisition_wire_accepts_counter_boundaries():
         assert rpc.parse(message) == message
 
 
-def test_acquisition_path_stays_gui_and_receiver_free():
+def test_acquisition_path_stays_gui_and_receiver_free(tmp_path):
     """Acceptance: assert no GUI or receiver action in CI.
 
     A fresh ``-I`` interpreter so GTK already imported in this process cannot
@@ -200,7 +200,14 @@ def test_acquisition_path_stays_gui_and_receiver_free():
             "leaks = sorted(m for m in sys.modules if m == 'gi' or m.startswith('gi.')) "
             "+ [m for m in ('cast_control', 'cast_session', 'dlna') if m in sys.modules]; "
             "assert not leaks, leaks" % (str(ROOT / "src"), ", ".join(modules)))
-    env = {"PATH": os.environ.get("PATH", "")}
+    # Keep the process isolated without stripping the OS-required profile
+    # location (Path.home cannot resolve on Windows with only PATH).
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR")
+           if key in os.environ}
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path),
+               APPDATA=str(tmp_path / "roaming"), LOCALAPPDATA=str(tmp_path / "local"),
+               XDG_CONFIG_HOME=str(tmp_path / "config"), XDG_CACHE_HOME=str(tmp_path / "cache"),
+               XDG_STATE_HOME=str(tmp_path / "state"), SMOOTHCAST_TEST_CONTEXT="1")
     result = subprocess.run([sys.executable, "-I", "-c", code],
                             capture_output=True, text=True, timeout=60, env=env)
     assert result.returncode == 0, result.stderr

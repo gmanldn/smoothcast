@@ -1,13 +1,6 @@
 # SmoothCast shared room
 
-When the SmoothCast desktop app is running, it starts a small web room on the
-selected private LAN IPv4 interface. The **Room** tab of the main window's
-side panel shows the address. Open that address in a browser on the same local
-network, enter your name, and you join a shared queue with everyone else in the
-room. Joining is open by default on the trusted home LAN; an optional **House
-PIN** can be enabled in Preferences when people you do not trust use the Wi-Fi.
-The app remains the single owner of the queue and the receiver; web actions are
-marshalled onto the GTK thread.
+The windowless SmoothCast daemon serves a web room on the selected private LAN interface. Start or attach using `sc.py`; the terminal prints the room URL and the browser opens the web UI. On the same local network, enter your name and join the shared queue. Joining is open by default on the trusted home LAN; an optional House PIN can be enabled in Settings. The daemon owns room and receiver authority; commands are routed through its owner scheduler, not a GTK thread. See [headless lifecycle](MESH2_LIFECYCLE.md).
 
 Each person can add audio or videos from their device, add uploads to the queue
 instead of playing them immediately, vote on titles, reorder or remove entries,
@@ -151,6 +144,8 @@ additional runtime dependency is installed. The page, styles and scripts are
 served locally with no external assets.
 
 ## LAN swarm roadmap
+
+The following roadmap is historical where it conflicts with the implemented Mesh2 services. Use [Mesh2 lifecycle](MESH2_LIFECYCLE.md) for the current topology. Owner-directed Queue compaction, upload resilience and Smart Upload remain tracked in #4347, #1244 and #4930; they are not claimed complete.
 
 SmoothCast is moving toward a live LAN swarm of full instances, paired browser
 guests and media targets. Each full instance can host a room and discover nearby
@@ -626,7 +621,7 @@ change or forced additional bounce is performed. Check the installed helper
 without restarting the node or requesting elevated access:
 
 ```sh
-python3 ~/.local/opt/SmoothCast/setup/lan80_install.py --status
+python3 ~/.local/opt/smoothcast/setup/lan80_install.py --status
 ```
 
 `ready` verifies the trusted executable and exact capability, not a live bind.

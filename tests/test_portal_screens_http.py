@@ -919,3 +919,32 @@ def test_get_single_screen_serves_its_public_row_and_404s_unknown(rig):
     row = json.loads(body)["screen"]
     assert row["id"] == screen["id"] and "owner" not in row and "key" not in row
     assert rig.request("GET", "/api/screens/abcdef01", cookie=cookie)[0] == 404
+
+
+def test_local_preview_fences_ranges_and_rechecks_access(rig):
+    item = rig.add("preview.mp4", b"0123456789")
+    url = f"/api/media/{item}?preview=1"
+    assert rig.request("GET", url)[0] == 401
+    cookie, _ = rig.login()
+    status, doc = rig.json("GET", url, cookie=cookie)
+    assert status == 200 and doc["mime"] == "video/mp4"
+    assert set(doc) == {"ok", "mime", "generation"}
+    stream = url + "&generation=" + doc["generation"]
+    status, body, headers = rig.request("GET", stream, cookie=cookie, headers={"Range": "bytes=2-4"})
+    assert (status, body, headers["Content-Range"]) == (206, b"234", "bytes 2-4/10")
+    assert rig.request("HEAD", stream, cookie=cookie)[0] == 200
+    assert rig.request("GET", url + "&mode=transcode", cookie=cookie)[0] == 400
+    rig.files[item].write_bytes(b"replacement")
+    assert rig.request("GET", stream, cookie=cookie)[0] == 409
+    rig.server.media_paths.put(item, {"path": str(rig.files[item])})
+    rig.resolve_error = portal.PortalRequestError(403, "Screens disabled")
+    assert rig.request("GET", url, cookie=cookie)[0] == 403
+    assert rig.request("GET", stream, cookie=cookie)[0] == 403
+    assert not any(action in {"seek", "play_pause", "stop", "queue_play"} for action, _ in rig.calls)
+
+
+def test_local_preview_refuses_unsupported_and_empty_media(rig):
+    cookie, _ = rig.login()
+    for name, data, expected in (("growing.partial", b"abc", 415), ("empty.mp4", b"", 409)):
+        item = rig.add(name, data)
+        assert rig.request("GET", f"/api/media/{item}?preview=1", cookie=cookie)[0] == expected

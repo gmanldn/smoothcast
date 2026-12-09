@@ -8,7 +8,6 @@ import math
 import os
 
 import cast_first_paint
-import config_defaults
 import error_log
 import headless_discovery
 import portal_cover
@@ -27,10 +26,8 @@ class HeadlessPreviewMixin:
             raise RuntimeError("preview worker unavailable")
 
     def _cover_submit(self, work) -> None:
-        try:
-            self._preview_submit(work, "disk")
-        except RuntimeError:
-            pass  # placeholder remains; optional artwork must not break status
+        # CoverBridge owns admission failure handling; do not strand a pending token.
+        self._preview_submit(work, "disk")
 
     def _publish_preview(self, doc: dict, item: str | None) -> None:
         """Wire the existing opaque-token bridges to the actual headless LOAD."""
@@ -57,12 +54,36 @@ class HeadlessPreviewMixin:
             cover = self._starting_cover(item)
         external = doc.get("external")
         provider = getattr(server, "link_readiness_provider", None)
-        if cover is None and isinstance(external, dict) and not self._closing and provider is not None:
+        if cover is None and isinstance(external, dict) and not self._closing:
             url = portal_cover.canonical_external_art(external.get("artwork"))
-            policy = "external_duration_lookup" if url and url.startswith("https://i.ytimg.com/") else "external_title_duration_lookup"
-            if url and self.cfg.get(policy, config_defaults.DEFAULTS[policy]) is True:
-                cover = portal_cover.ExternalCover(url, external.get("title") or "External stream",
-                                                  None, external.get("receiver") or "")
+            from playback_state import external_title_query
+            from settings import ExternalLookupSettings
+
+            policy = ExternalLookupSettings.from_config(self.cfg)
+            title = external.get("title") or "External stream"
+            query = (external["catalogue_identity"] if "catalogue_identity" in external
+                     else external_title_query({"title": title})) if policy.title else None
+            # YouTube thumbnails have their own consent gate; never search a film
+            # catalogue using the title of an identified public video.
+            acquisition = external.get("acquisition") or {}
+            is_video = bool((url and url.startswith("https://i.ytimg.com/"))
+                            or acquisition.get("youtube_id"))
+            if is_video:
+                query = None
+            if not (policy.video if is_video else policy.title):
+                url = None
+            if query and query[0] not in {"film", "episode"}:
+                query = None  # ambiguous bare programme: branded fallback
+            # Catalogue resolution has a private cache and its own pinned transport.
+            # Direct receiver artwork still requires an isolated provider.
+            if provider is None:
+                url = None
+            if url or query:
+                display, year = portal_cover.parse_title(title)
+                if query and query[0] == "film":
+                    year = query[2]
+                cover = portal_cover.ExternalCover(url or "", display, year,
+                                                  external.get("receiver") or "", query)
         preview = getattr(server, "preview_bridge", None)
         art = getattr(server, "cover_bridge", None)
         if preview is not None:
@@ -74,12 +95,23 @@ class HeadlessPreviewMixin:
                 doc["cover_id"] = art.publish(
                     cover, start=lambda work: self._preview_submit(work, "network"),
                     retry_after=60.0,
-                    resolve=lambda c, cancelled: portal_cover.fetch_external(
+                    resolve=lambda c, cancelled: self._resolve_external_cover(
                         c, provider, lambda: self._closing or cancelled()))
             else:
                 doc["cover_id"] = art.publish(cover)
             doc["cover_title"] = cover.title if cover else None
             doc["cover_year"] = cover.year if cover else None
+
+    @staticmethod
+    def _resolve_external_cover(cover, provider, cancelled):
+        if cover.url:
+            art = portal_cover.fetch_external(cover, provider, cancelled)
+            if art is not None or cancelled():
+                return art
+        if cover.query and not cancelled():
+            from portal_catalogue_art import resolve
+            return resolve(cover.query, provider, cancelled)
+        return None
 
     def _starting_cover(self, item: str | None):
         """The artwork we already know while our LOAD prepares (#4000 ruling 1).
@@ -129,9 +161,24 @@ class HeadlessPreviewMixin:
         self._queue_crawler = crawler or queue_crawl.QueueCrawler(
             queue_crawl.thread_submit,
             busy=lambda: self._closing or bool(self.owner.loading()),
-            on_change=self._publish_portal_status)
+            on_change=self._publish_portal_status,
+            prepare=self._prepare_queue_cover)
         self._crawl_last = None
         self._crawl_sync()
+
+    def _prepare_queue_cover(self, path, summary, cancelled) -> None:
+        """Reuse the Live cover resolver on the existing low-priority crawl worker."""
+        cache = getattr(self, "_prepared_covers", None)
+        if cache is None or cancelled() or self._closing:
+            return
+        from pathlib import Path
+        from video_settings import VideoSettings
+
+        source = Path(path)
+        title, year = portal_cover.parse_title(source.name)
+        cover = portal_cover.Cover(source, title, year, summary.video_stream is None,
+                                   VideoSettings.from_config(self.cfg).show_cover_art)
+        cache.resolve(cover, cancelled=lambda: cancelled() or self._closing)
 
     def enable_queue_crawl_from_env(self) -> None:
         """Tests never crawl real media unless asked; SMOOTHCAST_QUEUE_CRAWL=0 opts out."""

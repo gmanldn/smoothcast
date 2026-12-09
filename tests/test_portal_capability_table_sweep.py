@@ -53,7 +53,8 @@ def test_anonymous_caller_is_refused_every_gated_route(rig, path, method):
     rig.calls.clear()
     status, _body, _ = rig.request(method.upper(), _concrete(path),
                                    {} if method in ("post", "put") else None,
-                                   origin=f"http://{rig.host}")
+                                   origin=f"http://{rig.host}",
+                                   retry_transient=True)  # refused before dispatch: idempotent
     assert status in (401, 403), (path, method, status)
     assert rig.calls == []
 
@@ -69,7 +70,70 @@ def test_session_missing_exactly_the_declared_capability_is_refused(rig, monkeyp
                                   {} if method in ("post", "put") else None,
                                   cookie=f"sc_portal_session={token}",
                                   csrf=csrf if method != "get" else None,
-                                  origin=f"http://{rig.host}")
+                                  origin=f"http://{rig.host}",
+                                  retry_transient=True)  # refused before dispatch: idempotent
     assert status == 403, (path, method, status, body[:120])
     assert json.loads(body).get("code") == "portal.missing_capability"
     assert rig.calls == []
+
+def test_denied_action_discards_small_invalid_json_without_dispatch(rig, monkeypatch):
+    import portal
+
+    token, csrf, _ = rig.server.create_session("Guest", is_host=False)
+    cap = api_spec.required_capability("/api/action", "POST")
+    monkeypatch.setattr(type(rig.server), "participant_capabilities",
+                        lambda self, pid, *, host=False: ALL_CAPS - {cap})
+    original = portal._Handler._discard_denied_body
+    drained = []
+
+    def observe(handler):
+        original(handler)
+        drained.append(True)
+
+    monkeypatch.setattr(portal._Handler, "_discard_denied_body", observe)
+    status, body, _ = rig.request("POST", "/api/action", b"not-json",
+                                  content_type="application/json",
+                                  cookie=f"sc_portal_session={token}", csrf=csrf,
+                                  origin=f"http://{rig.host}")
+    assert status == 403 and json.loads(body)["code"] == "portal.missing_capability"
+    assert drained == [True] and rig.calls == []
+
+
+@pytest.mark.parametrize("headers", [
+    [("Content-Length", "999999")], [("Content-Length", "-1")],
+    [("Content-Length", "bad")], [("Content-Length", "2"), ("Content-Length", "2")],
+    [("Content-Length", "2"), ("Transfer-Encoding", "chunked")],
+])
+def test_denied_body_never_reads_large_or_ambiguous_framing(headers):
+    from email.message import Message
+    from types import SimpleNamespace
+    import portal
+
+    message = Message()
+    for key, value in headers:
+        message[key] = value
+    # No socket or stream: touching either would fail this test.
+    portal._Handler._discard_denied_body(SimpleNamespace(headers=message))
+
+
+def test_denied_body_drain_has_absolute_deadline(monkeypatch):
+    from email.message import Message
+    from types import SimpleNamespace
+    import portal
+
+    message = Message()
+    message["Content-Length"] = "20"
+    ticks = iter([10.0, 10.05, 10.30])
+    monkeypatch.setattr(portal.time, "monotonic", lambda: next(ticks))
+    waits, reads = [], []
+    connection = SimpleNamespace(gettimeout=lambda: 5.0, settimeout=waits.append)
+
+    def read1(n):
+        reads.append(n)
+        return b"x"
+
+    handler = SimpleNamespace(headers=message, connection=connection,
+                              rfile=SimpleNamespace(read1=read1))
+    portal._Handler._discard_denied_body(handler)
+    assert reads == [20]
+    assert waits == [pytest.approx(0.20), 5.0]

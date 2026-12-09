@@ -79,6 +79,32 @@ def test_receiver_accepts_tls_castv2_and_answers_backend_cast_command():
             backend.close()
 
 
+def test_repeated_passive_sender_restart_never_launches_or_loads_receiver():
+    """A new daemon/backend generation may observe, but never claim HDMI input."""
+    with FakeCastReceiver() as receiver:
+        for _ in range(3):
+            cast = pychromecast.get_chromecast_from_host(
+                (receiver.host, receiver.port, uuid.uuid4(), "test-model", "Loopback Receiver"),
+                tries=1, retry_wait=0.1, timeout=1,
+            )
+            def discover(*, callback, **_kwargs):
+                callback(cast)
+                return SimpleNamespace(stop_discovery=lambda: None)
+            backend = PyChromecastBackend(discover=discover)
+            try:
+                assert backend.scan(timeout=0)
+                cast.wait(timeout=2)
+                backend.subscribe("Loopback Receiver", lambda status: None)
+                backend._refresh_status(str(cast.uuid))
+                assert wait_for(lambda: any(ns == NS_RECEIVER and data.get("type") == "GET_STATUS"
+                                            for ns, data in receiver.calls))
+            finally:
+                backend.close()
+            assert not [data for ns, data in receiver.calls if data.get("type") in
+                        {"LAUNCH", "LOAD", "PLAY", "STOP", "SET_VOLUME"}], receiver.calls
+            receiver.calls.clear()
+
+
 def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
     with FakeCastReceiver() as receiver:
         cast = pychromecast.get_chromecast_from_host(
@@ -132,6 +158,8 @@ def test_backend_reconnects_and_refreshes_status_after_receiver_reboot():
             assert info.get("player_state") in {"UNKNOWN", "IDLE"}, info
             assert any(namespace == NS_RECEIVER and data.get("type") == "GET_STATUS"
                        for namespace, data in receiver.calls)
+
+            assert not [data for _, data in receiver.calls if data.get("type") in {"LAUNCH", "LOAD"}]
 
             # The same persistent backend can issue control after reconnection.
             assert backend.command("Loopback Receiver", "volumemute", "true", timeout=3) == (True, "")

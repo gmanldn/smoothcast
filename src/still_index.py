@@ -21,8 +21,9 @@ from typing import Callable, Iterable
 
 # Density constants (owner decision): one still every STEP_SECONDS for short
 # items, thinning so a long film never exceeds MAX_STILLS.
-STEP_SECONDS = 10.0
-MAX_STILLS = 200
+STEP_SECONDS = 5.0
+# Three hours at full five-second density; exceptional durations thin gracefully.
+MAX_STILLS = 2160
 MAX_JPEG_BYTES = 256 * 1024
 DEFAULT_CAP_BYTES = 256 * 1024 * 1024
 _KEY = re.compile(r"[A-Za-z0-9:_-]{1,96}")
@@ -30,7 +31,7 @@ _STILL = re.compile(r"(\d{1,9})\.jpg")
 
 
 def plan(duration: float) -> tuple[float, tuple[float, ...]]:
-    """Adaptive (step, times): every 10 s, thinned to at most 200 stills."""
+    """Adaptive (step, times): every 5 s, thinned beyond three hours."""
     if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
         return STEP_SECONDS, ()
     step = max(STEP_SECONDS, duration / MAX_STILLS)
@@ -98,8 +99,10 @@ class StillStore:
                 directory.mkdir(parents=True, exist_ok=True)
                 if step is not None and duration is not None:
                     meta = directory / "index.json"
-                    if not meta.exists():
-                        meta.write_text(json.dumps({"step": step, "duration": duration}), "utf-8")
+                    plan_meta = {"step": step, "duration": duration}
+                    if self.meta(key) != plan_meta:
+                        # Upgrades reuse old JPEGs but publish the new density.
+                        store.replace_bytes(meta, json.dumps(plan_meta).encode("utf-8"), durable=False)
                 store.replace_bytes(target, jpeg, durable=False)
             except OSError:
                 return False

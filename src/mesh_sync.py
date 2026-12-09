@@ -163,17 +163,20 @@ class Replicator:
         if self._closed:
             return
         if isinstance(event, mem.NodeUp):
+            # A new membership generation must not inherit in-flight work,
+            # compatibility agreements, or retry delays from the previous boot.
+            held = self._state.get(event.node_id)
+            if held is not None and held.boot_id != event.boot_id:
+                self._state.drop(event.node_id, held.boot_id)
             self._state.revive(event.node_id, event.boot_id)
-            link = self._link(event.node_id)
-            link.want_sync = link.want_push = True
-            link.failures = 0
-            self._pump(link)
+            self._restart_link(event.node_id)
             self._publisher.changed()
         elif isinstance(event, mem.NodeDown):
             self._drop_link(event.node_id)
             self._state.drop(event.node_id, event.boot_id)
             self._publisher.changed()
         elif isinstance(event, mem.NodeMoved):
+            self._restart_link(event.node_id)
             self._publisher.changed()
 
     def on_beacon_event(self, event: mb.BeaconEvent) -> None:
@@ -214,13 +217,22 @@ class Replicator:
         if link is not None and link.timer is not None:
             link.timer.cancel()
 
+    def _restart_link(self, node_id: str) -> None:
+        self._drop_link(node_id)
+        link = self._link(node_id)
+        link.want_sync = link.want_push = True
+        self._pump(link)
+
+    def _current_link(self, link: _Link) -> bool:
+        return not self._closed and self._links.get(link.node_id) is link
+
     def _address(self, node_id: str) -> str | None:
         member = self._membership.member(node_id)
         return None if member is None else member.endpoint
 
     def _pump(self, link: _Link) -> None:
         """Start the next queued request for *link* if allowed."""
-        if self._closed or link.inflight:
+        if not self._current_link(link) or link.inflight:
             return
         now = self._clock.monotonic()
         if now < link.next_ok:
@@ -332,7 +344,7 @@ class Replicator:
                 "digest": _digest_wire(digest)}
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
-            if self._closed or link.node_id not in self._links:
+            if not self._current_link(link):
                 return
             if value is None:
                 self._failed(link, resync=True)
@@ -372,7 +384,7 @@ class Replicator:
         rest = records[len(packed):] if more else []
 
         def reply(value: dict[str, Any] | None, error: str | None) -> None:
-            if self._closed or link.node_id not in self._links:
+            if not self._current_link(link):
                 return
             if value is None:
                 self._failed(link, resync=True)

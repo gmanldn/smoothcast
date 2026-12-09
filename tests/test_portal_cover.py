@@ -1,6 +1,7 @@
 """Cover lookup for the web live pane (#3254): parsing, local-only lookup, the bridge and /api/cover."""
 from __future__ import annotations
 
+import json
 import pathlib
 
 import pytest
@@ -77,7 +78,9 @@ def test_route_status_codes():
                                origin=f"http://{rig.host}")
         assert post({"cover_id": token})[0] == 202
         jobs.pop()()
-        assert post({"cover_id": token})[0] == 404
+        status, body, _ = post({"cover_id": token})
+        assert status == 404
+        assert json.loads(body) == {"ok": False, "error": "No cover art"}
         assert post({"cover_id": "f" * 32})[0] == 409
         assert post({"cover_id": "short"})[0] == 400
         assert post({"cover_id": token, "path": "/etc/passwd"})[0] == 400
@@ -166,3 +169,55 @@ def test_real_ffmpeg_nonblack_opening_fixture(tmp_path, monkeypatch):
     assert len(rgb) == 3 and rgb[0] > 200 and rgb[1] < 20 and rgb[2] < 20
     with pytest.raises(screenshot.CaptureError):
         screenshot.poster_frame(black)
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_local_cover_admission_retries_are_bounded(tmp_path, monkeypatch, recover):
+    now, calls, jobs = [0.0], [], []
+    monkeypatch.setattr(pc.time, "monotonic", lambda: now[0])
+
+    def start(work):
+        calls.append(now[0])
+        if not recover or len(calls) == 1:
+            raise RuntimeError("temporary scheduler saturation")
+        jobs.append(work)
+
+    bridge = pc.CoverBridge(start, resolve=lambda _: pc.Art(PNG, "image/png"))
+    cover = pc.Cover(tmp_path / "movie.mkv", "Movie", 2020, False, False)
+    first = bridge.publish(cover)
+    assert bridge.request(first) is False
+    now[0] = 1.99
+    assert bridge.publish(cover) == first and calls == [0.0]
+    now[0] = 2.0
+    second = bridge.publish(cover)
+    assert second != first and not bridge.current(first)
+    if recover:
+        assert bridge.request(second) is None
+        assert bridge.publish(cover) == second and len(jobs) == 1
+        jobs.pop()()
+        assert bridge.request(second) == pc.Art(PNG, "image/png")
+        now[0] = 100.0
+        assert bridge.publish(cover) == second and calls == [0.0, 2.0]
+    else:
+        now[0] = 4.0
+        third = bridge.publish(cover)
+        assert third != second and bridge.request(third) is False
+        now[0] = 100.0
+        assert bridge.publish(cover) == third and calls == [0.0, 2.0, 4.0]
+        other = bridge.publish(cover._replace(path=tmp_path / "other.mkv"))
+        assert other != third and not bridge.current(third)
+        now[0] = 102.0
+        assert bridge.publish(cover._replace(path=tmp_path / "other.mkv")) != other
+        assert calls == [0.0, 2.0, 4.0, 100.0, 102.0]
+
+
+def test_genuine_local_cover_miss_does_not_trigger_admission_retry(tmp_path, monkeypatch):
+    now, jobs = [0.0], []
+    monkeypatch.setattr(pc.time, "monotonic", lambda: now[0])
+    bridge = pc.CoverBridge(jobs.append, resolve=lambda _: None)
+    cover = pc.Cover(tmp_path / "movie.mkv", "Movie", 2020, False, False)
+    token = bridge.publish(cover)
+    jobs.pop()()
+    assert bridge.request(token) is False
+    now[0] = 100.0
+    assert bridge.publish(cover) == token and not jobs

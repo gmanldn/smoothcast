@@ -29,7 +29,7 @@ def brand_svg(instance: str = "scBrand") -> str:
     XML/SVG decoder (``panel_ui._brand_header_image``), so only it carries the
     namespace.
     """
-    if instance not in {"scBrand", "scBoot", "scNative"}:
+    if instance not in {"scBrand", "scBoot", "scIdle", "scLive", "scNative", "scNodes", "scScreenJoin", "scScreenStart"}:
         raise ValueError("unknown brand instance")
     gradient = instance + "Blue"
     namespace = ' xmlns="http://www.w3.org/2000/svg"' if instance == "scNative" else ""

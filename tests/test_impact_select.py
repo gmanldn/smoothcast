@@ -302,3 +302,19 @@ def test_marker_keeps_a_trigger_basename_so_older_readers_fail_closed():
 def test_unknown_or_retired_markers_select_the_full_suite(tmp_path, marker):
     sel = imp.select([marker], _repo(tmp_path, BASE))
     assert sel.full and sel.tests == imp.build_index(tmp_path).tests
+
+
+def test_implicit_fixture_helper_change_selects_all_tests(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "conftest.py": "import helper\n",
+                            "tests/helper.py": "import leaf\n"})
+    idx = imp.build_index(repo)
+    assert {"conftest.py", "tests/helper.py", "src/leaf.py"} <= idx.shared
+    sel = imp.select(["src/leaf.py"], repo, idx=idx)
+    assert sel.full and sel.tests == idx.tests
+
+
+def test_fake_receiver_import_is_indexed(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "fakecast/receiver.py": "class Receiver: pass\n",
+                            "tests/test_fake.py": "from fakecast.receiver import Receiver\n"})
+    sel = imp.select(["fakecast/receiver.py"], repo)
+    assert not sel.full and sel.tests == ["tests/test_fake.py"]

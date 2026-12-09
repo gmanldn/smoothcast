@@ -1,0 +1,241 @@
+"""Deterministic artwork acceptance, ambiguity, cancellation and cache tests."""
+from types import SimpleNamespace
+
+import pytest
+
+import portal_catalogue_art as art
+import portal_cover as pc
+
+APPLE = "https://is1-ssl.mzstatic.com/image/thumb/Video123/v4/aa/bb/cc/film.jpg/100x100bb.jpg"
+CANON = APPLE.replace("100x100bb", "600x600bb")
+FILM = ("film", "promising young woman", 2020, 0)
+JPEG = b"\xff\xd8\xffimage\xff\xd9"
+
+
+def row(**kw):
+    return dict(kind="feature-movie", trackName="Promising Young Woman",
+                releaseDate="2020-12-25", artworkUrl100=APPLE, **kw)
+
+
+@pytest.mark.parametrize("url", [
+    "https://is1-ssl.mzstatic.com.evil.org/image/thumb/Video/a/b/c.jpg/100x100bb.jpg",
+    "https://user@is1-ssl.mzstatic.com/image/thumb/Video/a/b/c.jpg/100x100bb.jpg",
+    APPLE + "?private=secret", APPLE.replace("https:", "http:"),
+    APPLE.replace("/v4/", "/../"), "https://192.168.0.1/film.jpg",
+])
+def test_reject_untrusted_art_url(url):
+    assert art.image_url(url) is None
+
+
+def test_exact_movie_not_first_search_result():
+    wrong = {**row(), "releaseDate": "2021-12-25"}
+    assert art.catalogue_url(FILM, lambda _: {"results": [wrong, row()]}, lambda: False) == CANON
+    assert art.catalogue_url(FILM, lambda _: {"results": [wrong]}, lambda: False) is None
+    ambiguous = {**row(), "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")}
+    assert art.catalogue_url(FILM, lambda _: {"results": [row(), ambiguous]}, lambda: False) is None
+
+
+def test_episode_prefers_exact_landscape_still():
+    show = {"id": 123, "name": "Example", "image": {"medium": "https://static.tvmaze.com/uploads/images/medium_portrait/1/2.jpg"}}
+    image = "https://static.tvmaze.com/uploads/images/medium_landscape/3/4.jpg"
+    episode = {"season": 2, "number": 3, "image": {"medium": image}}
+    def fetch(url):
+        return [{"show": show}] if "search/shows" in url else episode
+    assert art.catalogue_url(("episode", "example", 2, 3), fetch, lambda: False) == image
+    assert art.catalogue_url(("episode", "example", 2, 4), fetch, lambda: False) is None
+
+
+def test_positive_cache_survives_restart_and_cancel(tmp_path, monkeypatch):
+    from portal_cover_cache import PreparedCoverCache
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    calls = []
+    def fetch_image(url):
+        calls.append(url)
+        return JPEG
+    kwargs = dict(fetch=lambda _: {"results": [row()]}, fetch_image=fetch_image)
+    assert art.resolve(FILM, object(), lambda: False, cache=PreparedCoverCache(tmp_path), **kwargs) == pc.Art(JPEG, "image/jpeg")
+    assert art.resolve(FILM, object(), lambda: False, cache=PreparedCoverCache(tmp_path), **kwargs) == pc.Art(JPEG, "image/jpeg")
+    assert calls == [CANON]
+    assert art.resolve(FILM, object(), lambda: True, cache=PreparedCoverCache(tmp_path), **kwargs) is None
+
+
+def test_headless_missing_receiver_art_qualifies_title_and_respects_consent(monkeypatch):
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+    host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+    jobs = []
+    bridge = pc.CoverBridge(lambda work: pytest.fail("wrong lane"))
+    host._portal = SimpleNamespace(server=SimpleNamespace(cover_bridge=bridge, link_readiness_provider=object()))
+    monkeypatch.setattr(host, "_preview_submit", lambda work, lane: jobs.append(work))
+    seen = []
+    def resolve(query, provider, cancelled):
+        seen.append(query)
+        return pc.Art(JPEG, "image/jpeg")
+    monkeypatch.setattr(art, "resolve", resolve)
+    doc = {"external": {"title": "Promising Young Woman 2020 1080p BluRay.mkv", "receiver": "TV"}}
+    host._publish_preview(doc, None)
+    token = doc["cover_id"]
+    assert token and len(jobs) == 1
+    jobs.pop()()
+    assert seen == [FILM] and bridge.request(token) == pc.Art(JPEG, "image/jpeg")
+    host.cfg["external_title_duration_lookup"] = False
+    host._publish_preview(doc, None)
+    assert doc["cover_id"] is None and not bridge.current(token)
+
+
+def test_external_art_without_acquisition_provider_reuses_exact_catalogue_cache(tmp_path, monkeypatch):
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    title = "Around.The.World.In.80.Days.1956.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4"
+    query = ("film", "around the world in 80 days", 1956, 0)
+    original_resolve = art.resolve
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return {"results": [
+            {**row(), "trackName": "Around the World in 80 Days", "releaseDate": "2004-06-16",
+             "artworkUrl100": APPLE.replace("film.jpg", "remake.jpg")},
+            {**row(), "trackName": "Around the World in 80 Days", "releaseDate": "1956-10-17"},
+        ]}
+    def resolve(identity, provider, cancelled):
+        assert identity == query and provider is None
+        return original_resolve(identity, provider, cancelled, cache=PreparedCoverCache(tmp_path),
+                                fetch=fetch, fetch_image=lambda url: JPEG if url == CANON else None)
+
+    monkeypatch.setattr(art, "resolve", resolve)
+    for _ in range(2):
+        host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+        jobs = []
+        bridge = pc.CoverBridge(lambda work: pytest.fail("wrong lane"))
+        host._portal = SimpleNamespace(server=SimpleNamespace(cover_bridge=bridge))
+        def submit(work, lane):
+            assert lane == "network"
+            jobs.append(work)
+        monkeypatch.setattr(host, "_preview_submit", submit)
+        doc = {"external": {"title": title, "receiver": "TV"}}
+        host._publish_preview(doc, None)
+        token = doc["cover_id"]
+        assert token and len(jobs) == 1
+        jobs.pop()()
+        assert bridge.request(token) == pc.Art(JPEG, "image/jpeg")
+        assert doc["cover_year"] == 1956
+        host.cfg["external_title_duration_lookup"] = False
+        host._publish_preview(doc, None)
+        assert doc["cover_id"] is None and not bridge.current(token)
+    assert len(calls) == 1
+
+
+def test_rejected_local_artwork_admission_is_not_pending(tmp_path, monkeypatch):
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+
+    host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+    def reject(_work, lane):
+        assert lane == "disk"
+        raise RuntimeError("worker unavailable")
+    monkeypatch.setattr(host, "_preview_submit", reject)
+    bridge = pc.CoverBridge(host._cover_submit)
+    cover = pc.Cover(tmp_path / "movie.mp4", "Movie", 2020, False, True)
+    token = bridge.publish(cover)
+    assert bridge.request(token) is False
+    assert bridge.publish(None) is None and not bridge.current(token)
+
+
+@pytest.mark.parametrize("metadata,content,expected", [
+    ({"title": "Around the World in 80 Days", "metadataType": 1,
+      "releaseDate": "1956-10-17"}, "opaque",
+     ("film", "around the world in 80 days", 1956, 0)),
+    ({"title": "Episode title", "seriesTitle": "Example", "season": 2, "episode": 3},
+     "opaque", ("episode", "example", 2, 3)),
+    ({"title": "Around the World in 80 Days (1956)", "metadataType": 1,
+      "releaseDate": "2004-06-16"}, "opaque", None),
+    ({"title": "Around the World in 80 Days (1956)"},
+     "https://www.youtube.com/watch?v=abcdefghijk", None),
+])
+def test_real_external_snapshot_preserves_qualified_art_identity(monkeypatch, metadata, content, expected):
+    from headless_external import ExternalPlayback
+    from headless_portal import HeadlessPortalHost
+    from headless_owner import HeadlessOwner
+
+    model = ExternalPlayback(cfg=lambda: {"external_title_duration_lookup": False,
+                                         "external_duration_lookup": False})
+    model.observe("TV", {"player_state": "PLAYING", "display_name": "Default Media Receiver",
+                         "app_id": "A123", "media_session_id": 1,
+                         "content_id": content, "current_time": 10.0,
+                         "stream_type": "BUFFERED", "media_metadata": metadata}, ours=False)
+    external = model.snapshot()
+    assert external["catalogue_identity"] == expected
+    host = HeadlessPortalHost(HeadlessOwner(), cfg={}, save=lambda _: None)
+    jobs, seen = [], []
+    bridge = pc.CoverBridge(lambda work: pytest.fail("wrong lane"))
+    host._portal = SimpleNamespace(server=SimpleNamespace(cover_bridge=bridge))
+    monkeypatch.setattr(host, "_preview_submit", lambda work, lane: jobs.append(work))
+    def resolve(query, provider, cancelled):
+        seen.append(query)
+        return pc.Art(JPEG, "image/jpeg")
+    monkeypatch.setattr(art, "resolve", resolve)
+    doc = {"external": external}
+    host._publish_preview(doc, None)
+    if expected is None:
+        assert doc["cover_id"] is None and not jobs and not seen
+    else:
+        assert doc["cover_id"] and len(jobs) == 1
+        jobs.pop()()
+        assert seen == [expected] and bridge.request(doc["cover_id"]) == pc.Art(JPEG, "image/jpeg")
+        if expected[0] == "film":
+            assert doc["cover_year"] == 1956
+
+
+@pytest.mark.parametrize("field", ["artworkUrl60", "artworkUrl30"])
+def test_exact_movie_recovers_alternate_artwork_field(field):
+    result = {**row(), "artworkUrl100": None, field: APPLE}
+    assert art.catalogue_url(FILM, lambda _: {"results": [result]}, lambda: False) == CANON
+    conflict = {**row(), "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")}
+    assert art.catalogue_url(FILM, lambda _: {"results": [result, conflict]}, lambda: False) is None
+
+
+@pytest.mark.parametrize("failure", [None, b"not an image", OSError("CDN failure")])
+def test_exact_film_retries_smaller_rendition_and_caches(tmp_path, monkeypatch, failure):
+    from portal_cover_cache import PreparedCoverCache
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    calls = []
+
+    def fetch_image(url):
+        calls.append(url)
+        if url == CANON:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        assert url == APPLE
+        return JPEG
+
+    kwargs = dict(fetch=lambda _: {"results": [row()]}, fetch_image=fetch_image)
+    for _ in range(2):
+        assert art.resolve(FILM, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                           **kwargs) == pc.Art(JPEG, "image/jpeg")
+    assert calls == [CANON, APPLE]
+
+
+def test_small_rendition_retains_url_validation():
+    assert art._approved_image_variant(CANON)
+    assert art._approved_image_variant(APPLE)
+    assert not art._approved_image_variant(APPLE + "?secret=x")
+    assert not art._approved_image_variant(APPLE.replace("100x100", "900x900"))
+    assert not art._approved_image_variant(APPLE.replace("is1-ssl.mzstatic.com", "example.com"))
+
+
+def test_cancelled_large_artwork_never_retries(tmp_path, monkeypatch):
+    from portal_cover_cache import PreparedCoverCache
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    calls = []
+
+    def fetch_image(url):
+        calls.append(url)
+        return None
+
+    assert art.resolve(FILM, None, lambda: bool(calls), cache=PreparedCoverCache(tmp_path),
+                       fetch=lambda _: {"results": [row()]}, fetch_image=fetch_image) is None
+    assert calls == [CANON]

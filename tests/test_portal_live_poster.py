@@ -27,6 +27,18 @@ def test_poster_is_self_hosted_text_safe_and_reuses_the_preview_route():
     assert "prefers-reduced-motion" in html
 
 
+def test_poster_style_is_emitted_once_before_the_script():
+    import portal_live_poster_style
+
+    assert poster.CSS == portal_live_poster_style.CSS
+    assert poster.FADE_MS == portal_live_poster_style.FADE_MS
+    html = poster.panel_html()
+    style = f"<style>{poster.CSS}</style>"
+    assert html.count(style) == 1
+    assert html.index(style) < html.index('<script type="text/javascript">')
+    assert "__FADE__" not in poster.CSS
+
+
 def test_poster_has_no_refresh_loop_and_bounded_retries():
     assert "setInterval" not in poster.SCRIPT and "document.hidden" not in poster.SCRIPT
     assert 0 < poster.MAX_TRIES <= 12 and poster.SETTLE_MS >= 100
@@ -96,8 +108,13 @@ def test_live_poster_end_to_end_in_the_real_portal():
             page.locator("#loginForm button").click()
             page.locator("#dashboard").wait_for()
             page.locator('#livePoster[data-kind="placeholder"]').wait_for(timeout=15000)
-            caption = page.locator("#livePoster figcaption").text_content()
-            assert caption.startswith("SmoothCast"), caption
+            card = page.locator("#livePoster")
+            assert card.locator("figcaption").is_hidden()  # no false cover-art caption
+            assert card.locator(".lp-card strong").text_content() == "Poster film.mkv"
+            assert card.locator(".sc-cityscape").is_visible()
+            assert card.get_attribute("aria-label") == "SmoothCast title card for Poster film.mkv"
+            geometry = card.bounding_box()
+            assert abs(geometry["width"] / geometry["height"] - 16 / 9) < .05
             assert page.evaluate("""(() => {
               const poster = document.getElementById('livePoster');
               const line = document.querySelector('#playback .np-timeline');
@@ -130,3 +147,349 @@ def test_live_poster_radii_use_shared_web_tokens():
     src = portal_live_poster.panel_html()
     assert "var(--sc-radius-md)" in src and "var(--sc-radius-pill)" in src
     assert "border-radius:14px" not in src and "border-radius:999px" not in src
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_preview_session_and_scrub_retries_are_independent():
+    """Cached paint, authentication, scrub and rotation; no LAN or real receiver."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True,
+                                             args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.calls=[];
+                window.fetch=async (url, options)=>{
+                    calls.push([url, options.headers["X-CSRF-Token"]]);
+                    return new Response(JSON.stringify({pending:true}),{
+                        status:202,headers:{"Content-Type":"application/json"}});
+                };
+                window.sample={active:true,title:"Film",session_id:"s1",
+                    cover_id:"c".repeat(32),can_preview:true,preview_id:"p".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            assert page.evaluate("calls.length") == 0
+            page.evaluate("scLivePoster.update(sample,'first',{})")
+            page.clock.run_for(50)
+            assert page.evaluate("calls") == [["/api/cover", "first"]]
+            page.evaluate("scLivePoster.scrub(25)")
+            page.clock.run_for(1250)
+            calls = page.evaluate("calls")
+            assert calls.count(["/api/cover", "first"]) >= 2
+            assert calls.count(["/api/preview", "first"]) >= 2
+            # A renewed credential on unchanged media cancels old retry work.
+            old_count = len(calls)
+            page.evaluate("scLivePoster.update(sample,'second',{})")
+            page.clock.run_for(1200)
+            new_calls = page.evaluate("calls")[old_count:]
+            assert new_calls and all(call == ["/api/cover", "second"] for call in new_calls)
+            # Logging out cancels every timer and does not start new work.
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            count = page.evaluate("calls.length")
+            page.clock.run_for(10000)
+            assert page.evaluate("calls.length") == count
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("kind", ["audio", "video"])
+def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, kind):
+    """Real native decoding through a fake same-origin, ranged media endpoint."""
+    import subprocess
+    import wave
+    from playwright.sync_api import sync_playwright
+    import portal_local_preview as local
+    import portal_media
+
+    if kind == "audio":
+        output = io.BytesIO()
+        with wave.open(output, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(8000)
+            wav.writeframes(b"\0\0" * 80000)
+        media, mime = output.getvalue(), "audio/wav"
+    else:
+        ffmpeg = portal_media.ffmpeg_path()
+        assert ffmpeg, "FFmpeg is required for the synthetic video acceptance fixture"
+        target = tmp_path / "local.webm"
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                        "-i", "testsrc2=size=160x90:rate=15", "-t", "8", "-c:v", "libvpx",
+                        "-b:v", "100k", "-threads", "1", "-y", str(target)],
+                       check=True, timeout=30)
+        media, mime = target.read_bytes(), "video/webm"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            calls = []
+
+            def route(request):
+                url = request.request.url
+                calls.append(url)
+                if url == "http://localhost/":
+                    request.fulfill(content_type="text/html", body=local.panel_html())
+                elif url.endswith("?preview=1"):
+                    request.fulfill(json={"ok": True, "generation": "a" * 64, "mime": mime})
+                elif url.endswith("&generation=" + "a" * 64):
+                    span = portal_media.parse_range(request.request.headers.get("range"), len(media))
+                    if span is None:
+                        request.fulfill(content_type=mime, body=media, headers={"Accept-Ranges": "bytes"})
+                    else:
+                        first, last = span
+                        request.fulfill(status=206, content_type=mime, body=media[first:last + 1],
+                                        headers={"Accept-Ranges": "bytes",
+                                                 "Content-Range": f"bytes {first}-{last}/{len(media)}"})
+                else:
+                    request.abort()
+
+            page.route("**/*", route)
+            page.goto("http://localhost/")
+            page.evaluate("""kind => {
+              window.sample={active:false,queue:[{id:"item1",title:"Test media",media_kind:kind}]};
+              scLocalPreview.update(sample,"auth");
+            }""", kind)
+            assert not any("/api/" in url for url in calls)
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return !v.paused && v.currentTime>0}")
+            if kind == "video":
+                assert page.locator("#localPreviewVideo").evaluate("(v)=>v.videoWidth") == 160
+            page.evaluate("document.querySelector('#localPreviewVideo').pause()")
+            page.evaluate("document.querySelector('#localPreviewVideo').currentTime=4")
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused && !v.seeking && Math.abs(v.currentTime-4)<.1}")
+            page.locator("#localPreviewStop").click()
+            assert page.locator("#localPreviewVideo").is_hidden()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+            assert all("/api/action" not in url and "/api/screens" not in url for url in calls)
+            page.evaluate("scLocalPreview.update({...sample,external_view:true},'auth')")
+            assert page.locator("#localPreview").is_hidden()
+            page.evaluate("scLocalPreview.update(sample,'auth')")
+            page.locator("#localPreviewPlay").click()
+            page.wait_for_function("() => scLocalPreview.active()")
+            page.evaluate("scLocalPreview.update(sample,null)")
+            assert page.locator("#localPreview").is_hidden()
+            assert not page.locator("#localPreviewVideo").get_attribute("src")
+        finally:
+            browser.close()
+
+
+def test_local_preview_component_preserves_served_room_controller_script_boundary():
+    """The security/upload Node harnesses execute the bare room script, not a component."""
+    import portal
+    import portal_local_preview
+
+    component = portal_local_preview.panel_html()
+    assert "<script>" not in component
+    assert '<script type="text/javascript">' + portal_local_preview.SCRIPT + "</script>" in component
+    page = portal._HTML
+    source = page.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert "function refresh(" in source
+    assert "function applyStatus(" in source
+    assert "async function sendChunk(" in source
+    assert "window.scLocalPreview?.update(s,csrf)" in source
+    assert "window.scLocalPreview={" not in source
+    assert page.index(component) < page.index("<script>")
+
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_cover_pending_and_missing_json_bodies_finish_before_releasing_request():
+    """Real browser Fetch bodies, not a headers-only mocked promise."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True,
+                                             args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.replies=[];
+                window.fetch=async () => {
+                    const pending=replies.length===0;
+                    const response=new Response(JSON.stringify(pending?{ok:true,pending:true}:
+                        {ok:false,error:"No cover art"}),{status:pending?202:404,
+                        headers:{"Content-Type":"application/json"}});
+                    replies.push(response);
+                    return response;
+                };
+                window.sample={active:true,title:"Film",session_id:"s1",external_view:true,
+                    cover_id:"c".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.clock.run_for(1000)
+            assert page.evaluate("replies.map(r=>[r.status,r.bodyUsed])") == [[202, True], [404, True]]
+            assert page.locator("#livePoster").get_attribute("data-kind") == "placeholder"
+            assert page.locator(".lp-card span").text_content() == "External media"
+            assert page.evaluate("scLivePoster._debug().cover") is False
+            page.clock.run_for(10000)
+            assert page.evaluate("replies.length") == 2
+        finally:
+            browser.close()
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_cover_body_survives_metadata_enrichment_but_not_identity_rotation():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.evaluate("""() => {
+                window.requests=[];
+                window.fetch=async (url, options)=>{
+                    const request={signal:options.signal};
+                    const stream=new ReadableStream({
+                        start(controller){request.finish=()=>{
+                            controller.enqueue(new TextEncoder().encode('{"ok":false,"error":"No cover art"}'));
+                            controller.close();
+                        };options.signal.addEventListener("abort",()=>controller.error(new DOMException("Aborted","AbortError")))}
+                    });
+                    request.response=new Response(stream,{status:404,headers:{"Content-Type":"application/json"}});
+                    requests.push(request);
+                    return request.response;
+                };
+                window.sample={active:true,title:"Film",session_id:"s1",external_view:true,
+                    cover_id:"c".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.wait_for_function("requests.length===1 && requests[0].response.bodyUsed")
+            page.evaluate("scLivePoster.update({...sample,cover_title:'Film enriched',cover_year:2026},'session',{})")
+            assert page.evaluate("requests.length") == 1
+            assert not page.evaluate("requests[0].signal.aborted")
+            assert page.locator(".lp-card strong").text_content() == "Film enriched"
+            page.evaluate("requests[0].finish()")
+            page.wait_for_function("!scLivePoster._debug().cover")
+            assert "Finding artwork" not in page.locator(".lp-card span").text_content()
+            page.evaluate("scLivePoster.update({...sample,cover_id:'d'.repeat(32)},'session',{})")
+            page.wait_for_function("requests.length===2 && requests[1].response.bodyUsed")
+            page.evaluate("scLivePoster.update({...sample,cover_id:'d'.repeat(32)},'new-session',{})")
+            page.wait_for_function("requests.length===3 && requests[2].response.bodyUsed")
+            assert page.evaluate("requests[1].signal.aborted")
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            assert page.evaluate("requests[2].signal.aborted")
+        finally:
+            browser.close()
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("status", [202, 404])
+def test_completed_stale_cover_json_is_consumed_without_retry_or_repaint(status):
+    """A buffered response resolves after its request has been superseded."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True,
+                                             args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""status => {
+                window.requests=[];
+                window.fetch=(url, options)=>new Promise(resolve=>{
+                    const response=new Response(JSON.stringify(status===202?
+                        {ok:true,pending:true}:{ok:false,error:"No cover art"}),
+                        {status,headers:{"Content-Type":"application/json"}});
+                    requests.push({signal:options.signal,response,resolve:()=>resolve(response)});
+                });
+                window.sample={active:true,title:"Film",session_id:"s1",
+                    external_view:true,cover_id:"c".repeat(32)};
+            }""", status)
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'first',{})")
+            page.evaluate("scLivePoster.update({...sample,title:'Next',cover_id:'d'.repeat(32)},'second',{})")
+            assert page.evaluate("requests.length") == 2
+            assert page.evaluate("requests[0].signal.aborted")
+            # The test double models Fetch having already buffered its response
+            # before cancellation, with its continuation delivered afterwards.
+            page.evaluate("requests[0].resolve()")
+            page.wait_for_function("requests[0].response.bodyUsed")
+            page.clock.run_for(2000)
+            assert page.evaluate("requests.length") == 2
+            assert page.evaluate("scLivePoster._debug().cover")
+            assert page.locator(".lp-card strong").text_content() == "Next"
+            assert "Finding artwork" in page.locator(".lp-card span").text_content()
+            page.evaluate("scLivePoster.update(sample,null,{})")
+            assert page.evaluate("requests[1].signal.aborted")
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("timeout", [False, True], ids=["body-drained", "bounded-timeout"])
+def test_same_session_cover_rotation_drains_only_one_flight_and_fences_aba(timeout):
+    """Changing media before headers arrive must neither abort a normal JSON miss
+    nor allow an old result to paint a later visit to the same cover token."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.requests=[];
+                window.fetch=(url,options)=>new Promise((resolve,reject)=>{
+                    const req={signal:options.signal,token:JSON.parse(options.body).cover_id};
+                    const stream=new ReadableStream({start(controller){
+                        req.finish=()=>{
+                            controller.enqueue(new TextEncoder().encode('{"ok":false,"error":"No cover art"}'));
+                            controller.close();
+                        };
+                        options.signal.addEventListener("abort",()=>{
+                            controller.error(new DOMException("Aborted","AbortError"));
+                            reject(new DOMException("Aborted","AbortError"));
+                        });
+                    }});
+                    req.response=new Response(stream,{status:404,headers:{"Content-Type":"application/json"}});
+                    req.headers=()=>resolve(req.response);
+                    requests.push(req);
+                });
+                window.sample={active:true,title:"Film A",session_id:"a",external_view:true,
+                    cover_id:"a".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.evaluate("scLivePoster.update({...sample,title:'Film B',session_id:'b',cover_id:'b'.repeat(32)},'session',{})")
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            assert page.evaluate("requests.length") == 1
+            assert not page.evaluate("requests[0].signal.aborted")
+            page.evaluate("requests[0].headers()")
+            page.wait_for_function("requests[0].response.bodyUsed")
+            if timeout:
+                page.clock.run_for(5001)
+                assert page.evaluate("requests[0].signal.aborted")
+            else:
+                page.evaluate("requests[0].finish()")
+                assert not page.evaluate("requests[0].signal.aborted")
+            page.wait_for_function("requests.length===2")
+            assert page.evaluate("requests[1].token") == "a" * 32
+            assert "Finding artwork" in page.locator(".lp-card span").text_content()
+            assert page.evaluate("scLivePoster._debug().cover")
+            page.evaluate("requests[1].headers(); requests[1].finish()")
+            page.wait_for_function("!scLivePoster._debug().cover")
+            assert page.locator(".lp-card span").text_content() == "External media"
+            assert page.evaluate("requests.length") == 2
+        finally:
+            browser.close()
