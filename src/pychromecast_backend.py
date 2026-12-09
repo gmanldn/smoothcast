@@ -73,7 +73,7 @@ _METADATA_CODECS = {"video_codec": "videoCodec", "audio_codec": "audioCodec"}
 
 def _metadata_summary(metadata: object) -> dict:
     """The small, typed subset of Cast media metadata external playback shows (#3920):
-    text labels, episode/size integers and the first http(s) artwork URL."""
+    text labels, episode/size integers and bounded artwork alternatives."""
     if not isinstance(metadata, dict):
         return {}
     summary: dict = {}
@@ -102,11 +102,24 @@ def _metadata_summary(metadata: object) -> dict:
         summary["metadataType"] = 1
         summary["releaseDate"] = release
     images = metadata.get("images")
-    for image in images if isinstance(images, list) else ():
-        url = image.get("url") if isinstance(image, dict) else None
-        if isinstance(url, str) and url.startswith(("https://", "http://")) and len(url) <= 2048:
-            summary["images"] = [{"url": url}]
-            break
+    if isinstance(images, list):
+        from portal_cover_external import canonical_external_art
+
+        candidates = []
+        seen = set()
+        for image in images[:8]:
+            url = image.get("url") if isinstance(image, dict) else None
+            if not isinstance(url, str) or not url.startswith(("https://", "http://")) or len(url) > 2048:
+                continue
+            canonical = canonical_external_art(url)
+            # Keep the legacy first candidate for presentation compatibility.
+            # Only allowlisted, canonical URLs may be added as alternatives.
+            candidate = (canonical or url) if not candidates else canonical
+            if candidate and candidate not in seen:
+                candidates.append({"url": candidate})
+                seen.add(candidate)
+        if candidates:
+            summary["images"] = candidates
     return summary
 
 
