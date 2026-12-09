@@ -63,7 +63,8 @@ global.localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>st
 global.setInterval=(fn)=>{intervals.push(fn);return intervals.length};
 global.document={getElementById:id=>id==="playback"?playback:null,createElement:tag=>new Node(tag)};
 global.shortcutState=null;
-global.window={};
+const events={};let localActive=false;
+global.window={scLocalPreview:{active:()=>localActive},addEventListener:(n,f)=>{events[n]=f}};
 """
 
 SCENARIO = r"""
@@ -85,7 +86,9 @@ assert.equal(card.hidden,true,"no status yet: nothing is claimed");
 shortcutState={state:"IDLE",active:false,receiver:"",queue:[],queue_total:0,screens:[]};tick();
 assert.equal(card.hidden,false);
 const target=find(card,"getStartedTarget"),media=find(card,"getStartedMedia");
-assert.equal(target.dataset.done,"0");assert.match(text(target),/Not chosen yet/);
+assert.equal(card.children[1].children[0],media,"media first");
+assert.match(text(target),/optional/i);
+assert.equal(target.dataset.done,"0");assert.match(text(target),/Optional/);
 assert.equal(media.dataset.done,"0");assert.match(text(media),/Nothing yet/);
 // Open browser screens are counted but do not count as chosen.
 shortcutState={...shortcutState,screens:[{id:"a"},{id:"b"}]};tick();
@@ -103,12 +106,16 @@ shortcutState={...shortcutState,receivers:undefined,screens:[{id:"a"},{id:"b"}]}
 // Something queued, still no TV or speaker: stays, media step done.
 shortcutState={...shortcutState,queue_total:3};tick();
 assert.equal(card.hidden,false);assert.equal(media.dataset.done,"1");assert.match(text(media),/3 items are waiting/);
+assert.match(text(media),/no TV needed/);
+localActive=true;events["sc-local-preview-change"]();assert.equal(card.hidden,true);
+localActive=false;events["sc-local-preview-change"]();assert.equal(card.hidden,false);
 // A TV or speaker chosen and something waiting: setup is complete, card goes.
 shortcutState={...shortcutState,receiver:"Living room TV"};tick();
 assert.equal(card.hidden,true);
 // Chosen but the queue emptied again: the next step is shown again.
 shortcutState={...shortcutState,queue_total:0};tick();
-assert.equal(card.hidden,false);assert.equal(target.dataset.done,"1");assert.match(text(target),/Living room TV/);
+assert.equal(card.hidden,false);assert.equal(target.dataset.done,"1");assert.match(text(target),/Selected: Living room TV/);
+assert.doesNotMatch(text(target),/Ready to play/);
 shortcutState={...shortcutState,state_label:"Ready"};tick();assert.equal(health.textContent,"Connection: Ready.");
 // Anything playing hides it.
 shortcutState={...shortcutState,active:true};tick();
@@ -163,4 +170,29 @@ for(const state of ["upload","pending","batch"]){
 }
 """
     subprocess.run(["node", "-"], input=HARNESS + fixture + helper + portal_first_run.SCRIPT + checks,
+                   text=True, check=True, timeout=30)
+
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node.js")
+def test_dismissal_survives_unavailable_browser_storage():
+    fixture = r"""
+let reads=0;
+localStorage.getItem=()=>{reads++;throw Error("blocked")};
+localStorage.setItem=()=>{throw Error("blocked")};
+shortcutState={active:false,receiver:"",queue_total:0};
+"""
+    checks = r"""
+const card=column.parentInserted;
+assert.equal(card.hidden,false);
+for(let i=0;i<50;i++){
+  shortcutState.queue_total=i%2;window.scSyncGetStarted();
+}
+assert.equal(reads,1);
+card.children[0].children[1].listeners.click();
+assert.equal(card.hidden,true);
+shortcutState.queue_total=2;window.scSyncGetStarted();
+assert.equal(card.hidden,true);
+"""
+    subprocess.run(["node", "-"], input=HARNESS + fixture + portal_first_run.SCRIPT + checks,
                    text=True, check=True, timeout=30)
