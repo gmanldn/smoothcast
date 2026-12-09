@@ -280,7 +280,7 @@ CSS += r"""
 # Rich media identity: actual portrait cover art can sit beside the description.
 # Landscape artwork, video frames and the branded fallback retain their 16:9 layout.
 CSS += r"""
-#dashboard #homePanel #playback #title.big{font-size:clamp(1.35rem,2.3vw,2rem);font-weight:800;line-height:1.15;overflow-wrap:anywhere}
+#dashboard #homePanel #playback #title.big{font-weight:800;overflow-wrap:anywhere}
 #playback #nowSummary{font-size:.86rem;color:var(--muted);font-weight:600;margin:var(--sc-space-xs) 0;overflow-wrap:anywhere}
 #playback #nowTech{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--sc-space-xs);margin:var(--sc-space-xs) 0;letter-spacing:0}
 #playback #nowTech>span{border:var(--hair);border-color:var(--nav-outline);border-radius:var(--sc-radius-sm);padding:2px 6px;color:var(--text);background:var(--input);font-size:.72rem;font-weight:650}
