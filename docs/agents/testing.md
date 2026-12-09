@@ -6,7 +6,7 @@ GNOME pins, discover/control the user's TV or touch real media. Never use
 `python3 src/cast_control.py`, or bare `--self-test` in a test loop. Do not use
 the user's live X11/Wayland display or desktop DBus.
 
-**Granite 1 (owner 9 Dec 2026):** [test-first](../GRANITE_1.md) every change: red/green, preserve regressions/budgets, declare impact, mutate critical contracts, smoke-test affected journeys. Unexecuted checks are UNVERIFIED.
+**[Granite 1](../GRANITE_1.md):** test first; red/green, preserve regressions/budgets, declare impact, mutate critical contracts, smoke-test affected journeys. Unexecuted checks are UNVERIFIED.
 
 **[Test-impact preflight and matrix](../TEST_IMPACT.md):** declare unit/regression/
 mutation/smoke dispositions per affected component. Reuse dependency-keyed
@@ -31,16 +31,13 @@ after bootstrap/installed-service import changes. Keep install-root
 `WorkingDirectory` and relative `PYTHONPATH=setup:src` in the auto-update
 systemd unit generator; no `sys.path` mutations in setup modules.
 
-`develop-regressions.yml` runs the portable suite on Linux, macOS and Windows
-for selected heads; GitHub keeps the newest pending run per ref, so superseded
-SHAs stay unqualified and installers may use an older qualified ancestor.
-Version history is classified cumulatively from a green ancestor (or
-pre-coalescing anchor) and skipped runs cannot hide transitions. A routine PATCH
-needs only the lightweight identity verdict; a cumulative MINOR/MAJOR transition
-requires all three SHA-bound JUnit verdicts plus native package qualification.
-The hosted portable suite runs without PyGObject on all three platforms and
-reports GTK-dependent skips with a reason; no GTK lane exists. Manual
-Verify, packaging, physical receivers and owner-only main integration are separate.
+`develop-regressions.yml` classifies cumulative unqualified version history;
+superseded or skipped runs cannot qualify a SHA or hide transitions. Routine
+PATCH identity checks and scheduled strict qualification follow [release flow](../RELEASE_FLOW.md).
+MINOR/MAJOR require exact-SHA regression and native package evidence. Installed
+updates independently follow official develop with local integrity, ancestry,
+health, consent and rollback gates. Hosted portable tests run without PyGObject;
+GTK-dependent skips need reasons. Physical receivers and main integration are separate.
 
 [Lazy closure](workflow.md#lazy-test-to-close-reconciliation):
 `reconcile --check-tests` checks named cases in exact-run JUnit. Link issue,
@@ -102,11 +99,10 @@ process identity, cache privacy): [TESTING.md](../TESTING.md#per-feature-test-no
 **No P0 waits on hardware:** acceptance uses fakes/loopback/emulation; real-device
 evidence is recorded UNVERIFIED and tracked only in #208, never blocking.
 
-**Optional isolated GTK checks:** `python3 scripts/test_gui_isolated.py` checks
-startup; `python3 scripts/gui_checks.py local-video-runtime` exercises generated,
-muted media in `Gtk.Video` (play, seek, pause/resume, EOS, replay). They need
-Xvfb/xauth and private XDG state. Never run inside pytest or on the active
-desktop. Audible output and receiver handoff need device testing.
+**Isolated startup:** `python3 scripts/test_gui_isolated.py` checks startup.
+Historical GTK media checks require Xvfb/xauth and private XDG state; never
+run on the active desktop. The current headless browser/runtime is authoritative.
+Audible output and receiver handoff need device testing.
 
 **Release browser gate (#2354, #2423, #4377):** MAJOR and 2.7 releases need
 a clean exact-SHA PASS from `python3 scripts/ci/major_browser_smoke.py`.
