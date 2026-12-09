@@ -653,3 +653,72 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
     assert run.returncode == 1, diagnostics
     assert report.is_file() and receipt.is_file(), diagnostics
     assert bc.positive_cache_files(report, group, run.stdout, receipt, allow_red=True) == group[:1]
+
+
+
+def _hosted_git(repo, *args):
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+
+
+def _hosted_commit(repo):
+    _hosted_git(repo, "add", "-A")
+    _hosted_git(repo, "commit", "-m", "fixture")
+
+
+def test_hosted_repository_fingerprint_tracks_assets_and_collection(tmp_path):
+    repo = _repo(tmp_path)
+    _hosted_git(repo, "init")
+    asset = repo / "src" / "player.js"
+    asset.write_bytes(b"const player = 1;\n")
+    _hosted_commit(repo)
+    first = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert first is not None
+    # Python contents are handled by the per-test import key, not by this
+    # global supplement; Python path additions still change collection topology.
+    (repo / "src/a.py").write_bytes(b"A = 2\n")
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) == first
+    asset.write_bytes(b"const player = 2;\n")
+    _hosted_commit(repo)
+    changed = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert changed is not None and changed != first
+    extra = repo / "tests/test_new.py"
+    extra.write_bytes(b"def test_new(): pass\n")
+    _hosted_commit(repo)
+    added = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert added is not None and added != changed
+    extra.unlink()
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) == changed
+    asset.unlink()
+    _hosted_commit(repo)
+    removed = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert removed is not None and removed != changed
+
+
+def test_hosted_repository_fingerprint_rejects_dirty_stale_or_hidden_inputs(tmp_path):
+    repo = _repo(tmp_path)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
+    _hosted_git(repo, "init")
+    _hosted_commit(repo)
+    idx = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(idx) is not None
+    unknown = repo / "fixture.json"
+    unknown.write_bytes(b"{}")
+    assert rc.hosted_repository_fingerprint(idx) is None
+    unknown.unlink()
+    (repo / "src/a.py").write_bytes(b"A = 3\n")
+    assert rc.hosted_repository_fingerprint(idx) is None
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(idx) is None
+    current = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(current) is not None
+    _hosted_git(repo, "update-index", "--assume-unchanged", "src/a.py")
+    assert rc.hosted_repository_fingerprint(current) is None
+
