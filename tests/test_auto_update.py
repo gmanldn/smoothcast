@@ -2833,3 +2833,33 @@ def test_boot_owner_never_registers_legacy_timer(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "linux")
     assert A.main(["--install-timer", "--installed", str(root)]) == 0
     assert "legacy timer not installed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("side", ["installed", "stage"])
+def test_restart_proof_refuses_incomplete_tree_and_recovers(tmp_path, monkeypatch, side):
+    """A scandir error after valid source bytes is not a complete manifest."""
+    import version
+
+    old, tip = "b" * 40, "a" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "cache" / tip[:12]
+    for root, revision, value in ((installed, old, 1), (stage, tip, 2)):
+        (root / "src" / "late").mkdir(parents=True)
+        (root / "src" / ".smoothcast-build").write_text(revision + "\n", encoding="ascii")
+        (root / "src" / "main.py").write_text(f"value = {value}\n", encoding="utf-8")
+        (root / "src" / "late" / "worker.py").write_text("value = 3\n", encoding="utf-8")
+    (stage.parent / "staged.json").write_text(json.dumps({"commit": tip}), encoding="utf-8")
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+    bad = (installed if side == "installed" else stage) / "src" / "late"
+    scandir = os.scandir
+
+    def refusing(path):
+        if Path(path) == bad:
+            raise PermissionError("synthetic unreadable directory")
+        return scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", refusing)
+        assert A._tree_manifest(installed if side == "installed" else stage) == ({}, "unreadable")
+        assert not A.service_restart_proof(installed, stage, tip)
+    assert A.service_restart_proof(installed, stage, tip)
