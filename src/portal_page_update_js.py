@@ -3,13 +3,19 @@
 JS = r"""(function(){
   const btn=document.getElementById("updateBtn"),line=document.getElementById("updateStatus");if(!btn)return;
   let busy=false,timer=0,stashFiles=[],loading=false,checkUntil=0,checkShown=0,updateFailures=0;
-  // #3987: one splash per roll-over; drafts are saved first and the splash lifts if the host never went down.
+  // Observing an update is not proof the room is unavailable (#5086).
+  // Keep the joined page intact; only actual build replacement owns reload.
   let rolling=false,rolloverAttempted=false;
   function rollOver(){
     if(rolling||rolloverAttempted)return;rolling=true;rolloverAttempted=true;
-    window.scSaveDrafts?.();window.scBootShow?.();window.scBootUpdate?.();
-    const back=()=>{rolling=false;busy=false;window.scBootReady?.();
-      showError("errorDash","Update restart was not verified. Checking the running build again.");void load()};
+    const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;
+    window.scSaveDrafts?.();
+    if(!joined){window.scBootShow?.();window.scBootUpdate?.()}
+    const back=()=>{rolling=false;busy=false;
+      if(!joined)window.scBootReady?.();
+      // The recovery strip owns connectivity errors; the header owns update
+      // status. Same-build recovery is not itself a global error.
+      void load()};
     if(typeof scReloadWhenBack==="function")void scReloadWhenBack(back);else back();
   }
   function name(text,detail){btn.textContent=text;btn.setAttribute?.("aria-label",detail?text+". "+detail:text)}
