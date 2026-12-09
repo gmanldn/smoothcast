@@ -67,6 +67,12 @@ COVER_BODY_OBSERVER = r"""
     window.__scCoverBodies = JSON.parse(sessionStorage.getItem(journal) || "[]");
     const persist = () => sessionStorage.setItem(journal, JSON.stringify(window.__scCoverBodies));
     const record = entry => { window.__scCoverBodies.push(entry); persist(); };
+    // Capture the old document's sequence at retirement, not at the earlier
+    // checkpoint (a poll can start another cover request in that gap).
+    window.addEventListener('pagehide', () => {
+        sessionStorage.setItem('__sc_test_cover_retired_through',
+            sessionStorage.getItem('__sc_test_cover_sequence') || '0');
+    });
     window.__scDrainCoverBodies = ids => {
         const drained = new Set(ids);
         window.__scCoverBodies = window.__scCoverBodies.filter(record => !drained.has(record.id));
@@ -141,6 +147,24 @@ class CoverEvidence:
 
     def finished_misses(self):
         return self.misses & self.finished
+
+    def retired_consumed_misses(self, bodies, retired_through):
+        """Native 404 JSON proof when navigation loses the protocol response event.
+
+        Only a started, retired ID with the exact expected body and an abort
+        but no observed response/finish qualifies. A known failed 404 body,
+        current-document abort or any other transport error remains red.
+        """
+        return {
+            record['id'] for record in bodies
+            if record == {'id': record['id'], 'body': {'ok': False, 'error': 'No cover art'}}
+            and record['id'] in self.started
+            and record['id'].isdecimal()
+            and int(record['id']) <= retired_through
+            and record['id'] not in self.seen_misses
+            and record['id'] not in self.finished
+            and self.failed.get(record['id']) == 'net::ERR_ABORTED'
+        }
 
     def acknowledge(self, ids):
         self.misses.difference_update(ids)
@@ -229,8 +253,9 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                                         f" at +{time.monotonic() - t0:.1f}s")
 
                 def check_cover_misses():
-                    # Require both network completion and actual application
-                    # JSON consumption; never read a retired CDP response body.
+                    # Require native JSON consumption plus network completion,
+                    # or the narrowly proven retired-document observer discrepancy.
+                    # Never read a retired CDP response body.
                     deadline = time.monotonic() + HARD_BUDGET_SECONDS
                     while True:
                         bodies = page.evaluate("window.__scCoverBodies")
@@ -238,13 +263,19 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                         assert len(ids) == len(bodies), f"duplicate cover JSON evidence: {bodies!r}"
                         pending = cover.pending_misses()
                         finished = cover.finished_misses()
-                        if not pending and ids == finished:
+                        retired_through = int(page.evaluate(
+                            "sessionStorage.getItem('__sc_test_cover_retired_through') || '0'"))
+                        retired = cover.retired_consumed_misses(bodies, retired_through)
+                        if not pending and ids == finished | retired:
+                            if retired:
+                                setup_notes.append(f'cover: native 404 JSON survived retired observer abort {sorted(retired)}')
                             break
                         assert time.monotonic() < deadline, (
                             f"cover 404 evidence incomplete: pending {sorted(pending)}, "
                             f"finished IDs {sorted(finished)}, consumed IDs {sorted(ids)}, "
                             f"started {sorted(cover.started)}, misses {sorted(cover.misses)}, "
-                            f"terminal {sorted(cover.finished)}, failed {cover.failed}, problems {problems}")
+                            f"terminal {sorted(cover.finished)}, failed {cover.failed}, "
+                            f"retired through {retired_through}, proven retired {sorted(retired)}, problems {problems}")
                         page.wait_for_timeout(50)
                     for record in bodies:
                         if record != {"id": record["id"], "body": {"ok": False, "error": "No cover art"}}:
@@ -489,3 +520,25 @@ def test_cover_evidence_correlates_reordered_events_and_distinct_wrappers():
     evidence.miss(request("3"))
     assert evidence.finished_misses() == {"2"}
     assert problems == ["POST /api/cover -> 404 body failed: 3: net::ERR_ABORTED"]
+
+
+def test_retired_cover_observer_requires_exact_positive_native_evidence():
+    from types import SimpleNamespace
+
+    problems = []
+    evidence = CoverEvidence(problems)
+    for identity, failure in [('1', 'net::ERR_ABORTED'), ('2', 'net::ERR_ABORTED'),
+                              ('3', 'net::ERR_CONNECTION_RESET'), ('4', 'net::ERR_ABORTED'),
+                              ('5', 'net::ERR_ABORTED')]:
+        request = SimpleNamespace(headers={'x-sc-test-cover-id': identity}, failure=failure)
+        evidence.start(request)
+        evidence.fail(request)
+        if identity == '4':
+            evidence.miss(request)  # a known failed body is never excused
+    valid = {'ok': False, 'error': 'No cover art'}
+    bodies = [{'id': identity, 'body': valid} for identity in ['1', '3', '4', '5', '6']]
+    bodies.append({'id': '2', 'body': {'ok': True}})
+    assert evidence.retired_consumed_misses(bodies, 0) == set()
+    assert evidence.retired_consumed_misses(bodies, 4) == {'1'}
+    assert evidence.retired_consumed_misses([{'id': '1', 'error': 'aborted'}], 4) == set()
+    assert problems == ['POST /api/cover -> 404 body failed: 4: net::ERR_ABORTED']
