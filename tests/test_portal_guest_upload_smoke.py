@@ -262,7 +262,18 @@ def test_guest_upload_card_never_overflows_viewport(guest_room, width):
             page.locator("#name").fill("Layout guest")
             page.locator("#loginForm button").click()
             page.locator("#homeAddToggle").click()
-            page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
+            # Compact Queue deliberately hides review controls before selection (#4995).
+            with page.expect_file_chooser() as chosen:
+                page.locator("#homeUpload").click()  # Home -> Upload or transfer (#558)
+            expect(page.locator("#uploadCard")).to_have_attribute("data-review", "idle")
+            expect(page.locator("#uploadButton")).to_be_hidden()
+            expect(page.locator("#uploadButton")).to_be_disabled()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            chosen.value.set_files({"name": "layout.wav", "mimeType": "audio/wav",
+                                    "buffer": _audio_bytes()})
+            expect(page.locator("#uploadCard")).to_have_attribute("data-review", "active")
+            expect(page.locator("#uploadSelectionSummary")).to_contain_text("layout.wav")
+            expect(page.locator("#uploadButton")).to_be_enabled()
             expect(page.locator("#uploadCard")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             for pane, sel in (("#queuePanel", "#uploadCard"), ("#queuePanel", "#uploadButton"),
@@ -271,6 +282,7 @@ def test_guest_upload_card_never_overflows_viewport(guest_room, width):
                 expect(page.locator(sel)).to_be_visible()
                 box = page.locator(sel).bounding_box()
                 assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= width + 0.5, sel
+            assert not guest_room[2], "selection and navigation must not deliver media"
         finally:
             context.close()
             browser.close()
