@@ -77,6 +77,8 @@ class ReceiverWatch:
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
         self._misses = 0
+        self._standby: bool | None = None
+        self._active_input: bool | None = None
 
     @property
     def item(self) -> str | None:
@@ -119,6 +121,12 @@ class ReceiverWatch:
     def _classify(self, info: dict | None) -> WatchEvent | None:
         item = self._item
         state = castctl.player_state(info)
+        # Sparse media updates must not erase a reported TV input/power change.
+        if isinstance(info, dict):
+            if type(info.get("is_stand_by")) is bool:
+                self._standby = info["is_stand_by"]
+            if type(info.get("is_active_input")) is bool:
+                self._active_input = info["is_active_input"]
         if state == "OFFLINE":
             self._misses += 1
             return (WatchEvent(LOST, item, "The receiver stopped answering.")
@@ -144,6 +152,10 @@ class ReceiverWatch:
                               + (f" (error {code})." if code else "."))
         if reason in ("CANCELLED", "INTERRUPTED"):
             return WatchEvent(LOST, item, "Playback was stopped on the receiver.")
+        if reason != "FINISHED":
+            return WatchEvent(LOST, item, "Receiver completion was not confirmed.")
+        if self._standby is True or self._active_input is False:
+            return WatchEvent(LOST, item, "TV is on standby or another input; automatic playback stopped.")
         return WatchEvent(FINISHED, item)
 
 

@@ -6,6 +6,8 @@ HLS URL, IDLE/FINISHED; a dropped receiver pushes ``{}``/UNKNOWN and reads retur
 """
 import sys
 import threading
+
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -231,3 +233,38 @@ def test_status_outcome_keeps_generation_at_classification():
     assert w.feed(status("IDLE", idle_reason="FINISHED")).generation == 41
     w.arm("a", generation=42)
     assert events[0].generation == 41
+
+
+@pytest.mark.parametrize("earlier,final,expected", [
+    ({}, {}, rw.LOST),
+    ({}, {"idle_reason": "UNRECOGNIZED"}, rw.LOST),
+    ({}, {"idle_reason": "FINISHED", "is_active_input": False}, rw.LOST),
+    ({}, {"idle_reason": "FINISHED", "is_stand_by": True}, rw.LOST),
+    ({"is_active_input": False}, {"idle_reason": "FINISHED"}, rw.LOST),
+    ({"is_stand_by": True}, {"idle_reason": "FINISHED"}, rw.LOST),
+    ({"is_active_input": False}, {"idle_reason": "FINISHED", "is_active_input": True}, rw.FINISHED),
+    ({"is_stand_by": True}, {"idle_reason": "FINISHED", "is_stand_by": False}, rw.FINISHED),
+    ({}, {"idle_reason": "FINISHED"}, rw.FINISHED),
+    ({}, {"idle_reason": "CANCELLED"}, rw.LOST),
+    ({}, {"idle_reason": "INTERRUPTED"}, rw.LOST),
+    ({}, {"idle_reason": "ERROR"}, rw.FAILED),
+    ({"is_active_input": False}, {"idle_reason": "ERROR"}, rw.FAILED),
+])
+def test_cast_completion_must_not_reclaim_tv_input(earlier, final, expected):
+    w, events = watch()
+    assert w.feed(status("PLAYING")) is None
+    assert w.feed({"player_state": "UNKNOWN", **earlier}) is None
+    assert w.feed(status("IDLE", **final)).kind == expected
+    assert [event.kind for event in events] == [expected]
+    assert w.feed(status("IDLE", **final)) is None
+
+
+def test_explicit_new_generation_does_not_inherit_old_input_evidence():
+    w, _ = watch()
+    w.feed(status("PLAYING"))
+    w.feed({"player_state": "UNKNOWN", "is_active_input": False})
+    assert w.feed(status("IDLE", idle_reason="FINISHED")).kind == rw.LOST
+    w.arm("b", generation=2)
+    w.feed(status("PLAYING", "new-url"))
+    event = w.feed(status("IDLE", "new-url", idle_reason="FINISHED"))
+    assert event.kind == rw.FINISHED and event.generation == 2
