@@ -225,7 +225,6 @@ async function prepareLocal(generation,position){
       if(status===200){
         if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
           throw new Error("Invalid prepared media response.");
-        
         await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition,position,token);
         return;
       }
