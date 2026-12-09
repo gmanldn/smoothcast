@@ -24,7 +24,7 @@ MAX_BYTES = 2 * 1024**3
 MAX_SECONDS = 900.0
 MIN_FREE = 128 * 1024**2
 # File demuxers only; never auto-detect playlists, concat scripts or manifests.
-DEMUXERS = "mov,matroska,webm,avi,asf,mpegts,mpeg,flv,mp3,aac,flac,ogg,wav,aiff"
+DEMUXERS = "mov,matroska,webm,avi,asf,mpegts,mpeg,flv,mp3,aac,flac,ogg,wav,aiff,mpegvideo,m4v,loas"
 PROFILE = "local-mp4-v1"
 # 507 Insufficient Storage: the host ran out of room, which is capacity and never
 # a media defect, so the browser can act on it rather than blame the file (#5144).
