@@ -145,6 +145,7 @@ function configureOpenJoin(){
 if(!PIN_REQUIRED)configureOpenJoin();
 else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
+  if(csrf!==d.csrf)resetSmartUpload();
   csrf=d.csrf;
   try{localStorage.setItem("sc_name",d.participant.name)}catch(_){}
   $("displayName").value=d.participant.name;
@@ -255,7 +256,7 @@ async function rejoinAfterRestart(saved){
 }
 function expireSession(){
   stopPlayhead();playhead=null;transportRollback=null;
-  csrf="";forgetLiveSnapshot();renderRecoveryStrip(true);
+  csrf="";resetSmartUpload();forgetLiveSnapshot();renderRecoveryStrip(true);
   window.scLocalPreview?.reset();
   resetProfileEdit();
   resetRoomNameEdit();
@@ -3589,6 +3590,120 @@ $("pauseUpload").addEventListener("click",()=>{
   activeUploadController?.abort();
   $("pauseUpload").disabled=true;
   showError("uploadStatus","Transfer paused. Select Resume to continue from the saved position.");
+});
+// Smart Upload is storage-only; never fall through to the room uploader.
+let smartTransfer=null,smartRunning=false,smartPaused=false;
+function resetSmartUpload(){
+  smartTransfer=null;smartPaused=true;
+  $("smartUploadFiles").value="";
+  $("smartUploadProgress").value=0;
+  $("smartUploadStatus").textContent="Choose video or audio files to store without playing.";
+  syncSmartUpload();
+}
+function syncSmartUpload(){
+  const files=$("smartUploadFiles"),button=$("smartUploadStart");
+  files.disabled=smartRunning||!!smartTransfer;
+  button.disabled=smartRunning||(!smartTransfer&&!files.files.length);
+  button.textContent=smartTransfer?"Resume / retry":"Smart Upload";
+  $("smartUploadPause").hidden=!smartRunning;
+  $("smartUploadForget").hidden=smartRunning||!smartTransfer;
+}
+async function smartUploadRun(){
+  if(smartRunning||uploading||pendingUpload||batchFiles||!csrf||stalePage){
+    showError("smartUploadStatus","Finish the existing transfer or reconnect first.");return;
+  }
+  const files=Array.from($("smartUploadFiles").files),session=csrf;
+  if(!smartTransfer){
+    if(!files.length)return;
+    if(files.some(f=>!validUploadProgress(0,f.size)||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(f.name))){
+      showError("smartUploadStatus","Choose non-empty supported video or audio files.");return;
+    }
+    smartTransfer={files,index:0,id:null,digest:null,session};
+  }
+  const job=smartTransfer,json={"Content-Type":"application/json"};
+  if(job.session!==session){resetSmartUpload();return}
+  const current=()=>smartTransfer===job&&csrf===session&&!stalePage;
+  const check=()=>{if(!current()||smartPaused)throw Error("Smart Upload paused. Reconnect or resume.")};
+  const say=text=>{if(current())showError("smartUploadStatus",text)};
+  const request=async(method,path,body,headers)=>{
+    check();const data=await uploadRequest(method,path,body,headers);check();return data;
+  };
+  smartRunning=uploading=true;smartPaused=false;syncSmartUpload();updateUploadControls();
+  try{
+    // Old hosts ignored unknown upload intent fields. Require positive API evidence first.
+    const spec=await request("GET","/api/openapi.json");
+    const props=spec?.components?.schemas?.UploadStart?.properties;
+    if(props?.storage_only?.type!=="boolean"||props?.expected_sha256?.type!=="string")
+      throw Error("Smart Upload needs the storage-only host update. No files sent.");
+    while(job.index<job.files.length){
+      const file=job.files[job.index],label=(job.index+1)+"/"+job.files.length+" · "+file.name;
+      if(!job.digest){
+        const sha=scSha256(),step=1024*1024;
+        for(let at=0;at<file.size;at+=step){
+          check();const end=Math.min(at+step,file.size),bytes=new Uint8Array(await file.slice(at,end).arrayBuffer());
+          check();if(bytes.length!==end-at)throw Error("File changed while hashing");
+          sha.update(bytes);say(label+" · identifying "+Math.floor(end*100/file.size)+"%");
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+        job.digest=sha.hex();check();
+      }
+      let state;
+      if(!job.id){
+        state=await request("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,storage_only:true,expected_sha256:job.digest}),json);
+        if(state.storage_only!==true||typeof state.id!=="string"||!/^[A-Za-z0-9_-]{32}$/.test(state.id))
+          throw Error("Host did not reserve storage-only media. Nothing will be queued or cast.");
+        job.id=state.id;
+      }
+      const path="/api/uploads/"+job.id;
+      state=await request("GET",path);
+      const valid=s=>s.storage_only===true&&s.id===job.id&&s.size===file.size&&validUploadProgress(s.received,file.size)&&s.ready_to_cast===false;
+      const stored=s=>valid(s)&&s.received===file.size&&s.committed===file.size&&s.complete===true&&s.receipt_saved===true&&s.dispatch_state==="stored";
+      if(!valid(state)||!validUploadChunkSize(state.chunk_size))throw Error("Storage-only reservation not confirmed");
+      let chunk=initialUploadChunkSize(state.chunk_size),limit=state.chunk_size;
+      while(state.received<file.size){
+        const offset=state.received,end=Math.min(offset+chunk,file.size),started=performance.now();
+        state=await request("PUT",path,file.slice(offset,end),{"Content-Type":"application/octet-stream","Content-Range":`bytes ${offset}-${end-1}/${file.size}`});
+        if(state.received!==end||state.size!==file.size||state.ready_to_cast!==false)throw Error("Unexpected upload acknowledgement. Resume to check host progress.");
+        chunk=nextUploadChunkSize(chunk,end-offset,Math.max(1,performance.now()-started),limit);
+        $("smartUploadProgress").value=end*100/file.size;
+        say(label+" · "+fileUnits(end)+" received · "+fileUnits(Math.min(end,Math.max(0,Number(state.committed)||0)))+" durable");
+      }
+      state=await request("GET",path);
+      if(!valid(state)||state.received!==file.size)throw Error("Host has not confirmed all bytes");
+      if(!stored(state)){
+        say(label+" · verifying and storing…");
+        const receipt=await request("POST",path+"/complete",JSON.stringify({storage_only:true}),json);
+        if(receipt.storage_only!==true||receipt.receipt_saved!==true||receipt.dispatch_state!=="stored")throw Error("Durable storage receipt not confirmed");
+        state=await request("GET",path);
+        if(!stored(state))throw Error("Durable storage receipt not confirmed");
+      }
+      $("smartUploadProgress").value=100;
+      job.index++;job.id=null;job.digest=null;
+      window.dispatchEvent(new Event("sc-smart-upload-stored"));
+    }
+    say(job.files.length+" file(s) verified and stored on this SmoothCast computer. Queue and TV unchanged.");
+    smartTransfer=null;$("smartUploadFiles").value="";
+  }catch(error){say((error.message||"Smart Upload interrupted")+" · Retry to check the saved position.")}
+  finally{
+    smartRunning=uploading=false;syncSmartUpload();
+    if(csrf)updateUploadControls();else loginButton.disabled=false;
+  }
+}
+$("smartUploadFiles").addEventListener("change",()=>{
+  $("smartUploadProgress").value=0;showError("smartUploadStatus",$("smartUploadFiles").files.length+" file(s) selected. Review, then Smart Upload.");syncSmartUpload();
+});
+$("smartUploadStart").addEventListener("click",()=>void smartUploadRun());
+$("smartUploadPause").addEventListener("click",()=>{smartPaused=true;activeUploadController?.abort()});
+$("smartUploadForget").addEventListener("click",()=>{resetSmartUpload();showError("smartUploadStatus","Selection cleared. Any incomplete bytes remain subject to host retention.")});
+$("smartUploadBox").addEventListener("dragover",event=>{
+  if(event.dataTransfer?.types?.includes("Files")){event.preventDefault();event.dataTransfer.dropEffect=smartRunning||smartTransfer?"none":"copy"}
+});
+$("smartUploadBox").addEventListener("drop",event=>{
+  if(!event.dataTransfer?.files?.length)return;
+  event.preventDefault();event.stopPropagation();
+  if(smartRunning||smartTransfer)return;
+  try{$("smartUploadFiles").files=event.dataTransfer.files;$("smartUploadFiles").dispatchEvent(new Event("change"))}
+  catch(_){showError("smartUploadStatus","Use Choose files to select media.")}
 });
 const uploadPanel=$("uploadCard");
 const queuePanel=$("queuePanel");

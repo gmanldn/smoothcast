@@ -112,6 +112,12 @@ def test_media_pane_browses_a_large_library_with_reachable_44px_controls(viewpor
             ann.open("mediaPanel")
             _wait_rows(page, "n === 120")
             assert time.monotonic() - started < 10, "the first page is slow"
+            box = page.locator("#smartUploadBox")
+            assert box.is_visible()
+            assert box.locator("#smartUploadFiles").is_visible()
+            assert box.locator("#smartUploadStart").is_visible()
+            assert box.locator("#smartUploadStart").is_disabled()
+            assert box.bounding_box()["y"] < page.locator("#mediaSearch").bounding_box()["y"]
             pane = page.evaluate(PANE)
             assert pane["tabs"] == ["Video 5,000", "Music 3,000", "Pictures 0", "Other 0"], pane["tabs"]
             assert pane["sideways"] == 0
