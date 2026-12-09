@@ -740,7 +740,8 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
         expect(page.locator("#uploadCastNow")).to_be_visible()
 
 
-def test_owner_external_film_length_appears_without_manual_refresh(external_page, tmp_path):
+def test_owner_external_film_length_appears_without_manual_refresh(external_page, tmp_path, monkeypatch):
+    import catalogue_https
     from headless_external import ExternalPlayback
     from media_knowledge import MediaKnowledge
     from playwright.sync_api import expect
@@ -752,15 +753,19 @@ def test_owner_external_film_length_appears_without_manual_refresh(external_page
     jobs = []
     cache = MediaKnowledge(tmp_path / "owner-film.sqlite3")
 
-    class Catalogue:
-        def title_duration(self, query, cancelled):
-            assert not cancelled()
-            assert query == REGRESSION_QUERY
-            return REGRESSION_RUNTIME
+    def fetch(url, cancelled, _deadline):
+        assert not cancelled()
+        assert catalogue_https.endpoint(url)[0] == "itunes.apple.com"
+        return {"results": [
+            {"kind": "feature-movie", "trackName": REGRESSION_QUERY[1],
+             "releaseDate": "2004-01-01", "trackTimeMillis": 90_000},
+            {"kind": "feature-movie", "trackName": REGRESSION_QUERY[1],
+             "releaseDate": "1956-01-01", "trackTimeMillis": REGRESSION_RUNTIME * 1000},
+        ]}
 
-    provider = Catalogue()
-    model = ExternalPlayback(provider=lambda: provider,
-                             submit=lambda work, done: jobs.append((work, done)) or True)
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    monkeypatch.setattr(catalogue_https, "fetch_json", fetch)
+    model = ExternalPlayback(submit=lambda work, done: jobs.append((work, done)) or True)
     model.duration_cache = cache
     room.external_sample = model
     page.evaluate("window.ownerRuntimeDocument = document.querySelector('#playback')")

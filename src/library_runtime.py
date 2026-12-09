@@ -61,9 +61,16 @@ class LibraryDurationProvider:
         self._indexer = indexer_getter
 
     def __getattr__(self, name):
-        if name in {"youtube_duration", "title_duration"} and self.base is not None:
+        if name == "youtube_duration" and self.base is not None:
             return getattr(self.base, name)
         raise AttributeError(name)
+
+    def title_duration(self, query, cancelled) -> float | None:
+        lookup = getattr(self.base, "title_duration", None)
+        if callable(lookup):
+            return lookup(query, cancelled)
+        from link_acquisition import catalogue_title_duration
+        return catalogue_title_duration(query, cancelled)
 
     def library_duration(self, query, cancelled) -> float | None:
         indexer = self._indexer()

@@ -827,6 +827,42 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
     return None
 
 
+def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float | None:
+    """Read-only title catalogue: qualified launcher or fixed-origin HTTPS."""
+    if not CommandProvider._platform_supported() or cancelled():
+        return None
+    isolated = provider is not None and provider._read_only_verified("curl", provider.archive_curl)
+    if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        return None  # respect an explicitly selected launcher policy
+    if not _TITLE_DURATION_SLOT.acquire(blocking=False):
+        return None
+    try:
+        deadline = time.monotonic() + 12
+
+        from wikimedia_duration import film_duration
+
+        def fetch(url):
+            if cancelled() or time.monotonic() >= deadline:
+                return None
+            # Reserve budget for independent fallback requests. One slow
+            # catalogue must not consume the full lookup deadline.
+            request_deadline = min(deadline, time.monotonic() + 4)
+            if not isolated:
+                from catalogue_https import fetch_json
+                return fetch_json(url, cancelled, request_deadline)
+            options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
+                       if url.startswith("https://www.wikidata.org/w/api.php?") else {})
+            raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
+                                 SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
+            return json.loads(raw)
+
+        return _title_duration_result(query, fetch, cancelled, film_fallback=film_duration)
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        _TITLE_DURATION_SLOT.release()
+
+
 class CommandProvider:
     """Real command adapters; only an owner-configured isolation launcher may run them.
 
@@ -935,39 +971,7 @@ class CommandProvider:
         return rows[0]["duration"]
 
     def title_duration(self, query: tuple, cancelled) -> float | None:
-        """Read-only title catalogue: qualified launcher or fixed-origin HTTPS."""
-        if not self._platform_supported() or cancelled():
-            return None
-        isolated = self._read_only_verified("curl", self.archive_curl)
-        if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
-            return None  # respect an explicitly selected launcher policy
-        if not _TITLE_DURATION_SLOT.acquire(blocking=False):
-            return None
-        try:
-            deadline = time.monotonic() + 12
-
-            from wikimedia_duration import film_duration
-
-            def fetch(url):
-                if cancelled() or time.monotonic() >= deadline:
-                    return None
-                # Reserve budget for independent fallback requests. One slow
-                # catalogue must not consume the full lookup deadline.
-                request_deadline = min(deadline, time.monotonic() + 4)
-                if not isolated:
-                    from catalogue_https import fetch_json
-                    return fetch_json(url, cancelled, request_deadline)
-                options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
-                           if url.startswith("https://www.wikidata.org/w/api.php?") else {})
-                raw = _archive_fetch(self.launcher, self.archive_curl, url,
-                                     SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
-                return json.loads(raw)
-
-            return _title_duration_result(query, fetch, cancelled, film_fallback=film_duration)
-        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
-            return None
-        finally:
-            _TITLE_DURATION_SLOT.release()
+        return catalogue_title_duration(query, cancelled, provider=self)
 
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)
