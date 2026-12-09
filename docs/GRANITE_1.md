@@ -8,6 +8,47 @@ A feature or optimisation is not finished until its protection is durable.
 No finite suite proves absence of defects; perfect coverage and zero
 regressions are engineering aspirations, never unsupported claims.
 
+## Competitive-grade engineering is non-negotiable
+
+Owner directive, 9 December 2026. SmoothCast aspires to be a serious
+competitor in media playback and distributed media orchestration.
+Exceptional software design is therefore a standing engineering
+requirement, not discretionary polish or something to defer until the
+product is established. Ambition is not evidence of competitive parity.
+
+Human product judgement and agent engineering work in tandem. Every
+agent must protect the established product contract, challenge weak
+decisions with evidence and deliver improvements that remain valuable
+after the original conversation is gone.
+
+- Define the experience and acceptance oracle first. Apply the
+  [contract-first cycle](#contract--red--green--mutate--qualify),
+  including independent black-box regression protection and realistic
+  mutations where they materially strengthen confidence.
+- Prefer coherent, economical architecture: single authorities, explicit
+  ownership, bounded resource use, isolation, recovery and measured
+  performance. A feature that adds avoidable fragility is not progress.
+- Make Live an exceptional first impression: intuitive, responsive,
+  visually polished and truthful. Consider edge cases and the smallest
+  recurring dogfooding irritations part of product quality.
+- Treat regression, undocumented behavioural drift and unmeasured
+  technical debt as engineering defects. Preserve proven guarantees and
+  record remaining debt as specific, actionable work.
+- Demonstrate competitive quality through repeatable evidence: correct
+  media output, latency and resource budgets, reliability, compatibility
+  and real user journeys. Do not infer superiority from feature count,
+  development speed or token consumption.
+- Keep rapid source integration and rolling deployment through focused
+  verification, valid evidence reuse and the existing exact-SHA gates.
+  Never trade away correctness for throughput or impose unnecessary
+  ceremony. Apply the existing risk-weighted test requirements and
+  report all evidence gaps honestly.
+
+**Elite engineering is the baseline; excellence must be demonstrable.**
+The existing Granite definition of done, invariant ratchets, test-impact
+declarations and qualification authorities implement this standard.
+No separate release gate or approval lane is created by this directive.
+
 ## Definition of done
 
 1. Read the current develop, ticket acceptance and affected invariants.
