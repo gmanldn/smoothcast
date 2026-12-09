@@ -344,12 +344,13 @@ def test_bare_external_film_title_reaches_feature_movie_catalogue():
     assert resolve(dict(movie, trackTimeMillis=None)) is None
 
 def test_bare_film_duration_survives_unavailable_tv_catalogue():
-    from link_acquisition import _title_duration_result
+    from link_acquisition import LinkError, _title_duration_result
 
     movie = {"kind": "feature-movie", "trackName": "The Iron Giant",
              "releaseDate": "1999-08-06", "trackTimeMillis": 5160000}
     for failure in (None, {"error": "unavailable"}, OSError("offline"),
-                    ValueError("invalid JSON"), TimeoutError("timed out")):
+                    ValueError("invalid JSON"), TimeoutError("timed out"),
+                    LinkError(503, "isolated catalogue unavailable")):
         calls = []
 
         def fetch(url):

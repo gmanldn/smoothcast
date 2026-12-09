@@ -782,6 +782,10 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
 
         try:
             rows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": show_name}))
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            rows = None  # isolated TV catalogue failure must not block independent film lookup
         except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
             rows = None
         if not isinstance(rows, list):
