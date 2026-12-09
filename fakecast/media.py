@@ -71,6 +71,7 @@ class HlsFetcher:
         self.requests: list[dict[str, object]] = []
         self.cors_origins: list[str | None] = []
         self.bytes_received = 0
+        self.resource_phase = "playlist"
         self.segment_count = 0
         self.duration = 0.0
         self._opener = build_opener(_NoRedirect())
@@ -160,6 +161,7 @@ class HlsFetcher:
     def _playlist(self, url: str, depth: int = 0) -> tuple[list[Segment], bool]:
         if depth > 2:
             raise MediaFetchError("HLS playlist nesting is too deep")
+        self.resource_phase = "playlist"
         body, content_type, _cors = self._get(url, max_bytes=MAX_PLAYLIST_BYTES)
         if content_type not in PLAYLIST_TYPES:
             raise MediaFetchError("HLS playlist has an unsupported content type")
@@ -187,6 +189,7 @@ class HlsFetcher:
                 if start >= 0:
                     init_url = urljoin(url, line[start + len(marker):].split('"', 1)[0])
                     if init_url not in init_uris:
+                        self.resource_phase = "initialization segment"
                         body, content_type, _cors = self._get(init_url)
                         if content_type not in {"video/mp4", "application/octet-stream"}:
                             raise MediaFetchError("HLS initialization segment has an invalid content type")
@@ -235,6 +238,11 @@ class HlsFetcher:
             raise MediaFetchError("HLS playlist contains no media segments")
         return segments, ended
 
+    def failure_context(self) -> str:
+        """Bounded evidence: no request URLs, headers, or exception text."""
+        return (f"phase={self.resource_phase}; successful_requests={len(self.requests)}; "
+                f"bytes={self.bytes_received}; completed_segments={self.segment_count}")
+
     def fetch(self, url: str, on_segment=None) -> FetchResult:
         """Fetch each playlist segment and report buffered playback progress."""
         segments, ended = self._playlist(url)
@@ -247,6 +255,7 @@ class HlsFetcher:
                         raise MediaFetchError("HLS fetch was cancelled")
                 else:
                     time.sleep(self.segment_delay)
+            self.resource_phase = "media segment"
             self._check_url(segment.uri)
             body, content_type, _cors = self._get(
                 segment.uri, byte_range=segment.byte_range,
