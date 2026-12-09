@@ -117,6 +117,28 @@ def test_mirror_file_is_bounded_atomic_and_owner_only(tmp_path):
     assert leftovers == [], "an atomic publish must not leave temp files behind"
 
 
+def test_idle_mirror_is_throttled_to_one_write_per_ten_seconds(monkeypatch, tmp_path):
+    """#3626: the in-memory beat is 1 Hz but the disk mirror is at most 0.1 Hz."""
+    path = tmp_path / "state" / core_liveness.FILE_NAME
+    writes = []
+    monkeypatch.setattr(core_liveness, "_replace_atomically",
+                        lambda target, payload: writes.append(json.loads(payload)))
+    now = [1000.0]
+    beat = core_liveness.CoreLiveness(path=path, interval_s=0.05,
+                                      clock=lambda: now[0], wall=lambda: now[0])
+    beat.beat()                                   # the first beat mirrors at once
+    assert len(writes) == 1
+    assert writes[0]["interval_s"] == core_liveness.MIRROR_INTERVAL_S
+    for step in range(1, 200):                    # up to +9.95 s of 1 Hz idle beats
+        now[0] = 1000.0 + step / 20.0
+        beat.beat()
+    assert len(writes) == 1, "an idle run must not rewrite once per beat"
+    now[0] = 1000.0 + 200 / 20.0                  # exactly +10 s: the mirror point
+    beat.beat()
+    assert len(writes) == 2
+    assert beat.seq == 201                        # the in-memory beat still advanced
+
+
 def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
     path = tmp_path / core_liveness.FILE_NAME
     assert core_liveness.read_beat(path)["reason"] == "missing"
@@ -127,8 +149,12 @@ def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
     fresh = core_liveness.read_beat(path, now=1_700_000_000.4)
     assert (fresh["alive"], fresh["reason"], fresh["seq"]) == (True, "current", 1)
     assert fresh["age_ms"] == 400
+    assert fresh["interval_s"] == core_liveness.MIRROR_INTERVAL_S
 
-    stale = core_liveness.read_beat(path, now=1_700_000_030.0)
+    # The mirror interval, not the 1 s in-memory beat, sets the cycle length, so
+    # the staleness window is 3 x 10 s; a just-beaten record is live at +29 s.
+    assert core_liveness.read_beat(path, now=1_700_000_029.0)["alive"] is True
+    stale = core_liveness.read_beat(path, now=1_700_000_030.5)
     assert stale["alive"] is False and stale["reason"] == "stale"
     assert stale["seq"] == 1                      # reported, but never as alive
 
