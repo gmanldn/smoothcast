@@ -6,6 +6,10 @@ push to `develop`.
 
 `develop` is the only active development line; `main` is release-only.
 
+## Granite 1 — mandatory for every change
+
+Follow the [test-first quality contract](../GRANITE_1.md). Before implementation, state preserved behaviour and acceptance; add or identify executable tests. Before shipment, complete the PR test-impact and evidence declaration, including unverified checks and any intentional test replacement. The serial coordinator and exact-SHA qualification remain authoritative.
+
 ## Start and work
 
 1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
