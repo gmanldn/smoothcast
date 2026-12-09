@@ -178,7 +178,8 @@ JS = r"""(function(){
       btn.dataset.statusTone="warn";btn.dataset.statusDetail="Retry";btn.title=e.message||"Update request failed.";btn.setAttribute("aria-label",btn.title);if(line)line.hidden=true;
       // A timeout or lost response does not prove the server rejected it.
       // Keep the action fenced until fresh status makes it available again.
-      btn.disabled=true;
+      // The optimistic acknowledgement belongs only to a successful check.
+      checkShown=0;btn.disabled=true;
       await refreshAfterCommand();
     }
   });
