@@ -299,11 +299,13 @@ class ViewPublisher:
 
     def __init__(self, *, clock: Clock, state: MeshState,
                  is_alive: Callable[[str], bool], coalesce_s: float = 0.05,
-                 max_subscribers: int = 64) -> None:
+                 max_subscribers: int = 64,
+                 schedule_publication: Callable[[float, Callable[[], None]], TimerHandle] | None = None) -> None:
         self._clock = clock
         self._state = state
         self._is_alive = is_alive
         self._coalesce_s = coalesce_s
+        self._schedule_publication = schedule_publication or clock.call_later
         self._max_subscribers = max_subscribers
         self._subscribers: list[Subscription] = []
         self._timer: TimerHandle | None = None
@@ -327,7 +329,10 @@ class ViewPublisher:
         """State or liveness changed: publish soon, coalescing bursts."""
         if self._closed or self._timer is not None:
             return
-        self._timer = self._clock.call_later(self._coalesce_s, self._publish)
+        timer = self._schedule_publication(self._coalesce_s, self._publish)
+        # A retired/refusing scheduler must not strand the coalescing latch.
+        if not getattr(timer, "cancelled", False):
+            self._timer = timer
 
     def flush(self) -> MeshView:
         """Publish immediately (tests, shutdown)."""
@@ -339,6 +344,8 @@ class ViewPublisher:
 
     def _publish(self) -> None:
         self._timer = None
+        if self._closed:
+            return
         candidate = self._build(self._view.generation + 1)
         changes = diff_views(self._view, candidate)
         if not changes:

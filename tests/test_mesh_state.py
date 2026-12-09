@@ -282,3 +282,32 @@ def test_incremental_size_cap_exact_boundary_and_release(monkeypatch):
     assert state.drop(A)
     assert state.accept(second, current_boot=BOOT1) is st.Accept.ACCEPTED
     assert state._mesh_bytes == limit
+
+
+def test_refused_view_timer_does_not_strand_the_next_change():
+    state, clock = make()
+    class Refused:
+        cancelled = True
+
+    refuse = True
+
+    def schedule(delay, callback):
+        if refuse:
+            return Refused()
+        return clock.call_later(delay, callback)
+
+    pub = st.ViewPublisher(clock=clock, state=state, is_alive=lambda n: True,
+                           schedule_publication=schedule)
+    state.accept(rec(A), current_boot=BOOT1)
+    pub.changed()
+    assert pub.view.node(A) is None
+    refuse = False
+    state.accept(rec(A, rev=2), current_boot=BOOT1)
+    pub.changed()
+    clock.advance(.2)
+    assert pub.view.node(A).rev == 2
+    assert pub.publications == 1
+    pub.close()
+    pub.changed()
+    clock.advance(.2)
+    assert pub.publications == 1
