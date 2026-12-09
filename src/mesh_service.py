@@ -234,7 +234,8 @@ class MeshService:
         self.mesh_state = mesh_state.MeshState(own, clock=loop)
         self.publisher = mesh_state.ViewPublisher(
             clock=loop, state=self.mesh_state,
-            is_alive=lambda n: self.membership.member(n) is not None)
+            is_alive=lambda n: self.membership.member(n) is not None,
+            schedule_publication=loop.call_later_publication)
         self.replicator = mesh_sync.Replicator(
             clock=loop, rpc=self.rpc, rng=rng, beacon=self.beacon, membership=self.membership,
             state=self.mesh_state, publisher=self.publisher)
