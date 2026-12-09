@@ -1858,6 +1858,34 @@ def test_stale_browser_mutations_fail_before_dispatch(rig):
     assert len(rig.calls) == 1
 
 
+@pytest.mark.parametrize("method,delay,expected", [
+    ("POST", 1.5, ["drain", "reply"]),
+    ("PUT", 1.5, ["drain", "reply"]),
+    ("DELETE", 1.5, ["drain", "reply"]),
+    ("GET", 1.5, ["reply"]),
+    ("POST", 0, []),
+])
+def test_rate_limit_drains_small_mutation_before_reply(method, delay, expected):
+    events = []
+    handler = SimpleNamespace(
+        command=method,
+        server=SimpleNamespace(
+            session_participant=lambda token: "guest",
+            request_limiter=SimpleNamespace(retry_after=lambda *args: delay)),
+        _cookie_token=lambda: "token",
+        _discard_denied_body=lambda: events.append("drain"),
+        _send=mock.Mock(side_effect=lambda *args, **kwargs: events.append("reply")),
+    )
+    assert portal._Handler._throttle(handler, "mutation") is bool(delay)
+    assert events == expected
+    if delay:
+        assert handler._send.call_args.args[0] == 429
+        assert handler._send.call_args.kwargs["extra_headers"] == {"Retry-After": "2"}
+        assert handler._send.call_args.args[1]["code"] == "room.rate_limited"
+    else:
+        handler._send.assert_not_called()
+
+
 def test_authenticated_guest_flood_gets_429_and_other_guest_stays_responsive(rig):
     _status, first, first_cookie = login(rig, name="Noisy")
     _status, second, second_cookie = login(rig, name="Quiet")
