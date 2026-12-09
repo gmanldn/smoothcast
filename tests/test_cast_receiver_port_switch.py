@@ -148,3 +148,35 @@ def test_cancelled_initial_probe_never_connects(monkeypatch):
     port.begin_load()
     assert not port.load("a.wav")
     assert log == []
+
+
+def test_cancelled_load_reports_only_acknowledged_owned_stop(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+    port._device = "dev"
+    monkeypatch.setattr(port, "_connect", lambda: "dev")
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", lambda *a, **kw: object())
+    sent = []
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda *a, **kw: sent.append(a) or (True, ""))
+
+    class Cancelled:
+        cancelled_load_stopped = True
+
+        def start_transcode(self, *args, **kwargs):
+            port.cancel_load()
+            raise RuntimeError("cancelled after owned STOP")
+
+        def stop(self, device, *, send_stop):
+            assert not send_stop
+            return False
+
+    port._session_factory = Cancelled
+    port.begin_load()
+    assert not port.load("movie.mkv")
+    assert port.stop() is True
+    assert port.stop() is False  # receipt is consumed, no second wire STOP
+    assert not sent
+    port.begin_load()
+    port.cancel_load()
+    assert not port.load("another.mkv")
+    assert port.stop() is False  # previous generation cannot supply a receipt

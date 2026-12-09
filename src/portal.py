@@ -1544,6 +1544,11 @@ class _Handler(BaseHTTPRequestHandler):
         delay = self.server.request_limiter.retry_after(participant, route_class)
         if delay <= 0:
             return False
+        # The rate gate precedes body parsing. A small unread POST body can
+        # reset TCP on Windows and discard the 429, just as for denied 403s.
+        # Reuse the bounded drain; large/chunked bodies are never consumed.
+        if self.command in {"POST", "PUT", "DELETE"}:
+            self._discard_denied_body()
         self._send(
             429, {"ok": False, "error": "Too many room requests. Try again shortly.",
                   "code": "room.rate_limited"},

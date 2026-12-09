@@ -78,6 +78,31 @@ def test_failed_hls_release_sends_at_most_one_owned_stop(monkeypatch, content_id
         stop.assert_not_called()
 
 
+@pytest.mark.parametrize("statuses, expected", [
+    ([None, {"player_state": "BUFFERING", "content_id": "http://host/owned.m3u8"}], True),
+    ([None, {"player_state": "PLAYING", "content_id": "http://host/foreign.m3u8"}], False),
+    ([None], False),
+])
+def test_cancelled_load_waits_for_exact_owned_status_only(monkeypatch, statuses, expected):
+    session = streamer.Session()
+    now = [0.0]
+    replies = iter(statuses)
+    info = mock.Mock(side_effect=lambda *args, **kwargs: next(replies, None))
+    stop = mock.Mock(return_value=(True, ""))
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "command", stop)
+    monkeypatch.setattr(streamer.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(streamer.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
+
+    assert session.stop_owned_hls("TV", "http://host/owned.m3u8", settle=True) is expected
+    assert now[0] <= 2.0
+    if expected:
+        stop.assert_called_once_with("TV", "stop", timeout=2.0)
+    else:
+        stop.assert_not_called()
+    assert info.call_count >= 2
+
+
 def test_stale_status_does_not_repeat_route_reset(monkeypatch):
     clock = mock.Mock()
     time = 0.0
