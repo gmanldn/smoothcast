@@ -712,3 +712,32 @@ def test_cancelled_publication_reservation_is_reusable_and_bounded(monkeypatch):
         assert loop.call_later_publication(60, lambda: None).cancelled
     finally:
         loop.stop()
+
+
+def test_replication_reservations_preserve_ordinary_cap_and_order(monkeypatch):
+    monkeypatch.setattr(mesh_udp, "MAX_PENDING_TIMERS", 1)
+    loop = mesh_udp.MeshLoop("smoothcast-replication-reserve")
+    seen = []
+    finished = threading.Event()
+    try:
+        assert not loop.call_later(0, lambda: seen.append("ordinary")).cancelled
+        for schedule, name in (
+                (loop.call_later_publication, "publication"),
+                (loop.call_later_replication_push, "push"),
+                (loop.call_later_replication_repair, "repair")):
+            for _ in range(20):
+                cancelled = schedule(30, lambda: pytest.fail("cancelled timer ran"))
+                assert not cancelled.cancelled
+                cancelled.cancel()
+            assert not schedule(0, lambda name=name: (
+                seen.append(name), finished.set() if name == "repair" else None)).cancelled
+            assert schedule(0, lambda: pytest.fail("duplicate timer ran")).cancelled
+        assert len(loop._heap) <= 4
+        assert loop.call_later(0, lambda: pytest.fail("ordinary overflow")).cancelled
+        loop.start()
+        assert finished.wait(3)
+        assert seen == ["ordinary", "publication", "push", "repair"]
+    finally:
+        loop.stop()
+    assert loop.call_later_replication_push(0, lambda: None).cancelled
+    assert loop.call_later_replication_repair(0, lambda: None).cancelled
