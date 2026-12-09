@@ -1,0 +1,86 @@
+"""Assemble an unsigned Debian package from a reviewed native frozen payload.
+
+The caller must supply the canonical version, audited runtime dependencies and
+copyright notice and maintainer identity. This does not qualify the payload or publish a package.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+
+
+def _validate_payload(payload: Path) -> None:
+    if payload.is_symlink() or not payload.is_dir():
+        raise ValueError("payload must be a real directory")
+    for name in ("SmoothCast", "SmoothCastCLI"):
+        entry = payload / name
+        if entry.is_symlink() or not entry.is_file() or not os.access(entry, os.X_OK):
+            raise ValueError(f"missing native executable: {name}")
+    root = payload.resolve()
+    for entry in payload.rglob("*"):
+        mode = entry.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            target = Path(os.readlink(entry))
+            if (target.is_absolute()
+                    or not Path(os.path.abspath(entry.parent / target)).is_relative_to(root)
+                    or not entry.resolve(strict=True).is_relative_to(root)):
+                raise ValueError(f"unsafe payload symlink: {entry.name}")
+        elif not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)) or mode & 0o6000:
+            raise ValueError(f"unsafe payload entry: {entry.name}")
+
+
+def build(payload: Path, output: Path, *, version: str, dependencies: str,
+          copyright_notice: Path, maintainer: str) -> Path:
+    """Stage a native amd64 package without installing or modifying the source."""
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
+        raise ValueError("expected canonical three-part version")
+    if not dependencies.strip() or not re.fullmatch(r"[A-Za-z0-9.+:(), |<>=~\-]+", dependencies):
+        raise ValueError("expected audited single-line Debian dependencies")
+    if not re.fullmatch(r"[^<>\r\n]+ <[^<>\s@]+@[^<>\s@]+>", maintainer):
+        raise ValueError("expected reviewed maintainer name and email")
+    if not copyright_notice.is_file() or not copyright_notice.stat().st_size:
+        raise ValueError("reviewed copyright notice is required")
+    if subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip() != "amd64":
+        raise ValueError("Debian amd64 builder required")
+    release = Path("/etc/os-release").read_text(encoding="utf-8").splitlines()
+    if "ID=debian" not in release or 'VERSION_ID="13"' not in release:
+        raise ValueError("Debian 13 builder required")
+    payload = payload.absolute()
+    _validate_payload(payload)
+    output = output.resolve()
+    if output.is_relative_to(payload.resolve()):
+        raise ValueError("output must be outside payload")
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / f"smoothcast_{version}_amd64.deb"
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    with tempfile.TemporaryDirectory(prefix="sc-deb-", dir=output) as temp:
+        work = Path(temp)
+        root = work / "root"
+        control = root / "DEBIAN"
+        control.mkdir(parents=True)
+        (control / "control").write_text(
+            f"Package: smoothcast\nVersion: {version}\nArchitecture: amd64\n"
+            f"Section: video\nPriority: optional\nMaintainer: {maintainer}\n"
+            f"Depends: {dependencies}\nDescription: SmoothCast media player and mesh\n",
+            encoding="utf-8",
+        )
+        shutil.copytree(payload, root / "usr/lib/smoothcast", symlinks=True)
+        launcher = root / "usr/bin/smoothcast"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text('#!/bin/sh\nexec /usr/lib/smoothcast/SmoothCast "$@"\n', encoding="utf-8")
+        launcher.chmod(0o755)
+        docs = root / "usr/share/doc/smoothcast"
+        docs.mkdir(parents=True)
+        shutil.copyfile(copyright_notice, docs / "copyright")
+        candidate = work / destination.name
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(candidate)],
+                       check=True, capture_output=True, text=True, timeout=300)
+        # Atomic no-clobber publication; a concurrent builder cannot replace a candidate.
+        os.link(candidate, destination)
+    return destination
