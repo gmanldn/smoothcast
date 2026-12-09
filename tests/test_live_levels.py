@@ -93,6 +93,54 @@ def test_sampler_starts_once_per_identity_and_folds_samples():
     assert made[0].stopped is True and len(made) == 2    # identity changed: restart
 
 
+def test_status_payload_is_null_without_a_meter():
+    assert live_levels.status_payload(SimpleNamespace(), 1.0) is None
+    assert live_levels.status_payload(SimpleNamespace(_live_levels=None), 1.0) is None
+
+
+def test_status_payload_samples_the_window_under_the_position():
+    made: list[_FakeMonitor] = []
+
+    def factory():
+        monitor = _FakeMonitor()
+        made.append(monitor)
+        return monitor
+
+    levels = live_levels.Levels(monitor_factory=factory)
+    host = SimpleNamespace(_live_levels=levels)
+    assert live_levels.status_payload(host, 1.0) is None        # nothing analysed yet
+    assert levels.start("/m/a.mkv", []) is True
+    made[0].sample = _sample(-14.0, -13.0, peak=-2.0)
+    payload = live_levels.status_payload(host, 7.25)
+    assert payload["l"] == -14.0 and payload["peak_l"] == -2.0
+    assert made[0].sample_calls == [7.25]
+    levels.stop()
+    assert levels.started is False
+    assert live_levels.status_payload(host, 8.0) is None
+
+
+def test_host_monitor_hooks_drive_the_levels_component():
+    import cast_host
+
+    owner = next(cls for cls in vars(cast_host).values()
+                 if isinstance(cls, type) and "_start_monitor" in vars(cls))
+    made: list[_FakeMonitor] = []
+
+    def factory():
+        monitor = _FakeMonitor()
+        made.append(monitor)
+        return monitor
+
+    host = SimpleNamespace(session=SimpleNamespace(state=SimpleNamespace(audio_track_index=1)),
+                           _live_levels=live_levels.Levels(monitor_factory=factory))
+    host._meter_track_index = owner._meter_track_index.__get__(host)
+    owner._start_monitor(host, "/m/film.mkv", 42.0, ["acompressor"])
+    assert made[0].started == [("/m/film.mkv", ("acompressor",), 42.0, 1)]
+    owner._stop_monitor(host)
+    assert made[0].stopped is True and host._live_levels is None
+    owner._stop_monitor(host)                                   # safe when nothing runs
+
+
 def test_sampler_without_monitor_or_position_is_a_no_op():
     sampler = live_levels.Sampler(live_levels.Meter(), monitor_factory=_FakeMonitor)
     assert sampler.sample(3.0) is False                  # never started

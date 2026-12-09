@@ -135,3 +135,48 @@ class Sampler:
                 monitor.stop()
             except (OSError, ValueError):
                 pass
+
+
+class Levels:
+    """The host's one live meter: sampler lifecycle plus the published payload."""
+
+    def __init__(self, *, monitor_factory=None, clock=time.monotonic) -> None:
+        self.meter = Meter(clock=clock)
+        self._sampler = Sampler(self.meter, monitor_factory=monitor_factory)
+
+    @property
+    def started(self) -> bool:
+        return self._sampler.monitor is not None
+
+    def start(self, path: object, chain: object, *, offset: float = 0.0,
+              audio_track_index: int = 0) -> bool:
+        """Begin (or keep) metering this source; False when it cannot be metered."""
+        return self._sampler.ensure(path, chain, offset=offset,
+                                    audio_track_index=audio_track_index)
+
+    def stop(self) -> None:
+        self._sampler.stop()
+        self.meter.reset()
+
+    def payload(self, position: object, now: float | None = None) -> dict | None:
+        """Sample the window at ``position`` and return the bounded payload."""
+        self._sampler.sample(position, now)
+        return self.meter.payload(now)
+
+
+    def pause(self) -> None:
+        """Stop the background pass but keep the analysed windows for a resume."""
+        self._sampler.stop()
+
+
+def status_payload(host: object, position: object) -> dict | None:
+    """The ``levels`` status field for ``host`` (None when nothing is metered).
+
+    Called from the status document builder, so it stays trivial and never
+    raises: a host with no meter published ``null``, which the web pane shows as
+    "metering unavailable" rather than a fake level.
+    """
+    levels = getattr(host, "_live_levels", None)
+    if not isinstance(levels, Levels):
+        return None
+    return levels.payload(position)

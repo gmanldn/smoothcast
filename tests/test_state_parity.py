@@ -134,6 +134,7 @@ DESKTOP_STATE = {
     "length_label": "Length unknown",
     "chapters": [],
     "stream_health": {},
+    "levels": None,
     "session_id": "sess-1",
     "revision": 12,
     "recovery": {"show": False, "level": "ok", "title": "", "detail": "", "stage": "ok"},
