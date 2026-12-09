@@ -1,5 +1,6 @@
 """Checkpoint and retry coverage for coalesced browser uploads."""
 
+import hashlib
 from io import BytesIO
 import os
 import stat
@@ -807,7 +808,8 @@ def test_storage_only_intent_survives_restart_and_never_dispatches(tmp_path, mon
     monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 1)
     first = portal_uploads.UploadManager(tmp_path, clock=lambda: 1.0)
     try:
-        reservation = first.create("owner", "film.mkv", 6, storage_only=True)
+        reservation = first.create("owner", "film.mkv", 6, storage_only=True,
+                                   expected_sha256=hashlib.sha256(b"abcdef").hexdigest())
         uid = reservation["id"]
         assert reservation["storage_only"] is True
         first.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
@@ -852,7 +854,8 @@ def test_storage_only_receipt_failure_remains_retryable(upload, monkeypatch):
     manager, _ = upload
     monkeypatch.setattr(streamer, "ffprobe", lambda path: SimpleNamespace(
         duration=20.0, audio_streams=[], has_video=True, is_audio_only=False))
-    uid = manager.create("owner", "film.mkv", 3, storage_only=True)["id"]
+    uid = manager.create("owner", "film.mkv", 3, storage_only=True,
+                         expected_sha256=hashlib.sha256(b"abc").hexdigest())["id"]
     manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
     write = manager._write_metadata
 
@@ -872,3 +875,36 @@ def test_storage_only_receipt_failure_remains_retryable(upload, monkeypatch):
     assert final.read_bytes() == b"abc" and not dispatch
     assert manager.status("owner", uid)["complete"]
     assert not manager.transfers_active()
+
+
+def test_storage_only_rejects_wrong_digest_before_catalogue_publication(upload):
+    manager, _ = upload
+    for invalid in (None, "bad", "A" * 64):
+        with pytest.raises(portal_uploads.UploadError, match="SHA-256"):
+            manager.create("owner", "film.mkv", 3, storage_only=True, expected_sha256=invalid)
+    uid = manager.create("owner", "film.mkv", 3, storage_only=True,
+                         expected_sha256=hashlib.sha256(b"xyz").hexdigest())["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    with pytest.raises(portal_uploads.UploadError, match="SHA-256"):
+        manager.finalize("owner", uid, storage_only=True)
+    assert not manager.status("owner", uid)["complete"]
+    assert not (manager.root / f"{uid}.mkv").exists()
+    assert MediaCatalogue(manager.root / ".media-catalogue.sqlite3").get(uid) is None
+    assert manager.transfers_active()
+    manager.cancel("owner", uid)
+
+
+def test_storage_only_replay_refuses_changed_stored_bytes(upload, monkeypatch):
+    import streamer
+
+    manager, _ = upload
+    monkeypatch.setattr(streamer, "ffprobe", lambda path: SimpleNamespace(
+        duration=20.0, audio_streams=[], has_video=True, is_audio_only=False))
+    uid = manager.create("owner", "film.mkv", 3, storage_only=True,
+                         expected_sha256=hashlib.sha256(b"abc").hexdigest())["id"]
+    manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+    final, _, _ = manager.finalize("owner", uid, storage_only=True)
+    final.write_bytes(b"xyz")
+    os.utime(final, ns=(1, 1))
+    with pytest.raises(portal_uploads.UploadError, match="SHA-256"):
+        manager.finalize("owner", uid, storage_only=True)
