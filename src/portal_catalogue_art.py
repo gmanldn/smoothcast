@@ -227,7 +227,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             if isolated:
                 return json.loads(_archive_fetch(provider.launcher, curl, url,
                                   catalogue_https.MAX_BYTES, cancelled, end))
-            return catalogue_https.fetch_json(url, cancelled, end)
+            return catalogue_https.shared_json(url, cancelled, end)
         def image(url):
             if not _approved_image_variant(url) or cancelled() or time.monotonic() >= deadline:
                 return None
