@@ -36,9 +36,13 @@ let shortcutState={state:"PAUSED",position:50};
 const act=(a,v)=>calls.push([a,v]);
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
 global.MediaMetadata=function(o){Object.assign(this,o)};
-const played=[];
-global.Audio=function(src){this.src=src;this.paused=true;this.attrs={};this.setAttribute=(k,v)=>{this.attrs[k]=v};
-  this.play=()=>{this.paused=false;played.push(src);return Promise.resolve()};this.pause=()=>{this.paused=true}};
+const played=[],sourceAssignments=[];
+global.Audio=function(src){this.paused=true;this.attrs={};this.setAttribute=(k,v)=>{this.attrs[k]=v};
+  let source;
+  Object.defineProperty(this,"src",{get:()=>source,set:value=>{source=value;
+    sourceAssignments.push({src:value,remoteDisabled:Object.hasOwn(this.attrs,"disableremoteplayback")})}});
+  if(src!==undefined)this.src=src;
+  this.play=()=>{this.paused=false;played.push(this.src);return Promise.resolve()};this.pause=()=>{this.paused=true}};
 // Node 22+ has a read-only built-in global.navigator accessor; replace it
 // explicitly rather than relying on an ignored assignment.
 Object.defineProperty(global,"navigator",{configurable:true,value:{mediaSession:{
@@ -59,15 +63,17 @@ def run(body: str) -> dict:
 
 def test_playing_sets_metadata_position_state_and_silent_audio():
     out = run("""
-syncMediaSession({state:"PLAYING",title:"Paddington 2",receiver:"Lounge TV",duration:5400,position:120,rate:1.5});
+const sample={state:"PLAYING",title:"Paddington 2",receiver:"Lounge TV",duration:5400,position:120,rate:1.5};
+syncMediaSession(sample);syncMediaSession(sample);
 const ms=navigator.mediaSession;
 const out={title:ms.metadata.title,album:ms.metadata.album,state:ms.playbackState,pos:ms.position,
- played, vol:MEDIA.audio.volume, loop:MEDIA.audio.loop, names:Object.keys(handlers).sort()};
+ played,sourceAssignments,vol:MEDIA.audio.volume,loop:MEDIA.audio.loop,names:Object.keys(handlers).sort()};
 """)
     assert out["title"] == "Paddington 2" and out["album"] == "SmoothCast - Lounge TV"
     assert out["state"] == "playing"
     assert out["pos"] == {"duration": 5400, "position": 120, "playbackRate": 1.5}
     assert out["played"] == ["/silence.wav"] and out["loop"] is True and out["vol"] < 0.001
+    assert out["sourceAssignments"] == [{"src": "/silence.wav", "remoteDisabled": True}]
     assert out["names"] == ["nexttrack", "pause", "play", "previoustrack",
                             "seekbackward", "seekforward", "seekto"]
 
