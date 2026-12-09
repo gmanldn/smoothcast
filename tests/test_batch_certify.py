@@ -136,6 +136,17 @@ def _fake_permit(monkeypatch, slots=3):
     return acquired
 
 
+def _write_junit(cmd, *, outcome="passed"):
+    from xml.etree.ElementTree import Element, SubElement, ElementTree
+
+    suite = Element("testsuite")
+    for path in [c for c in cmd if c.startswith("tests/") and c.endswith(".py")]:
+        case = SubElement(suite, "testcase", classname=path[:-3].replace("/", "."), name="test_case")
+        if outcome != "passed":
+            SubElement(case, outcome)
+    ElementTree(suite).write(cmd[cmd.index("--junitxml") + 1], encoding="utf-8")
+
+
 def _fake_budget(monkeypatch, script):
     """Replace process_budget.run_bounded; *script* maps a test file to a (status, rc, out) result."""
     calls = []
@@ -144,6 +155,8 @@ def _fake_budget(monkeypatch, script):
         calls.append({"files": [c for c in cmd if c.endswith(".py") and c.startswith("tests/")],
                       "timeout": timeout, "wait": wait})
         f = calls[-1]["files"][0]
+        if script[f][:2] == ("ok", 0):
+            _write_junit(cmd)
         return bc.process_budget.Result(*script[f])
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
@@ -191,6 +204,7 @@ def test_red_group_retries_only_unproven_files(monkeypatch):
         calls.append(files)
         if len(files) == 2:
             return bc.process_budget.Result("failed", 1, "FAILED tests/test_a.py::test_x - AssertionError")
+        _write_junit(cmd)
         return bc.process_budget.Result("ok", 0, "1 passed")
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
     # Never queue on the real host pool: inside a batch that already holds a slot this
@@ -274,6 +288,7 @@ def test_one_slot_means_one_shard_one_permit_held_for_the_whole_batch(monkeypatc
 
     def fake(cmd, *, timeout, wait, permit=None, **kw):
         ran.append(permit)
+        _write_junit(cmd)
         return bc.process_budget.Result("ok", 0, "")
 
     monkeypatch.setattr(bc.process_budget, "run_bounded", fake)
@@ -528,3 +543,43 @@ def test_cache_broken_graph_is_never_a_hit(tmp_path):
     assert rc.key_for("tests/missing.py", idx) is None
     cache.record(test, idx, True)
     assert not cache.passed
+
+
+def test_junit_cache_evidence_rejects_missing_ambiguous_or_red_results(tmp_path):
+    import pytest
+
+    group = ["tests/test_a.py", "tests/test_b.py"]
+    report = tmp_path / "report.xml"
+    with pytest.raises(bc.Incomplete):
+        bc.positive_cache_files(report, group, "")
+    a = '<testcase classname="tests.test_a" name="test_a"/>'
+    b = '<testcase classname="tests.test_b.TestB" name="test_b"/>'
+    def put(*cases):
+        report.write_text("<testsuite>" + "".join(cases) + "</testsuite>")
+    put(a, b)
+    assert bc.positive_cache_files(report, group, "2 passed") == group
+    assert bc.positive_cache_files(report, group, "2 passed, 3 deselected") == []
+    put(a, b.replace("/>", "><skipped/></testcase>"))
+    assert bc.positive_cache_files(report, group, "1 passed, 1 skipped") == group[:1]
+    for cases in [(a,), (a, a, b), (a, b.replace("tests.test_b", "tests.other")),
+                  (a, b.replace("/>", "><failure/></testcase>"))]:
+        put(*cases)
+        with pytest.raises(bc.Incomplete):
+            bc.positive_cache_files(report, group, "")
+
+
+def test_exit_zero_without_junit_does_not_certify_or_cache(monkeypatch, tmp_path):
+    _fake_permit(monkeypatch)
+    monkeypatch.setattr(bc.process_budget, "run_bounded",
+                        lambda *a, **k: bc.process_budget.Result("ok", 0, "1 passed"))
+    cache = rc.ResultCache(None)
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="t", repo=_repo(tmp_path),
+                     cache=cache, runner=bc.pytest_runner(shards=1))
+    assert out["c1"]["verdict"] == "unverified"
+    assert not cache.passed
+
+
+def test_old_exit_code_only_records_are_not_reused(tmp_path):
+    path = tmp_path / "old-cache.json"
+    path.write_text(json.dumps({"version": 3, "passed": {"tests/test_a.py": "old"}}))
+    assert not rc.ResultCache(path).passed
