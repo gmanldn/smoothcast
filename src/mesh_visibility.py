@@ -56,6 +56,7 @@ class Discovered:
 
 ProbeResult = tuple[bool, int | None, str]            # ok, rtt_ms, failure reason
 ProbeOutcome = ProbeResult | None  # None: no usable observation, not a failed connection
+# A raised exception means admission failed; a prober that starts work must not raise.
 Prober = Callable[[Discovered, Callable[[ProbeOutcome], None]], Future | None]
 
 
@@ -247,35 +248,44 @@ class LocalObserver:
             self._probe_timer = None
         if self._closed or self._prober is None:
             return
-        # A bounded completion callback can be refused by the loop, or a
-        # worker can expire before starting. Reap terminal futures on the
-        # existing probe cadence, never release a slot for still-running I/O.
-        for generation, attempt in tuple(self._probing.items()):
-            if attempt.future is not None and attempt.future.done():
-                self._probed(attempt.item, generation, attempt,
-                             probe_future_result(attempt.future))
-        slots = PROBE_CONCURRENCY - len(self._probing)
-        if slots > 0:
-            items = self._inventory(self._clock.monotonic())
-            eligible = {key: generation for key, (_, generation) in self._probe_endpoints.items()
-                        if generation not in self._probing}
-            ids = sorted(eligible)
-            # Resume after the last dispatched ID even if discovery reordered
-            # the inventory or that receiver has since disappeared.
-            start = bisect_right(ids, self._probe_after)
-            for receiver_id in (ids[start:] + ids[:start])[:slots]:
-                self._probe_after = receiver_id
-                generation = eligible[receiver_id]
-                item = items[receiver_id]
-                attempt = _ProbeAttempt(item)
-                self._probing[generation] = attempt
-                self.probes_started += 1
-                attempt.future = self._prober(item, self._probe_callback(item, generation, attempt))
-        self._probe_timer = self._admit(
-            PROBE_INTERVAL_S * (0.8 + 0.4 * self._rng.random()), self._probe_round)
-        # The surviving cadence can repair the other after admission pressure.
-        if self._started and self._tick_timer is None:
-            self._tick_timer = self._admit(self._tick_delay(), self._tick)
+        try:
+            # A bounded completion callback can be refused by the loop, or a
+            # worker can expire before starting. Reap terminal futures on the
+            # existing probe cadence, never release a slot for still-running I/O.
+            for generation, attempt in tuple(self._probing.items()):
+                if attempt.future is not None and attempt.future.done():
+                    self._probed(attempt.item, generation, attempt,
+                                 probe_future_result(attempt.future))
+            slots = PROBE_CONCURRENCY - len(self._probing)
+            if slots > 0:
+                items = self._inventory(self._clock.monotonic())
+                eligible = {key: generation for key, (_, generation) in self._probe_endpoints.items()
+                            if generation not in self._probing}
+                ids = sorted(eligible)
+                # Resume after the last dispatched ID even if discovery reordered
+                # the inventory or that receiver has since disappeared.
+                start = bisect_right(ids, self._probe_after)
+                for receiver_id in (ids[start:] + ids[:start])[:slots]:
+                    self._probe_after = receiver_id
+                    generation = eligible[receiver_id]
+                    item = items[receiver_id]
+                    attempt = _ProbeAttempt(item)
+                    self._probing[generation] = attempt
+                    self.probes_started += 1
+                    try:
+                        attempt.future = self._prober(item, self._probe_callback(item, generation, attempt))
+                    except Exception:
+                        # A submission exception is not receiver reachability evidence.
+                        self._probed(item, generation, attempt, None)
+                        raise
+        finally:
+            # Preserve the existing cadence even when admission raises.
+            if not self._closed:
+                self._probe_timer = self._admit(
+                    PROBE_INTERVAL_S * (0.8 + 0.4 * self._rng.random()), self._probe_round)
+                # The surviving cadence can repair the other after admission pressure.
+                if self._started and self._tick_timer is None:
+                    self._tick_timer = self._admit(self._tick_delay(), self._tick)
 
     def _probe_callback(self, item: Discovered, generation: object,
                         attempt: _ProbeAttempt) -> Callable[[ProbeOutcome], None]:
