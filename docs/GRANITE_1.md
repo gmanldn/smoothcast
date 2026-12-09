@@ -146,6 +146,45 @@ for agent safety and evidence. Existing coverage, complexity, typing,
 security, UI and source-text ratchets remain mandatory as configured.
 Do not rebaseline downwards to accommodate ordinary regressions.
 
+## Black-box regression protection
+
+Owner directive, 9 December 2026: regressions are a primary engineering
+enemy. Subtle regressions in established behaviour can survive apparently
+successful changes, then compound into expensive technical debt. Test the
+observable product contract independently of the implementation, especially
+at critical boundaries. White-box unit tests are complementary, not a
+substitute for black-box evidence.
+
+- Playback: decode actual synthetic media and measure output frames, audio
+  samples, timestamps, geometry, seekability and subtitle timing as applicable.
+  A correct command string or successful process exit alone proves too little.
+  Exercise all affected delivery paths (direct, remux, prepared and streaming);
+  do not assume that fixing one protects another.
+- Receiver ownership: exercise real protocol clients against isolated fake
+  devices. Assert observable command journals, including the absence of
+  unsolicited LOAD, PLAY, STOP, wake and input-selection effects.
+- Storage and mesh: verify committed bytes, hashes, durable receipts and
+  recovered state from independent client observations; inject interruption,
+  restart, malformed traffic, stale messages, partition and resource failure.
+- UI and rolling deployment: use served pages and isolated native lifecycle
+  fixtures. Observe real user actions, output, continuity and recovery rather
+  than internal flags or self-reported readiness alone.
+
+Write the oracle from the established contract, not the current implementation.
+Keep synthetic inputs small, deterministic and repeatable; use existing
+fixtures and virtual-device infrastructure. A test must distinguish correct
+behaviour from a realistic broken alternative. Never remove assertions to
+accommodate a regression. Extend shared policy when parallel paths drift,
+while preserving distinct safety and performance contracts.
+
+Use focused private native verification via the existing authorised runner
+workflow when local evidence is insufficient (see
+[hosted verification guidance](agents/sandbox-network.md)). Keep private
+evidence private, bind requests to reviewed merged source and do not duplicate
+an active run. Private Linux checks do not replace public qualification.
+Do not add a separate mandatory pipeline: retain risk-weighted test selection,
+positive evidence reuse, rolling deployment safeguards and exact-SHA promotion.
+
 ## Mutation and smoke adoption
 
 The existing `scripts/ci/reliability_mutations.py` (#5014) runs selected

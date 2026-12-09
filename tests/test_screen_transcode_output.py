@@ -1,0 +1,54 @@
+"""Decoded-media contract for the browser-screen conversion path."""
+import hashlib
+import json
+import shutil
+import subprocess
+from fractions import Fraction
+
+import pytest
+
+import portal_media
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg and FFprobe")
+@pytest.mark.parametrize("width,height,expected_width,expected_height", [
+    (161, 91, 160, 90),
+    (91, 161, 90, 160),
+    (160, 91, 160, 92),
+    (160, 90, 160, 90),
+    (1281, 721, 1280, 720),
+    (1279, 719, 1278, 718),
+])
+def test_fragmented_mp4_decodes_odd_and_even_sources(tmp_path, width, height,
+                                                       expected_width, expected_height):
+    source = tmp_path / "source.mkv"
+    output = tmp_path / "stream.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        f"testsrc=size={width}x{height}:rate=25,format=yuv444p",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+        "-t", "0.8", "-c:v", "ffv1", "-threads:v", "1", "-c:a", "pcm_s16le", str(source),
+    ], check=True, capture_output=True, timeout=30)
+    original = hashlib.sha256(source.read_bytes()).digest()
+    result = subprocess.run(portal_media.ffmpeg_command("ffmpeg", str(source), "video", 0),
+                            capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert result.stdout[4:8] == b"ftyp" and b"moof" in result.stdout
+    output.write_bytes(result.stdout)
+    facts = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-count_frames", "-show_streams", "-show_format",
+        "-of", "json", str(output),
+    ], timeout=20))
+    video, audio = facts["streams"]
+    assert (video["codec_name"], video["pix_fmt"]) == ("h264", "yuv420p")
+    assert (video["width"], video["height"]) == (expected_width, expected_height)
+    assert int(video["nb_read_frames"]) == 20
+    sar = Fraction(video["sample_aspect_ratio"].replace(":", "/"))
+    assert float(Fraction(video["width"], video["height"]) * sar) == pytest.approx(width / height, rel=0.01)
+    assert audio["codec_name"] == "aac" and int(audio["nb_read_frames"]) > 0
+    assert 0.8 <= float(facts["format"]["duration"]) < 1.1
+    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(output),
+                    "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
+                   check=True, capture_output=True, timeout=20)
+    assert hashlib.sha256(source.read_bytes()).digest() == original
