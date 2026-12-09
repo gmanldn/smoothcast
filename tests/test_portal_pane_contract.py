@@ -150,8 +150,8 @@ def room_nav_links(page):
 def test_nav_has_one_link_per_pane_in_owner_order():
     links = room_nav_links(portal._page().decode("utf-8"))
     expected = [
-        ("homePanel", "Live"), ("queuePanel", "Queue"), ("peoplePanel", "Room"),
-        ("findPanel", "Find"), ("mediaPanel", "Media"), ("meshPanel", "Mesh"),
+        ("homePanel", "Live"), ("queuePanel", "Queue"), ("mediaPanel", "Media"),
+        ("peoplePanel", "Room"), ("findPanel", "Find"), ("meshPanel", "Mesh"),
         ("screensPanel", "Screens"), ("advancedPanel", "Settings"),
     ]
     assert {target for target, _ in expected} == set(PANES)
