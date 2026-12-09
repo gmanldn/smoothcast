@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import shutil
 import threading
+import time
 
 import error_log
 import task_runtime
@@ -42,6 +43,24 @@ class _Entry:
     generation: str
     size: int
     leases: int = 0
+
+
+def _discard_unpublished(directory: Path) -> None:
+    """Retry transient sharing failures on the worker, never under the cache lock."""
+    for delay in (.025, .05, None):
+        try:
+            shutil.rmtree(directory)
+            return
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError) and not directory.exists():
+                return
+            if isinstance(exc, PermissionError) and delay is not None:
+                time.sleep(delay)
+                continue
+            break
+    # The existing startup reclaim can retry an unreferenced directory later.
+    error_log.log_throttled("local-rendition-cleanup", "Unpublished local rendition cleanup failed",
+                            code="runtime.background_job_failed")
 
 
 class RenditionCache:
@@ -292,19 +311,23 @@ class RenditionCache:
                 error_log.log_throttled("local-rendition", "Local rendition preparation failed",
                                         code="runtime.background_job_failed")
         finally:
-            with self._lock:
-                if entry is not None and not self._closed and not cancelled():
-                    self._entries[key] = entry
-                    self._write_manifest()
-                else:
-                    if path is not None and path.parent.parent == self._root:
-                        shutil.rmtree(path.parent, ignore_errors=True)
-                    if not self._closed:
+            published = False
+            try:
+                with self._lock:
+                    if entry is not None and not self._closed and not cancelled():
+                        self._entries[key] = entry
+                        published = True
+                        self._write_manifest()
+                if not published and path is not None and path.parent.parent == self._root:
+                    _discard_unpublished(path.parent)
+            finally:
+                with self._lock:
+                    if not published and not self._closed:
                         self._failed[key] = failure
                         while len(self._failed) > self._max_entries:
                             self._failed.popitem(last=False)
-                self._pending = None
-                self._finish_close()
+                    self._pending = None
+                    self._finish_close()
 
     @contextmanager
     def lease(self, source, generation, digest, kind, *, route=None):
