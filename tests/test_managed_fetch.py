@@ -286,7 +286,7 @@ def test_is_forward_gives_up_after_the_time_budget():
 def test_is_forward_rejects_an_oversized_page_and_malformed_pages():
     huge = io.BytesIO(b'[{"sha":"' + b"x" * (mf.MAX_PAGE_JSON + 10) + b'"}]')
     assert mf.is_forward(OLD, TIP, lambda *_a, **_k: huge) is False
-    for body in (b"{}", b"[1]", b"[]", b'[{"sha":"short"}]', json.dumps([{"sha": OLD}]).encode(),
+    for body in (b"{}", b"null", b"1", b"[1]", b"[]", b'[{"sha":"short"}]', json.dumps([{"sha": OLD}]).encode(),
                  json.dumps([{"sha": TIP}] + [{"sha": OLD}] * 100).encode()):
         assert mf.is_forward(OLD, TIP, lambda *_a, _b=body, **_k: io.BytesIO(_b)) is False, body
 
