@@ -25,6 +25,7 @@ import os
 import tempfile
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -56,7 +57,8 @@ def set_aside_notice() -> str | None:
                      "were used: " + ", ".join(FUTURE_SET_ASIDE[:3]))
     return " ".join(parts) or None
 
-_PATH_LOCKS: dict[str, threading.RLock] = {}
+# Each live Store owns its lock strongly. Retired records need no registry entry.
+_PATH_LOCKS: weakref.WeakValueDictionary[str, threading.RLock] = weakref.WeakValueDictionary()
 _PATH_LOCKS_GUARD = threading.Lock()
 
 
@@ -64,7 +66,11 @@ def _thread_lock(path: Path) -> threading.RLock:
     """Serialize this process' Store instances that point at one record."""
     key = os.path.normcase(os.path.abspath(os.fspath(path)))
     with _PATH_LOCKS_GUARD:
-        return _PATH_LOCKS.setdefault(key, threading.RLock())
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+        return lock
 
 
 def _replace(src: Path | str, dst: Path | str) -> None:
