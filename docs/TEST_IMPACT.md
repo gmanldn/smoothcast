@@ -1,0 +1,145 @@
+# Test-impact declaration and preflight (#5239)
+
+Granite 1: test decisions are mandatory engineering work; evidence must be
+honest. This version implements an object-only **preflight validator**, not
+a new required hosted check. It is intentionally introduced without changing
+the integration queue, PATCH allocation, rolling activation or promotion.
+
+## Select the right tests
+
+| Change | Expected evidence |
+| --- | --- |
+| Defect | Failing regression before, same assertion passing after; adjacent preserved contracts |
+| New behaviour | Unit tests for decision logic, boundaries and failure paths; regression/integration tests for the user contract |
+| Safety, ownership, security, durability, update continuity | Negative and stale-generation tests; fault injection and targeted mutation where useful; representative smoke journey |
+| Performance | Deterministic work-count/budget tests plus measured fixture performance when practical |
+| UI | Real headless browser interaction, accessibility, responsive geometry and recovery; no real receiver |
+| Refactoring | Existing equivalent or stronger tests; explicit inventory of retired/replaced tests; verify unchanged behaviour |
+| Pure prose | Rationale for tests not applicable; executable code, scripts, CI and test changes are not prose exemptions |
+
+For every affected component explicitly choose a disposition for unit,
+regression, mutation and smoke. Add or update tests, identify sufficient
+existing tests, or explain why a kind is not applicable. A high-risk fence
+normally warrants a curated mutation; avoid exhaustive low-value mutants
+and duplicate CI. A bug fix normally warrants red/green evidence. Explain
+exceptions, not just N/A. Integration tests may be named under regression
+or smoke as appropriate. A passing test declaration is not proof of execution.
+
+## Version 1 format
+
+Put one JSON block with fence language `sc-test-impact-v1` in the source PR
+body. Keep it external to Git to avoid a self-referential SHA. The `base` is
+the actual merge-base with develop and `head` is the final source-only SHA
+before coordinator allocation. Refresh the declaration when source changes.
+A coordinator-generated version commit is not the source being declared.
+An integrated candidate needs its own independent qualification.
+
+Illustrative values only (replace both SHAs, paths, tests and rationale with
+actual ones):
+
+```json
+{
+  "schema": 1,
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "preserved": "Local playback never controls a receiver.",
+  "impact": [
+    {
+      "paths": ["src/player.py", "tests/test_player.py"],
+      "behaviour": "Reject stale local media identity.",
+      "checks": {
+        "unit": {
+          "disposition": "not_applicable",
+          "rationale": "The regression exercises the same small decision function."
+        },
+        "regression": {
+          "disposition": "added",
+          "rationale": "Protect the generation boundary.",
+          "tests": ["tests/test_player.py::test_stale_generation"],
+          "evidence": {
+            "status": "unverified",
+            "reason": "Native checkout unavailable; focused CI evidence pending."
+          }
+        },
+        "mutation": {
+          "disposition": "existing",
+          "rationale": "Existing guard-removal mutant protects the same fence.",
+          "tests": ["tests/test_player.py::test_stale_generation"],
+          "evidence": {
+            "status": "unverified",
+            "reason": "Mutation run not yet executed."
+          }
+        },
+        "smoke": {
+          "disposition": "not_applicable",
+          "rationale": "No change to the user journey beyond the guarded internal boundary."
+        }
+      }
+    }
+  ],
+  "retired_tests": {}
+}
+```
+
+Allowed dispositions: `added`, `updated`, `existing`, `not_applicable`.
+Each requires rationale. Applicable checks require named pytest selectors
+and an evidence object. Evidence status is `passed`, `failed`, `skipped`
+or `unverified`. A passing claim requires exact source `sha`, actual
+`command`, `environment`, integer `passed` > 0, `failed` = 0,
+`skipped` = 0. Record links/logs and baseline comparison in the PR text.
+For nonpassing evidence, give a concrete `reason`; do not count it as green.
+An applicable check with mixed pass/skip results is not a clean pass. Retain
+actual counts and platform gaps in the human-readable evidence. The existing
+rules still refuse new/unclassified failures in checked shipments.
+
+Each changed path appears exactly once. For every deleted Python test file,
+`retired_tests` maps its path to `{"reason":"...", "replacements":["tests/test_new.py"]}`.
+A rename is deletion plus addition, not an excuse to lose coverage.
+This first validator checks file-level retirement, regular test-file
+existence and nonempty selector syntax. It does **not** prove that a named
+test node exists, was collected, ran or protects the claimed behaviour;
+it does not yet detect deletion of individual cases, new indirect skips,
+or semantic weakening. Review and the existing invariant ratchets remain
+mandatory. N/A rationale and self-reported counts need review.
+
+## Use the gate
+
+Save only the JSON content to a temporary file outside the checkout:
+
+```sh
+base=$(git merge-base origin/develop HEAD)
+head=$(git rev-parse HEAD)
+python3 scripts/ci/test_impact_gate.py --base "$base" --head "$head" < /tmp/impact.json
+```
+
+The validator reads immutable Git objects using merge-base, diff and tree
+inventory; it does not check out or execute candidate code or contact the
+network. Input is limited to 128 KiB; each Git subprocess has a bounded
+timeout. Use trusted develop's validator in any coordinator-side audit,
+never a proposed branch's version. Exit 1 refuses the declaration.
+Exit 0 means structurally valid, not independently verified. Explicit
+nonpassing/UNVERIFIED kinds remain visible in output.
+
+## Rollout without slowing the pipeline
+
+1. Preflight and documentation (this slice). Run on new source declarations;
+   legacy PRs and current rolling deployments are not blocked.
+2. Under #5239, measure compatibility on the existing queue in audit mode
+   within the existing coordinator, using trusted code and exact original
+   source identity. Automate native/hosted receipt production, cache audit by
+   source and declaration digest, revalidate stale head/changed receipt, report
+   per-ticket deficiencies without stalling unrelated work. No extra CI lane.
+3. Add node-level retirement/skip/ratchet checks and reviewed replacement
+   records. Establish compatibility before mandatory admission for new
+   handoffs. Grandfather already queued heads explicitly; no blanket bypass
+   for future changes, and no unverified result promoted to passing.
+4. Keep exact-SHA qualification and actual acceptance evidence separate.
+   Reuse positive dependency-keyed evidence under existing rules, coalesce
+   superseded work, and run bounded mutations where the change warrants it.
+   No duplicate full suite per commit; no change to owner-only main,
+   existing develop-to-test authority, or safe installed develop activation.
+
+Measure queue dwell time, integration throughput and audit overhead before
+and after activation. Stop or roll back a defective new gate, not the
+existing safety fences. See [Granite 1](GRANITE_1.md),
+[release flow](RELEASE_FLOW.md), [workflow](agents/workflow.md).

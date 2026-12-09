@@ -6,6 +6,12 @@
 
 ## Granite 1 — test impact
 [Quality engineering contract](../blob/develop/docs/GRANITE_1.md).
+Use the [structured declaration schema and preflight](../blob/develop/docs/TEST_IMPACT.md)
+for new contributions. Include a single `sc-test-impact-v1` JSON code block
+bound to the final source-only SHA and actual merge-base; record all four
+test dispositions. Do not commit the receipt itself into the tree whose SHA
+it declares. During the preflight rollout, legacy queued PRs remain eligible
+under existing rules.
 For each affected behaviour, choose one disposition and name the relevant test cases:
 
 | Behaviour or changed component | Added / updated / existing sufficient / not applicable | Test IDs and rationale |
