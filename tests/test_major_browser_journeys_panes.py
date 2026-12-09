@@ -45,7 +45,8 @@ def test_every_pane_uses_the_same_available_workspace(width):
             page = guest.page
             panes = page.locator("#dashboard > nav a").evaluate_all(
                 "links => links.map(a => a.getAttribute('href').slice(1))")
-            assert len(panes) == 8 and len(set(panes)) == 8
+            assert panes == ["homePanel", "queuePanel", "mediaPanel", "peoplePanel",
+                             "findPanel", "meshPanel", "screensPanel", "advancedPanel"]
             dashboard = page.locator("#dashboard")
             main = page.locator("main").first
             # Default Live before navigation must share the same width.

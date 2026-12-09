@@ -653,3 +653,185 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
     assert run.returncode == 1, diagnostics
     assert report.is_file() and receipt.is_file(), diagnostics
     assert bc.positive_cache_files(report, group, run.stdout, receipt, allow_red=True) == group[:1]
+    import hashlib
+
+    raw = receipt.read_bytes()
+    expected = {"tests/test_a.py::test_pass", "tests/test_b.py::test_red",
+                "tests/test_c.py::test_skip"}
+    assert rc.read_hosted_case_receipt(raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+                                      expected_cases=expected) == {
+        "tests/test_a.py::test_pass": "passed", "tests/test_b.py::test_red": "failed",
+        "tests/test_c.py::test_skip": "skipped"}
+
+
+
+def _hosted_git(repo, *args):
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
+        cwd=repo, check=True, capture_output=True,
+    ).stdout
+
+
+def _hosted_commit(repo):
+    _hosted_git(repo, "add", "-A")
+    _hosted_git(repo, "commit", "-m", "fixture")
+
+
+def test_hosted_repository_fingerprint_tracks_assets_and_collection(tmp_path):
+    repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
+    _hosted_git(repo, "init")
+    asset = repo / "src" / "player.js"
+    asset.write_bytes(b"const player = 1;\n")
+    _hosted_commit(repo)
+    full = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert full is not None
+    first = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert first is not None
+    # Python contents are handled by the per-test import key, not by this
+    # global supplement; Python path additions still change collection topology.
+    (repo / "src/a.py").write_bytes(b"A = 2\n")
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False) == first
+    after_python = rc.hosted_repository_fingerprint(imp.build_index(repo))
+    assert after_python is not None and after_python != full
+    asset.write_bytes(b"const player = 2;\n")
+    _hosted_commit(repo)
+    changed = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert changed is not None and changed != first
+    extra = repo / "tests/test_new.py"
+    extra.write_bytes(b"def test_new(): pass\n")
+    _hosted_commit(repo)
+    added = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert added is not None and added != changed
+    extra.unlink()
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False) == changed
+    asset.unlink()
+    _hosted_commit(repo)
+    removed = rc.hosted_repository_fingerprint(imp.build_index(repo), include_indexed=False)
+    assert removed is not None and removed != changed
+
+
+def test_hosted_repository_fingerprint_rejects_dirty_stale_or_hidden_inputs(tmp_path):
+    repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
+    _hosted_git(repo, "init")
+    _hosted_commit(repo)
+    idx = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(idx) is not None
+    unknown = repo / "fixture.json"
+    unknown.write_bytes(b"{}")
+    assert rc.hosted_repository_fingerprint(idx) is None
+    unknown.unlink()
+    (repo / "src/a.py").write_bytes(b"A = 3\n")
+    assert rc.hosted_repository_fingerprint(idx) is None
+    _hosted_commit(repo)
+    assert rc.hosted_repository_fingerprint(idx) is None
+    current = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(current) is not None
+    _hosted_git(repo, "update-index", "--assume-unchanged", "src/a.py")
+    assert rc.hosted_repository_fingerprint(current) is None
+
+
+
+def test_hosted_repository_fingerprint_rejects_clean_filtered_checkout(tmp_path):
+    repo = _repo(tmp_path)
+    # Canonical bytes even on Windows; this fixture deliberately controls EOLs.
+    for rel, source in FILES.items():
+        (repo / rel).write_bytes(source.encode())
+    _hosted_git(repo, "init")
+    (repo / ".gitattributes").write_bytes(b"*.py text eol=crlf\n")
+    # Write canonical LF bytes, commit, then request the actual CRLF checkout.
+    for rel in FILES:
+        (repo / rel).write_bytes(FILES[rel].encode())
+    _hosted_commit(repo)
+    idx = imp.build_index(repo)
+    assert rc.hosted_repository_fingerprint(idx) is not None
+    (repo / "src/a.py").unlink()
+    _hosted_git(repo, "checkout", "--", "src/a.py")
+    assert (repo / "src/a.py").read_bytes() == b"A = 1\r\n"
+    assert _hosted_git(repo, "status", "--porcelain") == b""
+    assert rc.hosted_repository_fingerprint(idx) is None
+    assert rc.hosted_repository_fingerprint(imp.build_index(repo)) is None
+
+
+def test_hosted_observations_require_verified_current_complete_pass():
+    from dataclasses import replace
+
+    row = rc.HostedObservation(
+        case="tests/test_a.py::test_a", input_key="a" * 64,
+        environment_key="b" * 64, selector_key="c" * 64, source_sha="d" * 40,
+        run_id=10, attempt=1, artifact_sha256="e" * 64,
+        completed_at=1000, outcome="passed", complete=True)
+
+    def lookup(rows, **overrides):
+        kwargs = dict(case=row.case, input_key=row.input_key,
+                      environment_key=row.environment_key, selector_key=row.selector_key,
+                      now=1100, verify=lambda observation: True)
+        kwargs.update(overrides)
+        return rc.reusable_hosted_observation(rows, **kwargs)
+
+    assert lookup([row]) == row
+    assert lookup([row], verify=lambda observation: False) is None
+    assert lookup([row], now=1000 + 7 * 24 * 60 * 60 + 1) is None
+    assert lookup([row], now=999) is None
+    assert lookup([row], input_key="f" * 64) is None
+    assert lookup([row], environment_key="f" * 64) is None
+    assert lookup([row], selector_key="f" * 64) is None
+    assert lookup([replace(row, complete=False)]) is None
+    assert lookup([replace(row, artifact_sha256="invalid")]) is None
+    for outcome in ("failed", "error", "skipped", "xfail", "incomplete"):
+        newer = replace(row, outcome=outcome, attempt=2, completed_at=1050)
+        assert lookup([row, newer]) is None
+        assert lookup([newer, row]) is None
+        assert lookup([row, newer], verify=lambda observation: observation == row) is None
+    assert lookup([row, replace(row, outcome="failed")]) is None
+    changed = replace(row, input_key="f" * 64, run_id=11, completed_at=1050)
+    assert lookup([changed, row]) is None
+    assert lookup([row, changed], input_key=changed.input_key) == changed
+
+
+def test_hosted_case_receipt_requires_complete_independent_collection_and_digest():
+    import hashlib
+
+    node = "tests/test_a.py::test_a"
+    good = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+    data = {"version": 1, "passed": {"tests/test_a.py": 1},
+            "case_receipt": {"version": 1, "exitstatus": 0,
+                             "collected": [node], "phases": {node: good}}}
+
+    def check(expected=None):
+        raw = json.dumps(data).encode()
+        return rc.read_hosted_case_receipt(
+            raw, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+            expected_cases={node} if expected is None else expected)
+
+    assert check() == {node: "passed"}
+    assert check({node, "tests/test_a.py::test_b"}) is None
+    raw = json.dumps(data).encode()
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256="0" * 64, expected_cases={node}) is None
+    receipt = data["case_receipt"]
+    receipt["collected"] = [node, node]
+    assert check() is None
+    receipt["collected"] = [node]
+    receipt["phases"][node] = good[:2]
+    assert check() is None  # missing teardown contradicts green exit
+    receipt["exitstatus"] = 1
+    assert check() == {node: "incomplete"}
+    receipt["phases"][node] = [good[0], good[0], good[2]]
+    assert check() is None
+    receipt["phases"][node] = [good[0], ["call", "xfail-or-xpass"], good[2]]
+    assert check() == {node: "xfail"}
+    raw = b'{"version":1,"version":1}'
+    assert rc.read_hosted_case_receipt(
+        raw, receipt_sha256=hashlib.sha256(raw).hexdigest(), expected_cases={node}) is None
