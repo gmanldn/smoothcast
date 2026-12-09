@@ -104,13 +104,16 @@ assert.equal(v.title,"Netflix");assert.equal(v.state,"EXTERNAL");assert.equal(v.
 assert.equal(v.can_play_pause,false);assert.equal(v.can_stop,false);assert.equal(v.can_seek,false);assert.equal(v.volume,20);
 assert.equal(projectPosition(v,0,5000),0,"no clock without an external block");
 const local={state:"PLAYING",title:"Film",active:true};assert.equal(liveView(local),local,"SmoothCast playback is untouched");
+assert.equal(nowPlayingTitle("Deadpool.2016.RERIP.PROPER.1080p.mkv"),"Deadpool (2016)");
+assert.equal(nowPlayingTitle("Alien.1979.720p.mkv"),"Alien (1979)");
+assert.equal(nowPlayingTitle("Ordinary title"),"Ordinary title");
 console.log("ok");
 """
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_external_view_maps_contract_fields_and_gates_transport_in_node():
-    script = "\n".join(_function(n) for n in ("liveView", "projectPosition", "shortcutCommand")) + NODE_CASES
+    script = "\n".join(_function(n) for n in ("liveView", "projectPosition", "shortcutCommand", "nowPlayingTitle")) + NODE_CASES
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr
 
@@ -236,13 +239,19 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
 
 def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external_page):
     page = external_page.page
-    for width, max_preview_height in ((320, 64), (1280, 104)):
+    for width in (320, 390, 1280):
         page.set_viewport_size({"width": width, "height": 850})
         assert page.locator("#title").is_visible()
         preview = page.locator('#livePoster[data-external="true"]').bounding_box()
         title = page.locator("#title").bounding_box()
-        assert preview and preview["height"] <= max_preview_height
-        assert abs(preview["y"] - title["y"]) < 65
+        card = page.locator("#playback").bounding_box()
+        transport = page.locator('#playback [data-action="play_pause"]').bounding_box()
+        assert preview and 100 < preview["width"] <= 400, preview
+        assert min(card["width"] - 40, 240 if width <= 480 else 300) <= preview["width"], (preview, card)
+        assert abs(preview["height"] - preview["width"] * 9 / 16) <= 2, preview
+        assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
+        assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
+        assert transport and transport["y"] + transport["height"] <= 850, transport
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()
@@ -720,7 +729,7 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
 
     page = external_page.page
     expect(page.locator("#livePoster")).to_have_attribute("data-external", "true")
-    for width, height_limit in ((320, 64), (820, 104), (1600, 104)):
+    for width, width_limit in ((320, 240), (820, 360), (1600, 360)):
         page.set_viewport_size({"width": width, "height": 900})
         geometry = page.evaluate("""() => {
           const p=document.querySelector('#livePoster'), r=p.getBoundingClientRect();
@@ -729,9 +738,14 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
             return {weight:Number(s.fontWeight), border:parseFloat(s.borderTopWidth),
                     style:s.borderTopStyle, height:a.getBoundingClientRect().height};
           });
-          return {w:r.width,h:r.height,nav,overflow:document.documentElement.scrollWidth-innerWidth};
+          const overview=p.closest(".np-overview").getBoundingClientRect();
+          const title=document.querySelector("#title").getBoundingClientRect();
+          return {w:r.width,h:r.height,nav,overflow:document.documentElement.scrollWidth-innerWidth,
+            centerError:Math.abs((r.left+r.right-overview.left-overview.right)/2),
+            leads:r.bottom<=title.top};
         }""")
-        assert 0 < geometry["h"] <= height_limit, geometry
+        assert 0 < geometry["w"] <= width_limit and geometry["w"] >= width_limit - 2, geometry
+        assert geometry["centerError"] <= 2 and geometry["leads"], geometry
         assert abs(geometry["w"] / geometry["h"] - 16 / 9) < .05, geometry
         assert geometry["overflow"] <= 0, geometry
         assert len(geometry["nav"]) >= 8

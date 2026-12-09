@@ -67,6 +67,14 @@ def test_keyboard_reorder_keeps_focus_announces_and_every_client_converges():
                 _open(guest)
             layout = ann.page.evaluate(LAYOUT)
             assert layout == {"sideways": 0, "small": [], "clipped": []}, layout
+            # Preserve the existing phone transfer-detail layout independently
+            # of the new add-media toolbar.
+            row = ann.page.locator("#queue .queue-item:not(.pinned)").first
+            row.hover()
+            facts = row.locator(".queue-facts")
+            assert facts.count() == 1
+            columns = facts.evaluate("e => getComputedStyle(e).gridTemplateColumns.split(' ').length")
+            assert columns == 2
 
             first = ann.page.get_by_role("button", name=f"Move {SHOWN[0]} earlier in Up Next")
             assert first.is_disabled(), "the first row cannot move earlier"
@@ -169,7 +177,31 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
             empty = ann.page.locator("#queue .empty")
             empty.wait_for()
             # The unified transfer workspace reworded the empty state (#4405).
-            assert "Queue is empty. Add media below." in empty.text_content()
+            assert "Queue is empty. Add media above." in empty.text_content()
+            # The five routes stay ahead of the queue and usable at every width.
+            for width in (320, 768, 1280):
+                ann.page.set_viewport_size({"width": width, "height": 900})
+                layout = ann.page.evaluate("""() => {
+                  const toolbar = document.querySelector('#queueAddToolbar');
+                  const queue = document.querySelector('#queue');
+                  const links = [...toolbar.querySelectorAll('a')].filter(a => !a.hidden);
+                  return {
+                    above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
+                    usable: links.every(a => {
+                      const r = a.getBoundingClientRect();
+                      return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
+                    }),
+                    ids: links.map(a => a.id)
+                  };
+                }""")
+                # Loopback is the local host even with a named joined browser.
+                assert layout == {"above": True, "usable": True, "ids": [
+                    "openUploadEntry", "queueAddNext", "openLinkAcquisition",
+                    "openFindEntry", "queueShareFolder"]}, layout
+                ann.page.locator("#openUploadEntry").focus()
+                assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
+                assert ann.page.evaluate(LAYOUT)["sideways"] == 0
+            ann.page.set_viewport_size({"width": 320, "height": 800})
             enabled = ann.page.evaluate(
                 "() => [...document.querySelectorAll('.queue-toolbar button')].filter(b => !b.disabled).map(b => b.id)")
             assert enabled == []

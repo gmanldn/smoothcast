@@ -289,7 +289,7 @@ jobs:
           retention-days: 30
 
   # The complete three-OS regression suite (GTK-free on hosted runners; the isolated GTK lane is optional), cumulative
-  # version history and Windows artifact qualification, forced for every class.
+  # version history and native artifact qualification, forced for every class.
   regressions:
     name: Regressions
     needs: plan
@@ -574,12 +574,49 @@ jobs:
             echo "::warning::some covered tickets were not marked (exit $status)"
           fi
 
+  # Independent audit record, not a promotion decision or incomplete-retry marker.
+  record-outcome:
+    name: Record qualification outcome
+    needs: [plan, regressions, verify, browser-journeys, strict-release, promote, report-incomplete]
+    if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record observed lane results and promotion receipt
+        env:
+          REGRESSIONS: ${{ needs.regressions.result }}
+          VERIFY: ${{ needs.verify.result }}
+          BROWSER: ${{ needs.browser-journeys.result }}
+          STRICT_RELEASE: ${{ needs.strict-release.result }}
+          PROMOTION: ${{ needs.promote.result }}
+          PROMOTED: ${{ needs.promote.outputs.promoted }}
+          RED_RECORDED: ${{ needs.promote.outputs.red_recorded }}
+          INCOMPLETE: ${{ needs.report-incomplete.result }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          fields = ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "REGRESSIONS", "VERIFY",
+                    "BROWSER", "STRICT_RELEASE", "PROMOTION", "PROMOTED", "RED_RECORDED", "INCOMPLETE")
+          receipt = {key.lower(): os.environ.get(key) or None for key in fields}
+          body = json.dumps(receipt, indent=2) + "\n"
+          Path("qualification-outcome.json").write_text(body, encoding="utf-8")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Observed qualification outcome (not independent acceptance)\n```json\n" + body + "```\n")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-outcome-${{ github.sha }}-${{ github.run_attempt }}
+          path: qualification-outcome.json
+          if-no-files-found: error
+          retention-days: 30
+
   # A push may have arrived while tests were running. Queue a fresh immutable
   # event at the latest develop only after all work/evidence has finished.
   # The same concurrency group prevents this continuation from starting early.
   continue-qualification:
     name: Queue newest develop after qualification
-    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark]
+    needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]
     if: always() && !cancelled() && needs.plan.outputs.qualify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 3

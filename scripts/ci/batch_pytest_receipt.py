@@ -53,7 +53,15 @@ class PositiveReceipt:
                    [("setup", "passed"), ("call", "passed"), ("teardown", "passed")]
                    for node in nodes):
                 passed[file] = len(nodes)
-        self.path.write_text(json.dumps({"version": 1, "passed": passed}),
+        # Preserve the legacy per-file receipt while carrying the exact
+        # collection and phase evidence needed for future hosted ingestion.
+        # Missing phases remain visible; never synthesize a successful case.
+        cases = {node: self.reports.get(node, []) for node in self.collected}
+        self.path.write_text(json.dumps({"version": 1, "passed": passed,
+                                         "case_receipt": {"version": 1,
+                                                          "exitstatus": int(exitstatus),
+                                                          "collected": self.collected,
+                                                          "phases": cases}}),
                              encoding="utf-8")
 
 

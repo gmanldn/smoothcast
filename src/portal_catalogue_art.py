@@ -47,17 +47,51 @@ def catalogue_url(query, fetch, cancelled):
     kind, name, first, second = query
     if cancelled():
         return None
-    if kind == "film":
+    if kind in {"film", "programme"}:
+        if kind == "programme":
+            # A bare title is a candidate, not a verified film identity. Do
+            # not mistake an exact same-title series for a film.
+            from external_identity import reference_film
+            from link_acquisition import LinkError
+            try:
+                shows = fetch("https://api.tvmaze.com/search/shows?" + urlencode({"q": name}))
+            except LinkError as exc:
+                if exc.status not in (502, 503, 504):
+                    raise
+                shows = None
+            except (OSError, ValueError, TimeoutError):
+                shows = None
+            if not isinstance(shows, list):
+                # An independently documented exact film/year may still be
+                # searched when the unrelated TV catalogue is unavailable.
+                # Do not guess an arbitrary bare programme or bypass a
+                # positive same-title series result.
+                reference = reference_film(query)
+                return catalogue_url(reference[0], fetch, cancelled) if reference and not cancelled() else None
+            if (len(shows) >= 50 or cancelled()
+                    or any(not isinstance(row, dict) or not isinstance(row.get("show"), dict)
+                           or not _normal(row["show"].get("name")) for row in shows)
+                    or any(_normal(row["show"].get("name")) == _normal(name) for row in shows)):
+                return None
         rows = fetch("https://itunes.apple.com/search?" + urlencode(
             {"term": name, "media": "movie", "entity": "movie", "limit": 50}))
         rows = rows.get("results") if isinstance(rows, dict) else None
-        if not isinstance(rows, list):
+        if not isinstance(rows, list) or (kind == "programme" and len(rows) >= 50):
             return None
         matches = [r for r in rows[:50] if isinstance(r, dict)
                    and r.get("kind") == "feature-movie"
                    and _normal(r.get("trackName")) == _normal(name)
-                   and isinstance(r.get("releaseDate"), str)
-                   and r["releaseDate"][:4] == str(first)]
+                   and (kind == "programme" or (isinstance(r.get("releaseDate"), str)
+                        and r["releaseDate"][:4] == str(first)))]
+        if kind == "programme":
+            # Unknown release year, multiple release years or missing evidence
+            # cannot establish a unique candidate. Keep the branded fallback.
+            years = {str(r.get("releaseDate", ""))[:4] for r in matches}
+            if len(years) != 1 or not re.fullmatch(r"(?:19[2-9]|20[0-4])\d", next(iter(years))):
+                return None
+            # Artwork describes the film work, not the playback edition.
+            # Missing or conflicting runtimes cannot invalidate one agreed
+            # poster for the same exact title/year.
         # A conflicting artwork identity is ambiguous even if runtimes agree.
         urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
                       if (url := image_url(r.get(field)))), None) for r in matches}
@@ -144,12 +178,21 @@ def _cache():
 
 def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=None):
     """Run on the existing network lane, with a 12-second total budget."""
-    if cancelled() or not query or query[0] not in {"film", "episode"}:
+    if cancelled() or not query or query[0] not in {"film", "episode", "programme"}:
         return None
     cache = cache if cache is not None else _cache()
     key = hashlib.sha256(repr((1, query)).encode("utf-8")).hexdigest()
     target = cache.root / (key + ".art")
     hit = None if cache.root.is_symlink() else portal_cover._read(target)
+    if hit is not None and query[0] == "programme":
+        # Bare aliases are weaker than exact film/year keys. Requalify them
+        # after a day; do not permanently pin a possibly superseded match.
+        try:
+            age = time.time() - target.stat().st_mtime
+            if not 0 <= age < 86400:
+                hit = None
+        except OSError:
+            hit = None
     if hit is not None:
         return hit if not cancelled() else None
     try:

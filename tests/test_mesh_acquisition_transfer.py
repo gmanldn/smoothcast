@@ -226,3 +226,100 @@ def test_fetch_survives_non_ascii_token_without_raising_value_error(server, tmp_
         transfer.fetch("127.0.0.1", server.port, "job-00000001", "té" * 10, tmp_path / "out.mp4",
                        expect_size=10, expect_sha="0" * 64, attempts=1)
     assert not list(tmp_path.glob("*.part"))
+
+@pytest.mark.parametrize("same_digest", [False, True])
+def test_superseded_transfer_cannot_enqueue_or_revoke_new_worker(tmp_path, same_digest):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, "worker-a", 0.0)
+    ledger.finished(job, "worker-a", 1, SHA, 1.0)
+    calls, delivered, fetched = [], [], []
+    replacement = DATA if same_digest else b"different verified media"
+    replacement_sha = hashlib.sha256(replacement).hexdigest()
+
+    def send(node, msg):
+        calls.append((node, msg["t"], msg["gen"]))
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA if msg["gen"] == 1 else replacement), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, *, expect_size, expect_sha):
+        fetched.append((destination, expect_sha))
+        if len(fetched) == 1:
+            assert expect_sha == SHA
+            destination.write_bytes(DATA)
+            ledger.mark_ambiguous(job, "worker-a", 1)
+            ledger.resolve_ambiguous(job, executor_confirmed_stopped=True)
+            ledger.assign(job, "worker-b", 2.0)
+            ledger.finished(job, "worker-b", 2, replacement_sha, 3.0)
+        else:
+            assert expect_sha == replacement_sha
+            destination.write_bytes(replacement)
+        return destination
+
+    host = wire.HostCoordinator(ledger, send)
+    collector = transfer.TransferHost(host, tmp_path, lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "failed"
+    assert not delivered and not fetched[0][0].exists()
+    assert calls == [("worker-a", "ticket", 1)]
+    assert ledger.jobs[job].state == "transfer" and not ledger.jobs[job].enqueued
+    assert collector.collect(job) == "queued"
+    assert len(delivered) == 1 and delivered[0].read_bytes() == replacement
+    assert fetched[0][0] != fetched[1][0]
+    assert calls[-2:] == [("worker-b", "ticket", 2), ("worker-b", "cancel", 2)]
+
+
+def test_cancel_during_fetch_discards_verified_but_unaccepted_copy(tmp_path):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    calls, delivered = [], []
+
+    def send(node, msg):
+        calls.append(msg["t"])
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        destination.write_bytes(DATA)
+        ledger.cancel(job)
+        return destination
+
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "not_ready"
+    assert ledger.jobs[job].state == "cancelled"
+    assert not delivered and not list(tmp_path.iterdir())
+    assert calls == ["ticket"]
+
+
+def test_overlapping_collection_cannot_touch_same_destination(tmp_path):
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    calls, delivered = [], []
+
+    def send(node, msg):
+        calls.append(msg["t"])
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        assert collector.collect(job) == "not_ready"
+        destination.write_bytes(DATA)
+        return destination
+
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda jid, path: delivered.append(path), fetcher=fetcher)
+    assert collector.collect(job) == "queued"
+    assert len(delivered) == 1 and delivered[0].read_bytes() == DATA
+    assert calls == ["ticket", "cancel"]
+    assert not collector._collecting
+    assert collector.collect(job) == "not_ready"

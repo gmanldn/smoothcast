@@ -7,9 +7,9 @@
   "panes": [
     "homePanel",
     "queuePanel",
+    "mediaPanel",
     "peoplePanel",
     "findPanel",
-    "mediaPanel",
     "meshPanel",
     "screensPanel",
     "advancedPanel"

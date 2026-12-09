@@ -134,12 +134,12 @@ def _connect(path: Path) -> sqlite3.Connection:
     try:
         connection.execute("PRAGMA busy_timeout=0")
         _enable_write_ahead_log(connection, deadline=deadline)
-        remaining = max(0, int((deadline - time.monotonic()) * 1000))
-        connection.execute(f"PRAGMA busy_timeout={remaining}")
-        connection.execute("PRAGMA synchronous=NORMAL")
-        remaining = max(0, int((deadline - time.monotonic()) * 1000))
-        connection.execute(f"PRAGMA busy_timeout={remaining}")
-        connection.execute("BEGIN IMMEDIATE")
+        # Keep SQLite's internal busy handler disabled until admission.
+        # Its cumulative sleep schedule is platform-dependent and a delayed
+        # native retry can start another wait after our deadline has passed.
+        _admit_statement(connection, "PRAGMA synchronous=NORMAL", deadline)
+        connection.execute("PRAGMA busy_timeout=0")
+        _admit_statement(connection, "BEGIN IMMEDIATE", deadline)
         # Once admitted, normal transaction operations retain their existing
         # busy policy (including commit in rollback-journal mode).
         connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
@@ -147,6 +147,28 @@ def _connect(path: Path) -> sqlite3.Connection:
     except BaseException:  # noqa: BLE001 - close partially opened connection even on interruption, then re-raise
         connection.close()
         raise
+
+
+def _admit_statement(connection: sqlite3.Connection, sql: str, deadline: float) -> None:
+    """Retry only lock contention, with no new wait after the shared deadline."""
+    while True:
+        try:
+            connection.execute(sql)
+            return
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", None)
+            # Python 3.10 has no sqlite_errorcode; recognise SQLite's standard
+            # lock wording rather than retrying corruption or I/O failures.
+            locked = (code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                      if isinstance(code, int) else
+                      str(exc).lower().startswith(("database is locked", "database table is locked",
+                                                  "database schema is locked")))
+            remaining = deadline - time.monotonic()
+            if not locked or remaining <= 0:
+                raise
+            time.sleep(min(_WAL_RETRY_SECONDS, remaining))
+            if time.monotonic() >= deadline:
+                raise
 
 
 def _enable_write_ahead_log(connection: sqlite3.Connection, *, deadline: float | None = None) -> None:
