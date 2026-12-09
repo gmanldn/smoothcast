@@ -13,10 +13,13 @@ Stable element ids (documented for browser checks): ``musicFolderPick`` (button)
 """
 from __future__ import annotations
 
-import music_folder_order
-
 
 def music_order_response(handler) -> None:
+    # Imported on first use: the ordering logic pulls in the streamer stack, and
+    # this module's SCRIPT is part of the served page, so a module-level import
+    # would put that whole stack on the daemon's start-up path (#5033).
+    import music_folder_order
+
     names = handler._body_cache.get("names")
     if not isinstance(names, list):
         handler._error(400, "Send the folder's file names as a list")
