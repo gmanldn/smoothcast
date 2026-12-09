@@ -1,0 +1,102 @@
+# Granite 1 — the SmoothCast quality engineering programme
+
+Owner directive, 9 December 2026. Applies to **every** subsequent change,
+not just the 2.8.0 release. Our competitive advantage is cumulative,
+demonstrable reliability: build the test that describes the product
+contract first, then implement the smallest solution that satisfies it.
+A feature or optimisation is not finished until its protection is durable.
+No finite suite proves absence of defects; perfect coverage and zero
+regressions are engineering aspirations, never unsupported claims.
+
+## Definition of done
+
+1. Read the current develop, ticket acceptance and affected invariants.
+   Inspect history where an earlier working feature might have regressed.
+   State changed and preserved behaviours before editing.
+2. Write the failing test first for a defect or new behaviour. Prefer the
+   smallest deterministic reproducer using actual shipped code and an
+   independent oracle. Demonstrate red on the original implementation
+   and green on the corrected one; document exceptions where the baseline
+   cannot run or the assertion is already covered.
+3. Exercise positive, negative, boundary, malformed, duplicate, stale,
+   failure, restart, concurrency and cancellation paths as applicable.
+   Preserve all existing contracts, not merely the new happy path.
+4. Protect performance with stable operation counts, allocations, bytes,
+   queue bounds and virtual-clock deadlines; complement with measured
+   p50/p95/p99, CPU, memory and I/O benchmarks on controlled environments.
+   Never claim production gains from an isolated count alone.
+5. Add or update integration and smoke journeys for affected user-visible
+   and installation behaviours. Cover direct/remux/transcode, subtitles,
+   A/V timing, queue and receipt durability, receiver compatibility, mesh
+   partitions and update continuity as applicable. Reuse virtual clocks,
+   the existing fake receivers, loopback, synthetic media and device lab
+   (#5123). Never touch live media, real receivers or the user's desktop.
+6. Mutation-test important fences and performance contracts: remove a
+   guard, reverse a condition, introduce a stale generation or restore
+   redundant work and prove the corresponding regression detects it.
+   Use the existing bounded curated harness, not an unrestricted mutant
+   explosion. Add fuzz/property-based tests when useful.
+7. Complete the PR test-impact declaration (#5219): named tests added,
+   updated, existing sufficient (with rationale) or not applicable
+   (nonbehavioural evidence); actual tested SHA, environment, commands,
+   outcomes, baseline failures, skips and gaps. A checked box is not proof.
+   Never report unexecuted tests or simulations as native/hardware proof.
+8. Submit source-only via the canonical serial coordinator. Run risk-weighted
+   focused checks; deferred checks stay UNVERIFIED. Only exact-SHA
+   qualification and applicable passing acceptance evidence permit promotion
+   and closure under the existing rules. Do not hold a lease waiting for
+   optional CI. No change to release authority.
+
+## The one-way ratchet
+
+Never delete, weaken, skip, xfail, silently relax a limit, shrink a coverage
+floor, or broaden an allowlist merely to make tests pass. Fix production
+code or the actual faulty test. A changed product contract or legitimate
+replacement test needs explicit reviewed rationale and equivalent or
+stronger coverage; record removed IDs, replacement IDs and proof. Historical
+tests whose implementation no longer exists must be migrated to the current
+contract, not counted as passed. Retain baseline-red IDs separately and
+never hide new reds behind them.
+
+For durable invariant changes, extend [INVARIANTS.md](INVARIANTS.md) and
+its guarding tests together. The existing fast CI checker rejects missing
+links, literal-only assertion bodies, and explicit pytest/unittest
+skip/xfail markers or calls on the registered guard. It is a syntactic
+tripwire, not a semantic proof: alias/custom decorators, indirect skip,
+unreachable assertions and vacuous helper behaviour need execution,
+review and mutation. A valid AST does not establish that a test ran.
+
+Use [testing guidance](agents/testing.md) and [workflow](agents/workflow.md)
+for agent safety and evidence. Existing coverage, complexity, typing,
+security, UI and source-text ratchets remain mandatory as configured.
+Do not rebaseline downwards to accommodate ordinary regressions.
+
+## Mutation and smoke adoption
+
+The existing `scripts/ci/reliability_mutations.py` (#5014) runs selected
+tests in a disposable detached worktree; a green identical-case baseline
+and assertion failure are required to kill a mutation. Survived, invalid,
+skipped, timeout or crash are not kills. Run it manually on reviewed source
+until the baseline is demonstrated. Grow curated mutations for high-risk
+features, historical regressions and performance. A later reviewed slice
+will integrate a bounded proven subset into existing qualification; do not
+add a competing release workflow or silently change the current gates.
+
+## Remaining enforcement work
+
+- Validate structured test-impact declarations and explicit test
+  retirement/replacement records in the existing integration process,
+  with a compatible rollout for already queued PRs and exact evidence
+  linked rather than trusting self-attestation.
+- Extend invariant registration to current mesh/storage/update/playback
+  architecture; audit historical/custom skip guards and replace obsolete
+  tests with current executable behaviour.
+- Establish an exact-SHA mutation baseline, expand the curated catalogue,
+  then ratchet the killed set without counting invalid results. Establish
+  coverage and smoke baselines by platform and subsystem, not just a
+  global percentage. Record regressions and missing evidence as tickets.
+- Measure suite time and resource usage; speed it up by avoiding duplicate
+  work, not by deleting checks or treating missing results as green.
+
+Release ledger #5056; declaration #5219; mutation harness #5014;
+verification/cache #2314/#4790; virtual device lab #5123.
