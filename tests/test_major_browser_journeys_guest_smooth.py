@@ -95,6 +95,7 @@ class CoverEvidence:
         self.problems = problems
         self.started = set()
         self.misses = set()
+        self.seen_misses = set()
         self.finished = set()
         self.failed = {}
 
@@ -111,9 +112,10 @@ class CoverEvidence:
 
     def miss(self, request):
         identity = self.request_id(request)
-        if not identity or identity in self.misses:
+        if not identity or identity in self.seen_misses:
             self.problems.append(f"POST /api/cover -> 404 invalid evidence ID: {identity!r}")
             return
+        self.seen_misses.add(identity)
         self.misses.add(identity)
         if identity in self.failed:
             self.problems.append(f"POST /api/cover -> 404 body failed: {identity}: {self.failed[identity]}")
@@ -472,6 +474,9 @@ def test_cover_evidence_correlates_reordered_events_and_distinct_wrappers():
     assert not problems
     evidence.acknowledge({"1"})
     assert not evidence.finished_misses()
+    evidence.miss(request("1"))
+    assert problems == ["POST /api/cover -> 404 invalid evidence ID: '1'"]
+    problems.clear()
 
     evidence.start(request("2"))
     evidence.miss(request("2"))
