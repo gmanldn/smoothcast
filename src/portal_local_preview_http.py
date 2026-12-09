@@ -50,8 +50,12 @@ def _generation(path):
         return portal_media.file_generation(os.fstat(handle.fileno()))
 
 
+MAX_TRACK_INDEX = 65535
+_ALLOWED_KEYS = {"preview", "generation", "prepare", "rendition", "retry", "tracks", "audio"}
+
+
 def _valid(query):
-    if set(query) - {"preview", "generation", "prepare", "rendition", "retry"}:
+    if set(query) - _ALLOWED_KEYS:
         return False
     if query.get("preview") != ["1"]:
         return False
@@ -59,12 +63,38 @@ def _valid(query):
         if key in query and (len(query[key]) != 1
                 or not re.fullmatch(r"[0-9a-f]{64}", query[key][0])):
             return False
-    for key in ("prepare", "retry"):
+    for key in ("prepare", "retry", "tracks"):
         if key in query and query[key] != ["1"]:
             return False
+    if "audio" in query and (len(query["audio"]) != 1
+            or not re.fullmatch(r"[0-9]{1,5}", query["audio"][0])
+            or int(query["audio"][0]) > MAX_TRACK_INDEX):
+        return False
     if "rendition" in query and ("generation" not in query or "prepare" in query):
         return False
+    if "tracks" in query and (set(query) & {"prepare", "rendition", "retry", "audio"}
+                              or "generation" not in query):
+        return False
+    if "audio" in query and not ({"prepare", "rendition"} & set(query)):
+        return False
     return "retry" not in query or "prepare" in query
+
+
+def _audio_index(query):
+    values = query.get("audio")
+    return int(values[0]) if values else None
+
+
+def _confirmed(handler):
+    """Expensive local work needs the same session's CSRF confirmation.
+
+    GET media reads use cookie authentication and the existing safe-origin
+    check; requesting a soundtrack list or a conversion additionally requires
+    the session's own token.
+    """
+    expected = handler.server.session_csrf(handler._cookie_token())
+    supplied = handler.headers.get("X-CSRF-Token", "")
+    return bool(expected) and hmac.compare_digest(expected.encode(), supplied.encode())
 
 
 def _prepared(handler, path, kind, query, *, head, write_headers):
@@ -72,29 +102,36 @@ def _prepared(handler, path, kind, query, *, head, write_headers):
     if "generation" in query and query["generation"] != [generation]:
         raise portal_media.MediaError(409, "Local preview source changed")
     mime = "video/mp4" if kind == "video" else "audio/mp4"
+    audio = _audio_index(query)
     if "prepare" in query:
         if head:
             raise portal_media.MediaError(400, "Preparation requires an explicit request")
-        # GET media reads use cookie authentication and the existing safe-origin
-        # check. Expensive preparation additionally requires the same session's
-        # CSRF header; same-origin GET fetch need not include an Origin header.
-        expected = handler.server.session_csrf(handler._cookie_token())
-        supplied = handler.headers.get("X-CSRF-Token", "")
-        if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
+        if not _confirmed(handler):
             raise portal_media.MediaError(403, "Local preparation requires session confirmation")
         service = handler.server.local_renditions.get(create=True)
         if service is None:
             raise portal_media.MediaError(503, "Local preparation unavailable")
-        state = service.request(path, generation, kind, retry="retry" in query)
+        state = service.request(path, generation, kind, retry="retry" in query, audio=audio)
         if state == "ready":
-            with service.lease(path, generation, kind) as hit:
+            with service.lease(path, generation, kind, audio=audio) as hit:
                 if hit is not None:
-                    handler._send(200, {"ok": True, "generation": generation,
-                                        "rendition": hit[1], "mime": mime})
+                    payload = {"ok": True, "generation": generation,
+                               "rendition": hit[1], "mime": mime}
+                    if audio is not None:
+                        payload["audio"] = audio
+                    handler._send(200, payload)
                     return
             state = "busy"
+        if state == "unsupported":
+            # Capacity is never invented: the refused soundtrack is explained.
+            raise portal_media.MediaError(
+                422, service.refusal(path, generation, kind)
+                or "That soundtrack cannot play on this device.")
         if state in {"verifying", "pending", "busy"}:
-            handler._send(202, {"ok": True, "state": state, "generation": generation})
+            payload = {"ok": True, "state": state, "generation": generation}
+            if audio is not None:
+                payload["audio"] = audio
+            handler._send(202, payload)
             return
         if state == "storage":
             # Capacity, not the media: keep the failure actionable and retryable (#5144).
@@ -104,12 +141,35 @@ def _prepared(handler, path, kind, query, *, head, write_headers):
     service = handler.server.local_renditions.get()
     if service is None:
         raise portal_media.MediaError(409, "Prepared local media is unavailable")
-    with service.lease(path, generation, kind) as hit:
+    with service.lease(path, generation, kind, audio=audio) as hit:
         if hit is None or query["rendition"] != [hit[1]]:
             raise portal_media.MediaError(409, "Prepared local media changed or expired")
         with portal_media.stream_slot():
             portal_media.serve_direct(handler, hit[0], mime, head=head,
                                       expected_generation=hit[1], write_headers=write_headers)
+
+
+def _tracks(handler, path, kind, query, *, head):
+    """Bounded soundtrack evidence for this exact source generation (#5030)."""
+    if head:
+        raise portal_media.MediaError(400, "Track information requires an explicit request")
+    generation = _generation(path)
+    if query["generation"] != [generation]:
+        raise portal_media.MediaError(409, "Local preview source changed")
+    if not _confirmed(handler):
+        raise portal_media.MediaError(403, "Local track information requires session confirmation")
+    service = handler.server.local_renditions.get(create=True)
+    if service is None:
+        raise portal_media.MediaError(503, "Local track information is unavailable")
+    state, rows = service.describe(path, generation, kind)
+    if state == "ready":
+        handler._send(200, {"ok": True, "generation": generation, "audio_tracks": rows})
+        return
+    if state in {"verifying", "busy"}:
+        handler._send(202, {"ok": True, "state": state, "generation": generation})
+        return
+    raise portal_media.MediaError(409 if state == "stale" else 422,
+                                  "Local soundtrack information is unavailable")
 
 
 def serve(handler, info, query, *, head, write_headers):
@@ -120,6 +180,8 @@ def serve(handler, info, query, *, head, write_headers):
     kind = portal_screens.media_kind(path.suffix)
     if not path.is_absolute() or kind is None:
         raise portal_media.MediaError(415, "This file needs a compatible local preview format")
+    if "tracks" in query:
+        return _tracks(handler, path, kind, query, head=head)
     if "prepare" in query or "rendition" in query:
         return _prepared(handler, path, kind, query, head=head, write_headers=write_headers)
     mime = portal_screens.direct_mime(path.suffix)

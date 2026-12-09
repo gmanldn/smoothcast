@@ -54,6 +54,34 @@ def test_exact_copy_mapping_and_restricted_io(tmp_path, kind, route, maps):
     assert "-n" in args and "-sn" in args and "-dn" in args
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+def test_selected_soundtrack_reencode_keeps_the_chosen_track(tmp_path):
+    """Local track selection, proven on the decoded signal rather than intent (#5030)."""
+    source = tmp_path/"dual.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=160x90:rate=10", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=48000", "-f", "lavfi", "-i",
+                    "sine=frequency=880:sample_rate=44100", "-t", "2",
+                    "-map", "0:v", "-map", "1:a", "-map", "2:a",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    str(source)], check=True, timeout=30)
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    jobs = tmp_path/"jobs"
+    jobs.mkdir()
+    out = worker.prepare(source, jobs, "video", worker._generation(source),
+                         max_bytes=8*1024**2, timeout=30, route=Route("transcode", 0, 2))
+    streams = probe(out)["streams"]
+    audio = [row for row in streams if row["codec_type"] == "audio"]
+    assert len(audio) == 1
+    assert int(audio[0]["sample_rate"]) == 44100        # the chosen track, not the first
+    assert abs(float(probe(source)["format"]["duration"]) -
+               float(probe(out)["format"]["duration"])) < .5
+    assert out.read_bytes()[4:8] == b"ftyp"
+    assert out.read_bytes().index(b"moov") < out.read_bytes().index(b"mdat")
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+
+
 def probe(path):
     result = subprocess.run(["ffprobe", "-v", "error", "-show_streams",
                              "-show_format", "-of", "json", str(path)],
