@@ -426,3 +426,22 @@ def test_failed_later_candidate_preserves_confirmed_applied_identity():
     assert result.state == "rolled_back"
     assert "remains selected" in result.detail
     assert A in result.running_line and B[:7] in result.running_line
+
+
+@pytest.mark.parametrize("playing", [False, True])
+def test_verified_restart_free_stage_never_recommends_restart(playing):
+    facts = dict(candidate=B, staged_commit=B, phase="staged", active_commit=A,
+                 pinned=True, qualified=True, playing=playing)
+    pending = d(**facts, restart_scope="none")
+    assert pending.state == "settlement_pending"
+    assert pending.actions == ("check_now",)
+    assert not pending.running_new_version
+    assert "classified as restart-free" in pending.detail
+    for scope in (None, "core", "unknown"):
+        conservative = d(**facts, restart_scope=scope)
+        assert conservative.state == ("awaiting_idle" if playing else "ready")
+    for qualified in (False, None):
+        waiting = d(**{**facts, "qualified": qualified}, restart_scope="none")
+        assert waiting.state == "waiting_checks"
+    invalid = d(**{**facts, "staged_commit": C}, restart_scope="none")
+    assert invalid.state == "unconfirmed"
