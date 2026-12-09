@@ -274,12 +274,19 @@ def test_external_film_shows_estimated_end_and_moving_read_only_playhead(externa
     }, ours=False)
     page.evaluate("refresh()")
     page.wait_for_function("() => document.getElementById('duration').textContent === '1:26:00 (estimated)'")
-    assert page.locator("#title").text_content() == "The Man Who Skied Down Everest (1975)"
+    # Compact Live identity separates the year without losing it or presenting
+    # a catalogue estimate as an exact receiver-reported runtime.
+    assert page.locator("#title").is_visible()
+    assert page.locator("#title").text_content() == "The Man Who Skied Down Everest"
+    assert page.locator("#nowSummary").is_visible()
+    assert page.locator("#nowSummary").text_content() == "1975 · 1h 26m (estimated)"
+    assert page.locator("#glanceTitle").text_content() == "The Man Who Skied Down Everest (1975)"
     assert page.locator("#seek").is_hidden()
     assert page.locator("#progress").get_attribute("max") == "5160"
     first = _seconds(page.locator("#elapsed").text_content())
     page.wait_for_timeout(2200)
     assert _seconds(page.locator("#elapsed").text_content()) >= first + 2
+    assert room.actions == []  # observing an external film never controls its receiver
 
 
 @pytest.mark.parametrize("can_start", [True, False], ids=["host", "guest"])
