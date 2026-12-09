@@ -145,7 +145,7 @@ def external_title_query(info: dict | None) -> tuple | None:
     title = re.sub(r":\s+", " ", title)
     title = re.sub(r"\.(?:mkv|mp4|avi|webm|mov|m4v)$", "", title.strip(), flags=re.I)
     # Multiple episodes and special/extended cuts need a different identity.
-    if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered|bootleg[ ._-]+cut|\[bootleg\])\b", title, re.I):
+    if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered|bootleg[ ._-]+cut)\b|[\[(]\s*bootleg\s*[\])]", title, re.I):
         return None
     episode = _EPISODE_MARKER.search(title)
     if episode:
