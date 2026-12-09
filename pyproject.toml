@@ -179,6 +179,7 @@ py-modules = [
     "error_tail",
     "errors",
     "exporters",
+    "external_art_policy",
     "external_duration",
     "external_duration_observation",
     "external_identity",
