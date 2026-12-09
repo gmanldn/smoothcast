@@ -168,3 +168,53 @@ def test_durable_json_writers_are_on_store_or_explicitly_exempt():
     found = {p.name for p in (Path(__file__).resolve().parents[1] / "src").glob("*.py")
              if pattern.search(p.read_text(encoding="utf-8"))}
     assert found <= exempt, f"new raw durable writer(s) outside Store: {sorted(found - exempt)}"
+
+
+def test_retired_store_locks_are_reclaimed_without_losing_live_lock(tmp_path):
+    import gc
+    import weakref
+    import store
+
+    live = store.Store(tmp_path / "live.json")
+    refs = [weakref.ref(store.Store(tmp_path / f"{index}.json")._lock)
+            for index in range(3000)]
+    gc.collect()
+    assert all(ref() is None for ref in refs)
+    assert store.Store(tmp_path / "live.json")._lock is live._lock
+
+
+def test_repeated_store_lookup_does_not_allocate_spare_locks(tmp_path, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+    import store
+
+    allocations = []
+
+    def counted():
+        allocations.append(1)
+        return threading.RLock()
+
+    monkeypatch.setattr(store, "threading", SimpleNamespace(RLock=counted))
+    path = tmp_path / "record.json"
+    live = store.Store(path)
+    for _ in range(500):
+        assert store.Store(path)._lock is live._lock
+    assert len(allocations) == 1
+
+
+def test_concurrent_store_construction_preserves_normalised_lock_identity(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import store
+
+    barrier = Barrier(8)
+
+    def construct(index):
+        barrier.wait(timeout=10)
+        path = tmp_path / "unused" / ".." / "record.json" if index % 2 else tmp_path / "record.json"
+        return store.Store(path)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        live = list(executor.map(construct, range(8)))
+    assert all(record._lock is live[0]._lock for record in live)
+    assert store.Store(tmp_path / "other.json")._lock is not live[0]._lock
