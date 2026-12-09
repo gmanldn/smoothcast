@@ -14,6 +14,9 @@ import shutil
 import tempfile
 import threading
 
+import error_log
+import task_runtime
+
 import cache_privacy
 import portal_local_rendition as worker
 import portal_media
@@ -102,34 +105,44 @@ class RenditionCache:
                 return "busy"
             self._failed.pop(key, None)
             self._pending = key
-            thread = threading.Thread(target=self._work,
-                                      args=(key, Path(source), generation, kind),
-                                      name="sc-local-rendition", daemon=True)
             try:
-                thread.start()
+                runtime = task_runtime.shared()
+                scope = runtime.scope(deadline=worker.MAX_SECONDS)
+                thread = runtime.spawn_daemon("local-rendition", scope,
+                                              lambda job_scope: self._work(key, Path(source), generation, kind, job_scope),
+                                              run_after_cancel=True)
+                if thread is None:
+                    raise RuntimeError("runtime unavailable")
             except RuntimeError:
                 self._pending = None
                 return "busy"
             return "pending"
 
-    def _work(self, key, source, generation, kind):
+    def _work(self, key, source, generation, kind, scope):
         path = None
         entry = None
+        def cancelled():
+            return self._cancel.is_set() or scope.cancelled
+
         try:
+            if cancelled():
+                return
             path = self._prepare(source, self._root, kind, generation,
-                                 cancelled=self._cancel.is_set, max_bytes=self._job_bytes)
+                                 cancelled=cancelled, max_bytes=self._job_bytes)
             # Only publish completed output in the worker's private job dir.
             if (path.parent.parent != self._root or path.parent.is_symlink()
                     or path.is_symlink() or path.name != "media.mp4"):
                 raise ValueError("invalid rendition output")
             size = path.stat().st_size
-            if 0 < size <= self._job_bytes and self._current(source, generation):
+            if not cancelled() and 0 < size <= self._job_bytes and self._current(source, generation):
                 entry = _Entry(path, worker._generation(path), size)
-        except Exception:  # noqa: BLE001 - worker failure must release admission
-            pass
+        except Exception:  # noqa: BLE001 - worker failure releases admission
+            if not cancelled():
+                error_log.log_throttled("local-rendition", "Local rendition preparation failed",
+                                        code="runtime.background_job_failed")
         finally:
             with self._lock:
-                if entry is not None and not self._closed:
+                if entry is not None and not self._closed and not cancelled():
                     self._entries[key] = entry
                 else:
                     if path is not None and path.parent.parent == self._root:
