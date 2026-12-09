@@ -6,6 +6,7 @@ test's import closure (or the interpreter version / conftest) changes the key.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 from importlib import metadata
 import json
@@ -15,6 +16,7 @@ import re
 import subprocess
 from pathlib import Path
 import sys
+from typing import Callable
 
 import impact_select as imp
 
@@ -168,3 +170,85 @@ class ResultCache:
             os.replace(tmp, self.path)
         except OSError:
             pass
+
+
+@dataclass(frozen=True)
+class HostedObservation:
+    """One case outcome from an authenticated hosted artifact (not a local pass)."""
+
+    case: str
+    input_key: str
+    environment_key: str
+    selector_key: str
+    source_sha: str
+    run_id: int
+    attempt: int
+    artifact_sha256: str
+    completed_at: int  # trusted UTC epoch seconds from the run service
+    outcome: str
+    complete: bool
+
+    def valid(self) -> bool:
+        return (
+            isinstance(self.case, str) and 0 < len(self.case) <= 4096
+            and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                    for value in (self.input_key, self.environment_key, self.selector_key,
+                                  self.artifact_sha256))
+            and isinstance(self.source_sha, str)
+            and re.fullmatch(r"[0-9a-f]{40}", self.source_sha) is not None
+            and all(type(value) is int and value > 0
+                    for value in (self.run_id, self.attempt, self.completed_at))
+            and self.outcome in ("passed", "failed", "error", "skipped", "xfail", "incomplete")
+            and type(self.complete) is bool
+        )
+
+
+def reusable_hosted_observation(
+    observations: list[HostedObservation], *, case: str, input_key: str,
+    environment_key: str, selector_key: str, now: int,
+    verify: Callable[[HostedObservation], bool],
+    max_age: int = 7 * 24 * 60 * 60,
+) -> HostedObservation | None:
+    """Resolve candidate evidence, never grant a qualification verdict.
+
+    The caller MUST supply an authenticated, complete history for this case
+    and environment, including later red/incomplete attempts, and verify
+    each matching row against the trusted run service and original artifact.
+    The verifier must also prove repository/workflow authority, ancestry,
+    exact case collection/completion and input identity. A local cache or
+    artifact's self-asserted fields alone cannot establish any of these.
+    Until a trusted history loader exists this helper must not schedule skips.
+    """
+    if (type(now) is not int or type(max_age) is not int
+            or not 0 < max_age <= 7 * 24 * 60 * 60
+            or len(observations) > 100_000):
+        return None
+    relevant = []
+    try:
+        for row in observations:
+            if not isinstance(row, HostedObservation) or not row.valid():
+                return None
+            if (row.case, row.environment_key, row.selector_key) != (
+                    case, environment_key, selector_key):
+                continue
+            # Authenticate negative outcomes too; an unverifiable later row
+            # must not silently expose an older success.
+            if row.completed_at > now or verify(row) is not True:
+                return None
+            relevant.append(row)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not relevant:
+        return None
+    # Completion time, run and attempt are server-authenticated, not local
+    # receipt insertion order. Ambiguous records at the latest identity miss.
+    def order(row: HostedObservation) -> tuple[int, int, int]:
+        return row.completed_at, row.run_id, row.attempt
+
+    latest = max(relevant, key=order)
+    if any(order(row) == order(latest) and row != latest for row in relevant):
+        return None
+    if (latest.input_key != input_key or latest.outcome != "passed"
+            or not latest.complete or now - latest.completed_at > max_age):
+        return None
+    return latest
