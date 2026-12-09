@@ -6,6 +6,13 @@ CSS = """
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
 #localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #localPreview .local-preview-bar button{min-height:44px}
+#localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm)}
+#localPreviewControls[hidden]{display:none}
+#localPreviewControls button,#localPreviewControls select,#localPreviewControls input{min-height:44px}
+#localPreviewControls label{display:flex;align-items:center;gap:6px;min-width:0}
+#localPreviewControls input[type=range]{width:clamp(80px,22vw,150px)}
+#localPreviewControls output{min-width:3ch;font-variant-numeric:tabular-nums}
+#localPreviewControls .local-preview-hint{flex-basis:100%;margin:0;font-size:.8rem}
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
@@ -19,6 +26,16 @@ HTML = """
 <button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play here</button>
 <button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
+</div>
+<div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
+<button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
+<button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
+<label for="localPreviewRate">Speed <select id="localPreviewRate" title="Change playback speed on this device only">
+<option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+</select></label>
+<button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
+<label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
+<p class="field-hint local-preview-hint">Local only · focus the video for Space, ←/→, M, F and 0–9 shortcuts.</p>
 </div></div>
 """
 
@@ -27,7 +44,57 @@ SCRIPT = r"""
 "use strict";
 const root=document.getElementById("localPreview"),video=document.getElementById("localPreviewVideo"),
       play=document.getElementById("localPreviewPlay"),stop=document.getElementById("localPreviewStop"),
-      status=document.getElementById("localPreviewStatus");
+      status=document.getElementById("localPreviewStatus"),
+      controls=document.getElementById("localPreviewControls"),rate=document.getElementById("localPreviewRate"),
+      mute=document.getElementById("localPreviewMute"),volume=document.getElementById("localPreviewVolume"),
+      volumeText=document.getElementById("localPreviewVolumeText"),
+      back=document.getElementById("localPreviewBack"),forward=document.getElementById("localPreviewForward");
+const rates=new Set([.25,.5,.75,1,1.25,1.5,1.75,2]);
+function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
+function syncControls(){
+  const active=localReady(),seekable=active&&Number.isFinite(video.duration)&&video.duration>0;
+  controls.hidden=!active;back.disabled=forward.disabled=!seekable;
+  const speed=String(video.playbackRate);
+  rate.value=rates.has(video.playbackRate)?speed:"";
+  volume.value=String(Math.round(video.volume*100));
+  volumeText.textContent=volume.value+"%";
+  mute.setAttribute("aria-pressed",String(video.muted));
+  mute.textContent=video.muted?"Unmute":"Mute";
+}
+function seekLocal(seconds){
+  if(!localReady()||!Number.isFinite(video.duration)||video.duration<=0||!Number.isFinite(seconds))return;
+  try{video.currentTime=Math.max(0,Math.min(video.duration,seconds))}catch(_){}
+}
+rate.addEventListener("change",()=>{
+  const value=Number(rate.value);
+  if(localReady()&&rates.has(value)){try{video.playbackRate=value}catch(_){}}
+  syncControls();
+});
+volume.addEventListener("input",()=>{
+  const value=Number(volume.value);
+  if(localReady()&&Number.isFinite(value)&&value>=0&&value<=100){
+    try{video.volume=value/100}catch(_){}
+  }
+  syncControls();
+});
+mute.addEventListener("click",()=>{if(localReady())video.muted=!video.muted;syncControls()});
+back.addEventListener("click",()=>seekLocal(video.currentTime-10));
+forward.addEventListener("click",()=>seekLocal(video.currentTime+10));
+for(const event of ["volumechange","ratechange","durationchange"])video.addEventListener(event,syncControls);
+root.addEventListener("keydown",event=>{
+  if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
+      event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+  const key=event.key.toLowerCase();
+  if(![" ","arrowleft","arrowright","m","f"].includes(key)&&!/^\\d$/.test(key))return;
+  event.preventDefault();event.stopPropagation();
+  if(key===" "){if(!event.repeat){if(video.paused)void video.play().catch(()=>{});else video.pause()}}
+  else if(key==="arrowleft")seekLocal(video.currentTime-10);
+  else if(key==="arrowright")seekLocal(video.currentTime+10);
+  else if(key==="m"){if(!event.repeat)video.muted=!video.muted}
+  else if(key==="f"){if(!event.repeat){if(document.fullscreenElement===video)void document.exitFullscreen?.().catch(()=>{});else if(video.requestFullscreen)void video.requestFullscreen().catch(()=>{})}}
+  else seekLocal(video.duration*Number(key)/10);
+  syncControls();
+},true);
 let source=null,session=null,request=null,epoch=0,running=false,startAt=0;
 function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
@@ -36,7 +103,7 @@ function clear(){
   epoch++;if(request)request.abort();request=null;
   const was=running;running=false;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
-  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;
+  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
   if(was)changed();
 }
 function select(s){
@@ -66,7 +133,7 @@ async function begin(){
     if(!d.ok||typeof d.generation!=="string"||!/^[0-9a-f]{64}$/.test(d.generation)
         ||typeof d.mime!=="string"||!video.canPlayType(d.mime))throw new Error("This browser needs a converted preview for this media.");
     startAt=selected.position;
-    video.hidden=false;video.src=url+"&generation="+d.generation;
+    video.hidden=false;video.src=url+"&generation="+d.generation;syncControls();
     note("Loading on this device…");
     try{await video.play()}catch(err){
       if(token===epoch&&!video.error)note("Press play in the local player to begin.");
@@ -80,7 +147,7 @@ video.addEventListener("loadedmetadata",()=>{
   if(startAt>0&&Number.isFinite(video.duration)){
     try{video.currentTime=Math.min(startAt,Math.max(0,video.duration-.05))}catch(_){}
   }
-  startAt=0;
+  startAt=0;syncControls();
 });
 video.addEventListener("playing",()=>{if(running)note("Playing here · TV unchanged")});
 video.addEventListener("pause",()=>{if(running&&!video.ended)note("Paused here · drag the local timeline to inspect a frame")});
