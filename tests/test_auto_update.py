@@ -2639,7 +2639,15 @@ def test_git_stage_ancestry_ignores_dirty_invoking_repo_and_git_environment(tmp_
 
     developer_parent = tmp_path / "developer"
     developer_parent.mkdir()
-    checkout, dev_head = _candidate_repo(developer_parent)
+    checkout, _ = _candidate_repo(developer_parent)
+    # Both fixtures commit byte-identical content under the same fixed identity,
+    # so their first commits can share one SHA and make this "unrelated" checkout
+    # an ancestor of the stage after all. Commit a developer-only file first so
+    # ``dev_head`` provably exists only in the unrelated repository.
+    (checkout / "developer-only.txt").write_text("local\n", encoding="utf-8")
+    _git(checkout, "add", "-A")
+    _git(checkout, "commit", "-qm", "developer only")
+    dev_head = _git(checkout, "rev-parse", "HEAD").stdout.strip()
     dirty = checkout / "src" / "cast_control.py"
     dirty.write_text("# uncommitted developer work\n", encoding="utf-8")
     before = _git(checkout, "status", "--porcelain").stdout
