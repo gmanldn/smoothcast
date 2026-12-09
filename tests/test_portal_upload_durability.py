@@ -968,3 +968,52 @@ def test_storage_sidecar_version_cannot_be_recovered_as_queue(tmp_path):
         assert (tmp_path / f"{uid}.storage-partial").exists()
     finally:
         recovered.close()
+
+
+@pytest.mark.parametrize("error_name,after_write", [
+    ("ENOSPC", False), ("EROFS", False), ("EIO", True),
+])
+def test_finalize_checkpoint_failure_keeps_bytes_and_retries_before_dispatch(
+        upload, monkeypatch, error_name, after_write):
+    import errno
+
+    manager, now = upload
+    uid = manager.create("owner", "film.mkv", 6)["id"]
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    manager.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 100)
+    manager.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+    row = manager._get("owner", uid)
+    previous_checkpoint = row.last_checkpoint
+    now[0] += 1
+    write = manager._write_metadata
+    calls = []
+    failed = True
+
+    def checkpoint(item):
+        calls.append(item.committed)
+        if failed:
+            if after_write:
+                write(item)
+            raise OSError(getattr(errno, error_name), "injected checkpoint failure")
+        write(item)
+
+    monkeypatch.setattr(manager, "_write_metadata", checkpoint)
+    with pytest.raises(OSError, match="injected checkpoint failure"):
+        manager.finalize("owner", uid)
+    status = manager.status("owner", uid)
+    assert (status["received"], status["committed"]) == (6, 3)
+    assert row.last_checkpoint == previous_checkpoint
+    assert not status["complete"] and status["dispatch_state"] == "not_submitted"
+    assert row.partial_path.read_bytes() == b"abcdef"
+    assert row.complete_path is None and calls == [6]
+
+    failed = False
+    path, _, dispatch = manager.finalize("owner", uid)
+    assert calls == [6, 6]
+    assert dispatch and path.read_bytes() == b"abcdef"
+    manager.finish_dispatch("owner", uid, accepted=True)
+    assert manager.finalize("owner", uid) == (path, "film.mkv", False)
+    status = manager.status("owner", uid)
+    assert status["complete"] and status["receipt_saved"]
+    assert status["committed"] == 6
