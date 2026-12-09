@@ -45,7 +45,17 @@ const target=step("getStartedTarget","2. Choose a TV or speaker (optional)",[lin
 const health=el("p",{id:"getStartedHealth",class:"field-hint",role:"status","aria-live":"polite"});
 const upload=link("#uploadCard","Upload a file");
 upload.addEventListener("click",()=>{if(chooseQueueUpload())document.getElementById("videoFile").click()});
-const media=step("getStartedMedia","1. Add something to play",[upload,link("#findPanel","Find something")]);
+const localGuide=el("button",{id:"getStartedLocal",type:"button",class:"secondary",hidden:true,text:"Go to local player",title:"Focus Play here without starting playback"});
+const localControl=()=>{
+  const panel=document.getElementById("localPreview"),button=document.getElementById("localPreviewPlay");
+  return panel&&!panel.hidden&&button&&!button.hidden&&!button.disabled?button:null;
+};
+localGuide.addEventListener("click",()=>{
+  const button=localControl();
+  if(button&&!dismissed&&!card.hidden)button.focus();
+  else sync();
+});
+const media=step("getStartedMedia","1. Add something to play",[upload,link("#findPanel","Find something"),localGuide]);
 const invite=step("getStartedInvite","3. Invite people (optional)",[link("#roomInvite","Share the room link")]);
 invite.state.textContent="Optional";
 invite.detail.textContent="Share the room over Wi-Fi.";
@@ -66,24 +76,26 @@ const sync=()=>{
   const show=!playing&&!(receiver&&waiting>0);
   // Rows come from the daemon's status (ReceiverDirectory.view(): name, selected, selectable, note); absent on older daemons.
   const found=(Array.isArray(s.receivers)?s.receivers:[]).filter(r=>r&&typeof r.name==="string"&&r.name.trim()).map(r=>r.name.trim());
-  const scanning=Boolean(s.receivers_scanning),stateLabel=typeof s.state_label==="string"?s.state_label.trim():"";
-  const key=JSON.stringify([show,receiver,waiting,screens,found,scanning,stateLabel]);
+  const scanning=Boolean(s.receivers_scanning),discoveryKnown=Array.isArray(s.receivers);
+  const local=Boolean(localControl());
+  const key=JSON.stringify([show,receiver,waiting,screens,found,scanning,discoveryKnown,local]);
   if(key===painted)return;
   painted=key;card.hidden=!show;
   if(!show)return;
+  localGuide.hidden=!local;
   if(receiver)mark(target,true,"Chosen","Selected: "+receiver+". Check its connection before casting.");
   else mark(target,false,"Optional",screens
     ?(screens===1?"1 screen is open. Choose it, or another TV or speaker, before casting."
       :screens+" screens are open. Choose one, or another TV or speaker, before casting.")
     :found.length?"Found on your network: "+found.join(", ")+". Choose one in Settings on this computer."
     :"Switch the TV or speaker on and check it is on the same Wi-Fi, or open the screen page on a TV, tablet or laptop.");
-  // Connection health: one line that says what the room is doing about finding or reaching a TV or speaker.
-  health.textContent=receiver?"Connection: "+(stateLabel||"checking")+"."
+  // Discovery evidence only: the room playback label is not a TV connection check.
+  health.textContent=receiver?""
     :scanning?"Looking for TVs and speakers on your network…"
-    :Array.isArray(s.receivers)&&!found.length?"Nothing found on your network yet. Local playback does not need a TV. To cast, add a TV or speaker in Settings."
+    :discoveryKnown&&!found.length?"Nothing found on your network yet. Local playback does not need a TV. To cast, add a TV or speaker in Settings."
     :"";
   health.hidden=!health.textContent;
-  if(waiting>0)mark(media,true,"Done",(waiting===1?"1 item is waiting in Up Next.":waiting+" items are waiting in Up Next.")+" Use the local playback controls in Live for compatible media; no TV needed.");
+  if(waiting>0)mark(media,true,"Added",(waiting===1?"1 item is waiting in Up Next.":waiting+" items are waiting in Up Next.")+(local?" Choose Play here in Live; no TV needed.":" Compatible media can play here; no TV needed."));
   else mark(media,false,"Nothing yet","Choose media from your device or library. Play on this device or choose a TV later.");
 };
 hide.addEventListener("click",()=>{dismissed=true;try{localStorage.setItem(HIDE_KEY,"1")}catch(_){}card.hidden=true;painted=""});
