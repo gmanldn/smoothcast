@@ -17,6 +17,21 @@ CSS = """
 #localPreviewPlaylist select{max-width:100%;min-width:0;flex:1 1 12rem}
 #localPreviewPlaylist input[type=checkbox]{min-height:0;width:18px;height:18px}
 #localPreviewPlaylist label{min-height:44px}
+#localPicture{flex-basis:100%;min-width:0}
+#localPicture[hidden]{display:none}
+#localPicture summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:44px;line-height:28px;display:list-item}
+#localPicture .picture-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;align-items:center}
+#localPicture .picture-grid label{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center}
+#localPicture .picture-grid input[type=range]{grid-column:1/-1;width:100%;margin:0}
+#localPicture .picture-grid select{max-width:100%;min-width:0;grid-column:1/-1}
+#localPicture .picture-grid output{text-align:right}
+#localPictureReset{justify-self:start}
+#localPreviewVideo[data-fit="cover"]{object-fit:cover}
+#localPreviewVideo[data-fit="fill"]{object-fit:fill}
+#localPreviewVideo[data-aspect="4:3"]{aspect-ratio:4/3}
+#localPreviewVideo[data-aspect="21:9"]{aspect-ratio:21/9}
+#localPreviewVideo:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto}
+
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
@@ -45,6 +60,18 @@ HTML = """
 </select></label>
 <button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
 <label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
+<details id="localPicture" hidden><summary>Picture · this device only</summary>
+<div class="picture-grid">
+<label for="localPictureFit">Image fit <select id="localPictureFit" title="Fit the complete image, crop to fill the frame, or stretch"><option value="contain">Fit entire picture</option><option value="cover">Crop / zoom to fill</option><option value="fill">Stretch to frame</option></select></label>
+<label for="localPictureAspect">Frame shape <select id="localPictureAspect" title="Change the local video viewport"><option value="16:9">16:9 widescreen</option><option value="4:3">4:3 classic</option><option value="21:9">21:9 cinema</option></select></label>
+<label for="localPictureBrightness">Brightness <output id="localPictureBrightnessText" for="localPictureBrightness">0%</output><input type="range" id="localPictureBrightness" min="-0.5" max="0.5" step="0.05" value="0"></label>
+<label for="localPictureContrast">Contrast <output id="localPictureContrastText" for="localPictureContrast">100%</output><input type="range" id="localPictureContrast" min="0.5" max="1.5" step="0.05" value="1"></label>
+<label for="localPictureSaturation">Saturation <output id="localPictureSaturationText" for="localPictureSaturation">100%</output><input type="range" id="localPictureSaturation" min="0" max="2" step="0.05" value="1"></label>
+<label for="localPictureHue">Hue <output id="localPictureHueText" for="localPictureHue">0°</output><input type="range" id="localPictureHue" min="-180" max="180" step="5" value="0"></label>
+<button id="localPictureReset" type="button" class="secondary" title="Restore neutral local picture settings">Reset picture</button>
+</div>
+<p class="field-hint">Display adjustments only; the original file and TV picture are unchanged.</p>
+</details>
 <p class="field-hint local-preview-hint">Local only · focus the video for Space, ←/→, M, F and 0–9 shortcuts.</p>
 </div></div>
 """
@@ -62,10 +89,41 @@ const root=document.getElementById("localPreview"),video=document.getElementById
       previous=document.getElementById("localPreviewPrevious"),nextItem=document.getElementById("localPreviewNext"),
       picker=document.getElementById("localPreviewItem"),autoplay=document.getElementById("localPreviewAutoplay");
 const rates=new Set([.25,.5,.75,1,1.25,1.5,1.75,2]);
+const picture=document.getElementById("localPicture"),fit=document.getElementById("localPictureFit"),
+      aspect=document.getElementById("localPictureAspect"),pictureReset=document.getElementById("localPictureReset");
+const pictureFields=[
+  ["Brightness",-.5,.5,0],["Contrast",.5,1.5,1],["Saturation",0,2,1],["Hue",-180,180,0]
+].map(([name,min,max,neutral])=>({input:document.getElementById("localPicture"+name),
+  output:document.getElementById("localPicture"+name+"Text"),min,max,neutral,name}));
+function applyPicture(){
+  const values=pictureFields.map(({input,output,min,max,neutral,name})=>{
+    const raw=Number(input.value),value=Number.isFinite(raw)&&input.value!==""&&raw>=min&&raw<=max?raw:neutral;
+    input.value=String(value);
+    output.textContent=name==="Hue"?value+"°":Math.round(value*100)+"%";
+    return value;
+  });
+  if(!["contain","cover","fill"].includes(fit.value))fit.value="contain";
+  if(!["16:9","4:3","21:9"].includes(aspect.value))aspect.value="16:9";
+  const [b,c,s,h]=values;
+  const visual=source?.kind==="video"&&metadataReady&&video.videoWidth>0;
+  video.setAttribute("data-fit",visual?fit.value:"contain");
+  video.setAttribute("data-aspect",visual?aspect.value:"16:9");
+  video.style.filter=visual&&(b!==0||c!==1||s!==1||h!==0)?
+    `brightness(${1+b}) contrast(${c}) saturate(${s}) hue-rotate(${h}deg)`:"";
+}
+function resetPicture(){
+  fit.value="contain";aspect.value="16:9";
+  for(const field of pictureFields)field.input.value=String(field.neutral);
+  applyPicture();
+}
+for(const field of pictureFields)field.input.addEventListener("input",applyPicture);
+fit.addEventListener("change",applyPicture);aspect.addEventListener("change",applyPicture);
+pictureReset.addEventListener("click",resetPicture);
 function localReady(){return running&&video.hasAttribute("src")&&!video.hidden}
 function syncControls(){
   const active=localReady(),seekable=active&&Number.isFinite(video.duration)&&video.duration>0;
   controls.hidden=!active;back.disabled=forward.disabled=!seekable;
+  picture.hidden=!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0);
   const index=playlist.findIndex(row=>row.id===source?.id);
   previous.disabled=!active||index<=0;
   nextItem.disabled=!active||index<0||index>=playlist.length-1;
@@ -266,7 +324,7 @@ video.addEventListener("loadedmetadata",()=>{
   if(startAt>0&&Number.isFinite(video.duration)){
     try{video.currentTime=Math.min(startAt,Math.max(0,video.duration-.05))}catch(_){}
   }
-  startAt=0;syncControls();
+  startAt=0;applyPicture();syncControls();
   if(!wantsPlayback)note("Paused here · drag the local timeline to inspect a frame");
 });
 video.addEventListener("play",()=>{if(localReady()&&!video.paused)wantsPlayback=true});
@@ -296,7 +354,7 @@ window.addEventListener("pagehide",()=>clear());
 window.scLocalPreview={
   update(s,credential){
     const changedSession=session!==credential;
-    if(changedSession){clear();source=null;session=credential;removed=false}
+    if(changedSession){clear();source=null;session=credential;removed=false;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
@@ -310,7 +368,7 @@ window.scLocalPreview={
     play.disabled=!source;
     if(removed)note("Local playback stopped: the current item was removed from the room queue.");
   },
-  reset(){clear();source=session=null;removed=false;updatePlaylist(null);root.hidden=true;note("")},
+  reset(){clear();source=session=null;removed=false;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
   active(){return running}
 };
 })();
