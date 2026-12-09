@@ -40,7 +40,8 @@ def _selected(rows, kind, index):
 
 def _video_codec(row):
     if (row.get("codec_name") != "h264" or row.get("pix_fmt") != "yuv420p"
-            or row.get("profile") not in _PROFILE or type(row.get("level")) is not int
+            or not isinstance(row.get("profile"), str) or row["profile"] not in _PROFILE
+            or type(row.get("level")) is not int
             or row["level"] not in _LEVELS):
         return None
     width, height = row.get("width"), row.get("height")
