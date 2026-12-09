@@ -322,7 +322,8 @@ CSS += r"""
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])){flex-wrap:wrap;align-content:center;row-gap:4px}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .bar-now{display:none}
- #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{flex:1 1 auto;max-width:calc(50% - 4px)}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #barTransfers{order:4}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5;flex:1 1 auto;max-width:calc(50% - 4px)}
 }
 @media(max-width:360px){
  #appBar .brand{gap:6px}
