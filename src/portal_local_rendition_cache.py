@@ -112,14 +112,13 @@ class RenditionCache:
             if self._pending is not None:
                 return "pending" if self._pending == key else "busy"
             reason = self._failed.get(key)
-            if reason is not None and not retry:
-                if reason == "storage" and self._storage_available():
-                    del self._failed[key]  # capacity is back; allow this one attempt
-                else:
-                    return "storage" if reason == "storage" else "failed"
+            if reason == "storage":
+                if not self._storage_available():
+                    return "storage"
+            elif reason is not None and not retry:
+                return "failed"
             if not self._room():
                 return "busy"
-            self._failed.pop(key, None)
             self._pending = key
             try:
                 runtime = task_runtime.shared()
@@ -132,6 +131,8 @@ class RenditionCache:
             except RuntimeError:
                 self._pending = None
                 return "busy"
+            # Keep failure evidence until a new worker is actually admitted.
+            self._failed.pop(key, None)
             return "pending"
 
     def _work(self, key, source, generation, kind, scope, route=None):
