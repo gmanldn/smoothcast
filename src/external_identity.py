@@ -182,8 +182,13 @@ def external_title_query(info: dict | None) -> tuple | None:
              if title[:m.start()].strip(" ._-([")]
     for year in reversed(years):
         name = " ".join(re.sub(r"[._]+", " ", title[:year.start()]).strip(" -([").split())
-        tail = title[year.end():]
-        if name and (not tail.strip(" )]") or re.match(
+        # A bracketed group right after the year is a release/quality tag
+        # ("[1080p]", "(BluRay)", "[YTS]"), never part of the film's name. Leaving
+        # it in made an external film titled "Almost Famous (2000) [1080p]" an
+        # unrecognised title, so the web Live pane lost both its length and its
+        # artwork, which need the exact film/year identity (#4999).
+        tail = re.sub(r"\[[^\]]*\]|\([^)]*\)", " ", title[year.end():]).strip(" ._-\t()[]")
+        if name and (not tail or re.match(
                 r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
             if release_year is not None and release_year != int(year.group()):
                 return None

@@ -125,6 +125,27 @@ def test_youtube_precedes_title_and_local_hints():
     assert external_display_duration({"title": "Example (runtime: 22 min)"}) == (1320.0, "estimate")
 
 
+def test_external_film_release_tag_after_the_year_keeps_its_identity():
+    """A bracketed release tag after the year must not hide the film (#4999).
+
+    "Almost Famous (2000) [1080p]" is the same film as "Almost Famous (2000)":
+    the tag is quality/source noise. Losing the identity also loses the web Live
+    pane's catalogue length and movie artwork, which both need the film/year query.
+    """
+    from playback_state import external_title_query
+
+    film = ("film", "almost famous", 2000, 0)
+    for title in ("Almost Famous (2000) [1080p]", "Almost Famous (2000) (1080p)",
+                  "Almost Famous 2000 [1080p] [BluRay]", "Almost.Famous.2000.[1080p].BluRay",
+                  "Almost Famous [2000] [1080p]"):
+        assert external_title_query({"title": title}) == film
+    assert external_title_query({"title": "Heat (1995) [BluRay] [1080p]"}) == ("film", "heat", 1995, 0)
+    # An explicit different cut is still a different identity, never this film.
+    assert external_title_query({"title": "Almost Famous (2000) [Director's Cut]"}) is None
+    # The dotted release form without brackets was never affected.
+    assert external_title_query({"title": "Almost.Famous.2000.1080p.BluRay.mkv"}) == film
+
+
 def test_local_length_hint_is_finite_file_only():
     """Only a file-like static stream's size and bit rate estimate a duration."""
     size, rate = 800_000_000, 4_000_000            # 1600 s at 4 Mbit/s
