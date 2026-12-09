@@ -262,6 +262,34 @@ def test_scenario2_select_queue_play_reaches_the_fake_and_media_is_fetched(main)
     assert main.status()["room"]["playback"]["owner"] == "core"
 
 
+def _transport_failure(main, wire, before):
+    """Failure-only evidence from the hermetic receiver, not a transport retry."""
+    status = main.receiver._media_status()
+    facts = {key: status.get(key) for key in ("playerState", "mediaSessionId", "currentTime")}
+    traffic = [(payload.get("type"), payload.get("requestId"), payload.get("mediaSessionId"))
+               for _, payload in list(main.receiver.calls)[-40:]]
+    return (f"expected {wire}, before={before}, observed={len(main.calls(wire))}; "
+            f"fake status={facts}; recent wire={traffic}\n{main.failure()[-12000:]}")
+
+
+def test_transport_failure_evidence_is_bounded():
+    from types import SimpleNamespace
+
+    receiver = SimpleNamespace(
+        _media_status=lambda: {"playerState": "PAUSED", "mediaSessionId": 7,
+                               "currentTime": 1.0, "media": {"contentId": "not-in-summary"}},
+        calls=[("media", {"type": "PLAY", "requestId": i, "mediaSessionId": 7})
+               for i in range(100)])
+    service = SimpleNamespace(receiver=receiver, calls=lambda _: receiver.calls,
+                              failure=lambda: "prefix-to-truncate" + "x" * 13000)
+    detail = _transport_failure(service, "PLAY", 99)
+    assert "expected PLAY, before=99, observed=100" in detail
+    assert "'playerState': 'PAUSED'" in detail
+    assert "('PLAY', 99, 7)" in detail and "('PLAY', 0, 7)" not in detail
+    assert "not-in-summary" not in detail and "prefix-to-truncate" not in detail
+    assert len(detail) < 14000
+
+
 def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
     assert main.play(main.media[0])["accepted"] is True
     for command, args, wire in (("pause", {}, "PAUSE"), ("resume", {}, "PLAY"),
@@ -269,8 +297,9 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
                                 ("volume", {"level": 0.25}, "SET_VOLUME")):
         before = len(main.calls(wire))
         reply = main.api(command, args, timeout=TRANSPORT_WAIT)
-        assert reply["ok"] and reply["result"]["accepted"] is True, (command, reply)
-        assert until(lambda: len(main.calls(wire)) > before), f"fake never saw {wire}"
+        assert reply["ok"] and reply["result"]["accepted"] is True, (
+            command, reply, _transport_failure(main, wire, before))
+        assert until(lambda: len(main.calls(wire)) > before), _transport_failure(main, wire, before)
     assert main.receiver._volume == pytest.approx(0.25)
 
 
