@@ -202,9 +202,10 @@ const btn={hidden:true,disabled:false,dataset:{},addEventListener(_event,fn){thi
 const line={hidden:true,dataset:{}};
 const document={hidden:false,getElementById:id=>id==="updateBtn"?btn:line,addEventListener(){}};
 const window={addEventListener(){}},clientHeaders={};
-let csrf="paired",stalePage=false,now=100000,reloads=0,reads=0;
+let csrf="paired",stalePage=false,now=100000,identityChecks=0,rollovers=0,reads=0;
 Date.now=()=>now;
-const reloadForChangedBuild=()=>{reloads++;return false};
+const reloadForChangedBuild=()=>{identityChecks++;return false};
+const scReloadWhenBack=()=>{rollovers++};
 let payload={ok:true,state:"deferred",can_start:true,needs_restart:false,auto_restart:true,
   bounce_blocked:"settlement_pending",message:"Awaiting local settlement",home:{headline:"Update prepared"}};
 const fetch=async()=>{reads++;return {ok:true,json:async()=>payload}};
@@ -249,7 +250,8 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(btn.dataset.updateReady,undefined);
   assert.equal(sent.length,1);
   assert.ok(reads>=5);
-  assert.equal(reloads,reads); // only the existing build-identity observation, no rollover
+  assert.equal(identityChecks,reads); // observe actual build identity
+  assert.equal(rollovers,0); // no restart or page rollover requested
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("BLOCK", block)
     subprocess.run(["node", "-e", harness], check=True, timeout=10)
