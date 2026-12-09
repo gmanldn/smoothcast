@@ -142,6 +142,7 @@ class MeshService:
         self._recovery_attempts = 0
         self._recovery_after = 0.0
         self._pending_clients: tuple | None = None
+        self._pending_discovery: mesh_udp.MeshLoop | None = None
         self._retired_thread: threading.Thread | None = None
         self._retired_heartbeat: mesh_heartbeat.HeartbeatCoordinator | None = None
         self._regen_loop: mesh_udp.MeshLoop | None = None
@@ -486,6 +487,7 @@ class MeshService:
             self._loop = None
         with self._input_lock:
             self._pending_clients = None
+            self._pending_discovery = None
 
     def restart(self, bind_ip: str) -> bool:
         """Serialize stop/start so a competing restart cannot overlap generations."""
@@ -593,13 +595,6 @@ class MeshService:
             return
         people = list(participants)
         shown = list(screens)
-        with self._input_lock:
-            if self._loop is not loop or self.state != "running":
-                return
-            pending = self._pending_clients
-            self._pending_clients = (loop, people, shown)
-            if pending is not None and pending[0] is loop:
-                return
 
         def apply() -> None:
             with self._input_lock:
@@ -615,12 +610,39 @@ class MeshService:
                 current_people, current_screens))
             self.observer.changed()
 
-        loop.call_soon_threadsafe(apply)
+        with self._input_lock:
+            if self._loop is not loop or self.state != "running":
+                return
+            pending = self._pending_clients
+            self._pending_clients = (loop, people, shown)
+            if pending is not None and pending[0] is loop:
+                return
+            # MeshLoop admission never executes inline. Serialize the latch
+            # and enqueue so a refusal cannot strand a newer pending roster.
+            if loop.call_soon_threadsafe(apply) is False:
+                self._pending_clients = None
 
     def discovery_changed(self) -> None:
         loop = self._loop
-        if self.state == "running" and loop is not None:
-            loop.call_soon_threadsafe(self.observer.changed)
+        if self.state != "running" or loop is None:
+            return
+
+        def apply() -> None:
+            with self._input_lock:
+                if self._pending_discovery is not loop:
+                    return
+                self._pending_discovery = None
+            if self._loop is loop and self.state == "running":
+                self.observer.changed()
+
+        with self._input_lock:
+            if self._loop is not loop or self.state != "running":
+                return
+            if self._pending_discovery is loop:
+                return
+            self._pending_discovery = loop
+            if loop.call_soon_threadsafe(apply) is False:
+                self._pending_discovery = None
 
     # -- reads ----------------------------------------------------------------------------------
     @property
