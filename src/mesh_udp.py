@@ -196,8 +196,10 @@ class MeshLoop:
             if (self._closed or (self._thread is not None and not self._running)
                     or len(self._urgent) >= MAX_URGENT_PENDING):
                 return False
+            wake = not self._urgent
             self._urgent.append((time.monotonic(), callback))
-        self._wake()
+        if wake and threading.current_thread() is not self._thread:
+            self._wake()
         return True
 
     def call_soon_completion(self, callback: Callable[[], None]) -> bool:
@@ -206,8 +208,10 @@ class MeshLoop:
             if (self._closed or (self._thread is not None and not self._running)
                     or len(self._completions) >= MAX_COMPLETION_PENDING):
                 return False
+            wake = not self._completions
             self._completions.append((time.monotonic(), callback))
-        self._wake()
+        if wake and threading.current_thread() is not self._thread:
+            self._wake()
         return True
 
     # -- readers ---------------------------------------------------------------
