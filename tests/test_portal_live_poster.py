@@ -268,6 +268,33 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             # Enhanced local controls must affect the HTML media element only.
             video = page.locator("#localPreviewVideo")
             assert page.locator("#localPreviewControls").is_visible()
+            picture = page.locator("#localPicture")
+            if kind == "video":
+                assert picture.is_visible()
+                assert not picture.evaluate("(el)=>el.open")
+                picture.locator("summary").click()
+                page.locator("#localPictureFit").select_option("cover")
+                page.locator("#localPictureAspect").select_option("4:3")
+                page.locator("#localPictureBrightness").fill("0.25")
+                page.locator("#localPictureContrast").fill("1.25")
+                page.locator("#localPictureSaturation").fill("0.5")
+                page.locator("#localPictureHue").fill("45")
+                assert video.evaluate("(v)=>getComputedStyle(v).objectFit") == "cover"
+                assert video.evaluate("(v)=>getComputedStyle(v).aspectRatio") == "4 / 3"
+                assert video.evaluate("(v)=>v.style.filter") == "brightness(1.25) contrast(1.25) saturate(0.5) hue-rotate(45deg)"
+                assert video.evaluate("(v)=>v.paused")
+                assert video.evaluate("(v)=>v.currentTime") == pytest.approx(4, abs=.1)
+                assert page.locator("#localPictureBrightnessText").text_content() == "25%"
+                page.set_viewport_size({"width": 360, "height": 780})
+                assert picture.evaluate("(el)=>el.scrollWidth<=el.clientWidth+1")
+                page.locator("#localPictureReset").click()
+                assert video.evaluate("(v)=>v.style.filter") == ""
+                assert video.evaluate("(v)=>getComputedStyle(v).objectFit") == "contain"
+                assert video.evaluate("(v)=>getComputedStyle(v).aspectRatio") == "16 / 9"
+                picture.locator("summary").click()
+                page.set_viewport_size({"width": 1280, "height": 720})
+            else:
+                assert picture.is_hidden()
             page.locator("#localPreviewRate").select_option("1.5")
             assert video.evaluate("(v)=>v.playbackRate") == 1.5
             page.locator("#localPreviewVolume").fill("37")
