@@ -1,4 +1,5 @@
 """Local rendition worker tests: no receiver or network, synthetic media only."""
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -87,3 +88,84 @@ def test_synthetic_incompatible_video_becomes_seekable_mp4(tmp_path):
                              "-of", "csv=p=0", str(output)], check=True, capture_output=True, timeout=15)
     assert b"h264" in result.stdout
     assert source.is_file()
+
+
+@pytest.mark.parametrize("size", [1, 1024, 1024**2, 1024**2 + 1, 3 * 1024**2 + 13])
+def test_full_digest_matches_sha256_across_chunk_boundaries(tmp_path, size):
+    source = tmp_path / "movie.avi"
+    data = (bytes(range(256)) * (size // 256 + 1))[:size]
+    source.write_bytes(data)
+    expected = hashlib.sha256(data).hexdigest()
+    assert local.verified_digest(source, local._generation(source)) == expected
+    renamed = source.rename(tmp_path / "renamed.avi")
+    assert local.verified_digest(renamed, local._generation(renamed)) == expected
+
+
+def test_middle_byte_change_cannot_reuse_rendition_key(tmp_path):
+    source = tmp_path / "movie.avi"
+    data = bytearray(b"a" * (4 * 1024**2))
+    source.write_bytes(data)
+    before = local.verified_digest(source, local._generation(source))
+    data[len(data)//2] = ord("b")
+    source.write_bytes(data)
+    after = local.verified_digest(source, local._generation(source))
+    assert before != after
+    assert local.rendition_key(before, "video") != local.rendition_key(after, "video")
+
+
+@pytest.mark.parametrize("failure", ["empty", "oversize", "stale", "cancel", "timeout"])
+def test_digest_verification_rejects_unqualified_source(tmp_path, failure):
+    source = tmp_path / "movie.avi"
+    source.write_bytes(b"x" if failure == "empty" else b"x" * 4096)
+    generation = local._generation(source)
+    if failure == "empty":
+        source.write_bytes(b"")
+    if failure == "stale":
+        source.write_bytes(b"changed")
+    with pytest.raises(portal_media.MediaError):
+        local.verified_digest(source, generation,
+                              max_bytes=1 if failure == "oversize" else 8192,
+                              cancelled=lambda: failure == "cancel",
+                              timeout=1,
+                              clock=iter((0, 2, 2, 2)).__next__ if failure == "timeout" else lambda: 0)
+
+
+@pytest.mark.parametrize("mutation", ["replace", "truncate", "append"])
+def test_digest_refuses_source_changed_during_hashing(tmp_path, mutation):
+    source = tmp_path / "movie.avi"
+    source.write_bytes(b"a" * (3 * 1024**2))
+    generation = local._generation(source)
+    calls = 0
+
+    def clock():
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            if mutation == "replace":
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(b"b" * (3 * 1024**2))
+                try:
+                    replacement.replace(source)
+                except PermissionError:
+                    pytest.skip("platform refuses replacement of open descriptor")
+            elif mutation == "truncate":
+                source.write_bytes(b"x")
+            else:
+                with source.open("ab") as handle:
+                    handle.write(b"x")
+        return 0
+
+    with pytest.raises(portal_media.MediaError):
+        local.verified_digest(source, generation, clock=clock)
+
+
+def test_digest_does_not_follow_symlink(tmp_path):
+    source = tmp_path / "movie.avi"
+    source.write_bytes(b"private")
+    alias = tmp_path / "alias.avi"
+    try:
+        alias.symlink_to(source)
+    except OSError:
+        pytest.skip("symlink creation unavailable")
+    with pytest.raises(portal_media.MediaError):
+        local.verified_digest(alias, local._generation(source))
