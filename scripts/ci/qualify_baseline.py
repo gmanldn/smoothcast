@@ -57,7 +57,10 @@ ADVISORY_JOBS = frozenset({
 # Unlike baseline staging, release qualification requires these named jobs to
 # have actually executed successfully; aggregate success cannot excuse a skip.
 PACKAGE_JOBS = tuple("Regressions / Native artifact qualification (Linux, macOS, Windows and Wine) / " + name
-                     for name in ("PyInstaller / Linux", "PyInstaller / macOS", "PyInstaller / Windows UCRT64"))
+                     for name in ("PyInstaller / Linux", "PyInstaller / macOS", "PyInstaller / Windows UCRT64",
+                                  "Windows MSI / install repair uninstall", "Windows MSI / adverse conditions",
+                                  "Windows MSI / A-B upgrade and downgrade rejection",
+                                  "Windows MSI / Wine lifecycle (hosted Linux)"))
 STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS, *PACKAGE_JOBS,
                        "Browser journeys (release evidence)", *BROWSER_SHARD_JOBS,
                        "Verify / Fake Cast reliability benchmark",
