@@ -87,7 +87,7 @@ def web_room_nav_html() -> str:
     """Generate browser room navigation from the shared room-section model."""
     links = []
     # Browser order is owner-defined; leave the legacy GTK sequence intact.
-    order = ("home", "queue", "people", "find", "media", "mesh", "devices", "settings")
+    order = ("home", "queue", "media", "people", "find", "mesh", "devices", "settings")
     sections = {item["key"]: item for item in ROOM_SECTIONS}
     for key in order:
         item = sections[key]
