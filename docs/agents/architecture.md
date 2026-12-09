@@ -1,19 +1,18 @@
 # SmoothCast architecture — open the relevant module
 
-SmoothCast uses Python 3.10+, FFmpeg, Cast and DLNA, with a GTK-free daemon and one browser UI. Current entry points: `sc.py`, `setup/launch.py`, `src/sc_core_daemon.py`, `src/sc_core_steps.py`, `src/headless_owner.py`, `src/headless_portal.py`, `src/portal.py`. See [Mesh2 lifecycle](../MESH2_LIFECYCLE.md).
+Python 3.10+, FFmpeg, Cast/DLNA; GTK-free daemon and browser UI. Entry points: `sc.py`, `setup/launch.py`, `src/sc_core_daemon.py`, `src/sc_core_steps.py`, `src/headless_owner.py`, `src/headless_portal.py`, `src/portal.py`. See [Mesh2 lifecycle](../MESH2_LIFECYCLE.md).
 
 <!-- invariant: INV-009 -->
 
 ## UX and orchestration
 
-The 24 November owner UX directive, acceptance rules and orchestration
-constraints are in [preferences](preferences.md#ux-and-orchestration).
+Owner UX directive (24 Nov), acceptance and orchestration: [preferences](preferences.md#ux-and-orchestration).
 
 ## GTK window: seven smaller modules (historical pre-cutover map)
 
 <!-- invariant: INV-011 -->
 
-Historical entry point and mixin map; retained for old commits and invariant traceability only. Do not implement new code against deleted modules; consult current source and the lifecycle map.
+Historical `src/cast_control.py` entry point and mixins: old commits only. Do not target deleted modules; use current source and lifecycle map.
 
 | Concern | Module |
 | --- | --- |
@@ -21,18 +20,15 @@ Historical entry point and mixin map; retained for old commits and invariant tra
 | Header, player + tabbed side panel, reflow | `src/panel_ui.py` (`PanelMixin`) |
 | Files, queue, device discovery, output selection | `src/cast_queue.py` (`QueueMixin`) |
 | Casting, seeking, transport, sleep/window state | `src/cast_session.py` (`SessionMixin`); frame-step and window controls: `src/cast_session_controls.py` |
-| Per-session direct/remux/transcode plan from receiver capabilities (pure planner; not yet wired into `SessionMixin`) | `src/capability_plan.py` (#11), advisory history in `src/receiver_memory.py` |
-| Recovery options after a failed cast launch/seek/transfer (pure planner; not yet wired into `SessionMixin`) | `src/cast_recovery.py`, toast button in `src/cast_retry_ui.py` (#13, [guide](../CAST_RECOVERY.md)) |
+| Direct/remux/transcode capability planner (historically not wired into `SessionMixin`) | `src/capability_plan.py` (#11), advisory history in `src/receiver_memory.py` |
+| Launch/seek/transfer recovery planner (historically not wired into `SessionMixin`) | `src/cast_recovery.py`, toast button in `src/cast_retry_ui.py` (#13, [guide](../CAST_RECOVERY.md)) |
 | Audio, subtitles, volume, local preview, meters | `src/cast_av.py` (`AvMixin`); delay: `src/cast_subtitles.py` |
 | Closing, cleanup, menu actions, screenshots | `src/cast_lifecycle.py` (`LifecycleMixin`) |
 | Shared GTK widgets, config, constants | `src/cast_widgets.py` |
 | LAN dashboard, shared room, dispatch | `src/cast_portal.py`, `src/cast_portal_queue.py` |
 | Command fencing and replay | `src/portal_commands.py` |
 
-For GUI tests use `tests/gui_source.py`:
-`combined_source()` for substring assertions and
-`main_window_methods()` for AST lookup. **Do not** rebuild a giant GUI file
-or import GTK in ordinary tests.
+Historical GUI tests: `tests/gui_source.py` (`combined_source()` for strings, `main_window_methods()` for AST). Never rebuild a giant GUI file or import GTK in ordinary tests.
 
 ## Discovered receiver identity
 
@@ -61,8 +57,7 @@ A confirmed receiver IDLE/end uses the completion path, never a restart.
 
 The restart goes through `SessionMixin._restart_at`. Add no extra polling and
 never launch GTK to test; checks live in `tests/test_stream_watchdog.py`.
-Real-device behavior is tracked in
-[#17](https://github.com/gmanldn/smoothcast/issues/17).
+Real-device checks: [#17](https://github.com/gmanldn/smoothcast/issues/17).
 
 ## Direct Cast acceptance and safe HLS fallback
 
