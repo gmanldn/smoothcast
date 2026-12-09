@@ -148,7 +148,7 @@ const el={
  videoFile:{files:[],disabled:false,multiple:true},
  uploadQueue:{checked:true,disabled:false},
  uploadButton:{disabled:false,textContent:""},
- cancelUpload:{hidden:true,disabled:false}
+ cancelUpload:{hidden:true,disabled:false},pauseUpload:{hidden:true,disabled:false}
 };
 const $=id=>el[id];
 """
@@ -196,6 +196,29 @@ assert.equal(el.transferDestination.textContent,"Living room TV (requested)");
 uploading=true;
 updateUploadControls();
 assert.equal(el.uploadButton.disabled,true,"in-flight upload cannot be started twice");
+pendingUpload={name:"movie.MKV",received:40,size:100,queueOnly:false};
+updateUploadControls();
+assert.equal(el.pauseUpload.hidden,false,"pause is reachable during an active transfer");
+assert.equal(el.cancelUpload.hidden,false);
+assert.equal(el.uploadQueue.disabled,true,"do not change active upload intent");
+uploading=false;
+updateUploadControls();
+assert.equal(el.pauseUpload.hidden,true);
+assert.equal(el.cancelUpload.hidden,false,"paused upload can still be cancelled");
+assert.equal(el.uploadButton.disabled,false);
+assert.equal(el.uploadButton.textContent,"Resume movie.MKV (40%)");
+assert.equal(el.videoFile.multiple,false,"resume selects the original file only");
+pendingUpload.received=100;
+updateUploadControls();
+assert.equal(el.uploadButton.textContent,"Retry queue / playback request");
+cancelUpload=true;
+updateUploadControls();
+assert.equal(el.cancelUpload.disabled,true,"a cancellation cannot be submitted twice");
+pendingUpload=null;cancelUpload=false;el.videoFile.files=[];
+updateUploadControls();
+assert.equal(el.cancelUpload.hidden,true);
+assert.equal(el.videoFile.multiple,true);
+assert.equal(el.uploadButton.disabled,true);
 """
     subprocess.run(["node", "-"], input=harness + controls + scenario,
                    check=True, text=True, timeout=30)
