@@ -62,6 +62,45 @@ def _generation(path: Path) -> str:
         return portal_media.file_generation(os.fstat(handle.fileno()))
 
 
+def verified_digest(source: Path, expected_generation: str, *, cancelled=lambda: False,
+                    timeout=120.0, max_bytes=64 * 1024**3, clock=time.monotonic) -> str:
+    """Worker-only full SHA-256 of a freshly owner-resolved complete source.
+
+    Do not use sampled library content keys as byte identity. Check the open
+    descriptor before and after hashing and check the current path again before
+    returning. The caller must still revalidate queue authority before serving.
+    """
+    source = Path(source)
+    if (not source.is_absolute() or type(max_bytes) is not int or max_bytes <= 0
+            or not 0 < timeout <= MAX_SECONDS):
+        raise ValueError("invalid source verification limits")
+    deadline = clock() + timeout
+    if cancelled():
+        raise portal_media.MediaError(409, "Local source verification cancelled")
+    handle, size = portal_media.open_regular(source)
+    digest = hashlib.sha256()
+    with handle:
+        if size <= 0 or size > max_bytes:
+            raise portal_media.MediaError(413, "Local source exceeds verification limits")
+        if portal_media.file_generation(os.fstat(handle.fileno())) != expected_generation:
+            raise portal_media.MediaError(409, "Local media changed before verification")
+        remaining = size
+        while remaining:
+            if cancelled() or clock() >= deadline:
+                raise portal_media.MediaError(503, "Local source verification interrupted")
+            chunk = handle.read(min(1024**2, remaining))
+            if not chunk:
+                raise portal_media.MediaError(409, "Local media changed during verification")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if (cancelled() or clock() >= deadline
+                or portal_media.file_generation(os.fstat(handle.fileno())) != expected_generation):
+            raise portal_media.MediaError(409, "Local media changed during verification")
+    if _generation(source) != expected_generation or cancelled() or clock() >= deadline:
+        raise portal_media.MediaError(409, "Local media changed during verification")
+    return digest.hexdigest()
+
+
 def prepare(source: Path, directory: Path, kind: str, expected_generation: str, *,
             cancelled=lambda: False, max_bytes=MAX_BYTES, timeout=MAX_SECONDS,
             popen=subprocess.Popen, clock=time.monotonic) -> Path:
