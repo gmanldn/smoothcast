@@ -668,7 +668,7 @@ class UploadManager:
                         or meta_info.st_size > 4096):
                     raise ValueError("unsafe upload metadata")
                 data = json.loads(meta_path.read_text(encoding="utf-8"))
-                if (not isinstance(data, dict) or data.get("version") != expected_version
+                if (not isinstance(data, dict) or type(data.get("version")) is not int or data.get("version") != expected_version
                         or data.get("id") != upload_id
                         or not isinstance(data.get("owner"), str)
                         or not re.fullmatch(r"[0-9a-f]{64}", data["owner"])):
@@ -1284,7 +1284,8 @@ class UploadManager:
         received = upload.received
         committed = upload.committed
         complete = (upload.complete_path is not None and upload.media_catalogued
-                    and (upload.keep_partial or upload.directory_synced))
+                    and (upload.keep_partial or upload.directory_synced)
+                    and (not upload.storage_only or upload.receipt_saved))
         if complete:
             phase = "complete"
         elif upload.early_cast in {"requested", "active"}:
