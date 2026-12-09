@@ -26,7 +26,7 @@ hosted qualification. `test` is solely the release-candidate staging branch.
 ## Commit display identity (critical canonical tracking)
 
 Every pushed commit—patch release or ordinary commit—has a stable display
-identity shown in the GTK header and next to the brand in the web room, screen and nodes pages:
+identity shown next to the brand in the web room, screen and nodes pages:
 
 ```
 vX.Y.Z - YYYY-MM-DD HHMMSS - Codename
@@ -102,7 +102,7 @@ gates, delays or reverts a `develop` push:
   qualification and atomic non-forced test fast-forward remain unchanged.
   GitHub event admission can lag the latest head; the continuation refreshes it
   between cycles, never substitutes a new SHA into an existing run.
-- **Every lane runs; green means no new failures (#3697).** The cycle forces the
+- **Every required lane runs.** During 2.6.x preparation and 2.7.x release qualification, strict exact-SHA qualification is forced by the workflow; the baseline-relative policy below is historical/general staging context and cannot override strict mode (#4787). The cycle forces the
   regression gate above for every release class (three-OS suite, version
   history, Windows artifact) and the full
   [Verify](../.github/workflows/verify.yml) lane. A skipped or cancelled lane
@@ -184,11 +184,11 @@ qualification remains separate.
 ## Owner-directed 2.7 release acceptance (5 December 2026, #4377)
 
 The 2.7 release requires strict automated qualification on the exact candidate:
-full Linux/macOS/Windows regressions, existing mandatory setup/artifact/media
-checks, real headless browser journeys (a clean, full
+full Linux/Windows regressions, existing mandatory setup/artifact/media
+checks on applicable platforms, real headless browser journeys (a clean, full
 `major_browser_smoke.py` PASS), and simulated receiver reliability and
 continuity. Missing, stale, failed or skipped applicable evidence blocks release
-acceptance. A baseline-relative staging promotion is not a strict release pass.
+acceptance. Owner #4754 temporarily makes native macOS regression advisory for 2.6.x preparation and exact 2.7.0; macOS setup/wheel remain mandatory, and native regression becomes required again at 2.7.1. A baseline-relative staging promotion is not a strict release pass.
 Record separate dated exact-SHA evidence in `docs/release_qualification.json`
 and verify with `python3 scripts/ci/release_qualification.py --strict --release 2.7.0`.
 Do not infer success from a green orchestration tick or merge. Physical receiver
@@ -200,6 +200,12 @@ local installed-update checks, staging promotion and owner-only release acceptan
 distinct. Automatic buffer-protected activation follows the proven-continuity
 contract in [update architecture](UPDATE_ARCHITECTURE.md); the strict hosted
 release gate does not supersede #3829 for installed develop updates.
+
+## Release freeze and incremental test evidence (9 December 2026)
+
+#4787 restricts integration until exact 2.7.0 is qualified and promoted to test. Finish the immutable admitted run; fix evidenced mandatory defects only; reconcile pending PRs; then allocate the owner-authorised version-only MINOR under #3756 and qualify that exact candidate. Do not automatically publish main or tags.
+
+Local `batch_certify.py` and `result_cache.py` reuse proven passing files using transitive dependency and execution-context fingerprints. #4935 adds actual collection/phase and JUnit evidence, allowing fully passing siblings of a red batch to be checkpointed. This is local incremental evidence, not a hosted strict qualification receipt. Complete hosted input-equivalence, trusted case receipts and measured reuse remain #4790 follow-up. Never turn a prior pass into a fresh exact-SHA result.
 
 ## Owner-controlled integration and publishing
 
