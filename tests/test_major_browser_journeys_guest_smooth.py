@@ -43,17 +43,24 @@ TRACKS = ("Alpha Song", "Beta Tune")
 COVER_BODY_OBSERVER = r"""
 (() => {
     const original = Response.prototype.json;
-    window.__scCoverBodies = [];
+    // The Python page's network counters survive a document reload. So must
+    // completed body evidence, including records arriving between checkpoints
+    // and navigation. This journal is test-only and same-tab/same-origin.
+    const journal = "__sc_test_cover_bodies";
+    window.__scCoverBodies = JSON.parse(sessionStorage.getItem(journal) || "[]");
+    const persist = () => sessionStorage.setItem(journal, JSON.stringify(window.__scCoverBodies));
+    const record = entry => { window.__scCoverBodies.push(entry); persist(); };
+    window.__scDrainCoverBodies = n => { window.__scCoverBodies.splice(0,n); persist(); };
     Response.prototype.json = function(...args) {
         const result = original.apply(this, args);
         if (this.status !== 404 || !this.url ||
             new URL(this.url).origin !== location.origin ||
             new URL(this.url).pathname !== "/api/cover") return result;
         return result.then(body => {
-            window.__scCoverBodies.push({body});
+            record({body});
             return body;
         }, error => {
-            window.__scCoverBodies.push({error:String(error)});
+            record({error:String(error)});
             throw error;
         });
     };
@@ -168,7 +175,7 @@ def test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean():
                     for record in bodies:
                         if record != {"body": {"ok": False, "error": "No cover art"}}:
                             problems.append(f"POST /api/cover -> 404 unexpected body: {record!r}")
-                    page.evaluate("(n) => window.__scCoverBodies.splice(0,n)", len(bodies))
+                    page.evaluate("(n) => window.__scDrainCoverBodies(n)", len(bodies))
                     del cover_finished[:len(bodies)]
 
                 page.on("response", response)
@@ -352,5 +359,20 @@ def test_cover_body_observer_preserves_native_json_result_and_rejection():
                 {"body": {"ok": False, "error": "No cover art"}}, {"body": {"ok": True}}]
             assert observed["records"][2]["error"]
             assert len(observed["records"]) == 3
+            # A completed body in the old document must survive navigation;
+            # a checkpoint drains only the records already accounted for.
+            page.evaluate("window.__scDrainCoverBodies(1)")
+            page.reload(wait_until="domcontentloaded")
+            assert page.evaluate("window.__scCoverBodies") == observed["records"][1:]
+            page.evaluate("""async () => {
+                const r = await fetch("/api/cover", {method:"POST",
+                    body:'{"ok":false,"error":"No cover art"}'});
+                await r.json();
+            }""")
+            assert page.evaluate("window.__scCoverBodies") == (
+                observed["records"][1:] + [observed["records"][0]])
+            page.evaluate("window.__scDrainCoverBodies(3)")
+            page.reload(wait_until="domcontentloaded")
+            assert page.evaluate("window.__scCoverBodies") == []
         finally:
             browser.close()
