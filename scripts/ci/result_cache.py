@@ -252,3 +252,74 @@ def reusable_hosted_observation(
             or not latest.complete or now - latest.completed_at > max_age):
         return None
     return latest
+
+
+def read_hosted_case_receipt(raw: bytes, *, receipt_sha256: str,
+                             expected_cases: set[str]) -> dict[str, str] | None:
+    """Validate a collected-case receipt against independently established inputs.
+
+    The caller supplies the authenticated receipt digest and complete expected
+    collection, not values extracted from the same untrusted receipt. Return
+    outcomes only, not trusted observations or authority to skip. The hosted
+    ingester still must verify run/attempt, archive, JUnit and execution context.
+    """
+    if (not isinstance(raw, bytes) or len(raw) > 32 * 1024 * 1024
+            or not isinstance(receipt_sha256, str)
+            or hashlib.sha256(raw).hexdigest() != receipt_sha256
+            or not isinstance(expected_cases, set)
+            or not 0 < len(expected_cases) <= 100_000
+            or any(not isinstance(case, str) or not 0 < len(case) <= 4096
+                   for case in expected_cases)):
+        return None
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate receipt key")
+            result[key] = value
+        return result
+
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_object)
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return None
+        receipt = data["case_receipt"]
+        if (not isinstance(receipt, dict) or receipt.get("version") != 1
+                or type(receipt.get("exitstatus")) is not int
+                or receipt["exitstatus"] not in (0, 1)):
+            return None
+        collected, phases = receipt["collected"], receipt["phases"]
+        if (not isinstance(collected, list) or len(collected) != len(expected_cases)
+                or set(collected) != expected_cases or not isinstance(phases, dict)
+                or set(phases) != expected_cases):
+            return None
+        outcomes = {}
+        for case, reports in phases.items():
+            if (not isinstance(reports, list) or len(reports) > 3
+                    or any(not isinstance(report, list) or len(report) != 2
+                           or report[0] not in ("setup", "call", "teardown")
+                           or report[1] not in ("passed", "failed", "skipped", "xfail-or-xpass")
+                           for report in reports)):
+                return None
+            stages = [report[0] for report in reports]
+            if stages not in ([], ["setup"], ["setup", "call"],
+                              ["setup", "teardown"], ["setup", "call", "teardown"]):
+                return None
+            if reports == [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]:
+                outcome = "passed"
+            elif any(report[1] == "failed" for report in reports):
+                outcome = "failed"
+            elif any(report[1] == "xfail-or-xpass" for report in reports):
+                outcome = "xfail"
+            elif any(report[1] == "skipped" for report in reports):
+                outcome = "skipped"
+            else:
+                outcome = "incomplete"
+            outcomes[case] = outcome
+        if receipt["exitstatus"] == 0 and any(
+                outcome in ("failed", "incomplete") for outcome in outcomes.values()):
+            return None
+        return outcomes
+    except (ValueError, KeyError, TypeError, UnicodeError, RecursionError):
+        return None
