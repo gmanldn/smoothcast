@@ -47,6 +47,48 @@ regressions are engineering aspirations, never unsupported claims.
    and closure under the existing rules. Do not hold a lease waiting for
    optional CI. No change to release authority.
 
+## Context discipline: quality must compound
+
+Owner directive, 9 December 2026. High development velocity is valuable only
+when engineering quality compounds faster than complexity. In a large,
+rapidly evolving codebase, even a subtle loss of context, misunderstood
+requirement or unsupported assumption can introduce a defect that appears
+harmless in isolation. Left unchallenged, such defects accumulate, obscure
+original decisions and create disproportionately expensive technical debt.
+Neither human experience nor agent reasoning is infallible.
+
+Our defences are executable tests, explicit rules, durable architectural
+decisions, evidence-based qualification and a shared engineering doctrine.
+Dogfood the product, scrutinise the smallest details, challenge assumptions
+and turn each confirmed lesson into lasting protection.
+
+- Keep sessions and implementation slices bounded by one ticket and a
+  clear acceptance contract. Do not let an extended conversation gradually
+  expand the scope or silently redefine a settled requirement.
+- At each new slice, and after a context reset, interruption, handover or
+  material source change, re-read the relevant owner decisions, ticket,
+  current source and protecting tests. Resolve conflicting requirements
+  against the authoritative record; do not infer missing intent from
+  conversational momentum. If uncertainty affects correctness, preserve
+  the work and escalate the specific decision.
+- When context becomes unreliable, stop expanding the task. Record the
+  exact base/source SHA, intended and preserved behaviour, verified facts,
+  assumptions, actual evidence, gaps and next action in the existing
+  ticket/PR handover. Resume from that durable record, not a long transcript.
+  Revalidate assumptions rather than blindly repeating previous reasoning.
+- Test the important assumptions, not just the implementation's happy path.
+  Preserve existing regression tests and invariants; add negative, boundary,
+  fault and targeted mutation checks where they reveal hidden weakness.
+  Never manufacture evidence or equate a green declaration with execution.
+- Keep qualification and rolling deployment fast through bounded checks,
+  coalescing and valid evidence reuse, not by weakening safety guarantees.
+  Use the existing admission and promotion authorities; the doctrine does
+  not create a parallel approval process.
+
+**Granite mantra: development velocity must compound engineering quality,
+not accumulate fragility. Preserve what matters, prove what changes, and
+never let lost context become silent technical debt.**
+
 ## Preserve our engineering knowledge
 
 Owner directive, 9 December 2026: human product judgement and agent implementation

@@ -19,7 +19,7 @@ python3 scripts/agent.py ship --message "fix: concrete result"
 python3 scripts/agent.py finish --done "landed" --next "remaining checks" --verification "not run (unverified)"
 ```
 
-Claim one ticket/private worktree; scope edits, prefer 30-minute slices.
+Claim one ticket/worktree; 30-min slices. Re-read authority on context loss.
 Honour locks/leases, stage named files; release with SHA, checks, next action.
 Rerun ship on exit 5/7. Overlap is advisory. Recover pending PRs; no lease
 waiting for optional CI. Close only on demonstrated acceptance
@@ -61,7 +61,7 @@ Small ticket PRs; no optional CI wait. Record skipped checks as UNVERIFIED.
 new regressions block checked shipments; MINOR/MAJOR need full regression.
 Lease/branch/version guards apply. **Never launch the real GUI or control real
 receivers in tests.** Use `scripts/test_gui_isolated.py`; full suite
-`python3 -m pytest -q tests`. [Granite 1](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
+`python3 -m pytest -q tests`. [Granite 1 rules](docs/GRANITE_1.md) · [Testing](docs/agents/testing.md).
 Follow [Ponytail](.kilo/skills/ponytail/SKILL.md) and
 [Caveman](.kilo/skills/caveman/SKILL.md) ([efficiency](docs/agents/efficiency.md)).
 One agent/ticket, no subagents; escalate specific blockers.
