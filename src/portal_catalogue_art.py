@@ -59,7 +59,8 @@ def catalogue_url(query, fetch, cancelled):
                    and isinstance(r.get("releaseDate"), str)
                    and r["releaseDate"][:4] == str(first)]
         # A conflicting artwork identity is ambiguous even if runtimes agree.
-        urls = {image_url(r.get("artworkUrl100")) for r in matches}
+        urls = {next((url for field in ("artworkUrl100", "artworkUrl60", "artworkUrl30")
+                      if (url := image_url(r.get(field)))), None) for r in matches}
         return next(iter(urls)) if len(urls) == 1 else None
     if kind != "episode":
         return None
@@ -89,9 +90,21 @@ def catalogue_url(query, fetch, cancelled):
     return None
 
 
+def _image_variants(url):
+    """Retry only a smaller rendition of the very same qualified Apple image."""
+    yield url
+    if url.endswith("/600x600bb.jpg") and image_url(url) == url:
+        yield url.rsplit("/", 1)[0] + "/100x100bb.jpg"
+
+
+def _approved_image_variant(url):
+    canonical = image_url(url)
+    return canonical is not None and url in _image_variants(canonical)
+
+
 def _pinned_image(url, cancelled, deadline):
     """No redirect, proxy, arbitrary DNS target or unbounded image response."""
-    if image_url(url) != url:
+    if not _approved_image_variant(url):
         return None
     parts = urlsplit(url)
     conn = catalogue_https._PinnedHTTPS(parts.netloc, deadline, cancelled)
@@ -157,7 +170,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
                                   catalogue_https.MAX_BYTES, cancelled, end))
             return catalogue_https.fetch_json(url, cancelled, end)
         def image(url):
-            if image_url(url) != url or cancelled() or time.monotonic() >= deadline:
+            if not _approved_image_variant(url) or cancelled() or time.monotonic() >= deadline:
                 return None
             if isolated:
                 return _archive_fetch(provider.launcher, curl, url,
@@ -166,11 +179,17 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
         url = catalogue_url(query, fetch or get, cancelled)
         if not url or cancelled():
             return None
-        data = (fetch_image or image)(url)
-        mime = portal_cover._sniff(data) if isinstance(data, bytes) and len(data) <= portal_cover.MAX_ART_BYTES else None
-        if not mime or cancelled():
-            return None
-        cache._save(target, data)
-        return portal_cover.Art(data, mime) if not cancelled() else None
+        for variant in _image_variants(url):
+            if cancelled() or time.monotonic() >= deadline:
+                return None
+            try:
+                data = (fetch_image or image)(variant)
+            except Exception:  # noqa: BLE001 - one failed rendition need not prevent fallback
+                continue
+            mime = portal_cover._sniff(data) if isinstance(data, bytes) and len(data) <= portal_cover.MAX_ART_BYTES else None
+            if mime and not cancelled():
+                cache._save(target, data)
+                return portal_cover.Art(data, mime) if not cancelled() else None
+        return None
     except Exception:  # noqa: BLE001 - optional metadata must never interrupt playback
         return None
