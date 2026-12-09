@@ -124,6 +124,77 @@ def test_writer_admission_shares_budget_across_wal_and_begin(monkeypatch, tmp_pa
     assert connection.closed
 
 
+@pytest.mark.parametrize("sql", ["PRAGMA synchronous=NORMAL", "BEGIN IMMEDIATE"])
+def test_admission_retry_never_restarts_after_scheduler_delay(monkeypatch, sql):
+    clock = [10.0]
+    calls = []
+
+    class Connection:
+        def execute(self, statement):
+            calls.append(statement)
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(install_store.time, "monotonic", lambda: clock[0])
+    def delayed_sleep(seconds):
+        assert 0 < seconds <= install_store._WAL_RETRY_SECONDS
+        clock[0] += seconds + 2.0
+    monkeypatch.setattr(install_store.time, "sleep", delayed_sleep)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        install_store._admit_statement(Connection(), sql, 11.5)
+    assert calls == [sql]
+
+
+def test_admission_retries_transient_lock_but_not_io_errors(monkeypatch):
+    clock = [10.0]
+    monkeypatch.setattr(install_store.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(install_store.time, "sleep",
+                        lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    class Connection:
+        def __init__(self, error):
+            self.error = error
+            self.calls = 0
+
+        def execute(self, sql):
+            self.calls += 1
+            if self.calls == 1:
+                raise self.error
+
+    locked = Connection(sqlite3.OperationalError("database table is locked"))
+    install_store._admit_statement(locked, "BEGIN IMMEDIATE", 11.5)
+    assert locked.calls == 2
+    broken = Connection(sqlite3.OperationalError("disk I/O error"))
+    before = clock[0]
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        install_store._admit_statement(broken, "BEGIN IMMEDIATE", 11.5)
+    assert broken.calls == 1 and clock[0] == before
+
+
+def test_writer_busy_handler_disabled_until_transaction_admission(tmp_path, monkeypatch):
+    target = tmp_path / "store"
+    real_connect = sqlite3.connect
+    statements = []
+
+    class TracedConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            statements.append(sql)
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(install_store.sqlite3, "connect",
+                        lambda *args, **kwargs: real_connect(
+                            *args, factory=TracedConnection, **kwargs))
+    connection = install_store._connect(target)
+    try:
+        assert connection.in_transaction
+        begin = statements.index("BEGIN IMMEDIATE")
+        assert all(sql == "PRAGMA busy_timeout=0" for sql in statements[:begin]
+                   if sql.startswith("PRAGMA busy_timeout="))
+        assert statements[begin + 1] == f"PRAGMA busy_timeout={install_store.BUSY_TIMEOUT_MS}"
+    finally:
+        connection.rollback()
+        connection.close()
+
+
 def test_v1_store_migrates_without_losing_install_identity(tmp_path):
     target = _v1_database(tmp_path / "install.sqlite3")
     facts = install_store.initialize(target)
