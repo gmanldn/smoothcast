@@ -431,3 +431,65 @@ def test_completed_stale_cover_json_is_consumed_without_retry_or_repaint(status)
             assert page.evaluate("requests[1].signal.aborted")
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("timeout", [False, True], ids=["body-drained", "bounded-timeout"])
+def test_same_session_cover_rotation_drains_only_one_flight_and_fences_aba(timeout):
+    """Changing media before headers arrive must neither abort a normal JSON miss
+    nor allow an old result to paint a later visit to the same cover token."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content('<div id="playback"><figure id="livePoster"></figure>'
+                             '<div class="np-timeline"></div></div>')
+            page.clock.install()
+            page.evaluate("""() => {
+                window.requests=[];
+                window.fetch=(url,options)=>new Promise((resolve,reject)=>{
+                    const req={signal:options.signal,token:JSON.parse(options.body).cover_id};
+                    const stream=new ReadableStream({start(controller){
+                        req.finish=()=>{
+                            controller.enqueue(new TextEncoder().encode('{"ok":false,"error":"No cover art"}'));
+                            controller.close();
+                        };
+                        options.signal.addEventListener("abort",()=>{
+                            controller.error(new DOMException("Aborted","AbortError"));
+                            reject(new DOMException("Aborted","AbortError"));
+                        });
+                    }});
+                    req.response=new Response(stream,{status:404,headers:{"Content-Type":"application/json"}});
+                    req.headers=()=>resolve(req.response);
+                    requests.push(req);
+                });
+                window.sample={active:true,title:"Film A",session_id:"a",external_view:true,
+                    cover_id:"a".repeat(32)};
+            }""")
+            page.add_script_tag(content=poster.SCRIPT)
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            page.evaluate("scLivePoster.update({...sample,title:'Film B',session_id:'b',cover_id:'b'.repeat(32)},'session',{})")
+            page.evaluate("scLivePoster.update(sample,'session',{})")
+            assert page.evaluate("requests.length") == 1
+            assert not page.evaluate("requests[0].signal.aborted")
+            page.evaluate("requests[0].headers()")
+            page.wait_for_function("requests[0].response.bodyUsed")
+            if timeout:
+                page.clock.run_for(5001)
+                assert page.evaluate("requests[0].signal.aborted")
+            else:
+                page.evaluate("requests[0].finish()")
+                assert not page.evaluate("requests[0].signal.aborted")
+            page.wait_for_function("requests.length===2")
+            assert page.evaluate("requests[1].token") == "a" * 32
+            assert "Finding artwork" in page.locator(".lp-card span").text_content()
+            assert page.evaluate("scLivePoster._debug().cover")
+            page.evaluate("requests[1].headers(); requests[1].finish()")
+            page.wait_for_function("!scLivePoster._debug().cover")
+            assert page.locator(".lp-card span").text_content() == "External media"
+            assert page.evaluate("requests.length") == 2
+        finally:
+            browser.close()

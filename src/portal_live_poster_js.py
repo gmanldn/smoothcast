@@ -25,7 +25,7 @@ if(brand)card.append(brand);
 card.append(cardTitle,cardNote);
 layers.forEach(c=>{c.setAttribute("aria-hidden","true");fig.appendChild(c)});fig.append(card,caption);
 let observed=false,key=null,frameToken=null,coverToken=null,csrf=null,headers={},wanted=null,coverFlight=null,
-    frameFlight=null,coverRetry=null,frameRetry=null,settleTimer=null,front=0,coverTries=0;
+    frameFlight=null,coverRetry=null,frameRetry=null,settleTimer=null,front=0,coverTries=0,coverEpoch=0;
 function lpMount(){
   const host=document.getElementById("playback"),line=host&&host.querySelector(".np-timeline");
   if(!line)return false;
@@ -52,9 +52,12 @@ function lpPaint(bitmap,maxWidth){
   back.getContext("2d").drawImage(bitmap,0,0,back.width,back.height);
   back.classList.add("on");layers[front].classList.remove("on");front=1-front;
 }
-function lpAbort(keepCover=false){
+function lpAbort(keepCover=false,drainCover=false){
   clearTimeout(coverRetry);clearTimeout(frameRetry);clearTimeout(settleTimer);coverRetry=frameRetry=settleTimer=null;wanted=null;
-  if(!keepCover){if(coverFlight)coverFlight.abort();coverFlight=null;coverTries=0}
+  if(!keepCover){
+    coverEpoch++;coverTries=0;
+    if(!drainCover){if(coverFlight)coverFlight.abort();coverFlight=null}
+  }
   if(frameFlight)frameFlight.abort();frameFlight=null;
 }
 function lpPost(url,body,controller){
@@ -67,15 +70,15 @@ function lpMissingCover(){
   }
 }
 async function lpFetchCover(){
-  const tk=coverToken,session=csrf;if(!tk||!session||coverFlight||coverRetry!==null||fig.dataset.kind==="frame")return;
+  const tk=coverToken,session=csrf,epoch=coverEpoch;if(!tk||!session||coverFlight||coverRetry!==null||fig.dataset.kind==="frame")return;
   const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),TIMEOUT);
   coverFlight=controller;
-  const current=()=>tk===coverToken&&session===csrf&&!controller.signal.aborted;
+  const current=()=>epoch===coverEpoch&&tk===coverToken&&session===csrf&&!controller.signal.aborted;
   let again=false;
   try{
     const r=await lpPost("/api/cover",{cover_id:tk},controller);
-    // A completed JSON response can race with identity rotation. Consume it
-    // even when stale; cancellation/deadline still bound the body read.
+    // Same-session rotation retires the flight without aborting its JSON body.
+    // Its original deadline and credential revocation still bound the read.
     // Only the current request may change the UI or schedule a retry.
     if(r.status===202||r.status===404){
       const result=await r.json();
@@ -96,9 +99,14 @@ async function lpFetchCover(){
       if(!current()||fig.dataset.kind==="frame")return; // a scrubbed still outranks late art
       lpPaint(bitmap,480);lpKind("art");
     }finally{bitmap.close()}
-  }catch(_){if(coverFlight===controller&&tk===coverToken&&session===csrf)lpMissingCover()}
+  }catch(_){if(coverFlight===controller&&epoch===coverEpoch&&tk===coverToken&&session===csrf)lpMissingCover()}
   finally{
-    clearTimeout(deadline);if(coverFlight===controller)coverFlight=null;
+    clearTimeout(deadline);
+    if(coverFlight===controller){
+      coverFlight=null;
+      // Coalesce same-session media churn to the latest token, never a stale retry.
+      if(epoch!==coverEpoch)void lpFetchCover();
+    }
     if(again&&current()&&fig.dataset.kind!=="frame")coverRetry=setTimeout(()=>{coverRetry=null;if(current())void lpFetchCover()},RETRY*coverTries);
   }
 }
@@ -126,7 +134,7 @@ async function lpFetchFrame(){
     try{
       if(!current()||!wanted)return;
       if(Math.abs(stamp-wanted.position)>6){if(wanted===want&&++want.tries>=MAX_TRIES)wanted=null;return}
-      clearTimeout(coverRetry);coverRetry=null;if(coverFlight)coverFlight.abort();
+      clearTimeout(coverRetry);coverRetry=null; // Frame wins; let the bounded cover body finish.
       lpPaint(bitmap,320);lpKind("frame",lpClock(stamp));
       if(Math.abs(stamp-want.position)<=0.05)fig.dataset.exact="1";
       if(wanted===want){if(Math.abs(stamp-want.position)<=0.05||!want.exact)wanted=null;else if(++want.tries>=MAX_TRIES)wanted=null}
@@ -137,8 +145,8 @@ async function lpFetchFrame(){
     if(wanted&&current()){frameRetry=setTimeout(()=>{frameRetry=null;if(current())lpPump()},wanted.tries?RETRY:0)}
   }
 }
-function lpReset(s,keepCover=false){
-  lpAbort(keepCover);
+function lpReset(s,keepCover=false,drainCover=false){
+  lpAbort(keepCover,drainCover);
   layers.forEach(c=>{c.classList.remove("on");c.width=c.height=0});
   cardTitle.textContent=fig.dataset.title=String((s&&(s.cover_title||s.title))||"Media title unavailable");
   cardNote.textContent=s&&s.cover_year?String(s.cover_year):"";
@@ -162,7 +170,7 @@ window.scLivePoster={
     // Let its bounded body finish instead of aborting and reissuing the lookup.
     const keepCover=!!(nextCover&&nextCover===coverToken&&!sessionChanged&&coverFlight&&!coverFlight.signal.aborted);
     key=next;coverToken=nextCover;fig.dataset.external=String(external);
-    fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s,keepCover);
+    fig.dataset.idle=String(!active&&!external);fig.hidden=false;lpReset(s,keepCover,!sessionChanged&&!!csrf);
     if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
     else if(external){
       cardTitle.textContent=fig.dataset.title||"External media";
