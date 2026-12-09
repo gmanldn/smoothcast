@@ -5,6 +5,7 @@ import json
 import random
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -21,11 +22,33 @@ def _js() -> str:
     return SOURCE[start:SOURCE.index("const SC_PROBE_BUDGET_MS=", start)]
 
 
+def _mark_sparse(handle) -> bool:
+    """Best-effort native sparse allocation, before extending an empty file."""
+    if sys.platform != "win32":
+        return False  # POSIX truncate already leaves holes on supporting filesystems.
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    control = ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl
+    control.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                        wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                        ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    control.restype = wintypes.BOOL
+    returned = wintypes.DWORD()
+    # FSCTL_SET_SPARSE with no input sets the attribute on the open file.
+    # Unsupported volumes keep the original ordinary-file fixture semantics.
+    return bool(control(msvcrt.get_osfhandle(handle.fileno()), 0x000900C4,
+                        None, 0, None, 0, ctypes.byref(returned), None))
+
+
 def _case(tmp_path, name, size, sparse):
     path = tmp_path / name
     windows = [(0, min(size, 4 * MIB))] if size <= 12 * MIB else [
         (0, 4 * MIB), ((size - 4 * MIB) // 2, (size - 4 * MIB) // 2 + 4 * MIB), (size - 4 * MIB, size)]
     with open(path, "wb") as handle:
+        if sparse:
+            _mark_sparse(handle)
         handle.truncate(size)
         for start, end in ([(0, size)] if not sparse else windows):
             handle.seek(start)
@@ -51,14 +74,34 @@ def test_page_hash_is_bit_for_bit_the_host_content_key(tmp_path):
     harness = r"""
 const BLOCK=Buffer.from(%s,"base64"),CASES=%s;
 function makeFile(c){
-  const inWindow=i=>!c.sparse||c.windows.some(w=>i>=w[0]&&i<w[1]);
   return{size:c.size,slice(a,b){return{arrayBuffer:async()=>{
     const out=new Uint8Array(Math.max(0,b-a));
-    for(let j=0;j<out.length;j++){const i=a+j;out[j]=inWindow(i)?BLOCK[i%%BLOCK.length]:0}
+    // Unwritten holes remain zero. Copy each intersecting repeated-block span.
+    for(const [lo,hi] of (c.sparse?c.windows:[[a,b]])){
+      let i=Math.max(a,lo),end=Math.min(b,hi);
+      while(i<end){
+        const offset=i%%BLOCK.length,n=Math.min(end-i,BLOCK.length-offset);
+        out.set(BLOCK.subarray(offset,offset+n),i-a);i+=n;
+      }
+    }
     return out.buffer}}}};
+}
+async function checkSlices(c){
+  // Independent original byte oracle, including the block and hole edges.
+  const edges=[0,BLOCK.length,c.size,...c.windows.flat()];
+  for(const edge of edges){
+    const a=Math.max(0,edge-5),b=Math.min(c.size,edge+5);
+    if(a>b)continue;
+    const actual=new Uint8Array(await makeFile(c).slice(a,b).arrayBuffer());
+    for(let j=0;j<actual.length;j++){
+      const i=a+j,written=!c.sparse||c.windows.some(w=>i>=w[0]&&i<w[1]);
+      if(actual[j]!== (written?BLOCK[i%%BLOCK.length]:0))throw Error("fixture byte "+i);
+    }
+  }
 }
 (async()=>{
   for(const c of CASES){
+    await checkSlices(c);
     const f=makeFile(c);
     let calls=0,key=await scQuickKey(f,{onProgress:()=>calls++});
     if(key!==c.key)throw Error(c.name+": "+key+" != "+c.key);

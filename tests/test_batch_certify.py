@@ -621,9 +621,22 @@ def test_red_batch_reuses_only_complete_passing_siblings(monkeypatch):
     assert passed == ["tests/test_b.py", "tests/test_c.py"]
 
 
-def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_path):
+def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_path, monkeypatch):
+    import os
     import subprocess
 
+    # The synthetic child is a separate pytest session. Inherited outer
+    # selection, plugins or basetemp must not suppress cases or erase its input
+    # and output. Keep the inherited receiver/network safety fence intact.
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    monkeypatch.setenv("PYTEST_PLUGINS", "nonexistent_outer_pytest_plugin")
+    env = os.environ.copy()
+    for key in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_XDIST_WORKER",
+                "PYTEST_XDIST_WORKER_COUNT", "PYTEST_XDIST_TESTRUNUID"):
+        env.pop(key, None)
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n", encoding="utf-8")
     tests = tmp_path / "tests"
     tests.mkdir()
     (tests / "test_a.py").write_text("def test_pass(): assert True\n")
@@ -633,7 +646,10 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
     launcher = Path(bc.__file__).with_name("batch_pytest_receipt.py")
     group = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
     run = subprocess.run([sys.executable, str(launcher), str(receipt), "-q",
-                          "--junitxml", str(report), *group], cwd=tmp_path,
-                         capture_output=True, text=True, timeout=45)
-    assert run.returncode == 1, run.stdout + run.stderr
+                          "-c", str(config), "--basetemp", str(tmp_path / "child-tmp"),
+                          "--maxfail=0", "--junitxml", str(report), *group], cwd=tmp_path,
+                         env=env, capture_output=True, text=True, timeout=45)
+    diagnostics = (run.stdout + run.stderr)[-6000:]
+    assert run.returncode == 1, diagnostics
+    assert report.is_file() and receipt.is_file(), diagnostics
     assert bc.positive_cache_files(report, group, run.stdout, receipt, allow_red=True) == group[:1]
