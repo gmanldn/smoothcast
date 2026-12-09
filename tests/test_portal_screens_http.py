@@ -948,3 +948,98 @@ def test_local_preview_refuses_unsupported_and_empty_media(rig):
     for name, data, expected in (("growing.partial", b"abc", 415), ("empty.mp4", b"", 409)):
         item = rig.add(name, data)
         assert rig.request("GET", f"/api/media/{item}?preview=1", cookie=cookie)[0] == expected
+
+
+def test_prepared_local_rendition_http_end_to_end(rig, tmp_path):
+    """Real verification/cache and HTTP range delivery; only encoder is a fake."""
+    import tempfile
+    from portal_local_preview_http import Renditions
+    from portal_local_rendition_admission import RenditionAdmission
+    from portal_local_rendition_cache import RenditionCache
+
+    encoded = []
+    payload = b"prepared-compatible-fixture"
+
+    def prepare(path, directory, kind, generation, **kwargs):
+        encoded.append((path, kind, generation))
+        target = Path(tempfile.mkdtemp(dir=directory)) / "media.mp4"
+        target.write_bytes(payload)
+        return target
+
+    rig.server.local_renditions.close()
+    rig.server.local_renditions = Renditions(lambda: RenditionAdmission(
+        tmp_path / "renditions", cache_factory=lambda root: RenditionCache(
+            root, budget=2*1024**2, job_bytes=2*1024**2, prepare=prepare)))
+    item = rig.add("original.avi", b"original media")
+    url = f"/api/media/{item}?preview=1"
+    prepare_url = url + "&prepare=1"
+    cookie, csrf = rig.login()
+    assert rig.request("GET", prepare_url)[0] == 401
+    assert rig.request("GET", prepare_url, cookie=cookie)[0] == 403
+    assert rig.request("GET", prepare_url, cookie=cookie, csrf="wrong")[0] == 403
+    assert rig.request("HEAD", prepare_url, cookie=cookie, csrf=csrf)[0] == 400
+    assert rig.server.local_renditions.get() is None
+    assert rig.request("GET", url, cookie=cookie)[0] == 415
+
+    status, doc = rig.json("GET", prepare_url, cookie=cookie, csrf=csrf)
+    assert status == 202 and doc["state"] == "verifying"
+    generation = doc["generation"]
+    poll = prepare_url + "&generation=" + generation
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, doc = rig.json("GET", poll, cookie=cookie, csrf=csrf)
+        if status == 200:
+            break
+        assert status == 202
+        time.sleep(.01)
+    assert status == 200 and doc["mime"] == "video/mp4"
+    assert set(doc) == {"ok", "generation", "rendition", "mime"}
+    assert doc["generation"] == generation
+    stream = url + "&generation=" + generation + "&rendition=" + doc["rendition"]
+    assert rig.request("GET", stream)[0] == 401
+    status, body, headers = rig.request("GET", stream, cookie=cookie, headers={"Range": "bytes=2-6"})
+    assert (status, body) == (206, payload[2:7])
+    assert headers["Content-Range"] == f"bytes 2-6/{len(payload)}"
+    assert headers["Content-Type"] == "video/mp4"
+    assert headers["Cache-Control"] == "private, no-store"
+    assert rig.request("HEAD", stream, cookie=cookie)[0] == 200
+    assert rig.request("GET", stream.replace(doc["rendition"], "0"*64), cookie=cookie)[0] == 409
+    other, other_csrf = rig.login("Second browser")
+    assert rig.request("GET", poll, cookie=other, csrf=csrf)[0] == 403
+    assert rig.json("GET", poll, cookie=other, csrf=other_csrf) == (200, doc)
+    assert len(encoded) == 1
+    rig.resolve_error = portal.PortalRequestError(403, "Screens disabled")
+    assert rig.request("GET", stream, cookie=cookie)[0] == 403
+    rig.resolve_error = None
+    rig.files[item].write_bytes(b"replaced")
+    assert rig.request("GET", stream, cookie=cookie)[0] == 409
+    assert rig.request("GET", poll, cookie=cookie, csrf=csrf)[0] == 409
+    del rig.files[item]
+    assert rig.request("GET", stream, cookie=cookie)[0] == 404
+    assert {action for action, _ in rig.calls} <= {"status", "media_path"}
+
+
+@pytest.mark.parametrize("query", [
+    "preview=1&preview=", "preview=1&prepare=", "preview=1&prepare=1&prepare=1",
+    "preview=1&rendition=" + "a"*64, "preview=1&retry=1",
+    "preview=1&prepare=1&digest=" + "a"*64,
+    "preview=1&prepare=1&path=/private/file",
+    "prepare=1", "rendition=" + "a"*64,
+    "preview=1&" + "&".join(f"x{i}=1" for i in range(9)),
+])
+def test_local_preparation_rejects_malformed_queries_without_admission(rig, query):
+    item = rig.add("original.mp4", b"original")
+    cookie, csrf = rig.login()
+    assert rig.request("GET", f"/api/media/{item}?{query}", cookie=cookie, csrf=csrf)[0] == 400
+    assert rig.server.local_renditions.get() is None
+
+
+def test_native_local_play_never_creates_rendition_service(rig):
+    item = rig.add("native.mp4", b"native")
+    cookie, _ = rig.login()
+    url = f"/api/media/{item}?preview=1"
+    status, descriptor = rig.json("GET", url, cookie=cookie)
+    assert status == 200
+    stream = url + "&generation=" + descriptor["generation"]
+    assert rig.request("GET", stream, cookie=cookie)[:2] == (200, b"native")
+    assert rig.server.local_renditions.get() is None

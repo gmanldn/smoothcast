@@ -564,6 +564,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             screens = getattr(self, "screens", None)
             if screens is not None:
                 screens.close()
+            renditions = getattr(self, "local_renditions", None)
+            if renditions is not None:
+                renditions.close()
             commands = getattr(self, "commands", None)
             if commands is not None:
                 commands.close()

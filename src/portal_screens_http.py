@@ -61,6 +61,7 @@ def attach(server) -> None:
     server.screens = portal_screens.ScreenRegistry(
         clock=server.clock, can_transcode=portal_media.can_transcode)
     server.media_paths = _PathCache(clock=server.clock)
+    server.local_renditions = portal_local_preview_http.Renditions()
 
 
 def _room_url(server) -> str:
@@ -366,8 +367,13 @@ def _remove(handler, screen_id: str) -> None:
 
 
 def _media(handler, item: str, head: bool) -> None:
-    query = _query(handler)
+    try:
+        query = parse_qs(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=8)
+    except ValueError:
+        raise portal_media.MediaError(400, "Invalid media request") from None
     local = "preview" in query
+    if not local and set(query) & {"prepare", "rendition", "generation", "retry"}:
+        raise portal_media.MediaError(400, "Local preview flag required")
     info = _resolve(handler, item, allow_cached=not local, cache_result=not local)
     path = info["path"]
     suffix = portal_media.safe_suffix(path)
