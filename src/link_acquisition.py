@@ -773,10 +773,14 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
                        and isinstance(row.get("releaseDate"), str)
                        and re.fullmatch(r"\d{4}", row["releaseDate"][:4])
                        and (year is None or row["releaseDate"][:4] == str(year))}
+            if year is not None:
+                # Exact work already has a year: a catalogue row without a
+                # usable runtime is absent evidence, not a conflicting edition.
+                matches = {(release, runtime) for release, runtime in matches if runtime is not None}
             if not matches:
                 continue
             if len(matches) != 1:
-                return None  # conflicting editions: never mask ambiguity
+                return None  # conflicting positive editions: never mask ambiguity
             runtime = next(iter(matches))[1]
             if runtime:
                 return runtime if not cancelled() else None
@@ -862,12 +866,16 @@ def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float
                 return None
             # Reserve budget for independent fallback requests. One slow
             # catalogue must not consume the full lookup deadline.
-            request_deadline = min(deadline, time.monotonic() + 4)
+            # A film fallback requires two distinct Wikidata requests. Give
+            # primary storefronts at most two seconds each and reserve the
+            # remaining eight seconds for independently identifying the work.
+            wikidata = url.startswith("https://www.wikidata.org/w/api.php?")
+            request_deadline = min(deadline, time.monotonic() + (4 if wikidata else 2))
             if not isolated:
                 from catalogue_https import fetch_json
                 return fetch_json(url, cancelled, request_deadline)
             options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
-                       if url.startswith("https://www.wikidata.org/w/api.php?") else {})
+                       if wikidata else {})
             raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
                                  SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
             return json.loads(raw)
