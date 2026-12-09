@@ -102,8 +102,12 @@ def test_owner_thread_admission_does_not_write_wake_socket(lane):
         assert drain_wake(loop) == b''
         assert loop.call_soon_threadsafe(lambda: None)
         original = loop._selector.select
+        turns = 0
 
         def stop_after_work(timeout):
+            nonlocal turns
+            turns += 1
+            assert turns <= 2, 'owner-thread callback did not execute'
             if seen:
                 loop._running = False
                 return []
