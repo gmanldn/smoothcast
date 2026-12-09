@@ -272,6 +272,18 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             page.evaluate("document.querySelector('#localPreviewVideo').pause()")
             page.evaluate("document.querySelector('#localPreviewVideo').currentTime=4")
             page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused && !v.seeking && Math.abs(v.currentTime-4)<.1}")
+            # A native text track is enough for dialogue replay; no acquisition or receiver action.
+            page.evaluate("""() => {
+                const v=document.querySelector('#localPreviewVideo');
+                window.replayTrack=v.addTextTrack('subtitles','English','en');
+                replayTrack.mode='hidden';replayTrack.addCue(new VTTCue(0,4,'Test dialogue'));
+            }""")
+            page.wait_for_function("replayTrack.mode==='hidden'")
+            page.locator("#localDialogueLength").select_option("5")
+            page.locator("#localDialogueReplay").click()
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused&&!v.seeking&&v.currentTime<.1&&replayTrack.mode==='showing'}")
+            page.evaluate("document.querySelector('#localPreviewVideo').currentTime=4")
+            page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused&&!v.seeking&&Math.abs(v.currentTime-4)<.1&&replayTrack.mode==='hidden'}")
             # Enhanced local controls must affect the HTML media element only.
             video = page.locator("#localPreviewVideo")
             assert page.locator("#localPreviewControls").is_visible()
