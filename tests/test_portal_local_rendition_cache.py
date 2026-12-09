@@ -160,3 +160,34 @@ def test_close_cancels_inflight_conversion_without_publication(tmp_path):
             assert hit is None
     finally:
         cache.close()
+
+
+def test_runtime_shutdown_cancels_and_fences_prepared_output(tmp_path, monkeypatch):
+    import task_runtime
+
+    args = source(tmp_path, "one.avi", b"source")
+    started = threading.Event()
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+
+    def prepare(path, root, *a, **kw):
+        started.set()
+        deadline = time.monotonic() + 5
+        while not kw["cancelled"]() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert kw["cancelled"]()
+        return output(root)
+
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT, prepare=prepare)
+    try:
+        assert cache.request(*args) == "pending"
+        assert started.wait(5)
+        assert runtime.shutdown(budget=5)
+        with cache.lease(*args) as hit:
+            assert hit is None
+        assert cache.request(*args) == "failed"
+        assert cache.request(*args, retry=True) == "busy"
+        assert not list(cache._root.iterdir())
+    finally:
+        cache.close()
+        runtime.shutdown()
