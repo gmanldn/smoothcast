@@ -68,6 +68,24 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("macos_native_advisory(canonical_version())", text)
         self.assertNotIn("promote_release.py", text)
 
+    def test_full_regressions_use_normal_priority_only_on_hosted_jobs(self):
+        for name, job, runner in (
+            ("develop-regressions.yml", "portable", "${{ matrix.os }}"),
+            ("verify.yml", "portable-tests", "ubuntu-24.04"),
+        ):
+            with self.subTest(workflow=name):
+                content = workflow(name)
+                match = re.search(r"(?ms)^  " + job + r":\n(.*?)(?=^  [\w-]+:\n|\Z)", content)
+                self.assertIsNotNone(match)
+                block = match.group(1)
+                self.assertIn(f"    runs-on: {runner}\n", block)
+                self.assertIn("    env:\n      SMOOTHCAST_TEST_PRIORITY: normal\n", block)
+                self.assertNotIn("self-hosted", block)
+                self.assertEqual(content.count("SMOOTHCAST_TEST_PRIORITY: normal"), 1)
+                self.assertIn(" -n auto ", block)
+                self.assertIn("--timeout=180", block)
+                self.assertIn("--max-worker-restart=8", block)
+
     def test_no_gtk_lane_remains_in_the_regression_gate(self):
         text = workflow("develop-regressions.yml")
         self.assertNotIn("\n  selfhosted:\n", text)
