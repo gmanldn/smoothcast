@@ -191,10 +191,13 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                       const r = a.getBoundingClientRect();
                       return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
                     }),
-                    count: links.length
+                    ids: links.map(a => a.id)
                   };
                 }""")
-                assert layout == {"above": True, "usable": True, "count": 4}, layout
+                # Loopback is the local host even with a named joined browser.
+                assert layout == {"above": True, "usable": True, "ids": [
+                    "openUploadEntry", "queueAddNext", "openLinkAcquisition",
+                    "openFindEntry", "queueShareFolder"]}, layout
                 ann.page.locator("#openUploadEntry").focus()
                 assert ann.page.evaluate("() => document.activeElement.id") == "openUploadEntry"
                 assert ann.page.evaluate(LAYOUT)["sideways"] == 0
