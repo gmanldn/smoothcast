@@ -6,6 +6,7 @@ CSS = """
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
 #localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #localPreview .local-preview-bar button{min-height:44px}
+#localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
 #localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm)}
 #localPreviewControls[hidden]{display:none}
 #localPreviewControls button,#localPreviewControls select,#localPreviewControls input{min-height:44px}
@@ -14,7 +15,6 @@ CSS = """
 #localPreviewControls output{min-width:3ch;font-variant-numeric:tabular-nums}
 #localPreviewControls .local-preview-hint{flex-basis:100%;margin:0;font-size:.8rem}
 #localPreviewPlaylist{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
-#localPreviewPlaylist select{max-width:100%;min-width:0;flex:1 1 12rem}
 #localPreviewPlaylist input[type=checkbox]{min-height:0;width:18px;height:18px}
 #localPreviewPlaylist label{min-height:44px}
 #localPicture{flex-basis:100%;min-width:0}
@@ -42,6 +42,7 @@ HTML = """
 <div id="localPreview" hidden role="group" aria-label="Local playback on this device">
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
+<select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
 <button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play here</button>
 <button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
@@ -49,7 +50,6 @@ HTML = """
 <div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
 <div id="localPreviewPlaylist" role="group" aria-label="Independent local playlist">
 <button id="localPreviewPrevious" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
-<select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
 <button id="localPreviewNext" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
 <label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
 </div>
@@ -130,7 +130,7 @@ function syncControls(){
   const index=playlist.findIndex(row=>row.id===source?.id);
   previous.disabled=!active||index<=0;
   nextItem.disabled=!active||index<0||index>=playlist.length-1;
-  picker.disabled=!active;
+  picker.disabled=!(session&&playlist.length&&(!running||active));
   if(index>=0)picker.value=source.id;
   const speed=String(video.playbackRate);
   rate.value=rates.has(video.playbackRate)?speed:"";
@@ -176,7 +176,7 @@ root.addEventListener("keydown",event=>{
   syncControls();
 },true);
 let source=null,session=null,request=null,epoch=0,running=false,startAt=0;
-let playlist=[],playlistKey="",removed=false;
+let playlist=[],playlistKey="",removed=false,chosenLocal=null;
 let nativeGeneration=null,preparedAttempted=false,wantsPlayback=false,metadataReady=false;
 function rowSource(row){
   if(!row||typeof row.id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(row.id)
@@ -190,6 +190,7 @@ function updatePlaylist(s){
     const item=rowSource(row);
     if(item&&!seen.has(item.id)){seen.add(item.id);playlist.push(item)}
   }
+  if(chosenLocal&&!seen.has(chosenLocal))chosenLocal=null;
   const key=JSON.stringify(playlist.map(item=>[item.id,item.title]));
   if(key!==playlistKey){
     playlistKey=key;picker.replaceChildren();
@@ -201,8 +202,14 @@ function updatePlaylist(s){
 }
 function chooseLocal(id){
   const item=playlist.find(row=>row.id===id);
-  if(!session||!running||!item||item.id===source?.id)return;
-  clear();source={...item,position:0};removed=false;void begin();
+  if(!session||!item||running&&(!localReady()||item.id===source?.id))return;
+  chosenLocal=item.id;
+  const wasRunning=running;
+  if(wasRunning)clear();
+  source={...item,key:JSON.stringify([item.id,"local"]),position:0};removed=false;
+  if(wasRunning)void begin();
+  else{play.disabled=false;ready();syncControls()}
+
 }
 function moveLocal(delta){
   const index=playlist.findIndex(row=>row.id===source?.id);
@@ -223,11 +230,16 @@ function clear(){
   if(was)changed();
 }
 function select(s){
-  if(!s||s.external_view||s.external||s.state==="EXTERNAL"||s.preparing)return null;
-  const row=s.active?playlist.find(x=>x.id===s.queue_playing_id):playlist[0];
+  if(!s)return null;
+  const chosen=playlist.find(x=>x.id===chosenLocal);
+  if(chosen)return {...chosen,key:JSON.stringify([chosen.id,"local"]),position:0};
+  // An unrelated receiver must never supply the local source or its position.
+  const owned=s.active&&!s.external_view&&!s.external&&s.state!=="EXTERNAL"&&!s.preparing;
+  const current=owned?playlist.find(x=>x.id===s.queue_playing_id):null;
+  const row=current||playlist[0];
   if(!row)return null;
-  return {...row,key:JSON.stringify([row.id,s.active?s.session_id||"active":"idle"]),
-          position:s.active&&Number.isFinite(s.position)?Math.max(0,s.position):0};
+  return {...row,key:JSON.stringify([row.id,current?s.session_id||"active":"idle"]),
+          position:current&&Number.isFinite(s.position)?Math.max(0,s.position):0};
 }
 const validGeneration=value=>typeof value==="string"&&/^[0-9a-f]{64}$/.test(value);
 async function descriptor(url,controller,credential){
@@ -311,7 +323,7 @@ async function begin(){
   if(!source||!session||running)return;
   removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
   const selected=source,token=++epoch,controller=new AbortController();
-  request=controller;running=true;play.hidden=true;stop.hidden=false;changed();
+  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();changed();
   note("Opening local preview…");
   const url="/api/media/"+selected.id+"?preview=1";
   try{
@@ -422,7 +434,7 @@ window.addEventListener("pagehide",()=>clear());
 window.scLocalPreview={
   update(s,credential){
     const changedSession=session!==credential;
-    if(changedSession){clear();source=null;session=credential;removed=false;picture.open=false;resetPicture()}
+    if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
@@ -433,10 +445,10 @@ window.scLocalPreview={
     if(source?.key!==next?.key){source=next;if(!removed)ready()}
     else source=next;
     root.hidden=!source&&!removed;
-    play.disabled=!source;
+    play.disabled=!source;syncControls();
     if(removed)note("Local playback stopped: the current item was removed from the room queue.");
   },
-  reset(){clear();source=session=null;removed=false;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
+  reset(){clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
   active(){return running}
 };
 })();
