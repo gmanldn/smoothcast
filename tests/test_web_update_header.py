@@ -120,6 +120,8 @@ BLOCK
   assert.equal(sent.length,1); // status polling never requests a restart
   await btn.click();
   assert.deepEqual(sent.at(-1),["/api/update",{action:"check"}]);
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true,"successful check retains bounded acknowledgement");
   payload={...payload,casting:false};
   now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
@@ -130,6 +132,7 @@ BLOCK
   await btn.click();
   assert.equal(sent.length,3,"timeout must never replay a POST");
   assert.equal(btn.disabled,false,"fresh authoritative state restores safe recheck");
+  assert.equal(btn.textContent,"Update ready — recheck","failed POST must not retain optimistic acknowledgement");
   assert.equal(btn.dataset.updateAction,"check");
   postError=null;
   payload={...payload,can_start:false};
