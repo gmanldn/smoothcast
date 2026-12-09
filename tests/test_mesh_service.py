@@ -878,3 +878,37 @@ def test_mesh_cleanup_survives_cancelled_scope_and_closed_runtime(monkeypatch, c
                                     for name, error in runtime.errors))
     finally:
         runtime.shutdown()
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_restart_waits_for_retired_cache_without_overlapping(tmp_path, monkeypatch, stuck):
+    from types import SimpleNamespace
+
+    service = make(tmp_path, "retiring-cache")
+    joins, builds = [], []
+
+    class WriterThread:
+        alive = True
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout):
+            joins.append(timeout)
+            if not stuck:
+                self.alive = False
+
+    writer = SimpleNamespace(thread=WriterThread())
+    monkeypatch.setattr(service, "stop", lambda **_: None)
+    service._retired_cache_writer = writer
+    service.state = "stopped"
+    monkeypatch.setattr(service, "_build", lambda: builds.append(True))
+
+    assert service.restart(LOOP) is not stuck
+    assert joins == [1.0]
+    assert builds == ([] if stuck else [True])
+    if stuck:
+        assert service._retired_cache_writer is writer
+        assert "cache is still stopping" in service.error
+    else:
+        assert service._retired_cache_writer is None

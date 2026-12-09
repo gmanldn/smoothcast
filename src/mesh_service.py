@@ -491,6 +491,12 @@ class MeshService:
         """Serialize stop/start so a competing restart cannot overlap generations."""
         with self._lock:
             self.stop(graceful=True)
+            # A cancelled cache writer may still be closing SQLite on a slow disk.
+            # Give explicit restart a bounded grace period, without relaxing start's
+            # ownership fence or increasing ordinary shutdown latency (#4866).
+            writer = self._retired_cache_writer
+            if writer is not None and writer.thread.is_alive():
+                writer.thread.join(timeout=1.0)
             self.config.bind_ip = bind_ip
             return self.start()
 
