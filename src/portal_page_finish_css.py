@@ -244,3 +244,34 @@ CSS += r"""
  #queuePanel #uploadCard>.actions>button{flex:1 1 auto}
 }
 """
+
+# Owner: hide idle file review; keep the queue visually dominant (#4995).
+CSS += r"""
+#queuePanel #queueContribution{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 var(--sc-space-sm);padding-bottom:var(--sc-space-xs);margin-bottom:var(--sc-space-md)}
+#queuePanel #queueContribution>#uploadCard[data-review="idle"]{grid-column:auto;display:block;padding:0}
+#queuePanel #uploadCard[data-review="idle"]>:is(#videoFile,#uploadSelectionHint,#uploadSelectionSummary,.toggle,.actions){display:none}
+#queuePanel #uploadCard[data-review="idle"]:has(#queueTransferDiagnostics[open]),#queuePanel #uploadCard[data-review="idle"]:has(#uploadStatus:not(:empty)){grid-column:1/-1}
+#queuePanel #queueContribution>#uploadCard[data-review="active"]{grid-template-columns:minmax(0,1fr) auto;border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm);margin:var(--sc-space-xs) 0}
+#queuePanel #uploadCard[data-review="active"]>#videoFile{grid-column:1/-1}
+#queuePanel #uploadCard[data-review="active"]>#uploadSelectionSummary{font-weight:650;color:var(--text)}
+#queuePanel #uploadCard[data-review="active"]>.toggle{align-self:center}
+#queuePanel #uploadCard>.toggle .field-hint{font-weight:400}
+#queuePanel #queueHeading{font-size:clamp(1.45rem,2vw,1.8rem);font-weight:850;letter-spacing:-.035em;color:var(--text)}
+#queuePanel .room-heading:has(#queueHeading){padding:var(--sc-space-sm) 0;border-bottom:var(--hair);margin-bottom:var(--sc-space-sm)}
+#queuePanel #queue{min-width:0}
+#queuePanel #linkAcquisition[open] #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center}
+#queuePanel #linkForm>label[for="linkInput"]{grid-column:1/-1;margin:0}
+#queuePanel #linkForm>#linkInput{grid-column:1/-1;min-width:0;margin:0}
+#queuePanel #linkForm>.toggle{margin:0;min-width:0}
+#queuePanel #linkForm>#linkSubmit{width:auto;min-height:44px;margin:0}
+#queuePanel #queueHelp #musicFolderImport{margin:var(--sc-space-xs) 0;min-width:0}
+@media(max-width:640px){
+ #queuePanel #queueContribution{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ #queuePanel #queueContribution>#uploadCard[data-review="active"]{grid-template-columns:minmax(0,1fr)}
+ #queuePanel #queueContribution>#uploadCard[data-review="idle"]{grid-column:auto}
+ #queuePanel #queueContribution>#uploadCard[data-review="idle"]:has(#queueTransferDiagnostics[open]),#queuePanel #queueContribution>#uploadCard[data-review="idle"]:has(#uploadStatus:not(:empty)){grid-column:1/-1}
+ #queuePanel #uploadCard[data-review="active"]>.actions{grid-column:1/-1}
+ #queuePanel #linkAcquisition[open] #linkForm{grid-template-columns:minmax(0,1fr)}
+ #queuePanel #linkForm>#linkSubmit{width:100%}
+}
+"""

@@ -34,7 +34,7 @@ if(!input||document.getElementById("musicFolderPick"))return;
 const MAX_REVIEW=200;
 const wrap=document.createElement("div");wrap.id="musicFolderImport";
 const el=(tag,props,...kids)=>{const node=document.createElement(tag);for(const [k,v] of Object.entries(props||{})){if(k==="text")node.textContent=v;else if(k==="hidden"||k==="multiple")node[k]=v;else node.setAttribute(k,v)}node.append(...kids);return node};
-const pick=el("button",{id:"musicFolderPick",type:"button",class:"secondary",title:"Choose a folder of songs, then review the order before anything is sent",text:"Add music folder…"});
+const pick=el("button",{id:"musicFolderPick",type:"button",class:"secondary",title:"Choose a folder of songs, then review the order before anything is sent",text:"Import ordered music folder…"});
 const dir=el("input",{id:"musicFolderInput",type:"file",hidden:true,multiple:true,"aria-label":"Music folder"});
 const box=el("section",{id:"musicOrderReview",hidden:true,"aria-labelledby":"musicOrderHeading"},
   el("h4",{id:"musicOrderHeading",tabindex:"-1",text:"Review music order"}),
@@ -43,7 +43,8 @@ const box=el("section",{id:"musicOrderReview",hidden:true,"aria-labelledby":"mus
   el("button",{id:"musicOrderAdd",type:"button",text:"Add tracks"})," ",
   el("button",{id:"musicOrderCancel",type:"button",class:"secondary",text:"Cancel"}));
 wrap.append(pick,dir,box);
-input.after(wrap);
+const help=document.querySelector("#queueHelp .help-body");
+if(help)help.append(wrap);else input.after(wrap);
 dir.setAttribute("webkitdirectory","");
 const list=box.querySelector("#musicOrderList"),status=box.querySelector("#musicOrderStatus"),add=box.querySelector("#musicOrderAdd"),cancel=box.querySelector("#musicOrderCancel");
 let rows=[];
