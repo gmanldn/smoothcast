@@ -56,6 +56,10 @@ playback, ownership, privacy and consent; never fake readiness or weaken
 security. [UX](docs/agents/preferences.md#ux-and-orchestration) ·
 [Architecture](docs/agents/architecture.md).
 
+Elegance first: simplest coherent design, explicit ownership and bounded work;
+optimise measured bottlenecks, protect correctness and efficiency with tests.
+[Design principle](docs/GRANITE_1.md#elegance-before-optimisation).
+
 Small ticket PRs; no optional CI wait. Record skipped checks as UNVERIFIED.
 `worddone` means integrated, not CI/hardware passed. Record baseline red;
 new regressions block checked shipments; MINOR/MAJOR need full regression.
