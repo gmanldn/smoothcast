@@ -2623,3 +2623,56 @@ def test_restart_scope_tree_matches_verified_launch_selection(tmp_path, monkeypa
     expected_tree = tmp_path if valid == "flat" else tmp_path / "releases" / expected
     assert A.selected_revision(tmp_path) == expected
     assert A._running_tree(tmp_path) == (expected_tree, expected)
+
+
+@pytest.mark.parametrize("code_change", [False, True])
+def test_flat_restart_proof_ignores_only_install_owned_history(tmp_path, monkeypatch, code_change):
+    import checkout_refresh
+    import install_location
+    import managed_activation as ma
+    import managed_generations as mg
+    import version
+
+    old, tip = "a" * 40, "b" * 40
+    installed, stage = tmp_path / "installed", tmp_path / "stage"
+    for root, patch in ((installed, 10), (stage, 11)):
+        (root / "src").mkdir(parents=True)
+        (root / "src" / "version.py").write_text(
+            f"MAJOR = 2\nMINOR = 6\nPATCH = {patch}\n", encoding="utf-8")
+        (root / "src" / "live.py").write_text(
+            "value = 2\n" if root == stage and code_change else "value = 1\n",
+            encoding="utf-8")
+
+    historical = installed / "releases" / ("c" * 40) / "src"
+    historical.mkdir(parents=True)
+    (historical / "old.py").write_bytes(b"x" * 2048)
+    for name in (ma.ACTIVE, ma.JOURNAL, ma.LEASE, ma.MARKER,
+                 install_location.BOOT_SERVICE_MARKER):
+        (installed / name).write_text("install bookkeeping", encoding="utf-8")
+
+    monkeypatch.setattr(mg, "MAX_FILE_BYTES", 1024)
+    monkeypatch.setattr(A, "managed_running_commit", lambda _: None)
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: old)
+    monkeypatch.setattr(A, "_stage_commit", lambda _: tip)
+    monkeypatch.setattr(version, "RUNNING_REVISION", old)
+
+    assert A._tree_manifest(installed)[1] == "oversized"
+    scope = A.scope_for_stage(installed, stage)
+    assert scope["scope_against"] == old and scope["scope_for"] == tip
+    assert scope["reason"] == ("loaded_path_changed" if code_change else "non_loaded_only")
+    assert A.service_restart_proof(installed, stage, tip) is code_change
+
+    # Only the reserved top-level management namespace is excluded.
+    nested = installed / "src" / "releases"
+    nested.mkdir()
+    (nested / "live.py").write_bytes(b"x" * 2048)
+    assert A.scope_for_stage(installed, stage)["reason"] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
+    (nested / "live.py").unlink()
+
+    # A candidate/export must still hash all its ordinary files.
+    candidate = stage / "releases"
+    candidate.mkdir()
+    (candidate / "unexpected.py").write_bytes(b"x" * 2048)
+    assert A._tree_manifest(stage)[1] == "oversized"
+    assert not A.service_restart_proof(installed, stage, tip)
