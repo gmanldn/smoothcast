@@ -202,6 +202,14 @@ def start_offset(requested: float | None, saved: object = None) -> float:
 # https://www.imdb.com/title/tt0073340/ lists 86 min; editions can differ.
 _EXTERNAL_FILM_RUNTIME_SECONDS = {("film", "the man who skied down everest", 1975, 0): 86 * 60}
 
+# A playlist or adaptive manifest has no aggregate byte length, so its reported
+# size and bit rate cannot estimate a duration. An explicit LIVE stream type is
+# refused as well; ``media_knowledge`` applies the same finite-file rule.
+_ADAPTIVE_MEDIA_TYPES = frozenset({
+    "application/x-mpegurl", "application/vnd.apple.mpegurl",
+    "application/dash+xml", "application/vnd.ms-sstr+xml",
+})
+
 MAX_EXTERNAL_RUNTIME = 7 * 24 * 3600.0
 @dataclass(frozen=True)
 class ExternalDuration:
@@ -222,21 +230,41 @@ def _display_seconds(value: object) -> float | None:
     return seconds if math.isfinite(seconds) and 0 <= seconds <= MAX_EXTERNAL_RUNTIME else None
 
 
+def _hint_quantity(info: dict, meta: dict, field: str, maximum: float) -> float | None:
+    """A bounded positive receiver number, top-level first then ``media_metadata``.
+
+    The Cast backend emits the canonical fact both ways and a sparse sample may
+    carry only one; booleans and non-finite or out-of-range values are refused.
+    """
+    for value in (info.get(field), meta.get(field)):
+        if type(value) in (int, float) and 0 < value <= maximum:
+            return float(value)
+    return None
+
+
 def _external_runtime_hint(info: dict) -> float:
     """Local estimate from explicit runtime or file byte length/bitrate evidence.
 
     No network and no generic film/episode-length guess. Units must be explicit.
+    A live or adaptive stream has no aggregate byte length, so its reported size
+    and bit rate never estimate a duration (mirrors ``media_knowledge``'s
+    finite-file rule); an explicit ``(runtime: N min)`` label still applies.
     """
-    # Size is not seconds, so use a separate bounded conversion for bytes.
-    raw_size, raw_rate = info.get("size_bytes"), info.get("bitrate_bps")
-    if type(raw_size) in (int, float) and type(raw_rate) in (int, float):
-        if 0 < raw_size <= 2**53 and 0 < raw_rate <= 10**10:
-            candidate = _display_seconds(raw_size * 8 / raw_rate)
+    meta = info.get("media_metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    ctype = info.get("content_type")
+    ctype = ctype.split(";")[0].strip().lower() if isinstance(ctype, str) else ""
+    live = str(info.get("stream_type") or "").upper() == "LIVE"
+    if not live and ctype not in _ADAPTIVE_MEDIA_TYPES:
+        # Size is not seconds, so use a separate bounded conversion for bytes.
+        size = _hint_quantity(info, meta, "size_bytes", 2**53)
+        rate = _hint_quantity(info, meta, "bitrate_bps", 10**10)
+        if size is not None and rate is not None:
+            candidate = _display_seconds(size * 8 / rate)
             if candidate:
                 return candidate
     title = info.get("title")
-    meta = info.get("media_metadata")
-    if not isinstance(title, str) and isinstance(meta, dict):
+    if not isinstance(title, str):
         title = meta.get("title")
     if isinstance(title, str) and len(title) <= 256:
         match = re.search(r"(?i)(?:\bruntime\s*[:=]\s*|\[|\()(\d{1,3})\s*(?:min(?:utes?)?|mins)\b", title)
