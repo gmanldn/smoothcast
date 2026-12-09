@@ -26,6 +26,22 @@ class Mutation:
 
 
 MUTATIONS = (
+    Mutation("rendition-cleanup-no-retry", "src/portal_local_rendition_cache.py",
+             "for delay in (.025, .05, None):",
+             "for delay in (None,):",
+             "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
+    Mutation("rendition-cleanup-holds-mutex", "src/portal_local_rendition_cache.py",
+             "                    _discard_unpublished(path.parent)",
+             "                    with self._lock:\n                        _discard_unpublished(path.parent)",
+             "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
+    Mutation("rendition-cleanup-releases-pending", "src/portal_local_rendition_cache.py",
+             "                if not published and path is not None and path.parent.parent == self._root:",
+             "                self._pending = None\n                if not published and path is not None and path.parent.parent == self._root:",
+             "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
+    Mutation("rendition-cleanup-hides-failure", "src/portal_local_rendition_cache.py",
+             "    error_log.log_throttled(\"local-rendition-cleanup\", \"Unpublished local rendition cleanup failed\",\n                            code=\"runtime.background_job_failed\")",
+             "    return",
+             "tests/test_rendition_cleanup.py::test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock"),
     Mutation("queue-stale-revision", "src/room_store.py",
              "if key in self._seen or (expected_revision is not None and expected_revision != self.revision):",
              "if key in self._seen:",
