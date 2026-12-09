@@ -665,3 +665,22 @@ def test_partial_receipt_scope_does_not_require_green_sibling_lanes(monkeypatch,
         return [4]
     monkeypatch.setattr(pt, "scope_reported_failures", scope)
     assert pt.scoped_tickets(args, "a" * 40, "b" * 40, [4, 5])[0] == [4]
+
+
+@pytest.mark.parametrize("branch, count, expected", [
+    ("feature", 2, True), ("develop", 2, False), ("feature", 3, None), (None, 2, None),
+])
+def test_admission_fallback_requires_complete_workflow_listing(branch, count, expected):
+    def get(path):
+        if "?branch=develop&" in path:
+            return {"total_count": 2, "workflow_runs": []}
+        assert path.endswith("?status=in_progress&per_page=100")
+        return {"total_count": count, "workflow_runs": [
+            {"id": 2, "head_branch": "develop"}, {"id": 3, "head_branch": branch},
+        ]}
+
+    if expected is None:
+        with pytest.raises(pt.PromoteError, match="active qualification history truncated"):
+            pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)
+    else:
+        assert pt.recovery_admission("owner/repo", "a" * 40, 2, None, get=get)[0] is expected
