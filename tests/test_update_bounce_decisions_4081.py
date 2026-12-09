@@ -355,16 +355,27 @@ def test_without_git_the_remote_forward_walk_decides(official_history, monkeypat
 
 
 def test_archive_stage_is_decided_by_the_forward_walk_not_the_cache(official_history, monkeypatch, tmp_path):
+    """The bounded walk decides a positive answer; the private mirror only recovers (#4901)."""
     import managed_fetch
-    chain, calls = official_history.chain, []
+    chain, walk, mirrors = official_history.chain, [], []
     stage = tmp_path / "archive"
     (stage / managed_fetch.MARKER).parent.mkdir(parents=True)
     (stage / managed_fetch.MARKER).write_text("x")
-    monkeypatch.setattr(updater, "_sync_cache", lambda *a, **kw: calls.append("cache") or tmp_path)
-    for answer in (False, True):
-        monkeypatch.setattr("managed_fetch.is_forward", lambda tip, current, answer=answer, **kw: answer)
-        assert updater.official_ancestor(tmp_path, stage, chain[0], chain[5]) is answer
-    assert calls == []
+    monkeypatch.setattr(updater, "_sync_cache",
+                        lambda *a, **kw: mirrors.append("cache") or tmp_path)
+
+    def answer(value):
+        monkeypatch.setattr("managed_fetch.is_forward",
+                            lambda tip, current, value=value, **kw: walk.append((tip, current)) or value)
+
+    answer(True)      # a walk that proves ancestry is final: no mirror is refreshed
+    assert updater.official_ancestor(tmp_path, stage, chain[0], chain[5]) is True
+    assert walk == [(chain[0], chain[5])] and mirrors == []
+    # An inconclusive walk may only be recovered once from the private official
+    # mirror; here it holds no objects at all, so the refusal still stands.
+    answer(False)
+    assert updater.official_ancestor(tmp_path, stage, chain[0], chain[5]) is False
+    assert walk == [(chain[0], chain[5])] * 2 and mirrors == ["cache"]
 
 
 def test_unprovable_ancestry_refuses_activation_without_side_effects(stage_world, official_history, monkeypatch):
