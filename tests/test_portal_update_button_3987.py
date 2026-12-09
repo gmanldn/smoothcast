@@ -561,9 +561,7 @@ async function tick(ms){now+=ms;window.updateTick();await new Promise(setImmedia
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
 def test_ambiguous_update_response_and_unverified_rollover_are_not_success():
     """A successful HTTP request is not evidence that a new build started (#4804)."""
-    prefix = HARNESS.split("BLOCK", 1)[0].replace(
-        "async function scReloadWhenBack(){waits++}",
-        "let recover;async function scReloadWhenBack(callback){waits++;recover=callback}")
+    prefix = HARNESS.split("BLOCK", 1)[0]
     script = r"""
 const base={ok:true,can_start:true,home:{state:"available",headline:"Update ready"}};
 async function tick(extra){payload={...base,...extra};now+=60001;window.updateTick();await new Promise(setImmediate)}
@@ -582,7 +580,8 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.equal(waits,1);
   assert.deepEqual(events,["drafts","splash"]);
   payload={...base,state:"restarting",home:{state:"restarting",headline:"Restarting",busy:true}};
-  recover();
+  assert.equal(typeof back,"function");
+  back();
   await new Promise(setImmediate);
   assert.equal(btn.textContent,"Restart not verified");
   await tick({state:"restarting",home:{state:"restarting",headline:"Restarting",busy:true}});
