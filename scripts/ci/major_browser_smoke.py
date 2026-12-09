@@ -43,6 +43,9 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_live_first_paint.py",
     "tests/test_portal_full_width.py",
     "tests/test_portal_pane_ownership.py",
+    "tests/test_local_dialogue_replay.py",
+    "tests/test_portal_rich_identity.py",
+    "tests/test_local_metadata_readiness.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
