@@ -279,6 +279,7 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
                 replayTrack.mode='hidden';replayTrack.addCue(new VTTCue(0,4,'Test dialogue'));
             }""")
             page.wait_for_function("replayTrack.mode==='hidden'")
+            page.locator("#localPlaybackOptions > summary").click()
             page.locator("#localDialogueLength").select_option("5")
             page.locator("#localDialogueReplay").click()
             page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return v.paused&&!v.seeking&&v.currentTime<.1&&replayTrack.mode==='showing'}")
@@ -447,6 +448,7 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             playing("a")
             assert page.locator("#localPreviewNext").is_disabled()
             # With autoplay disabled, the browser stays at the end of this item.
+            page.locator("#localPlaybackOptions > summary").click()
             page.locator("#localPreviewAutoplay").uncheck()
             page.locator("#localPreviewPrevious").click()
             playing("b")
