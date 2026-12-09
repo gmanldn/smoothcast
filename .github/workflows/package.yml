@@ -10,6 +10,10 @@ on:
         description: Run only Windows packaging and lifecycle qualification
         type: boolean
         default: false
+      qualification:
+        description: Keep the full qualification run isolated from standalone builds
+        type: boolean
+        default: false
   push:
     branches: [develop]
     paths:
@@ -38,7 +42,7 @@ permissions:
 
 # Coalesce manual requests per ref, retain tag-specific release builds.
 concurrency:
-  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.windows_only && github.sha || 'standalone' }}
+  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.qualification && format('qualify-{0}', github.run_id) || inputs.windows_only && github.sha || 'standalone' }}
   cancel-in-progress: false
 
 # Never start the actual GUI or contact a receiver during artifact checks.
