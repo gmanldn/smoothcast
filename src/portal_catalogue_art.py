@@ -223,7 +223,7 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
         if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
             return None
         from wikimedia_duration import film_image_url
-        deadline = time.monotonic() + (20 if query[0] == "film" else 12)
+        deadline = time.monotonic() + (22 if query[0] == "film" else 12)
         def get(url):
             catalogue_https.endpoint(url)
             end = min(deadline, time.monotonic() + (2 if url.startswith("https://itunes.apple.com/") else 3))
@@ -238,12 +238,16 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
         def image(url):
             if not _approved_image_variant(url) or cancelled() or time.monotonic() >= deadline:
                 return None
+            # Keep capacity for both Apple renditions AND the independent
+            # identity, licence and image requests. A slow CDN must not
+            # consume the entire catalogue deadline.
+            commons = url.startswith("https://upload.wikimedia.org/")
+            end = min(deadline, time.monotonic() + (5 if commons else 2))
             if isolated:
                 return _archive_fetch(provider.launcher, curl, url,
-                                      portal_cover.MAX_ART_BYTES, cancelled, deadline,
-                                      **({"user_agent": catalogue_https.USER_AGENT} if url.startswith(
-                                          "https://upload.wikimedia.org/") else {}))
-            return _pinned_image(url, cancelled, deadline)
+                                      portal_cover.MAX_ART_BYTES, cancelled, end,
+                                      **({"user_agent": catalogue_https.USER_AGENT} if commons else {}))
+            return _pinned_image(url, cancelled, end)
         metadata = fetch or get
         url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url)
         if not url or cancelled():
