@@ -58,6 +58,7 @@ import portal_page_css
 import portal_page_js
 import portal_update_reload
 import portal_room_access
+import portal_reduce_motion
 import activity_feed
 import room_presence
 from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
@@ -2495,6 +2496,10 @@ __SC_PAGE_CSS__
 </style><script id="scBootInit">
 (function(){
   const root=document.documentElement;
+  // #4445: apply an explicit per-browser "Reduce motion" choice before first paint,
+  // so the splash, meters and playhead are calm even when the OS does not ask.
+  // Guarded: storage can throw (private mode) and the attribute is optional.
+  try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
   let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,updateAt=0,routed=false;
   const node=id=>document.getElementById(id);
   const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);tickTimer=null;updateAt=0};
@@ -2554,7 +2559,7 @@ __SC_PAGE_CSS__
     root.classList.remove("sc-boot");
     const splash=node("scBoot");
     if(!splash)return;
-    if(typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches){splash.hidden=true;return}
+    if(root.hasAttribute?.("data-sc-reduce-motion")||(typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches)){splash.hidden=true;return}
     splash.classList.add("sc-boot-fade");
     fadeTimer=setTimeout(()=>{if(!pending)splash.hidden=true},150);
   };
@@ -2769,6 +2774,7 @@ __SC_PEOPLE_ACCESS__
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
 <label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>
 <label class="toggle"><input id="keepScreenOn" type="checkbox"><span><strong>Keep screen on</strong><span class="field-hint" style="display:block">Ask your browser to keep the display awake while you use this remote. Your device may not support it.</span></span></label>
+<label class="toggle"><input id="reduceMotion" type="checkbox"><span><strong>Reduce motion</strong><span class="field-hint" style="display:block">Calm the splash, level meters and playhead animations in this browser. Useful when motion is uncomfortable; it never changes what plays.</span></span></label>
 <p id="remoteDimHint" role="status" hidden>Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.</p>
 </section>
 <section aria-labelledby="roomNameHeading"><h3 id="roomNameHeading">Shared room</h3>
@@ -2786,7 +2792,7 @@ __SC_PEOPLE_ACCESS__
 <script>
 __SC_PAGE_JS__
 
-</script><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
+</script><!--SC_REDUCE_MOTION--><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
 _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n"))
          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
@@ -2798,6 +2804,7 @@ _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
          .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
+         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
          .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
