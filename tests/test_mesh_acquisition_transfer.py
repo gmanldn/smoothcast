@@ -369,3 +369,29 @@ def test_background_server_paces_each_chunk(server, tmp_path, monkeypatch):
                    expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest())
     assert calls == [transfer.SEND_CHUNK, transfer.SEND_CHUNK, 17]
     assert dest.read_bytes() == data
+
+
+def test_background_transfer_telemetry_counts_written_payload(server, tmp_path):
+    initial = server.diagnostics()
+    assert initial["active_transfers"] == initial["bytes_sent"] == 0
+    job, token, _ = served(server, tmp_path)
+    transfer.fetch("127.0.0.1", server.port, job, token, tmp_path / "telemetry.mp4",
+                   expect_size=len(DATA), expect_sha=SHA)
+    final = server.diagnostics()
+    assert final["bytes_sent"] == len(DATA)
+    assert final["rate_bytes_s"] > 0
+    assert final["pacing_wait_s"] >= 0
+    assert set(final) == {"active_transfers", "bytes_sent", "rate_bytes_s", "pacing_wait_s"}
+    assert server.diagnostics()["bytes_sent"] == len(DATA)
+
+
+def test_background_pacer_reports_rate_and_actual_wait():
+    now = [100.0]
+    pacer = transfer._BackgroundPacer(lambda: 1024, clock=lambda: now[0])
+    def wait(delay):
+        now[0] += delay
+        return False
+    assert pacer.admit(256, wait)
+    assert pacer.diagnostics() == {"rate_bytes_s": 1024, "pacing_wait_s": 0.25}
+    assert not pacer.admit(256, lambda _: True)
+    assert pacer.diagnostics()["pacing_wait_s"] == 0.25
