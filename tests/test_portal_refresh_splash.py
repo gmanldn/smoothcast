@@ -283,12 +283,33 @@ def test_update_asset_is_included_in_the_room_script():
     assert "JS += UPDATE_JS" in JS
 
 
-def test_roll_over_marks_the_splash_as_an_update_restart():
+def test_roll_over_marks_the_splash_as_an_update_restart_and_recovers_state():
     roll = UPDATE_JS.split("function rollOver(){", 1)[1].split("function name", 1)[0]
     assert 'const joined=!!csrf&&document.getElementById("dashboard")?.hidden===false;' in roll
     assert "if(!joined){window.scBootShow?.();window.scBootUpdate?.()}" in roll
     assert 'showError("errorDash"' not in roll
     assert "scReloadWhenBack(back)" in roll
+    assert "rolling=false;busy=false;" in roll
+    assert "if(!joined)window.scBootReady?.();" in roll
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js; mandatory browser lane also exercises update recovery")
+    harness = r"""
+const assert=require("node:assert/strict");
+let busy=true,rolling=false,callback=null,loads=0,joined=false;
+const calls=[];
+const window={scSaveDrafts(){calls.push("drafts")},scBootShow(){calls.push("show")},
+ scBootUpdate(){calls.push("update")},scBootReady(){calls.push("ready")}};
+const document={getElementById(){return {hidden:true}}};
+const csrf="";
+function scReloadWhenBack(back){callback=back}
+function load(){loads++}
+"""
+    body = roll.split("const back=()=>{", 1)[1].split(";\n    if(typeof scReloadWhenBack", 1)[0]
+    script = (harness + "rolling=true;\nconst back=()=>{" + body + ";\n" +
+              "back();\n" +
+              "assert.equal(rolling,false);assert.equal(busy,false);"+
+              "assert.equal(loads,1);assert.deepEqual(calls,[\"ready\"]);\n")
+    subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=10)
 
 
 def test_reconnect_status_is_calm_until_diagnostics_are_needed():
