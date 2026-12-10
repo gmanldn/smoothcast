@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import threading
 import time
@@ -48,7 +49,7 @@ class ShareLedger:
     def __init__(self, root: Path, *, clock: Callable[[], float] = time.time) -> None:
         self.path = Path(root) / FILE_NAME
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._entries: dict[str, dict] = {}
         self._wants: dict[str, dict] = {}
         self._load()
@@ -110,7 +111,7 @@ class ShareLedger:
                 "by": _text(row.get("by"), MAX_PERSON),
                 "at": float(at) if isinstance(at, (int, float)) and at >= 0 else 0.0}
 
-    def _save(self) -> None:
+    def _save(self, *, strict: bool = False) -> None:
         """Caller holds the lock. A failed write keeps the in-memory record."""
         entries = sorted(self._entries.values(), key=lambda e: e["updated_at"])[-MAX_ENTRIES:]
         self._entries = {e["upload_id"]: e for e in entries}
@@ -121,7 +122,15 @@ class ShareLedger:
                          separators=(",", ":")).encode("utf-8")
         try:
             store.replace_bytes(self.path, raw, durable=True)
+            if strict and os.name != "nt":
+                fd = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
         except OSError:
+            if strict:
+                raise
             pass  # History is a convenience; never fail an upload over it.
 
     # -- upload lifecycle ---------------------------------------------------
@@ -189,6 +198,21 @@ class ShareLedger:
                 return False
             entry["asked_by"], entry["asked_at"] = "", 0.0
             self._save()
+            return True
+
+    def remove(self, public_id: str) -> bool:
+        """Persist removal for the whole room, not just the original contributor."""
+        with self._lock:
+            entry = next((e for e in self._entries.values()
+                          if entry_id(e["upload_id"]) == public_id), None)
+            if entry is None:
+                return False
+            del self._entries[entry["upload_id"]]
+            try:
+                self._save(strict=True)
+            except OSError:
+                self._entries[entry["upload_id"]] = entry
+                raise
             return True
 
     def want(self, key: str, name: object, origin: object, origin_name: object, by: object) -> bool:

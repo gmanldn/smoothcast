@@ -23,7 +23,7 @@ from portal_errors import PortalRequestError
 
 KINDS = ("video", "music", "pictures", "other")
 GET_PATHS = {"/api/pool", "/api/network"}
-ACTIONS = ("ask", "dismiss", "play", "want", "unwant")
+ACTIONS = ("ask", "dismiss", "play", "want", "unwant", "remove")
 
 
 def ledger_for(server) -> share_ledger.ShareLedger | None:
@@ -238,6 +238,19 @@ def post(handler, body: dict) -> None:
         return handler._send(200 if done else 404, {"ok": done})
     entry = next((e for e in ledger.entries()
                   if share_ledger.entry_id(e["upload_id"]) == item_id), None)
+    if action == "remove":
+        if entry is None:
+            return handler._error(404, "That file is not a room upload.")
+        if entry["state"] == "receiving":
+            return handler._error(409, "This file is still arriving. Try again after the transfer finishes.")
+        try:
+            server.uploads.remove_room_media(entry["upload_id"], entry["name"])
+            ledger.remove(item_id)
+        except portal_uploads.UploadError as exc:
+            return handler._exception_error(exc)
+        except OSError:
+            return handler._error(507, "Could not save the room removal. Retry shortly.")
+        return handler._send(200, {"ok": True, "message": "Removed from the room's Media pane."})
     if entry is None or entry["state"] != "complete":
         return handler._error(404, "That file is not available to play.")
     try:
