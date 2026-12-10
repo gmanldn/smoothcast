@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+import socket
+import threading
 
 import pytest
 
@@ -97,6 +99,44 @@ def test_denied_action_discards_small_invalid_json_without_dispatch(rig, monkeyp
                                   origin=f"http://{rig.host}")
     assert status == 403 and json.loads(body)["code"] == "portal.missing_capability"
     assert drained == [True] and rig.calls == []
+
+
+def test_denied_action_replies_when_small_body_follows_headers(rig, monkeypatch):
+    """The capability denial drains a bounded in-flight body before replying (#4792)."""
+    import portal
+
+    token, csrf, _ = rig.server.create_session("Guest", is_host=False)
+    cap = api_spec.required_capability("/api/action", "POST")
+    monkeypatch.setattr(type(rig.server), "participant_capabilities",
+                        lambda self, pid, *, host=False: ALL_CAPS - {cap})
+    draining = threading.Event()
+    original = portal._Handler._discard_denied_body
+
+    def observe(handler):
+        draining.set()
+        original(handler)
+
+    monkeypatch.setattr(portal._Handler, "_discard_denied_body", observe)
+    request = (
+        f"POST /api/action HTTP/1.1\r\nHost: {rig.host}\r\n"
+        f"Origin: http://{rig.host}\r\n"
+        f"Cookie: sc_portal_session={token}\r\n"
+        f"X-CSRF-Token: {csrf}\r\nContent-Type: application/json\r\n"
+        "Content-Length: 8\r\nConnection: close\r\n\r\n"
+    ).encode("ascii")
+    response = bytearray()
+    with socket.create_connection(("127.0.0.1", rig.port), timeout=2) as client:
+        client.settimeout(2)
+        client.sendall(request)
+        assert draining.wait(2), "server did not reach the denied-body drain"
+        client.sendall(b"not-json")
+        while chunk := client.recv(4096):
+            response.extend(chunk)
+
+    headers, body = response.split(b"\r\n\r\n", 1)
+    assert headers.splitlines()[0].endswith(b"403 Forbidden")
+    assert json.loads(body).get("code") == "portal.missing_capability"
+    assert rig.calls == []
 
 
 @pytest.mark.parametrize("headers", [
