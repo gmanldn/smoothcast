@@ -100,3 +100,23 @@ def test_recovery_inventory_reports_incomplete_data(tmp_path):
     assert "unavailable" in q.recovery_lines(lambda _: None, NOW, tmp_path / "missing")[0]
     out = q.recovery_lines(lambda _: [None] * 100, NOW, tmp_path / "missing", max_pages=1)
     assert "incomplete" in out[0]
+
+
+def test_recovery_inventory_canonical_branches_and_malformed_rows(tmp_path):
+    def pr(n, branch):
+        return {**row(n, n), "draft": False,
+                "head": {"sha": "a" * 40, "ref": branch,
+                         "repo": {"full_name": "gmanldn/smoothcast"}},
+                "base": {"ref": "develop"}}
+    rows = [
+        pr(7, "sc/issue-7-fix"), pr(123, "sc/issue-123-good_slug.v2"),
+        pr(0, "sc/issue-7-fix"), pr(8, "sc/issue-08-leading-zero"),
+        pr(9, "sc/issue-9-invalid/slash"), pr(10, "sc/issue-10-"),
+        {**pr(11, "sc/issue-11-fix"), "head": "bad"},
+        {**pr(12, "sc/issue-12-fix"), "base": []},
+        {**pr(13, "sc/issue-13-fix"), "head": {"repo": {"full_name": 123}}},
+        {**pr(14, "sc/issue-14-fix"), "labels": 17},
+    ]
+    out = q.recovery_lines(lambda _: rows, NOW, tmp_path / "missing")
+    assert out[0] == "PR recovery inventory: 2 open ticket PRs (oldest first)"
+    assert "#123 " in out[1] and "#7 " in out[2]
