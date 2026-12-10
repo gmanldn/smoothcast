@@ -355,3 +355,23 @@ def test_diagnostics_preview_failure_hides_detail(monkeypatch, tmp_path):
     handler = _Handler()
     hm.diagnostics_preview_response(handler)
     assert handler.errors == [(500, "Could not prepare the diagnostics preview")]
+
+
+def test_preview_route_rejects_guest_and_serves_host_through_update_route(monkeypatch):
+    import portal_update_http as http
+    monkeypatch.setattr(hm, "release_notes", lambda: [])
+    import diagnostics_preview
+    monkeypatch.setattr(diagnostics_preview, "preview_default", lambda root: {"text": "{}", "truncated": False})
+
+    class H(_Handler):
+        client_address = ("192.168.1.9", 1)
+        def __init__(self, body, host=True):
+            super().__init__(host)
+            self.server.update_runner = SimpleNamespace(snapshot=lambda: {"state": "idle"})
+            self._b = body
+        def _body(self): return self._b
+
+    denied = H({"action": "diagnostics_preview"}, host=False)
+    assert http.route(denied, "POST", "/api/update") and denied.errors[0][0] == 403 and not denied.sent
+    ok = H({"action": "diagnostics_preview"})
+    assert http.route(ok, "POST", "/api/update") and ok.sent[0][0] == 200 and ok.sent[0][1]["text"] == "{}"
