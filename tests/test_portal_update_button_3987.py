@@ -754,3 +754,31 @@ def test_joined_manual_restart_observation_keeps_room_visible():
 """
     result = subprocess.run(["node", "-"], input=harness, text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
+def test_delayed_update_command_response_is_bound_to_room_session():
+    js = portal_page_js.JS
+    start = js.index("async function post(path,body){")
+    block = js[start:js.index("\nconst keepScreenOn=", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="old",stalePage=false,clientHeaders={},notices=0,calls=0,resolveBody;
+const STALE_PAGE_COPY="stale",FAILED_REQUEST_COPY="failed",showUpdateNotice=()=>notices++;
+const fetch=async()=>{calls++;return {ok:true,status:200,json:()=>new Promise(resolve=>{resolveBody=resolve})}};
+BLOCK
+(async()=>{
+  let p=post("/api/update",{});await Promise.resolve();
+  csrf="new";resolveBody({ok:true,restarted:true});
+  await assert.rejects(p,/earlier room session/);
+  p=post("/api/update",{});await Promise.resolve();
+  stalePage=true;resolveBody({code:"client_reload_required"});
+  await assert.rejects(p,/earlier room session/);
+  assert.equal(notices,0);
+  stalePage=false;p=post("/api/update",{});await Promise.resolve();
+  resolveBody({ok:true,restarted:true});
+  assert.equal((await p).restarted,true);
+  assert.equal(calls,3,"never replay an update POST");
+})().catch(e=>{console.error(e);process.exitCode=1});
+""".replace("BLOCK", block)
+    subprocess.run(["node", "-e", harness], check=True, timeout=10)
