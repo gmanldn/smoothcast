@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -28,6 +29,9 @@ ENROLLED_MIN_INTERVAL = 60
 CAPACITY = 96
 MAX_BYTES = 256 * 1024
 CONTROL_TIMING_MAX_AGE = 120
+API_COMMAND = ["gh", "api"]
+API_TIMEOUT = 30
+MAX_API_OUTPUT = 4 * MAX_BYTES
 CONTROL_TIMING_LANES = ("urgent_wait", "normal_lateness", "urgent_run",
                         "normal_run", "reader_run")
 CONTROL_TIMING_BUCKETS = [10, 50, 100, 250]
@@ -197,12 +201,48 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
 
 
-def api(*args, input_data=None):
-    result = subprocess.run(["gh", "api", *args], input=input_data,
-                            capture_output=True, timeout=30, check=False)
-    if result.returncode:
-        raise RuntimeError("private telemetry transport failed")
-    return result.stdout
+def _kill(proc):
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, 9)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def api(*args, input_data=None, timeout=API_TIMEOUT):
+    """Run the transport with output bounded while it is produced; failures stay generic."""
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as out, \
+            tempfile.TemporaryFile() as err:
+        stdin.write(input_data or b"")
+        stdin.seek(0)
+        extra = {"start_new_session": True} if os.name == "posix" else {}
+        try:
+            proc = subprocess.Popen([*API_COMMAND, *args], stdin=stdin, stdout=out,
+                                    stderr=err, **extra)
+        except OSError:
+            raise RuntimeError("private telemetry transport failed") from None
+        try:
+            while proc.poll() is None:
+                if (time.monotonic() >= deadline
+                        or os.fstat(out.fileno()).st_size > MAX_API_OUTPUT
+                        or os.fstat(err.fileno()).st_size > MAX_API_OUTPUT):
+                    raise RuntimeError("private telemetry transport failed")
+                time.sleep(0.02)
+            if (proc.returncode or os.fstat(out.fileno()).st_size > MAX_API_OUTPUT
+                    or os.fstat(err.fileno()).st_size > MAX_API_OUTPUT):
+                raise RuntimeError("private telemetry transport failed")
+            out.seek(0)
+            return out.read()
+        finally:
+            if proc.poll() is None:  # never signal a reaped pid; it may be reused
+                _kill(proc)
 
 
 def publish(entry, request=api):
