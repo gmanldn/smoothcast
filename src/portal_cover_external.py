@@ -23,7 +23,62 @@ def _sniff(data: bytes) -> str | None:
         return "image/jpeg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
+    if _static_webp(data):
+        return "image/webp"
     return None
+
+
+def _static_webp(data: bytes) -> bool:
+    """Bound static WebP canvas dimensions and reject inconsistent RIFF chunks.
+
+    This is admission validation, not a substitute for the browser's decoder.
+    A small compressed body must not advertise an enormous or animated canvas.
+    """
+    if (not 20 <= len(data) <= MAX_ART_BYTES or data[:4] != b"RIFF"
+            or data[8:12] != b"WEBP" or int.from_bytes(data[4:8], "little") + 8 != len(data)):
+        return False
+    offset = 12
+    canvas = dimensions = None
+    seen: set[bytes] = set()
+    while offset < len(data):
+        if offset + 8 > len(data) or len(seen) >= 6:
+            return False
+        tag = data[offset:offset + 4]
+        size = int.from_bytes(data[offset + 4:offset + 8], "little")
+        start = offset + 8
+        end = start + size
+        following = end + (size & 1)
+        if (not size or following > len(data) or tag in seen
+                or (size & 1 and data[end] != 0)):
+            return False
+        if tag == b"VP8X":
+            if seen or size != 10 or data[start] & 0xC3 or data[start + 1:start + 4] != b"\0\0\0":
+                return False
+            canvas = (1 + int.from_bytes(data[start + 4:start + 7], "little"),
+                      1 + int.from_bytes(data[start + 7:start + 10], "little"))
+        elif tag == b"VP8L":
+            if dimensions is not None or size < 6 or data[start] != 0x2F:
+                return False
+            bits = int.from_bytes(data[start + 1:start + 5], "little")
+            if bits >> 29:
+                return False
+            dimensions = (1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF))
+        elif tag == b"VP8 ":
+            if (dimensions is not None or size < 11 or data[start] & 1
+                    or data[start + 3:start + 6] != b"\x9d\x01\x2a"):
+                return False
+            dimensions = (int.from_bytes(data[start + 6:start + 8], "little") & 0x3FFF,
+                          int.from_bytes(data[start + 8:start + 10], "little") & 0x3FFF)
+        elif tag not in {b"ICCP", b"ALPH", b"EXIF", b"XMP "} or canvas is None:
+            return False
+        seen.add(tag)
+        offset = following
+    if dimensions is None or (canvas is not None and canvas != dimensions):
+        return False
+    if canvas is None and len(seen) != 1:
+        return False
+    width, height = dimensions
+    return 0 < width <= 4096 and 0 < height <= 4096 and width * height <= 8_000_000
 
 
 class ExternalCover(NamedTuple):

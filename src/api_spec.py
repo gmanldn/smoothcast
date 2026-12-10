@@ -75,7 +75,7 @@ PATHS: dict[str, dict] = {
               method_body="Cover", content="image/jpeg", ok="Cover art image"),
         "security": [{"session": [], "csrf": []}],
         "responses": {
-            "200": {"description": "Cover art image", "content": {"image/jpeg": {}, "image/png": {}}},
+            "200": {"description": "Cover art image", "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}}},
             "202": {"description": "Lookup pending", "content": {JSON: {}}},
             "404": {"description": "No cover art for this media", "content": {JSON: {}}},
             "4XX": ERR}}},

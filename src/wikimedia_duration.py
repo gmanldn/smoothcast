@@ -5,9 +5,10 @@ Only the injected qualified HTTPS fetcher performs I/O. Runtime is an estimate.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import re
-from urllib.parse import urlencode
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 _API = "https://www.wikidata.org/w/api.php?"
 _FILM_TYPES = {"Q11424", "Q24869", "Q24862"}
@@ -156,3 +157,109 @@ def film_imdb_id(name, year, fetch, cancelled):
             return None
         ids.add(value)
     return next(iter(ids)) if len(ids) == 1 and not cancelled() else None
+
+
+def commons_filename(value):
+    """A single bounded raster filename, never a URL, namespace or path."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 240:
+        return None
+    if any(not c.isprintable() or c in "/\\:@?#%|" for c in value):
+        return None
+    name = value.replace(" ", "_")
+    if name.startswith(".") or not re.search(r"\.(?:jpe?g|png|webp)$", name, re.I):
+        return None
+    return name
+
+
+def commons_image_url(value, expected=None):
+    """Validate an original public Commons raster's exact hashed storage path."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme != "https" or parts.netloc != "upload.wikimedia.org"
+                or parts.query or parts.fragment):
+            return None
+        segments = parts.path.split("/")
+        if len(segments) != 6 or segments[:3] != ["", "wikipedia", "commons"]:
+            return None
+        name = commons_filename(unquote(segments[5], errors="strict"))
+        if name is None or (expected is not None and name != expected):
+            return None
+        digest = hashlib.md5(name.encode("utf-8"), usedforsecurity=False).hexdigest()
+        if segments[3:5] != [digest[0], digest[:2]]:
+            return None
+        return "https://upload.wikimedia.org/wikipedia/commons/" + "/".join(
+            [digest[0], digest[:2], quote(name, safe="")])
+    except (ValueError, UnicodeError):
+        return None
+
+
+def film_image_url(name, year, fetch, cancelled):
+    """Independently identify one film and one non-attribution Commons image.
+
+    Only an explicitly licensed, bounded original is eligible. Public-domain
+    classification is the provider's assertion, not a legal determination.
+    """
+    if type(year) is not int or cancelled():
+        return None
+    claims = _film_claims(name, year, fetch, cancelled)
+    if claims is None or cancelled():
+        return None
+    rows = claims.get("P18")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 10:
+        return None
+    files = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        if row.get("rank") == "deprecated":
+            continue
+        snak = row.get("mainsnak")
+        data = snak.get("datavalue") if isinstance(snak, dict) and snak.get("snaktype") == "value" else None
+        file = commons_filename(data.get("value")) if isinstance(data, dict) else None
+        if file is None:
+            return None
+        files.add(file)
+    if len(files) != 1 or cancelled():
+        return None
+    file = next(iter(files))
+    url = "https://commons.wikimedia.org/w/api.php?" + urlencode({
+        "format": "json", "action": "query", "titles": "File:" + file,
+        "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata",
+        "iiextmetadatafilter": "LicenseShortName|AttributionRequired",
+    })
+    doc = fetch(url)
+    query = doc.get("query") if isinstance(doc, dict) else None
+    pages = query.get("pages") if isinstance(query, dict) else None
+    if not isinstance(pages, dict) or len(pages) != 1 or cancelled():
+        return None
+    page = next(iter(pages.values()))
+    if not isinstance(page, dict) or page.get("ns") != 6:
+        return None
+    title = page.get("title")
+    if not isinstance(title, str) or not title.startswith("File:") or commons_filename(title[5:]) != file:
+        return None
+    images = page.get("imageinfo")
+    if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], dict):
+        return None
+    image = images[0]
+    meta = image.get("extmetadata")
+    if not isinstance(meta, dict):
+        return None
+    def field(key):
+        item = meta.get(key)
+        value = item.get("value") if isinstance(item, dict) else None
+        return value.casefold().strip() if isinstance(value, str) else ""
+    if field("LicenseShortName") not in {"public domain", "cc0", "cc0 1.0"} or field("AttributionRequired") != "false":
+        return None
+    width, height, size = (image.get(key) for key in ("width", "height", "size"))
+    if (any(type(v) is not int for v in (width, height, size))
+            or not 0 < width <= 4096 or not 0 < height <= 4096 or width * height > 8_000_000
+            or not 0 < size <= 1_572_864):
+        return None
+    suffix = file.rsplit(".", 1)[1].lower()
+    mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[suffix]
+    if image.get("mime") != mime:
+        return None
+    return commons_image_url(image.get("url"), file) if not cancelled() else None
