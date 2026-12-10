@@ -38,7 +38,7 @@ const targetId="a".repeat(64);
 let answer=false,response={receiver:"Living Room",target_id:targetId,active:false},rotate=false;
 const window={confirm:text=>{prompts.push(text);return answer}};
 const post=async(path,body)=>{writes.push([path,body]);if(path==="/api/uploads/target"){if(rotate)csrf="replacement";return response}return{ok:true,message:"accepted"}};
-const showError=()=>{},waitCopy=()=>"",optimisticTransport=()=>{},rollbackTransport=()=>{},refresh=()=>{},$=()=>({textContent:""}),announceQueueMove=()=>{};
+const showError=()=>{},waitCopy=()=>"",optimisticTransport=()=>{},paintParkedSeek=()=>{},rollbackTransport=()=>{},refresh=()=>{},$=()=>({textContent:""}),announceQueueMove=()=>{};
 """
     scenario = r"""
 async function check(){

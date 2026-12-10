@@ -384,7 +384,8 @@ function trackPlayhead(s,local){
     // jump back; one that agrees within 1.5 s confirms it; other media, expiry or disagreement after it wins.
     const same=s.title===hold.title&&s.session_id===hold.session&&["PLAYING","PAUSED","BUFFERING"].includes(s.state);
     const agrees=same&&s.state===hold.state&&shown!==null&&Math.abs(next-shown)<=1.5;
-    if(same&&!agrees&&now<hold.until){paintedAt=-1;paintPlayhead();schedulePlayhead();return}
+    // #5480: a seek still waiting behind another control keeps its place past the window.
+    if(same&&!agrees&&(now<hold.until||(hold.parked&&pendingControls.has("seek:")))){paintedAt=-1;paintPlayhead();schedulePlayhead();return}
     playheadHold=null;
   }
   // Small corrections while playing glide over 600 ms instead of jumping (drift correction).
@@ -1500,6 +1501,15 @@ function rollbackTransport(){
   stopPlayhead();playhead=r.playhead;paintedAt=-1;paintPlayhead();schedulePlayhead();
   renderPlaybackToggle(r.playhead.s.state);monitorText("state",r.label);
 }
+function paintParkedSeek(value){
+  // #5480: a seek released while another control is in flight waits its turn, but the thumb still
+  // lands where the guest let go. The rollback keeps the truth from before the control in flight.
+  if(!playhead||!Number.isFinite(value)||value<0)return;const s=playhead.s;
+  if(s.state!=="PLAYING"&&s.state!=="PAUSED")return;
+  const d=Number(s.duration)||0;
+  playheadHold={state:s.state,title:s.title,session:s.session_id,until:performance.now()+4000,parked:true};
+  trackPlayhead({...s,position:d>0?Math.min(value,d):value,snapshot_age_ms:0},true);
+}
 function optimisticTransport(action,value){
   transportRollback=null;
   if(!playhead)return;const s=playhead.s;
@@ -2376,6 +2386,7 @@ async function act(action,value,extra={}){
     }
     pendingControls.delete(key);
     pendingControls.set(key,{action,value,extra});
+    if(action==="seek")paintParkedSeek(value);
     showError("errorDash","Control waiting; your latest change will be sent");
     return;
   }

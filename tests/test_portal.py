@@ -1991,7 +1991,7 @@ let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,
 let statusRequest=null;
 let release=null,refreshes=0;
 const refresh=()=>refreshes++;
-const optimisticTransport=()=>{},rollbackTransport=()=>{};let transportRollback=null;
+const optimisticTransport=()=>{},paintParkedSeek=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const post=async (url,body)=>{requests.push(body);return await new Promise(resolve=>{release=resolve})};
 """
     scenario = r"""
@@ -2322,7 +2322,7 @@ let busy=false,csrf="session",stalePage=false,rateDelayUntil=0,statusFailures=0,
 let statusRequest=null,refreshes=0,sequence=0,respond=null;
 const clientHeaders={},showError=(_id,value)=>messages.push(value),$=()=>({textContent:""});
 const refresh=()=>refreshes++;
-const optimisticTransport=()=>{},rollbackTransport=()=>{};let transportRollback=null;
+const optimisticTransport=()=>{},paintParkedSeek=()=>{},rollbackTransport=()=>{};let transportRollback=null;
 const setTimeout=(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence};
 const clearTimeout=id=>timers.delete(id);
 const fetch=(url,options)=>{

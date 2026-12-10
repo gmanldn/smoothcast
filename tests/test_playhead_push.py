@@ -308,7 +308,7 @@ def _optimistic_source() -> str:
 HARNESS = r"""
 const assert=require("node:assert/strict");
 let now=0,frames=[],cancelled=0,toggles=[];
-const editingControls=new Set(),document={hidden:false};
+const editingControls=new Set(),pendingControls=new Map(),document={hidden:false};
 let csrf="token",stalePage=false;
 const performance={now:()=>now};
 function setTimeout(fn){return 0}function clearTimeout(){}
@@ -397,6 +397,36 @@ stopPlayhead();assert.equal(cancelled,1);assert.equal(playheadRaf,0);
 trackPlayhead({...film,state:"PAUSED"});assert.equal(frames.length,0);
 trackPlayhead({...film,position:600});assert.equal(frames.length,0);
 """)
+
+
+def test_a_seek_parked_behind_a_command_in_flight_lands_at_once_and_stays_put():
+    """#5480: releasing the thumb while another control is in flight used to snap back."""
+    _node(r"""
+const film={title:"Film",session_id:"s",state:"PLAYING",position:10,duration:600,rate:1};
+trackPlayhead(film);
+optimisticTransport("seek",100);                    // first seek is in flight
+pendingControls.set("seek:",{action:"seek",value:500,extra:{}});
+paintParkedSeek(500);                               // second seek waits behind it
+assert.equal(shown(),500,"the parked seek lands where the guest let go");
+assert.equal(transportRollback.playhead.s.position,10,"the rollback keeps the truth before the command in flight");
+frame(500);
+assert.ok(Math.abs(shown()-500.5)<1e-6,"and keeps running from there");
+trackPlayhead({...film,position:100.6});            // the receiver confirms only the first seek
+assert.ok(Math.abs(shown()-500.5)<1e-6,"the first seek's confirmation never pulls the thumb back");
+now+=6000;trackPlayhead({...film,position:107});    // slow receiver: still parked after the hold window
+assert.ok(Math.abs(shown()-506.5)<1e-6,"a waiting seek keeps its place past the hold window");
+pendingControls.delete("seek:");                    // superseded (Stop) or lost: nothing left to wait for
+trackPlayhead({...film,position:107});
+assert.equal(shown(),107,"then the receiver is authoritative again");
+paintParkedSeek(-1);paintParkedSeek(NaN);
+assert.equal(shown(),107,"an invalid value paints nothing");
+""")
+
+
+def test_page_paints_a_parked_seek_before_it_waits():
+    script = portal._HTML
+    parked = script.split('pendingControls.set(key,{action,value,extra});', 1)[1].split("return;", 1)[0]
+    assert 'if(action==="seek")paintParkedSeek(value);' in parked
 
 
 def test_page_sends_seek_optimistically_and_releases_on_failure():
