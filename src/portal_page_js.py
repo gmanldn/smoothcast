@@ -74,11 +74,13 @@ async function post(path,body){
   // A missing action response must not indefinitely block every room control.
   const joining=path==="/api/login";
   const updating=path==="/api/update";
+  const updateSession=updating?csrf:null;
   const controller=joining||updating||["/api/action","/api/profile","/api/room/rename","/api/settings"].includes(path)?new AbortController():null;
   const deadline=controller?setTimeout(()=>controller.abort(),joining?5000:updating?20000:10000):null;
   try{
     const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},body:JSON.stringify(body),...(controller?{signal:controller.signal}:{})});
     const d=await r.json();
+    if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     if(!r.ok)throw Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY);
