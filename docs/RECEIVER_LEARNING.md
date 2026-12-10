@@ -11,7 +11,10 @@ subtitle, audio, security and session-ownership checks.
   FFprobe's `media.direct_ok`, the active audio/subtitle settings, playback
   speed, rotation and aspect constraints already permit it.
 - Two consecutive **confirmed rejected direct attempts** for the same receiver
-  and codec signature prefer HLS next time. An attempt is *rejected* only after
+  and codec signature prefer HLS next time **only while both failures are less
+  than 24 hours old**. Once either expires, the next otherwise-eligible new cast
+  may try direct again; this never interrupts playback or retries an active cast.
+  Expired failures remain in the bounded diagnostic history. An attempt is *rejected* only after
   the bounded receiver probe observes three consecutive `IDLE` statuses.
 - Three consecutive **confirmed accepted direct attempts** prefer direct play
   again. Only a matching title in actual receiver `PLAYING`/`PAUSED`
