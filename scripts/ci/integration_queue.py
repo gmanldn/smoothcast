@@ -799,6 +799,7 @@ def queued_numbers():
 # merge-tree operates only on immutable objects, so its local work can overlap.
 LOOKAHEAD_LIMIT = 3
 LOOKAHEAD_CACHE = 128
+LOOKAHEAD_SCAN_LIMIT = 12
 _lookahead_seen = {}
 
 
@@ -810,7 +811,7 @@ def preflight_waiting(numbers):
         return
     jobs = []
     # Bound observations too: a huge queue must not postpone the pending head.
-    for number in numbers[:LOOKAHEAD_CACHE]:
+    for number in numbers[:LOOKAHEAD_SCAN_LIMIT]:
         if len(jobs) >= LOOKAHEAD_LIMIT or pressure():
             break
         try:
