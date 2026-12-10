@@ -595,8 +595,33 @@ class HeadlessHost(SessionMixin):
     def _unload_local_video(self) -> None: pass
     def _show_nearest_preview(self, position: float) -> None: pass
     def _queue_preview(self, position: float, *, sparse: bool = False, fast: bool = False) -> None: pass
-    def _start_monitor(self, media_path, offset: float, chain) -> None: pass
-    def _stop_monitor(self, reset: bool = True) -> None: pass
+    def _start_monitor(self, media_path, offset: float, chain) -> None:
+        # The web Live pane is the screen and the speakers now (#5042): meter the
+        # loaded local media in the background so the room can show a real level
+        # instead of a fake one. Best-effort: a failure publishes ``levels: null``.
+        import live_levels
+
+        levels = getattr(self, "_live_levels", None)
+        if levels is None:
+            levels = self._live_levels = live_levels.Levels()
+        levels.start(media_path, chain, offset=offset,
+                     audio_track_index=self._meter_track_index())
+
+    def _meter_track_index(self) -> int:
+        """The loaded audio track, so the meter measures the sound being sent."""
+        state = getattr(getattr(self, "session", None), "state", None)
+        index = getattr(state, "audio_track_index", 0)
+        return index if type(index) is int and index >= 0 else 0
+
+    def _stop_monitor(self, reset: bool = True) -> None:
+        levels = getattr(self, "_live_levels", None)
+        if levels is None:
+            return
+        if reset:
+            self._live_levels = None
+            levels.stop()
+        else:
+            levels.pause()
     def _resume_monitor(self) -> None: pass
     def _select_queue_path(self, path: str | None) -> None: pass
     def _refresh_thumbnail_strip(self, *_args, **_kwargs) -> None: pass

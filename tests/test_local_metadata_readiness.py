@@ -70,3 +70,40 @@ def test_ready_shorter_source_clamps_resume_to_its_actual_duration(page):
     assert page.evaluate("video.currentTime") == pytest.approx(11.95)
     page.evaluate("deliver({readyState:4,duration:12,currentTime:6})")
     assert page.evaluate("video.currentTime") == 6
+
+
+@pytest.mark.parametrize("transition,expected", [
+    ("", "Press play in the local player to begin."),
+    ("wantsPlayback=false;note('Paused here')", "Paused here"),
+    ("state.paused=false;note('Playing here')", "Playing here"),
+    ("state.ended=true;note('Finished here')", "Finished here"),
+    ("epoch++;note('New source')", "New source"),
+    ("running=false;note('Stopped here')", "Stopped here"),
+    ("state.error={code:3};note('Decode failed')", "Decode failed"),
+])
+def test_delayed_play_rejection_respects_current_transport(browser, transition, expected):
+    context = browser.new_context(service_workers="block")
+    try:
+        page = context.new_page()
+        page.route("**/*", lambda route: route.abort())
+        page.set_content('<video></video><output></output>')
+        block = 'async function attachMedia(' + SCRIPT.split(
+            'async function attachMedia(', 1)[1].split('async function prepareLocal(', 1)[0]
+        page.add_script_tag(content='''
+const video=document.querySelector('video');
+let epoch=1,startAt=0,metadataReady=false,wantsPlayback=true,running=true;
+const state={paused:true,ended:false,error:null};
+for(const key of Object.keys(state))Object.defineProperty(video,key,{get:()=>state[key]});
+function localReady(){return running&&video.hasAttribute('src')&&!video.hidden}
+function localTransportLive(){return localReady()&&!video.ended&&!video.error}
+function syncControls(){}
+function note(text){document.querySelector('output').textContent=text}
+let rejectPlay;
+video.play=()=>new Promise((_,reject)=>{rejectPlay=reject});
+''' + block)
+        page.evaluate("window.pending=attachMedia('/synthetic',0,epoch);void 0")
+        page.evaluate(transition or "void 0")
+        page.evaluate("async()=>{rejectPlay(new DOMException('Rejected','AbortError'));await window.pending}")
+        assert page.locator('output').text_content() == expected
+    finally:
+        context.close()

@@ -350,6 +350,7 @@ class PyChromecastBackend:
         cast_info = cast.cast_info
         identifier = str(cast_info.uuid)
         admitted = False
+        registration_error = None
         with self._changed:
             if self._casts.get(identifier) is cast:
                 return identifier
@@ -360,8 +361,18 @@ class PyChromecastBackend:
                     None,
                 )
                 if endpoint_device is None:
-                    self._admit_locked(cast, cast_info, identifier)
-                    admitted = True
+                    try:
+                        self._admit_locked(cast, cast_info, identifier)
+                        admitted = True
+                    except Exception as exc:  # noqa: BLE001 - roll back partial third-party registration
+                        registration_error = exc
+                        for table in (self._casts, self._devices, self._media_listeners,
+                                      self._cast_status_listeners, self._connection_listeners,
+                                      self._status, self._connection_state, self._subscribers):
+                            table.pop(identifier, None)
+                        self._awaiting_media_status.discard(identifier)
+                        self._status_refreshing.discard(identifier)
+                        self._changed.notify_all()
                 else:
                     identifier = endpoint_device.uuid
 
@@ -380,6 +391,8 @@ class PyChromecastBackend:
             cast.disconnect(timeout=1)
         except Exception:  # noqa: BLE001 - best-effort disconnect of rejected connection
             error_log.log("Disconnect of rejected Cast connection failed", exc_info=True, code="cast.backend_cleanup_failed")
+        if registration_error is not None:
+            raise registration_error
         return identifier
 
     def _admit_locked(self, cast: Any, cast_info: Any, identifier: str) -> None:
