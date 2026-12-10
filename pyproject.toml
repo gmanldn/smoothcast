@@ -599,6 +599,7 @@ py-modules = [
     "torrent_frontier",
     "track_choices",
     "tracker_book",
+    "transfer_forecast",
     "transfer_gate",
     "transfer_metrics",
     "transfer_progress",
