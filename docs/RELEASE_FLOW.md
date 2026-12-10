@@ -204,9 +204,9 @@ distinct. Automatic buffer-protected activation follows the proven-continuity
 contract in [update architecture](UPDATE_ARCHITECTURE.md); the strict hosted
 release gate does not supersede #3829 for installed develop updates.
 
-## Release freeze and incremental test evidence (9 December 2026)
+## Release freeze and incremental test evidence (historical, superseded)
 
-#4787 restricts integration until exact 2.7.0 is qualified and promoted to test. Finish the immutable admitted run; fix evidenced mandatory defects only; reconcile pending PRs; then allocate the owner-authorised version-only MINOR under #3756 and qualify that exact candidate. Do not automatically publish main or tags.
+The owner lifted the #4787 integration freeze after the 2.7.0 release. The former sequencing instruction below is retained only as historical context; it no longer restricts backlog selection or integration. Strict exact-SHA qualification, coordinator-only version allocation, and owner-controlled `main` promotion and publication remain in force. Never publish tags automatically.
 
 Local `batch_certify.py` and `result_cache.py` reuse proven passing files using transitive dependency and execution-context fingerprints. #4935 adds actual collection/phase and JUnit evidence, allowing fully passing siblings of a red batch to be checkpointed. This is local incremental evidence, not a hosted strict qualification receipt. Complete hosted input-equivalence, trusted case receipts and measured reuse remain #4790 follow-up. Never turn a prior pass into a fresh exact-SHA result.
 

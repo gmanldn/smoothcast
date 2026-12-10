@@ -7,7 +7,7 @@ Ticket source is submitted in a private `sc/issue-N-*` branch and PR to
 merges. The cheap per-push checks are not the full hosted qualification:
 `qualify-test.yml` serially runs full regressions, Verify and browser journeys
 against an immutable exact SHA; CI alone advances `test`. Owner-only main.
-See [release flow](RELEASE_FLOW.md) and #4787 for the 2.7 freeze.
+See [release flow](RELEASE_FLOW.md) for strict exact-SHA qualification. The owner has lifted the #4787 release freeze; normal backlog prioritization applies.
 
 ```sh
 python3 -m compileall -q src scripts setup tests
