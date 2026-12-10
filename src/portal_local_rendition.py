@@ -38,6 +38,20 @@ def storage_exhaustion(exc: BaseException) -> bool:
     return getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1))
 
 
+def route_args(route, kind) -> list[str]:
+    """Explicit stream mapping for one trusted route, or ``ValueError``.
+
+    A lossless copy keeps every selected packet; anything else re-encodes the
+    same chosen streams. Both paths share this one validation, so a route can
+    never be accepted by one caller and rejected by another (#5030).
+    """
+    if not isinstance(route, portal_local_route.Route) or kind not in {"audio", "video"}:
+        raise ValueError("invalid local rendition route")
+    if route.mode == "remux":
+        return portal_local_route.copy_args(route, kind)
+    return portal_local_route.select_args(route, kind)
+
+
 def rendition_key(content_sha256: str, kind: str, *, route=None) -> str:
     """Stable key for already verified full-content digest, not a sampled hash."""
     if (not isinstance(content_sha256, str) or len(content_sha256) != 64
@@ -46,8 +60,10 @@ def rendition_key(content_sha256: str, kind: str, *, route=None) -> str:
         raise ValueError("invalid rendition identity")
     profile = PROFILE
     if route is not None:
-        portal_local_route.copy_args(route, kind)
-        profile = f"local-remux-mp4-v1:{route.video_index}:{route.audio_index}"
+        route_args(route, kind)
+        profile = (f"local-remux-mp4-v1:{route.video_index}:{route.audio_index}"
+                   if route.mode == "remux" else
+                   f"local-transcode-mp4-v1:{route.video_index}:{route.audio_index}")
     return hashlib.sha256(f"{profile}:{kind}:{content_sha256}".encode("ascii")).hexdigest()
 
 
@@ -61,15 +77,18 @@ def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int, 
             "-protocol_whitelist", "file", "-format_whitelist", DEMUXERS,
             "-threads", "2", "-i", "file:" + str(source),
             "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn"]
-    if route is not None:
-        args += portal_local_route.copy_args(route, kind)
-    elif kind == "video":
-        args += ["-map", "0:V:0", "-map", "0:a:0?", "-c:v", "libx264",
-                 "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                 "-vf", portal_media.BROWSER_VIDEO_SCALE, "-threads", "2",
-                 "-c:a", "aac", "-ac", "2", "-b:a", "160k"]
+    if route is None:
+        args += (["-map", "0:V:0", "-map", "0:a:0?"] if kind == "video"
+                 else ["-vn", "-map", "0:a:0"])
     else:
-        args += ["-vn", "-map", "0:a:0", "-c:a", "aac", "-ac", "2", "-b:a", "192k"]
+        args += route_args(route, kind)
+    if route is None or route.mode == "transcode":
+        if kind == "video":
+            args += ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                     "-vf", portal_media.BROWSER_VIDEO_SCALE, "-threads", "2",
+                     "-c:a", "aac", "-ac", "2", "-b:a", "160k"]
+        else:
+            args += ["-c:a", "aac", "-ac", "2", "-b:a", "192k"]
     return args + ["-fs", str(max_bytes), "-movflags", "+faststart", "-f", "mp4", str(target)]
 
 
@@ -136,7 +155,7 @@ def prepare(source: Path, directory: Path, kind: str, expected_generation: str, 
             or not 0 < timeout <= MAX_SECONDS):
         raise ValueError("invalid preparation arguments")
     if route is not None:
-        portal_local_route.copy_args(route, kind)
+        route_args(route, kind)
     if cancelled() or _generation(source) != expected_generation:
         raise portal_media.MediaError(409, "Local media changed before preparation")
     ffmpeg = portal_media.ffmpeg_path()

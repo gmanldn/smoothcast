@@ -57,6 +57,54 @@ def _audio_codec(row):
             and 1 <= row["channels"] <= 2 else None)
 
 
+def _pairs(facts, kind, video_index, audio_index):
+    """Selected (video, audio) stream rows, or None when the evidence is unusable."""
+    if not isinstance(facts, dict) or not isinstance(facts.get("streams"), list):
+        return None
+    rows = facts["streams"]
+    if not 1 <= len(rows) <= 128 or any(not isinstance(row, dict)
+            or not isinstance(row.get("disposition", {}), dict) for row in rows):
+        return None
+    indices = [_index(row) for row in rows]
+    if None in indices or len(set(indices)) != len(indices):
+        return None
+    video = _selected(rows, "video", video_index) if kind == "video" else None
+    audio = _selected(rows, "audio", audio_index)
+    if kind == "video" and video is None:
+        return None
+    if audio is None and (kind == "audio" or audio_index is not None
+                          or any(row.get("codec_type") == "audio" for row in rows)):
+        return None
+    return video, audio
+
+
+def profile_mime(facts, kind, *, video_index=None, audio_index=None):
+    """The exact MIME+codec string a lossless copy of these tracks would produce.
+
+    ``None`` means at least one selected stream cannot be copied into the
+    prepared browser profile, so no lossless result may be claimed (#5030).
+    """
+    if kind not in {"audio", "video"}:
+        raise ValueError("unknown local media kind")
+    pair = _pairs(facts, kind, video_index, audio_index)
+    if pair is None:
+        return None
+    video, audio = pair
+    codecs = []
+    if video is not None:
+        codec = _video_codec(video)
+        if codec is None:
+            return None
+        codecs.append(codec)
+    if audio is not None:
+        codec = _audio_codec(audio)
+        if codec is None:
+            return None
+        codecs.append(codec)
+    return (("video/mp4" if kind == "video" else "audio/mp4")
+            + '; codecs="' + ", ".join(codecs) + '"')
+
+
 def choose(facts, kind, *, supported=(), native_confirmed=False,
            video_index=None, audio_index=None, transcode_available=True):
     """Choose direct, remux, transcode or unavailable, without file I/O.
@@ -77,38 +125,36 @@ def choose(facts, kind, *, supported=(), native_confirmed=False,
         return Route("direct")
     fallback = Route("transcode" if transcode_available is True else "unavailable",
                      video_index, audio_index)
-    if not isinstance(facts, dict) or not isinstance(facts.get("streams"), list):
+    mime = profile_mime(facts, kind, video_index=video_index, audio_index=audio_index)
+    if (mime is None or not isinstance(supported, (tuple, list, set, frozenset))
+            or mime not in supported):
         return fallback
-    rows = facts["streams"]
-    if not 1 <= len(rows) <= 128 or any(not isinstance(row, dict)
-            or not isinstance(row.get("disposition", {}), dict) for row in rows):
-        return fallback
-    indices = [_index(row) for row in rows]
-    if None in indices or len(set(indices)) != len(indices):
-        return fallback
-    video = _selected(rows, "video", video_index) if kind == "video" else None
-    audio = _selected(rows, "audio", audio_index)
-    if kind == "video" and video is None:
-        return fallback
-    if audio is None and (kind == "audio" or audio_index is not None
-                          or any(row.get("codec_type") == "audio" for row in rows)):
-        return fallback
-    codecs = []
-    if video is not None:
-        codec = _video_codec(video)
-        if codec is None:
-            return fallback
-        codecs.append(codec)
-    if audio is not None:
-        codec = _audio_codec(audio)
-        if codec is None:
-            return fallback
-        codecs.append(codec)
-    mime = ("video/mp4" if kind == "video" else "audio/mp4") + '; codecs="' + ", ".join(codecs) + '"'
-    if not isinstance(supported, (tuple, list, set, frozenset)) or mime not in supported:
-        return fallback
+    video, audio = _pairs(facts, kind, video_index, audio_index)
     return Route("remux", _index(video) if video is not None else None,
                  _index(audio) if audio is not None else None, mime)
+
+
+def select_args(route, kind):
+    """Explicit selected-stream mapping when the result must be re-encoded.
+
+    The copy path keeps every selected packet; this path keeps the same chosen
+    streams while a bounded transcode makes them playable locally (#5030).
+    """
+    if not isinstance(route, Route) or route.mode != "transcode" or kind not in {"audio", "video"}:
+        raise ValueError("invalid transcode route")
+    video, audio = route.video_index, route.audio_index
+    for index in (video, audio):
+        if index is not None and (type(index) is not int or not 0 <= index <= 65535):
+            raise ValueError("invalid transcode stream index")
+    if ((kind == "audio" and (video is not None or audio is None))
+            or (kind == "video" and video is None)
+            or (video is not None and video == audio)):
+        raise ValueError("invalid transcode stream selection")
+    args = []
+    for index in (video, audio):
+        if index is not None:
+            args += ["-map", f"0:{index}" + ("?" if index == audio else "")]
+    return args
 
 
 def copy_args(route, kind):
