@@ -172,6 +172,7 @@ class TransferServer:
                 if entry is None:
                     return self._fail(404)  # unknown job, wrong token and expiry are indistinguishable
                 path, size = entry
+                job, token = match.group(1), match.group(2)
                 start = 0
                 requested = self.headers.get("Range")
                 if requested is not None:
@@ -195,9 +196,11 @@ class TransferServer:
                         self.send_header("Connection", "close")
                         self.end_headers()
                         remaining = size - start
-                        while remaining > 0:
+                        while remaining > 0 and outer._ticket_current(job, token):
                             chunk = stream.read(min(SEND_CHUNK, remaining))
                             if not chunk or not outer._pacer.admit(len(chunk), outer._closing.wait):
+                                break
+                            if not outer._ticket_current(job, token):
                                 break
                             self.wfile.write(chunk)
                             with outer._lock:
@@ -243,6 +246,16 @@ class TransferServer:
     def revoke(self, job: str) -> None:
         with self._lock:
             self._tickets.pop(job, None)
+
+    def _ticket_current(self, job: str, token: str) -> bool:
+        """Fence an admitted sender after explicit revocation or replacement.
+
+        Expiry remains an admission rule: a large legitimate transfer may
+        outlive its ticket's original admission window.
+        """
+        with self._lock:
+            entry = self._tickets.get(job)
+            return entry is not None and hmac.compare_digest(entry[0], token)
 
     def _lookup(self, job: str, token: str) -> tuple[Path, int] | None:
         with self._lock:
