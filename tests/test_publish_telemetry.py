@@ -188,16 +188,49 @@ def test_invalid_remote_blob_never_written(size, content):
     assert len(calls) == 2
 
 
+def _helper(monkeypatch, code):
+    import sys
+    monkeypatch.setattr(telemetry, "API_COMMAND", [sys.executable, "-c", code])
+
+
 def test_api_sends_large_request_via_stdin(monkeypatch):
-    from types import SimpleNamespace
+    _helper(monkeypatch, "import sys;d=sys.stdin.buffer.read();sys.stdout.buffer.write(b'ok%d'%len(d))")
+    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok200000"
 
-    def run(args, **kwargs):
-        assert args == ["gh", "api", "--input", "-"]
-        assert kwargs["input"] == b"x" * 200_000
-        return SimpleNamespace(returncode=0, stdout=b"ok")
 
-    monkeypatch.setattr(telemetry.subprocess, "run", run)
-    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok"
+def test_api_bounds_noisy_stdout_while_collecting(monkeypatch):
+    import time
+    _helper(monkeypatch, "import sys\nwhile 1:\n sys.stdout.buffer.write(b'x'*65536);sys.stdout.flush()")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    start = time.monotonic()
+    with pytest.raises(RuntimeError, match="private telemetry transport failed"):
+        telemetry.api()
+    assert time.monotonic() - start < 10
+
+
+def test_api_bounds_noisy_stderr_without_exposing_it(monkeypatch):
+    _helper(monkeypatch, "import sys\nwhile 1:\n sys.stderr.buffer.write(b'SECRET'*10000);sys.stderr.flush()")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    with pytest.raises(RuntimeError) as caught:
+        telemetry.api()
+    assert "SECRET" not in str(caught.value)
+
+
+def test_api_times_out_stuck_helper_and_reports_failure_generically(monkeypatch):
+    _helper(monkeypatch, "import time;time.sleep(60)")
+    with pytest.raises(RuntimeError, match="private telemetry transport failed"):
+        telemetry.api(timeout=0.3)
+
+
+def test_api_rejects_oversized_result_after_exit_and_nonzero_exit(monkeypatch):
+    _helper(monkeypatch, "import sys;sys.stdout.write('x'*5000)")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    with pytest.raises(RuntimeError):
+        telemetry.api()
+    _helper(monkeypatch, "import sys;sys.stderr.write('boom');sys.exit(3)")
+    with pytest.raises(RuntimeError) as caught:
+        telemetry.api()
+    assert "boom" not in str(caught.value)
 
 
 def test_attempt_cooldown_persists_and_recovers_from_clock_reset(tmp_path):
