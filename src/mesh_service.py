@@ -26,6 +26,7 @@ import threading
 import time
 from typing import Any
 
+import castctl
 import error_log
 import mesh_beacon as mb
 import mesh_acquisition_activity
@@ -295,7 +296,10 @@ class MeshService:
 
         def work(scope: task_runtime.Scope) -> mv.ProbeOutcome:
             try:
-                result = mv.connect_probe(*item.probe) if item.probe is not None else None
+                if item.kind == "cast" and item.probe is not None and castctl.passive_reachable(*item.probe):
+                    result = (True, None, "")
+                else:
+                    result = mv.connect_probe(*item.probe) if item.probe is not None else None
             except Exception:  # noqa: BLE001 - unexpected failure is not reachability evidence
                 error_log.log_throttled("Mesh probe failed", "Mesh probe failed", code="network.mesh_cleanup_failed")
                 return None
