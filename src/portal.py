@@ -1831,6 +1831,17 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
                 body = self._body()
                 token = self._cookie_token() or ""
+                storage_only = body.get("storage_only", False)
+                digest = body.get("expected_sha256")
+                if (type(storage_only) is not bool
+                        or (not storage_only and "expected_sha256" in body)
+                        or (storage_only and (any(field in body for field in
+                            ("queue", "cast_target", "fingerprint"))
+                            or not isinstance(digest, str)
+                            or not re.fullmatch(r"[0-9a-f]{64}", digest)))):
+                    raise PortalRequestError(400, "Invalid storage-only upload intent or checksum")
+                if storage_only and not self.server.session_key_active(self.server._session_key(token)):
+                    return self._error(403, guest_messages.ACCESS_REMOVED)
                 queue_only = bool(body.get("queue", True))
                 cast_target = body.get("cast_target")
                 if cast_target is not None and not queue_only:
@@ -1841,18 +1852,20 @@ class _Handler(BaseHTTPRequestHandler):
                     })
                     if target.get("target_id") != cast_target:
                         raise PortalRequestError(409, "Casting target changed. Confirm the current receiver again.")
-                existing = portal_upload_reuse.reuse_existing(
-                    self.server, token, body, queue_only=queue_only,
-                    cast_target=cast_target if not queue_only else None,
-                    client=self.client_address[0])
-                if existing is not None:
-                    return self._send(200, {"ok": True, **existing})
+                if not storage_only:
+                    existing = portal_upload_reuse.reuse_existing(
+                        self.server, token, body, queue_only=queue_only,
+                        cast_target=cast_target if not queue_only else None,
+                        client=self.client_address[0])
+                    if existing is not None:
+                        return self._send(200, {"ok": True, **existing})
                 bi, bt = body.get("batch_index"), body.get("batch_total")
                 batch = (bi, bt) if type(bi) is int and type(bt) is int else None
                 created = self.server.uploads.create(
                     token, body.get("name"), body.get("size"),
                     self.client_address[0], queue_only=queue_only, cast_target=cast_target if not queue_only else None,
-                    batch=batch, supersede_pending=bool(cast_target and not queue_only))
+                    batch=batch, supersede_pending=bool(cast_target and not queue_only),
+                    storage_only=storage_only, expected_sha256=digest)
                 key = self.server._session_key(token)
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})
@@ -1873,6 +1886,34 @@ class _Handler(BaseHTTPRequestHandler):
                 if self.server.uploads is None:
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
                 body = self._body()
+                storage_only = body.get("storage_only", False)
+                if (type(storage_only) is not bool
+                        or (storage_only and any(field in body for field in
+                            ("queue", "cast_target", "fingerprint", "expected_sha256")))):
+                    raise PortalRequestError(400, "Invalid storage-only completion intent")
+                if storage_only:
+                    token = self._cookie_token() or ""
+                    key = self.server._session_key(token)
+                    if not self.server.session_key_active(key):
+                        return self._error(403, guest_messages.ACCESS_REMOVED)
+                    media_path, _, dispatch = self.server.uploads.finalize(
+                        token, upload_id, storage_only=True)
+                    if dispatch:
+                        raise PortalRequestError(503, "Storage-only upload cannot dispatch")
+                    if not self.server.session_key_active(key):
+                        self.server.uploads.revoke_owner_keys({key})
+                        return self._error(403, guest_messages.ACCESS_REMOVED)
+                    receipt = self.server.uploads.status(token, upload_id)
+                    if (receipt.get("storage_only") is not True
+                            or receipt.get("complete") is not True
+                            or receipt.get("receipt_saved") is not True
+                            or receipt.get("dispatch_state") != "stored"):
+                        raise PortalRequestError(503, "Storage receipt is not committed")
+                    portal_pool.note_finished(self.server, upload_id, complete=True)
+                    upload_probe.for_server(self.server).warm(media_path)
+                    return self._send(202, {"ok": True, "storage_only": True,
+                                            "receipt_saved": True, "dispatch_state": "stored",
+                                            "message": "Media stored and verified."})
                 try:
                     default_queue = self.server.uploads.is_queue_only(
                         self._cookie_token() or "", upload_id)

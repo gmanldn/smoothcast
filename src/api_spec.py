@@ -154,7 +154,7 @@ PATHS: dict[str, dict] = {
         "put": _op("Send one chunk (Content-Range)", params=[_p("id", "path")], csrf=True, tag="uploads"),
         "delete": _op("Cancel an upload", params=[_p("id", "path")], csrf=True, tag="uploads")},
     "/api/uploads/{id}/complete": {"post": _op(
-        "Finish an upload and queue it", params=[_p("id", "path")], csrf=True, tag="uploads")},
+        "Finish an upload using its reserved delivery intent (storage_only: true for storage without playback)", params=[_p("id", "path")], csrf=True, tag="uploads")},
     "/api/screens": {"get": _op("List browser screens", tag="screens"),
                      "post": _op("Register this browser as a screen or speaker", csrf=True,
                                  tag="screens")},
@@ -369,6 +369,9 @@ SCHEMAS = {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
         "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"},
+        "storage_only": {"type": "boolean", "description": "Store without queue or cast; omit queue, cast_target and fingerprint."},
+        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                            "description": "Full file digest required for storage_only."},
         # Browser v3 sampled fingerprint: when the requester's own verified copy
         # is already stored, the host casts/queues it and answers 200
         # {existing: id} instead of 201 with a new upload (#4014).
