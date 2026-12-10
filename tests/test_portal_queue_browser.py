@@ -647,7 +647,7 @@ def test_panes_are_isolated_at_every_width_and_nested_anchors_clear_navigation(w
                     # must actually be visible, not merely present in the DOM.
                     essentials = {
                         "homePanel": ("homeHeading", "playback", "title", "receiver"),
-                        "queuePanel": ("queueHeading", "queue", "clearQueue"),
+                        "queuePanel": ("queueAddToolbar", "queue", "clearQueue"),
                         "findPanel": ("findHeading", "findInput", "findSubmit"),
                         "mediaPanel": ("mediaHeading", "mediaSearch", "mediaTabVideo"),
                         "meshPanel": ("meshTitle", "localLiveHeading"),

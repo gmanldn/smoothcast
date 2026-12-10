@@ -193,7 +193,13 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open && !document.querySelector('#linkAcquisition').open,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
-                    headingBold: Number(getComputedStyle(document.querySelector('#queueHeading')).fontWeight)>=800,
+                    headingCompact: (() => {
+                      const heading = document.querySelector('#queueHeading');
+                      const rect = heading.getBoundingClientRect();
+                      return getComputedStyle(heading).position === 'absolute' &&
+                        rect.width <= 1 && rect.height <= 1 && heading.nextElementSibling === queue;
+                    })(),
+                    countInToolbar: toolbar.contains(document.querySelector('#queueCount')),
                     usable: links.every(a => {
                       const r = a.getBoundingClientRect();
                       return r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
@@ -203,9 +209,15 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "helpClosed": True,
-                                  "idleReviewHidden": True, "headingBold": True, "usable": True, "ids": [
+                                  "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
+                                  "usable": True, "ids": [
                                       "openUploadEntry", "queueAddNext", "openLinkAcquisition",
                                       "openFindEntry", "queueShareFolder"]}, layout
+                # Keyboard entry retains the named heading and a visible queue focus ring.
+                ann.page.keyboard.press("Tab")
+                ann.page.locator("#queueHeading").focus()
+                expect(ann.page.locator("#queueHeading")).to_be_focused()
+                assert ann.page.locator("#queue").evaluate("(el) => getComputedStyle(el).outlineStyle") == "solid"
                 # Positive and negative visibility controls: the music-folder route
                 # must be reachable by keyboard, then disappear again on closure.
                 folder = ann.page.locator("#musicFolderPick")

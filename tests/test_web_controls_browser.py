@@ -234,8 +234,11 @@ def test_queue_has_visible_order_and_compact_header(room, size):
         assert rows.locator(".queue-position").all_text_contents() == ["01", "02", "03"]
         assert rows.nth(0).get_attribute("aria-posinset") == "1"
         assert rows.nth(1).get_attribute("aria-posinset") == "2"
-        assert g.page.locator("#queueHeading").inner_text() == "Up Next"
-        assert g.page.locator("#queueHeading").is_visible()
+        assert g.page.locator("#queueHeading").text_content() == "Queue"
+        assert g.page.locator("#queueHeading").evaluate(
+            "(el) => getComputedStyle(el).position === 'absolute' && el.offsetHeight <= 1"
+        )
+        assert g.page.locator("#queueAddToolbar #queueCount").count() == 1
         assert g.page.locator("#queue").evaluate(
             "(e) => !!(e.compareDocumentPosition(document.getElementById('selectVisibleQueue')) & 4)"
         )
