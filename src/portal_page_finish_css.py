@@ -2,8 +2,6 @@
 
 # Owner queue and update refinement (#4167); preserve pinned transfer rows.
 CSS = """
-#queuePanel #queueHeading{color:var(--accent);font-size:1.1rem;margin:0}
-#queuePanel #queueHeading:focus:not(:focus-visible){outline:none}
 #queuePanel #queue{gap:var(--sc-space-xs);border:0;margin:var(--sc-space-sm) 0}
 #queuePanel #queue>.queue-item,#queuePanel #queue>.queue-item:first-child,#queuePanel #queue>.queue-item:last-child{border:var(--hair);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-md);background:var(--input)}
 #queuePanel #queue>.queue-item[aria-current="true"],#queuePanel #queue>.queue-item.now{border-color:var(--accent);border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--input))}
@@ -19,8 +17,10 @@ CSS = """
 @container queue-pane (min-width:820px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr) auto}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{max-width:26rem}}
 @container queue-pane (max-width:819px){#queuePanel #queue>.queue-item:not(.pinned){grid-template-columns:minmax(0,1fr)}#queuePanel #queue>.queue-item:not(.pinned) .queue-actions{justify-content:flex-start;padding-left:0}}
 
-#queuePanel .room-heading{margin-bottom:0}
+#queuePanel .queue-add-meta{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sc-space-xs);min-width:0}
 #queuePanel #queueCount{font-size:.82rem;font-weight:650;font-variant-numeric:tabular-nums}
+#queuePanel #queueCount:empty{display:none}
+#queuePanel #queueHeading:focus-visible + #queue{outline:3px solid var(--focus);outline-offset:2px}
 #queuePanel [data-queue-id]>div:first-child{grid-template-columns:44px 2.4rem minmax(0,1fr);column-gap:6px}
 #queuePanel [data-queue-id]>div:first-child>strong,#queuePanel [data-queue-id]>div:first-child>.muted,#queuePanel [data-queue-id]>div:first-child>.chip{grid-column:3}
 #queuePanel [data-queue-id] .queue-position{grid-column:2;grid-row:1/3;align-self:center;justify-self:center;margin:0;padding:2px 3px;background:none;font-weight:650;font-size:.8rem}
@@ -54,7 +54,7 @@ header.app-bar::after{display:none}
 #dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),inset 0 0 14px color-mix(in srgb,var(--nav-active) 26%,transparent),0 0 5px var(--nav-active),0 0 15px color-mix(in srgb,var(--nav-active) 72%,transparent)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
 #dashboard>section:not(#homePanel){background:var(--card);border-color:var(--line)}
-#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2,#queuePanel #queueHeading{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--text)}
+#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--text)}
 #dashboard #homePanel #playback .room-heading h2{font-size:1rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;color:var(--text)}
 #dashboard #homePanel #playback #quickCastHeading,#dashboard section h3{font-size:1.05rem;font-weight:750;color:var(--text)}
 #dashboard>section section,#dashboard .room-card,#dashboard .home-action,#dashboard .glance-tile,#dashboard .queue-item{box-shadow:none}
@@ -119,7 +119,6 @@ CSS += r"""
 
 # Adaptive detailed queue: one main transfer surface, no extra polling.
 CSS += r"""
-#queuePanel #queueHeading{font-size:1.25rem;color:var(--text);font-weight:800}
 #queuePanel #queue>.queue-item{min-width:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
 #queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
 #queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:grid;grid-template-rows:0fr;opacity:0;visibility:hidden;transition:grid-template-rows .18s ease,opacity .18s ease,visibility 0s linear .18s}
@@ -256,8 +255,6 @@ CSS += r"""
 #queuePanel #uploadCard[data-review="active"]>#uploadSelectionSummary{font-weight:650;color:var(--text)}
 #queuePanel #uploadCard[data-review="active"]>.toggle{align-self:center}
 #queuePanel #uploadCard>.toggle .field-hint{font-weight:400}
-#queuePanel #queueHeading{font-size:clamp(1.45rem,2vw,1.8rem);font-weight:850;letter-spacing:-.035em;color:var(--text)}
-#queuePanel .room-heading:has(#queueHeading){padding:var(--sc-space-sm) 0;border-bottom:var(--hair);margin-bottom:var(--sc-space-sm)}
 #queuePanel #queue{min-width:0}
 #queuePanel #linkAcquisition[open] #linkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center}
 #queuePanel #linkForm>label[for="linkInput"]{grid-column:1/-1;margin:0}
