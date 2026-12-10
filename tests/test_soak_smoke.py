@@ -16,6 +16,16 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import soak
 
 
+def _child_test_env():
+    """Keep the isolated HOME while preserving this interpreter's test imports."""
+    env = os.environ.copy()
+    required = [str(ROOT / "src"), str(ROOT / "scripts"), str(Path(__file__).resolve().parent),
+                str(Path(pytest.__file__).resolve().parent.parent)]
+    env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(
+        [*required, *(env.get("PYTHONPATH", "").split(os.pathsep))]))
+    return env
+
+
 def make(threads=2, fds=10, rss=40_000, maps=None, n=12):
     base = {"sessions": 31, "participants": 31, "dormant": 0, "votes": 4, "events": 200,
             "command_cache": 2, "attempts": 1, "lockouts": 0, "limiter": 100, "screens": 0,
@@ -149,7 +159,7 @@ def test_smoke_runtime_teardown(mode):
     # Keep the same fresh-process measurement boundary as the real soak.
     completed = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), "--teardown", mode],
-        cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
+        cwd=ROOT, env=_child_test_env(), capture_output=True, text=True, timeout=10, check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
@@ -161,7 +171,7 @@ def test_a_150_cycle_soak_passes_quickly_and_writes_a_report(tmp_path):
     # Keep the original 40-second bound; no retries or leak tolerances.
     completed = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), str(report_path)],
-        cwd=ROOT, capture_output=True, text=True, timeout=40, check=False,
+        cwd=ROOT, env=_child_test_env(), capture_output=True, text=True, timeout=40, check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert time.monotonic() - started < 40, "smoke budget is ~20 s on a normal machine"
