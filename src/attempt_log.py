@@ -25,6 +25,8 @@ _HEADER = re.compile(
 # Keys may carry a prefix (access_token, client_secret); values may be quoted.
 _TOKEN = re.compile(
     r"""(?i)\b(\w*(?:token|csrf|secret|password)|pin|authorization|cookie)(=|:)\s*(?:"[^"]*"|'[^']*'|\S+)""")
+# URLs carry hosts, media names and query secrets; keep only that one was present (#5145).
+_URL = re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""")
 _PATH = re.compile(r"(?:(?<=\s)|^|(?<=[=\"']))/(?:[^\s\"':]+/)*[^\s\"':]+")
 # Quoted Windows paths may contain spaces and JSON-escaped separators.
 _WIN_QUOTED = re.compile(r"""(["'])(?:[A-Za-z]:[\\/]+|\\{2,})[^"'\r\n]+\1""")
@@ -35,6 +37,7 @@ def redact(text: str) -> str:
     """Remove secrets and filesystem paths (media names can identify people)."""
     text = _HEADER.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
     text = _TOKEN.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
+    text = _URL.sub("<url>", text)
     text = _WIN_QUOTED.sub(lambda m: m.group(1) + "<path>" + m.group(1), text)
     text = _WIN.sub("<path>", text)
     return _PATH.sub("<path>", text)

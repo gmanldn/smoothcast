@@ -580,6 +580,40 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed to keep using SmoothCast on this computer.
   2. Run the LAN listener setup so other devices can reach the usual node port.
 
+<a id="errors-portal-external-none"></a>
+## `portal.external_none`
+
+- Severity: info; retryable: yes
+- Message: Nothing from another app is playing now.
+- Try:
+  1. Start the cast, then try again.
+
+<a id="errors-portal-external-lookup-off"></a>
+## `portal.external_lookup_off`
+
+- Severity: info; retryable: no
+- Message: Title lookup is switched off in Settings, so SmoothCast cannot search for this.
+- Try:
+  1. Turn on title lookup in Settings.
+  2. Search again.
+
+<a id="errors-portal-external-changed"></a>
+## `portal.external_changed`
+
+- Severity: info; retryable: yes
+- Message: What is playing changed. Search again.
+- Try:
+  1. Type the title again.
+
+<a id="errors-portal-external-no-match"></a>
+## `portal.external_no_match`
+
+- Severity: info; retryable: yes
+- Message: No film or show found with that name. Check the spelling, or add the year.
+- Try:
+  1. Check the spelling.
+  2. Add the year, for example Field of Dreams 1989.
+
 <a id="errors-portal-sender-session-required"></a>
 ## `portal.sender_session_required`
 

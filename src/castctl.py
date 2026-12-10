@@ -335,6 +335,13 @@ class CattBackend:
             self._verified_hosts[device] = (host, now)
         return host
 
+    def observe_discovered(self, host: str, timeout: float = 8) -> ReceiverInfo | None:
+        """Background observation uses only the shared read-only mirror."""
+        target = _private_ipv4(host)
+        if target is None or timeout < 0.5:
+            return None
+        return self._mirror.info(target, min(timeout, 4.0))
+
     def passive_reachable(self, host: str, port: int) -> bool:
         """Read existing compatibility status evidence, without network I/O."""
         return port == 8009 and self._mirror.passive_reachable(host)
@@ -784,6 +791,14 @@ def configure_backend(name: str | None = None) -> None:
         use_pychromecast_backend()
     else:
         raise ValueError("SMOOTHCAST_CAST_BACKEND must be 'catt' or 'pychromecast'")
+
+
+def observe_discovered(host: str, timeout: float = 8) -> ReceiverInfo | None:
+    """Read discovered receiver status without compatibility helper fallback."""
+    reader = getattr(_backend, "observe_discovered", None)
+    if callable(reader):
+        return reader(host, timeout=timeout)
+    return _backend.info(host, timeout=timeout)
 
 
 def passive_reachable(host: str, port: int) -> bool:
