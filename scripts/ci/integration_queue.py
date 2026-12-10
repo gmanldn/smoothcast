@@ -800,20 +800,32 @@ def queued_numbers():
 LOOKAHEAD_LIMIT = 3
 LOOKAHEAD_CACHE = 128
 LOOKAHEAD_SCAN_LIMIT = 12
+LOOKAHEAD_COOLDOWN = 30.0
 _lookahead_seen = {}
+_lookahead_observed = {}
 
 
 def preflight_waiting(numbers):
     """Expose conflicts earlier, without consuming a PATCH or qualifying a tree."""
+    if not numbers or pressure():
+        return
+    now = time.monotonic()
+    due = [n for n in numbers[:LOOKAHEAD_SCAN_LIMIT]
+           if now - _lookahead_observed.get(n, float("-inf")) >= LOOKAHEAD_COOLDOWN]
+    if not due:
+        return
     try:
         base = remote_base()
     except (Refused, OSError, subprocess.SubprocessError):
         return
     jobs = []
     # Bound observations too: a huge queue must not postpone the pending head.
-    for number in numbers[:LOOKAHEAD_SCAN_LIMIT]:
+    for number in due:
         if len(jobs) >= LOOKAHEAD_LIMIT or pressure():
             break
+        _lookahead_observed[number] = time.monotonic()
+        while len(_lookahead_observed) > LOOKAHEAD_CACHE:
+            del _lookahead_observed[next(iter(_lookahead_observed))]
         try:
             row = inspect(number)
             head, branch = row["headRefOid"], row["headRefName"]
