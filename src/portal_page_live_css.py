@@ -220,3 +220,22 @@ LIVE_CSS += r"""
 }
 @media(max-width:360px){#dashboard #homePanel #playback .home-actions{grid-template-columns:minmax(0,1fr)}}
 """
+
+# #5042: compact master output meter for the Live pane. Advisory: an unavailable
+# level reads "Metering unavailable", never 0 dB, and a clip is called out.
+LIVE_CSS += r"""
+#playback .np-levels{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin-top:6px}
+#playback .np-levels-label{font-size:.85rem;color:var(--muted)}
+#playback .np-levels-pair{display:flex;flex-direction:column;gap:3px;flex:0 1 220px;min-width:96px}
+#playback .np-levels-track{position:relative;height:9px;border-radius:var(--sc-radius-pill);background:color-mix(in srgb,var(--media-surface) 30%,transparent);overflow:hidden}
+#playback .np-levels-fill{display:block;height:100%;width:var(--level,0%);border-radius:inherit;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--text)));transition:width 120ms linear}
+#playback .np-levels-fill:not(.live){background:var(--line)}
+#playback .np-levels-peak{position:absolute;inset-block:0;left:calc(var(--peak,0%) - 2px);width:2px;border-radius:1px;background:var(--text);opacity:0}
+#playback .np-levels-peak.live{opacity:.85}
+#playback .np-levels-clip{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--danger)}
+#playback .np-levels.clipping .np-levels-fill{background:var(--danger)}
+#playback .np-levels-text{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){#playback .np-levels-fill{transition:none}}
+@media(max-width:480px){#playback .np-levels-pair{flex:1 1 140px}}
+"""
+

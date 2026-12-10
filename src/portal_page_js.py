@@ -1434,6 +1434,37 @@ function renderStreamHealth(measured){
   monitorText("healthSegments",segments?h.segments_ok+" served / "+h.segments_failed+" failed":missing);
   monitorText("healthRecoveries",count(h.recoveries)?String(h.recoveries):missing);
 }
+// #5042: master output levels for the Live pane, straight from the room status
+// feed (no extra polling). The server holds the peaks and the clip latch, so the
+// client only paints; a null payload means "metering unavailable", never a fake
+// level. Levels are dBFS clamped into [floor, 0] and mapped to a percentage.
+function meterPercent(value,floor){
+  if(typeof value!=="number"||!Number.isFinite(value))return null;
+  const low=typeof floor==="number"&&Number.isFinite(floor)?floor:-60;
+  const clamped=Math.max(low,Math.min(0,value));
+  return Math.round((clamped-low)/(0-low)*100);
+}
+function meterPaint(id,percent){
+  const el=$(id);if(!el)return;
+  el.style.setProperty("--level",percent===null?"0%":percent+"%");
+  el.style.setProperty("--peak",percent===null?"0%":percent+"%");
+  el.classList.toggle("live",percent!==null);
+}
+function renderLevels(levels){
+  const box=$("masterLevels");if(!box)return;
+  const l=levels&&typeof levels==="object"?levels:null;
+  const floor=l?l.floor:null;
+  const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
+  const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
+  box.hidden=false;
+  meterPaint("levelsL",left);meterPaint("levelsR",right);
+  meterPaint("levelsPeakL",peakLeft);meterPaint("levelsPeakR",peakRight);
+  const clip=$("levelsClip");if(clip)clip.hidden=!(l&&l.clip);
+  box.classList.toggle("clipping",!!(l&&l.clip));
+  const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
+  monitorText("levelsText",l?"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+}
+
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
@@ -1486,6 +1517,7 @@ function applyStatus(d){
     // The Live card reads the normalised view (EXTERNAL casts included); queue, room, mesh and screens read the raw snapshot.
     const s=liveView(raw);
     renderStreamHealth(s.stream_health);
+    renderLevels(s.levels);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
@@ -2838,52 +2870,95 @@ $("scBootRetry")?.addEventListener("click",()=>{
   else window.scReloadAfterUpdate?.();
 });
 
-const MEDIA={audio:null,bound:false};
+const MEDIA={audio:null,owner:null};
+const mediaActions=["play","pause","nexttrack","previoustrack","seekto","seekbackward","seekforward"];
 function lockControlsOn(){try{return localStorage.getItem("sc_lockscreen")!=="0"}catch(_){return true}}
 function mediaSupported(){return typeof navigator!=="undefined"&&"mediaSession" in navigator&&typeof MediaMetadata==="function"}
-function bindMediaSession(){
-  if(MEDIA.bound)return;MEDIA.bound=true;
-  const ms=navigator.mediaSession,state=()=>shortcutState||{};
-  const set=(name,fn)=>{try{ms.setActionHandler(name,fn)}catch(_){}};
-  // An external cast allows only what its receiver reports (#2076).
-  const ok=a=>{if(!csrf||stalePage||!lockControlsOn()||window.scLocalPreview?.active())return false;const s=state();if(s.active===false||!["PLAYING","PAUSED","BUFFERING"].includes(s.state))return false;return !s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false)};
-  set("play",()=>{if(ok("play_pause")&&state().state!=="PLAYING")act("play_pause")});
-  set("pause",()=>{if(ok("play_pause")&&state().state==="PLAYING")act("play_pause")});
+function mediaAction(name,fn){try{navigator.mediaSession.setActionHandler(name,fn)}catch(_){} }
+function mediaPosition(duration,position,rate){
+  try{if(Number.isFinite(duration)&&duration>0&&Number.isFinite(position)&&Number.isFinite(rate)&&rate>0)
+    navigator.mediaSession.setPositionState({duration,position:Math.max(0,Math.min(duration,position)),playbackRate:rate});
+  else navigator.mediaSession.setPositionState()}catch(_){}
+}
+function mediaClear(){
+  if(MEDIA.audio)MEDIA.audio.pause();
+  if(MEDIA.owner){MEDIA.owner=null;for(const name of mediaActions)mediaAction(name,null)}
+  navigator.mediaSession.playbackState="none";navigator.mediaSession.metadata=null;mediaPosition();
+}
+function mediaRoomActive(s){return !!s?.title&&s.active!==false&&["PLAYING","PAUSED","BUFFERING"].includes(s.state)}
+function bindMediaSession(kind,key,video=null){
+  const previous=MEDIA.owner;
+  if(previous?.kind===kind&&previous.key===key&&previous.session===csrf&&previous.video===video)return;
+  const owner=MEDIA.owner={kind,key,session:csrf,video},state=()=>shortcutState||{};
+  const current=()=>MEDIA.owner===owner&&!!csrf&&csrf===owner.session&&!stalePage&&lockControlsOn();
+  const local=()=>current()&&window.scLocalPreview?.active()&&video&&!video.hidden&&!!key&&video.getAttribute("src")===key&&!video.error;
+  const set=(name,fn)=>mediaAction(name,fn);
+  if(kind==="local"){
+    const seek=t=>{if(local()&&video.readyState>=1&&Number.isFinite(video.duration)&&video.duration>0&&Number.isFinite(t)){
+      try{video.currentTime=Math.min(video.duration,Math.max(0,t))}catch(_){}
+    }};
+    const move=id=>{if(local()){const button=$(id);if(button&&!button.disabled)button.click()}};
+    const offset=d=>Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:10;
+    set("play",()=>{if(local()&&video.paused)void video.play().catch(()=>{})});
+    set("pause",()=>{if(local()&&!video.paused)video.pause()});
+    set("nexttrack",()=>move("localPreviewNext"));set("previoustrack",()=>move("localPreviewPrevious"));
+    set("seekto",d=>seek(d?.seekTime));
+    set("seekbackward",d=>{if(local())seek(video.currentTime-offset(d))});
+    set("seekforward",d=>{if(local())seek(video.currentTime+offset(d))});
+    return;
+  }
+  // Room callbacks are invalid once local playback, a new session or opt-out takes over.
+  const ok=a=>{if(!current()||window.scLocalPreview?.active())return false;const s=state();
+    return mediaRoomActive(s)&&(s.session_id||null)===key&&(!s.external_view||(a==="play_pause"?!!s.can_play_pause:a==="seek"?!!s.can_seek:false))};
+  set("play",()=>{if(ok("play_pause")&&state().state==="PAUSED")act("play_pause")});
+  set("pause",()=>{if(ok("play_pause")&&["PLAYING","BUFFERING"].includes(state().state))act("play_pause")});
   set("nexttrack",()=>{if(ok("next"))act("next")});
   set("previoustrack",()=>{if(ok("previous"))act("previous")});
   set("seekto",d=>{if(ok("seek")&&d&&Number.isFinite(d.seekTime))act("seek",Math.max(0,d.seekTime))});
   set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10)))});
   set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
 }
-window.addEventListener("sc-local-preview-change",()=>{if(csrf&&!stalePage)syncMediaSession(shortcutState)});
+window.addEventListener("sc-local-preview-change",()=>syncMediaSession(shortcutState));
+// Local events update the OS view; no extra audio element, timer or network request.
+const localSessionVideo=$("localPreviewVideo");
+for(const event of ["loadedmetadata","durationchange","play","playing","pause","waiting","seeked","ratechange","ended","emptied","error"])
+  localSessionVideo?.addEventListener(event,()=>{if(window.scLocalPreview?.active())syncMediaSession(shortcutState)});
 function mediaAudio(){
   if(!MEDIA.audio){const a=new Audio();a.setAttribute("disableremoteplayback","");a.src="/silence.wav";a.loop=true;a.volume=0.0001;a.setAttribute("aria-hidden","true");MEDIA.audio=a}
   return MEDIA.audio;
 }
 function syncMediaSession(s){
-  if(!mediaSupported()||!lockControlsOn()||!s)return;
-  const ms=navigator.mediaSession,playing=s.state==="PLAYING";
-  if(window.scLocalPreview?.active()){if(MEDIA.audio)MEDIA.audio.pause();ms.playbackState="none";ms.metadata=null;return}
-  const active=playing||s.state==="PAUSED"||s.state==="BUFFERING";
-  if(!s.title||!active){
-    ms.playbackState="none";if(MEDIA.audio)MEDIA.audio.pause();return;
+  if(!mediaSupported())return;
+  if(!lockControlsOn()||!csrf||stalePage){mediaClear();return}
+  const ms=navigator.mediaSession;
+  if(window.scLocalPreview?.active()){
+    if(MEDIA.audio&&!MEDIA.audio.paused)MEDIA.audio.pause();
+    const video=localSessionVideo,key=video?.getAttribute("src")||null;
+    bindMediaSession("local",key,video);
+    const title=$("localPreviewItem")?.selectedOptions?.[0]?.textContent||"Local media";
+    if(ms.metadata?.title!==title||ms.metadata?.album!=="SmoothCast - This device"){
+      try{ms.metadata=new MediaMetadata({title,album:"SmoothCast - This device"})}catch(_){}
+    }
+    const ready=!!key&&video&&!video.hidden&&!video.error;
+    ms.playbackState=!ready||video.ended?"none":video.paused||video.readyState<3?"paused":"playing";
+    if(ready&&video.readyState>=1)mediaPosition(video.duration,video.currentTime,video.playbackRate);else mediaPosition();
+    return;
   }
-  bindMediaSession();
+  if(!mediaRoomActive(s)){mediaClear();return}
+  bindMediaSession("room",s.session_id||null);
   const a=mediaAudio();
   if(a.paused){const p=a.play();if(p&&p.catch)p.catch(()=>{})}
   try{ms.metadata=new MediaMetadata({title:String(s.title),artist:String(s.artist||""),album:s.receiver?"SmoothCast - "+s.receiver:"SmoothCast"})}catch(_){}
-  ms.playbackState=playing?"playing":"paused";
-  const duration=Number(s.duration)||0,position=projectPosition(s,s.snapshot_age_ms,0);
+  ms.playbackState=s.state==="PLAYING"?"playing":"paused";
   const rate=typeof s.rate==="number"&&Number.isFinite(s.rate)&&s.rate>=0.05&&s.rate<=4?s.rate:1;
-  if(duration>0&&Number.isFinite(duration)){try{ms.setPositionState({duration,position:Math.min(Math.max(0,position),duration),playbackRate:rate})}catch(_){}}
+  mediaPosition(Number(s.duration)||0,projectPosition(s,s.snapshot_age_ms,0),rate);
 }
 (()=>{
   const box=$("lockControls");if(!box)return;
   box.checked=lockControlsOn();
   box.addEventListener("change",()=>{
     try{localStorage.setItem("sc_lockscreen",box.checked?"1":"0")}catch(_){}
-    if(!box.checked){if(MEDIA.audio)MEDIA.audio.pause();if(mediaSupported())navigator.mediaSession.playbackState="none"}
-    else syncMediaSession(shortcutState);
+    syncMediaSession(shortcutState);
   });
 })();
 

@@ -32,7 +32,7 @@ def page(browser):
       <input id="volume" type="range" min="0" max="100"><output id="volumeText"></output>
       <button id="mute"></button></div>''')
     block = 'function syncControls(){' + SCRIPT.split('function syncControls(){', 1)[1].split(
-        'function seekLocal(', 1)[0]
+        'root.addEventListener("keydown"', 1)[0]
     page.add_script_tag(content='''
 const video=document.querySelector('video');
 const controls=document.getElementById('controls'),back=document.getElementById('back'),
@@ -103,3 +103,27 @@ def test_idle_and_metadata_transitions_preserve_disabled_controls(page):
     assert not page.locator('#controls').is_visible()
     assert page.locator('#picker').is_disabled()
     assert page.evaluate('measure(100)') == [0, 0]
+
+
+@pytest.mark.parametrize("event", ["seeked", "playing"])
+def test_replay_reenabled_on_media_restart_without_status_poll(page, event):
+    page.evaluate("state.ended=true;syncControls()")
+    assert page.locator('#replay').is_disabled()
+    page.evaluate("event=>{state.ended=false;video.dispatchEvent(new Event(event))}", event)
+    assert page.locator('#replay').is_enabled()
+
+
+def test_replay_disabled_immediately_at_end_without_status_poll(page):
+    assert page.locator('#replay').is_enabled()
+    page.evaluate("state.ended=true;video.dispatchEvent(new Event('ended'))")
+    assert page.locator('#replay').is_disabled()
+    assert page.locator('#back').is_enabled()
+
+
+def test_stale_and_repeated_media_events_do_not_write_unchanged_controls(page):
+    assert page.evaluate("""()=>{
+      observer.takeRecords();valueWrites=0;
+      for(let i=0;i<1000;i++)video.dispatchEvent(new Event(['ended','seeked','playing'][i%3]));
+      return [observer.takeRecords().length,valueWrites];
+    }""") == [0, 0]
+    assert page.locator('#replay').is_enabled()

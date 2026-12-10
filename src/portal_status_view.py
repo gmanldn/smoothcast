@@ -14,6 +14,7 @@ import ab_repeat_marks
 import action_state
 import castctl
 from cast_portal_queue import playing_queue_id
+import live_levels
 import media_names
 import network_activity
 import portal_commands
@@ -156,6 +157,9 @@ def build(host: StatusHost, *, title: str) -> dict:
             getattr(host, "_network_activity_entries", []),
             host._device_host(host._device()),
             getattr(host, "_network_activity_updated", None)),
+        # Live master-output meters (#5042): the payload for the window under the
+        # current playback position, or null when nothing local is metered.
+        "levels": live_levels.status_payload(host, position),
     }
     fence = getattr(host, "_portal_fence", None)
     if fence is not None:

@@ -177,7 +177,7 @@ volume.addEventListener("input",()=>{
 mute.addEventListener("click",()=>{if(localReady())video.muted=!video.muted;syncControls()});
 back.addEventListener("click",()=>seekLocal(video.currentTime-10));
 forward.addEventListener("click",()=>seekLocal(video.currentTime+10));
-for(const event of ["volumechange","ratechange","durationchange"])video.addEventListener(event,syncControls);
+for(const event of ["volumechange","ratechange","durationchange","ended","seeked","playing"])video.addEventListener(event,syncControls);
 root.addEventListener("keydown",event=>{
   if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
       event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
