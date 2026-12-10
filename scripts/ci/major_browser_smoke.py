@@ -53,6 +53,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_pwa_offline.py",
     "tests/test_web_journey_daemon.py",
     "tests/test_toast_focus.py",
+    "tests/test_web_home_header.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
