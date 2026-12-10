@@ -803,21 +803,25 @@ LOOKAHEAD_SCAN_LIMIT = 12
 LOOKAHEAD_COOLDOWN = 30.0
 _lookahead_seen = {}
 _lookahead_observed = {}
+_lookahead_base_retry_at = float("-inf")
 
 
 def preflight_waiting(numbers):
     """Expose conflicts earlier, without consuming a PATCH or qualifying a tree."""
+    global _lookahead_base_retry_at
     if not numbers or pressure():
         return
     now = time.monotonic()
     due = [n for n in numbers[:LOOKAHEAD_SCAN_LIMIT]
            if now - _lookahead_observed.get(n, float("-inf")) >= LOOKAHEAD_COOLDOWN]
-    if not due:
+    if not due or now < _lookahead_base_retry_at:
         return
     try:
         base = remote_base()
     except (Refused, OSError, subprocess.SubprocessError):
+        _lookahead_base_retry_at = time.monotonic() + LOOKAHEAD_COOLDOWN
         return
+    _lookahead_base_retry_at = float("-inf")
     jobs = []
     # Bound observations too: a huge queue must not postpone the pending head.
     for number in due:
@@ -833,7 +837,7 @@ def preflight_waiting(numbers):
             if key in _lookahead_seen:
                 continue
             if refresh_ticket(branch, head) != base:
-                return
+                break  # earlier pairs are immutable; stop gathering at the old base
             jobs.append((number, head))
         except (Refused, OSError, subprocess.SubprocessError):
             continue
