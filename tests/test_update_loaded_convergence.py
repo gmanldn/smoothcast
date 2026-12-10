@@ -335,3 +335,34 @@ def test_claim_cannot_authorize_exit_after_admission_changes(monkeypatch, change
     assert exits == claims == [TIP]
     runner.check()
     assert exits == claims == [TIP]
+
+
+def test_failed_claim_cleanup_still_releases_gate_and_recovers(monkeypatch):
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    monkeypatch.setattr(update_admission, "log_failure", lambda *a, **k: True)
+    busy, exits, cleanup = [False], [], [True]
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "core"})
+
+    def claim(_tip):
+        if cleanup[0]:
+            busy[0] = True  # admission changes while the claim receipt is written
+        return True
+
+    def release(_tip):
+        if cleanup[0]:
+            raise OSError("claim cleanup failed")
+
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: True, min_uptime=0, busy=lambda: busy[0],
+        baseline=lambda: OLD, settle=lambda _: False,
+        restart_required=lambda _: True, prepare=lambda _: True,
+        bounce=claim, release_bounce=release, quit_app=lambda: exits.append(TIP))
+    runner.check()
+    assert not exits
+    assert gate.reserve(lambda: False), "gate leaked after failed claim cleanup"
+    gate.release()
+    busy[0], cleanup[0] = False, False
+    assert runner.check()["state"] == "restarting"
+    assert exits == [TIP]
