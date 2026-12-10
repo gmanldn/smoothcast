@@ -632,7 +632,7 @@ class _StatusMirror:
     @staticmethod
     def _observe(cc: Any, deadline: float, *, reused: bool) -> ReceiverInfo | None:
         """Current status, or None when a *reused* connection proved stale."""
-        from pychromecast_backend import PyChromecastBackend
+        from pychromecast_backend import PyChromecastBackend, _request_passive_media_status
 
         cc.wait(timeout=max(0.1, deadline - time.monotonic()))
         client = getattr(cc, "socket_client", None)
@@ -656,7 +656,7 @@ class _StatusMirror:
             # A freshly joined media app reports its session shortly after. Apps
             # without a media channel (backdrop, launcher) never will: do not wait.
             try:
-                media.update_status()
+                _request_passive_media_status(cc)
             except Exception as exc:  # noqa: BLE001 - a failed media status refresh is logged; polling continues
                 log_backend_failure(f"media status refresh failed: {exc}")
             wait_until = min(deadline, time.monotonic() + 1.5)
