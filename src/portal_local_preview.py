@@ -286,7 +286,7 @@ async function attachMedia(url,position,token){
   note("Loading on this device…");
   if(!wantsPlayback)return;
   try{await video.play()}catch(err){
-    if(token===epoch&&!video.error)note("Press play in the local player to begin.");
+    if(token===epoch&&localTransportLive()&&wantsPlayback&&video.paused)note("Press play in the local player to begin.");
   }
 }
 async function prepareLocal(generation,position){
