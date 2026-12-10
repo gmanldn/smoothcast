@@ -57,6 +57,7 @@ const root={setAttribute:key=>attributes.add(key),removeAttribute:key=>attribute
 const box={checked:false,addEventListener(event,handler){this.handlers=Object.assign({},this.handlers,{[event]:handler})}};
 const ids=new Set(__IDS__);
 const document={documentElement:root,getElementById:id=>ids.has(id)?box:null};
+const window={addEventListener(){}};
 __PRIME__
 """
 
@@ -169,3 +170,33 @@ def test_the_served_room_and_screen_keep_their_reduced_motion_guards():
     assert "@media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}" in screen
 
 
+@pytest.mark.parametrize("scenario", [
+    '''store.set(KEY,"1");notify(KEY,"0");check(true);
+       store.set(KEY,"0");notify(KEY,"1");check(false);''',
+    '''store.set(KEY,"1");notify(KEY,"1");check(true);
+       store.clear();notify(null,null);check(false);''',
+    '''store.set(KEY,"1");notify("unrelated","1");check(false);
+       notify(KEY,"1",{});check(false);''',
+    '''store.set(KEY,"1");notify(KEY,"1");check(true);
+       store.clear();denyRead=true;notify(KEY,null);check(true);''',
+    '''store.set(KEY,"1");notify(KEY,"1");check(true);
+       store.set(KEY,"unexpected");notify(KEY,"unexpected");check(false);''',
+])
+def test_motion_storage_events_reconcile_current_preference(scenario):
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    harness = r'''
+const assert=require("node:assert/strict");
+const KEY="__KEY__",ATTR="__ATTR__",store=new Map(),attrs=new Set();
+let denyRead=false,writes=0;
+const localStorage={getItem(key){if(denyRead)throw Error("denied");return store.get(key)??null},
+  setItem(key,value){writes++;store.set(key,value)}};
+const handlers={},window={addEventListener(name,fn){handlers[name]=fn}};
+const box={checked:false,addEventListener(){}},root={setAttribute:key=>attrs.add(key),
+  removeAttribute:key=>attrs.delete(key),hasAttribute:key=>attrs.has(key)};
+const document={documentElement:root,getElementById:()=>box};
+function notify(key,newValue,storageArea=localStorage){handlers.storage?.({key,newValue,storageArea})}
+function check(expected){assert.equal(box.checked,expected);assert.equal(attrs.has(ATTR),expected);assert.equal(writes,0)}
+'''.replace("__KEY__", portal_reduce_motion.PREFERENCE_KEY).replace("__ATTR__", portal_reduce_motion.ATTRIBUTE)
+    subprocess.run(["node", "-"], input=harness + portal_reduce_motion.script() + scenario,
+                   text=True, check=True, timeout=10)
