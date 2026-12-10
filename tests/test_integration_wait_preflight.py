@@ -131,3 +131,59 @@ def test_base_movement_retains_already_fetched_immutable_pair(monkeypatch):
     assert checked == [(base, first)]
     assert (base, first) in q._lookahead_seen
     assert (base, second) not in q._lookahead_seen
+
+
+def test_preflight_issues_only_read_commands_and_private_ref_fetches(monkeypatch):
+    """No push, PR write, comment, merge or candidate-ref write leaves the host."""
+    import json
+    q._lookahead_seen.clear()
+    q._lookahead_observed.clear()
+    monkeypatch.setattr(q, "_lookahead_base_retry_at", float("-inf"))
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    base = "a" * 40
+    heads = {n: f"{n:040x}" for n in (2, 3)}
+    calls = []
+
+    def fake_run(*args, env=None, data=None, codes=None):
+        args = [a for a in args if a not in ("-c", "core.hooksPath=/dev/null")]
+        calls.append(tuple(args))
+        verb = args[1]
+        if args[0] == "gh":
+            number = int(args[3])
+            return json.dumps({
+                "number": number, "headRefName": f"sc/issue-{number}-work",
+                "headRefOid": heads[number], "baseRefName": "develop",
+                "isCrossRepository": False, "isDraft": False, "state": "OPEN",
+                "labels": [{"name": q.LABEL}], "autoMergeRequest": None})
+        if verb == "ls-remote":
+            return f"{base}\trefs/heads/develop"
+        if verb == "rev-parse":
+            ref = args[2]
+            if ref == "origin/develop":
+                return base
+            return heads[int(open_refs[-1])]
+        if verb == "merge-tree":
+            tree = "c" * 40
+            return (0, tree) if codes else tree
+        return ""
+
+    open_refs = []
+    real_refresh = q.refresh_ticket
+
+    def tracked(branch, head):
+        open_refs.append(int(branch.split("-")[1]))
+        return real_refresh(branch, head)
+
+    monkeypatch.setattr(q, "run", fake_run)
+    monkeypatch.setattr(q, "refresh_ticket", tracked)
+    q.preflight_waiting([2, 3])
+    assert len(q._lookahead_seen) == 2
+    verbs = {c[1] for c in calls}
+    assert verbs <= {"pr", "ls-remote", "fetch", "rev-parse", "merge-tree", "view"}
+    assert [c for c in calls if c[0] == "gh"] and all(c[1:3] == ("pr", "view") for c in calls if c[0] == "gh")
+    for call in (c for c in calls if c[1] == "fetch"):
+        targets = [a for a in call if a.startswith("+refs/")]
+        assert targets and all(
+            t.endswith(("refs/remotes/origin/develop", "refs/sc-integration/candidate"))
+            for t in targets)
+        assert "--atomic" in call and "push" not in call
