@@ -321,3 +321,37 @@ def test_manual_check_route_reports_real_admission(monkeypatch):
     guest = H(host=False)
     assert http.route(guest, "POST", "/api/update")
     assert guest.errors[0][0] == 403
+
+
+def test_diagnostics_preview_is_host_only_bounded_and_redacted(monkeypatch, tmp_path):
+    import attempt_log
+    import diagnostics_preview
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    a = attempt_log.begin(tmp_path, argv=["ffmpeg", "-i", "/home/zed/private.mkv"], plan_reason="x")
+    a.write("stderr.txt", "open /home/zed/private.mkv token=SYNTHSECRET9")
+    a.finish("failed", "exit 1")
+    guest = _Handler(host=False)
+    hm.diagnostics_preview_response(guest)
+    assert guest.errors == [(403, "Only the host computer can use this")] and not guest.sent
+    host = _Handler()
+    hm.diagnostics_preview_response(host)
+    (status, body), = host.sent
+    assert status == 200 and body["truncated"] is False
+    assert "zed" not in body["text"] and "SYNTHSECRET9" not in body["text"]
+    assert not list(tmp_path.glob("smoothcast-diagnostics-*"))
+    monkeypatch.setattr(diagnostics_preview, "PREVIEW_MAX_CHARS", 50)
+    small = _Handler()
+    hm.diagnostics_preview_response(small)
+    assert len(small.sent[0][1]["text"]) == 50 and small.sent[0][1]["truncated"] is True
+
+
+def test_diagnostics_preview_failure_hides_detail(monkeypatch, tmp_path):
+    import diagnostics_preview
+    import paths
+    monkeypatch.setattr(paths, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(diagnostics_preview, "preview_default",
+                        lambda root: (_ for _ in ()).throw(RuntimeError("/secret/path")))
+    handler = _Handler()
+    hm.diagnostics_preview_response(handler)
+    assert handler.errors == [(500, "Could not prepare the diagnostics preview")]
