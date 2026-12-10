@@ -82,11 +82,32 @@ duration, position, pause and rate reports, rejects replay, and expires after
 ten seconds without a valid report. Session changes revoke it. A paired source
 clock is distinct from receiver-confirmed media and never grants seek rights.
 
-This is not yet an installed browser companion or a network pairing endpoint.
-The remaining work is least-privilege selected-tab collection, authenticated
-pairing and transport, safe sender-evidence harvesting with separate provenance,
-and mocked browser-to-host qualification. No arbitrary tab/history access,
-raw media URLs, remote debugging or unconsented collection is required.
+The SmoothCast Companion browser extension (#4241) is that companion. Its
+source ships in `sender_companion_files.py`; `portal_sender_http.py` serves it
+at `/companion` (guide) and `/companion/smoothcast-companion.zip`, and carries
+its reports over `POST /api/sender/bind|report|release`.
+
+- **Consent and scope.** The person presses the extension's toolbar button on
+  the tab they are casting, checks the suggested title and presses Share.
+  `activeTab` + `scripting` reach that tab only; host access is requested for
+  one host at a time (the SmoothCast computer, or a player embedded from another
+  site). With several active players the person chooses; nothing is guessed.
+- **What is sent.** Title, length, position, paused and rate. Never an address,
+  page content or history. A live stream sends a title and no timeline.
+- **Trust.** The room session cookie with `room:write`, that session's CSRF
+  token, a browser-extension `Origin` (a web page cannot forge one) and the
+  lease token. No other portal route accepts an extension origin.
+- **Lifetime.** Reports every two seconds and on play, pause and seek. A lapsed
+  lease is renewed only for the same observed mirror session (`expect`); a new
+  cast answers `portal.sender_session_changed` and the companion stops. Closing the tab
+  or pressing Stop sharing releases the lease at once.
+
+Remaining: a browser-store listing (today it is loaded unpacked), durable
+sender-evidence harvesting with its own provenance, and catalogue runtime for a
+title-only report. Players inside a cross-origin frame need the per-site Allow
+step; that path has no automated browser case yet.
+
+    python3 -m pytest -q tests/test_sender_companion.py
 
 
 ## Permanent regression contracts (2.7.0)

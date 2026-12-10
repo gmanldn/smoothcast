@@ -6,6 +6,7 @@ All methods are called under the owner's existing observation lock.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import secrets
@@ -30,6 +31,12 @@ def mirror_key(receiver, info):
         return None
     content = info.get("content_id")
     return receiver, app, cast_session, session, content if isinstance(content, str) else None
+
+
+def fingerprint(key):
+    """Opaque name for one observed mirror session; lets a consented sender renew
+    an expired lease for that same session and never for a different one."""
+    return None if key is None else hashlib.sha256(repr(key).encode()).hexdigest()[:32]
 
 
 def _number(value, low, high):
@@ -82,6 +89,10 @@ class SenderMetadataBridge:
         self._key, self._token = key, secrets.token_urlsafe(32)
         self._expires = self.clock() + BIND_TTL
         return self._token
+
+    def owns(self, token):
+        return (self._token is not None and isinstance(token, str) and token.isascii()
+                and len(token) == len(self._token) and secrets.compare_digest(token, self._token))
 
     def reconcile(self, key):
         if self._key is not None and (key != self._key or self.clock() >= self._expires):

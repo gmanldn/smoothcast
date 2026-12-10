@@ -171,6 +171,21 @@ PATHS: dict[str, dict] = {
                                    params=[_p("id", "path")], content="application/octet-stream",
                                    tag="screens")},
     "/screen": {"get": _op("The screen page (HTML)", auth=False, content="text/html", tag="screens")},
+    "/companion": {"get": _op("Install guide for the SmoothCast Companion browser extension (HTML)",
+                              auth=False, content="text/html", tag="companion")},
+    "/companion/smoothcast-companion.zip": {"get": _op(
+        "The SmoothCast Companion browser extension, unpacked", auth=False,
+        content="application/zip", tag="companion")},
+    "/api/sender/session": {"get": _op("The session's CSRF token, for the companion extension",
+                                       tag="companion")},
+    "/api/sender/bind": {"post": _op(
+        "Pair the companion's chosen tab with the observed tab-mirroring session (409 when none)",
+        csrf=True, method_body="SenderBind", tag="companion")},
+    "/api/sender/report": {"post": _op(
+        "Report the paired tab's title and clock (410 once the lease ended)",
+        csrf=True, method_body="SenderReport", tag="companion")},
+    "/api/sender/release": {"post": _op("Stop sharing the paired tab", csrf=True,
+                                        method_body="SenderRelease", tag="companion")},
     "/nodes": {"get": _op("Fallback list of SmoothCast computers (HTML)", auth=False,
                           content="text/html")},
     "/silence.wav": {"get": _op("One second of silence for lock-screen controls", auth=False,
@@ -209,6 +224,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
     ("/nodes", "get"): None,
+    ("/companion", "get"): None,
+    ("/companion/smoothcast-companion.zip", "get"): None,
     # Mesh library reads are public and read-only.
     ("/mesh/library/generation", "get"): None,
     ("/mesh/library/changes", "get"): None,
@@ -258,6 +275,11 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/screens/{id}/report", "post"): "room:write",
     ("/api/screens/{id}/command", "post"): "room:write",
     ("/api/update", "post"): "room:write",
+    # Companion extension: session cookie, CSRF token, extension Origin (portal_sender_http).
+    ("/api/sender/session", "get"): "room:write",
+    ("/api/sender/bind", "post"): "room:write",
+    ("/api/sender/report", "post"): "room:write",
+    ("/api/sender/release", "post"): "room:write",
     # Uploads.
     ("/api/browser-source/{id}/poll", "get"): "uploads:manage",
     ("/api/browser-source/{id}/{request}", "put"): "uploads:manage",
@@ -318,6 +340,21 @@ SCHEMAS = {
                     "preview_id": {"type": "string", "minLength": 32, "maxLength": 32},
                     "position": {"type": "number", "minimum": 0, "maximum": 86400},
                     "exact": {"type": "boolean"}}},
+    "SenderBind": {"type": "object", "additionalProperties": False, "properties": {
+        "expect": {"type": "string", "maxLength": 32,
+                   "description": "Renew only for this previously paired session"}}},
+    "SenderReport": {"type": "object", "additionalProperties": False,
+                     "required": ["token", "sequence", "title", "duration", "position", "paused", "rate"],
+                     "properties": {
+                         "token": {"type": "string", "maxLength": 64},
+                         "sequence": {"type": "integer", "minimum": 0},
+                         "title": {"type": ["string", "null"], "maxLength": 200},
+                         "duration": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                         "position": {"type": ["number", "null"], "minimum": 0},
+                         "paused": {"type": "boolean"},
+                         "rate": {"type": "number", "minimum": 0.05, "maximum": 4}}},
+    "SenderRelease": {"type": "object", "additionalProperties": False, "required": ["token"],
+                      "properties": {"token": {"type": "string", "maxLength": 64}}},
     "Cover": {"type": "object", "required": ["cover_id"], "additionalProperties": False, "properties": {
         "cover_id": {"type": "string", "minLength": 32, "maxLength": 32}}},
     "RoomName": {"type": "object", "required": ["name"], "properties": {
