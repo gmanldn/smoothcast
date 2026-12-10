@@ -101,7 +101,14 @@ JS = r"""(function(){
       btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
     }
     else if(d.state==="available"||d.state==="deferred"){
-      btn.dataset.statusDetail=d.target_version||"Ready";
+      const blockers={restart_unproven:"Awaiting restart proof",not_wired:"Restart unavailable",
+        candidate_changed:"Checking new build",no_candidate:"Awaiting candidate",uptime:"Waiting for restart interval",
+        prepare_refused:"Preparation incomplete",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",
+        admission_changed:"Rechecking room",claim_refused:"Waiting for supervisor",preparation_stale:"Rechecking build",
+        settlement_pending:"Awaiting settlement",bounce_error:"Restart request failed"};
+      btn.dataset.statusDetail=d.state==="deferred"?(manualChecking?"Checking…":
+        (Object.hasOwn(blockers,d.bounce_blocked)?blockers[d.bounce_blocked]:d.casting===true?"Waiting for room":d.target_version||"Ready")):
+        d.target_version||"Ready";
       btn.dataset.statusTone="warn";
     }else if(d.state==="checking"||d.state==="updating"||d.state==="restarting"){
       btn.dataset.statusDetail="In progress";
