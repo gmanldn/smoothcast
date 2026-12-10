@@ -69,7 +69,7 @@ owner wants to listen privately, also a speaker.
 
 ## Roadmap pointers
 
-The compact Queue add toolbar (#4347), more resilient upload lifecycle (#1244), international metadata/artwork enrichment (#4173, #4918) and Media **Smart Upload** (#4930) are owner-directed requirements, not completed features. Follow the issue tracker and the active release freeze (#4787).
+The compact Queue add toolbar (#4347), more resilient upload lifecycle (#1244), international metadata/artwork enrichment (#4173, #4918) and Media **Smart Upload** (#4930) are owner-directed requirements, not completed features. Follow the issue tracker and normal prioritization; the owner has lifted the #4787 release freeze.
 
 Automatic node membership (#418, replacing manual pairing #358), shared host
 libraries (#349), node-to-node transfers (#357), the now-default headless host (#2007) and event-push room channel (#316). The order of work, and what

@@ -1,8 +1,8 @@
 # Agent coordination — isolated tickets and automatic integration
 
-## Current release freeze (#4787)
+## Release status
 
-Until exact 2.7.0 is qualified and promoted to `test`, queue only proven mandatory release blockers, critical security/data-loss defects and minimum release/coordinator work. Do not interrupt admitted qualification. Defer discretionary enhancements and docs-only changes. The coordinator is the sole PATCH allocator; #3756 authorises the separate MINOR after required evidence. Main remains owner-only.
+The owner has lifted the 2.7.0 release freeze; normal prioritization and integration may resume, including approved 2.8 work. Keep strict exact-SHA qualification, source-only ticket PRs, coordinator-only PATCH allocation, and owner-only `main` promotion/publication. Do not bypass an admitted qualification or publish tags automatically.
 
 ## Required path
 
