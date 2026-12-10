@@ -75,7 +75,7 @@ const sync=()=>{
   const playing=Boolean(s.active||s.external||window.scLocalPreview?.active());
   const show=!playing&&!(receiver&&waiting>0);
   // Rows come from the daemon's status (ReceiverDirectory.view(): name, selected, selectable, note); absent on older daemons.
-  const found=(Array.isArray(s.receivers)?s.receivers:[]).filter(r=>r&&typeof r.name==="string"&&r.name.trim()).map(r=>r.name.trim());
+  const found=(Array.isArray(s.receivers)?s.receivers:[]).filter(r=>r&&typeof r.name==="string"&&r.name.trim()).map(r=>[r.name.trim(),r.selectable===true?"choose":r.selectable===false?"wait":"check"]);
   const scanning=Boolean(s.receivers_scanning),discoveryKnown=Array.isArray(s.receivers);
   const local=Boolean(localControl());
   const key=JSON.stringify([show,receiver,waiting,screens,found,scanning,discoveryKnown,local]);
@@ -83,16 +83,20 @@ const sync=()=>{
   painted=key;card.hidden=!show;
   if(!show)return;
   localGuide.hidden=!local;
+  const namesFor=kind=>found.filter(row=>row[1]===kind).map(row=>row[0]).join(", ");
+  const choices=namesFor("choose"),unavailable=namesFor("wait"),unknown=namesFor("check");
+  const discoveryDetail=[choices&&"Choose in Settings on this computer: "+choices+".",
+    unavailable&&"Not available yet: "+unavailable+".",unknown&&"Check availability in Settings: "+unknown+"."].filter(Boolean).join(" ");
   if(receiver)mark(target,true,"Chosen","Selected: "+receiver+". Check its connection before casting.");
   else mark(target,false,"Optional",screens
     ?(screens===1?"1 screen is open. Choose it, or another TV or speaker, before casting."
       :screens+" screens are open. Choose one, or another TV or speaker, before casting.")
-    :found.length?"Found on your network: "+found.join(", ")+". Choose one in Settings on this computer."
+    :found.length?discoveryDetail
     :"Switch the TV or speaker on and check it is on the same Wi-Fi, or open the screen page on a TV, tablet or laptop.");
   // Discovery evidence only: the room playback label is not a TV connection check.
   health.textContent=receiver?""
     :scanning?"Looking for TVs and speakers on your network…"
-    :discoveryKnown&&!found.length?"Nothing found on your network yet. Local playback does not need a TV. To cast, add a TV or speaker in Settings."
+    :discoveryKnown&&!found.length?(screens?"No additional TVs or speakers discovered yet. Local playback does not need a TV.":"Nothing found on your network yet. Local playback does not need a TV. To cast, add a TV or speaker in Settings.")
     :"";
   health.hidden=!health.textContent;
   if(waiting>0)mark(media,true,"Added",(waiting===1?"1 item is waiting in Up Next.":waiting+" items are waiting in Up Next.")+(local?" Choose Play here in Live; no TV needed.":" Compatible media can play here; no TV needed."));
