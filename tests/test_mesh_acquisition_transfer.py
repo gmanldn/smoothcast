@@ -426,3 +426,45 @@ def test_revocation_during_pacing_stops_active_payload(server, tmp_path, monkeyp
         transfer.fetch("127.0.0.1", server.port, job, replacement[0], dest,
                        expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest())
         assert dest.read_bytes() == data
+
+
+def test_receiving_cancellation_discards_partial_and_stops_reading(server, tmp_path, monkeypatch):
+    import threading
+    data = b"x" * (transfer.SEND_CHUNK * 4)
+    job, token, _ = served(server, tmp_path, data=data)
+    cancelled = threading.Event()
+    def admit(size, wait):
+        cancelled.set()
+        return True
+    monkeypatch.setattr(server._pacer, "admit", admit)
+    dest = tmp_path / "cancelled.mp4"
+    with pytest.raises(transfer.TransferCancelled):
+        transfer.fetch("127.0.0.1", server.port, job, token, dest,
+                       expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest(),
+                       cancelled=cancelled.is_set)
+    assert not dest.exists()
+    assert not dest.with_name(dest.name + ".part").exists()
+
+
+def test_collection_cancellation_after_fetch_never_enqueues(tmp_path):
+    import threading
+    cancelled = threading.Event()
+    ledger = core.AssignmentLedger()
+    job = "job-00000001"
+    ledger.create(job, core.source_key("youtube", VIDEO), 0.0)
+    ledger.assign(job, NODE, 0.0)
+    ledger.finished(job, NODE, 1, SHA, 1.0)
+    def send(node, msg):
+        return {"ok": True, "port": 12345, "token": "t" * 24,
+                "size": len(DATA), "ext": ".mp4"}
+    def fetcher(host, port, jid, token, destination, **kwargs):
+        assert kwargs["cancelled"]() is False
+        destination.write_bytes(DATA)
+        cancelled.set()
+        return destination
+    collector = transfer.TransferHost(wire.HostCoordinator(ledger, send), tmp_path,
+                                      lambda node: "127.0.0.1",
+                                      lambda *a: pytest.fail("cancelled delivery"), fetcher=fetcher)
+    assert collector.collect(job, cancelled=cancelled.is_set) == "cancelled"
+    assert not ledger.jobs[job].enqueued
+    assert not list(tmp_path.iterdir())

@@ -110,7 +110,7 @@ def test_cancel_while_remote_work_is_running_stops_the_worker(tmp_path):
         states = iter([False, False, True])
         remote.use_workers = lambda: True
         original = remote.collector.collect
-        remote.collector.collect = lambda job: "unavailable"  # keep it from completing
+        remote.collector.collect = lambda job, **kwargs: "unavailable"  # keep it from completing
         with pytest.raises(links.LinkError) as err:
             remote.acquire(links.Source("youtube", VIDEO), tmp_path / "j", lambda s: None,
                            lambda r, t: None, lambda: next(states, True))
@@ -128,7 +128,7 @@ def test_lost_worker_is_ambiguous_and_fails_without_reassignment(tmp_path):
     provider.gate = threading.Event()  # the worker is still busy while its lease lapses
     try:
         remote.use_workers = lambda: True
-        remote.collector.collect = lambda job: "unavailable"
+        remote.collector.collect = lambda job, **kwargs: "unavailable"
         calls = []
 
         def sleep(seconds):
@@ -361,7 +361,7 @@ def test_ticket_reply_is_additive_so_an_old_host_still_reads_it(tmp_path):
     remote, provider, ex, srv = make(tmp_path)
     try:
         provider.filename = "Song.mp4"
-        remote.collector.collect = lambda job: "unavailable"
+        remote.collector.collect = lambda job, **kwargs: "unavailable"
         with pytest.raises(links.LinkError):
             remote.acquire(links.Source("youtube", VIDEO), tmp_path / "job", Stage(),
                            lambda r, t: None, iter([False] * 3 + [True] * 50).__next__)
