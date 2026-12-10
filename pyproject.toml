@@ -512,6 +512,7 @@ py-modules = [
     "remote_link",
     "remote_url_handoff",
     "render_nodes",
+    "replica_failover",
     "replica_manager",
     "replica_store",
     "requests_board",
