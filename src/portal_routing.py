@@ -108,6 +108,9 @@ ROUTES: tuple[Route, ...] = (
     # also admits a browser-extension Origin; the CSRF token is still required.
     _get("/companion", "companion_page", auth=False),
     _get("/companion/smoothcast-companion.zip", "companion_archive", auth=False),
+    _post("/api/external/identify", "external_identify", throttle="mutation", body_schema="ExternalIdentify"),
+    _post("/api/external/confirm", "external_confirm", throttle="mutation", body_schema="ExternalConfirm"),
+    _post("/api/external/forget", "external_forget", throttle="mutation", body_schema="none"),
     _get("/api/sender/session", "sender_session"),
     _post("/api/sender/bind", "sender", body_schema="SenderBind"),
     _post("/api/sender/report", "sender", body_schema="SenderReport"),
