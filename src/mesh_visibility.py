@@ -314,7 +314,7 @@ class LocalObserver:
         ok, rtt, reason = result
         if ok:
             self._unreachable.discard(item.id)
-            edge = mm.EdgeObservation("target", item.id, 0, min(rtt or 0, 600_000))
+            edge = mm.EdgeObservation("target", item.id, 0, min(rtt, 600_000) if rtt is not None else None)
         else:
             self._unreachable.add(item.id)
             prior = self._edges.get(item.id)
