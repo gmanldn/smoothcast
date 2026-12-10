@@ -713,6 +713,12 @@ class MeshService:
                 "activities": _heartbeat_activities(primary_id, names, nodes, targets,
                                                     ready, clients)}
 
+    def background_snapshot(self) -> dict | None:
+        """Read only the local aggregate counters while this owner is live."""
+        if self.state != "running" or self._retired.is_set():
+            return None
+        return _background_diagnostics(self.config.background_diagnostics)
+
     def diagnostics(self) -> dict[str, Any]:
         """Redacted health: counts and flags only, no names, addresses or ids."""
         out = self.status()
@@ -737,7 +743,7 @@ class MeshService:
             bytes={"sent": self._udp.sent_bytes, "received": self._udp.recv_bytes},
             control_timing=self._loop.timing_diagnostics() if self._loop is not None else {},
             cache=self.cache.counts() if self.cache is not None else {},
-            background_transfer=_background_diagnostics(self.config.background_diagnostics),
+            background_transfer=self.background_snapshot(),
             threads=sorted(t.name for t in threading.enumerate()
                            if t.name.startswith("smoothcast-mesh")))
         return out
