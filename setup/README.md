@@ -50,6 +50,16 @@ optional privilege or service prompts. `--check`, `--in-place` and ordinary
 noninteractive bootstrap remain setup-only. A replaced clean runtime is
 retained as a recovery backup; no profile or media is deleted.
 
+### SmoothCast Companion question
+
+On the first interactive launch of an installed copy, on every platform, the
+launcher explains the optional SmoothCast Companion browser extension (it lets
+the Live page show the title, artwork and length of a browser tab you cast) and
+asks whether to set it up. Yes unpacks it into your SmoothCast data folder and
+prints the three steps to add it in Chrome, Edge or Brave; the same steps are at
+`/companion` in the WebUI. No is remembered. Unattended installs are never asked
+in the terminal; the WebUI asks once when first opened on the SmoothCast computer.
+
 ### Windows: first launch
 
 After cloning and checking out `develop`, open the repository in File Explorer and double-click **SmoothCast.bat**. You do not need Python, MSYS2 or FFmpeg installed beforehand. Accept the suggested per-user install folder, or choose another writable location. The first run may take longer because native packages are provisioned. Once the app is installed, open **SmoothCast** from the Start Menu. Successful setup exits; a failed launch keeps the console open so its error message can be copied. To update a stale Windows install, close SmoothCast and run `setup\\winsetup.bat` from the updated checkout.

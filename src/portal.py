@@ -88,6 +88,7 @@ import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_sender_http
+import sender_companion_files
 import portal_uploads
 import link_acquisition
 import magnet_sources
@@ -290,6 +291,9 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + portal_pool_panel.panel_html() + portal_survey_panel.panel_html()
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
+    # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
+    if host_client and not pin_required and sender_companion_files.offer_pending():
+        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_VERSION__", _display_version())
             .replace("<!--SC_DEMO-->", _demo_badge())

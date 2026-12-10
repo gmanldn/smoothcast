@@ -155,6 +155,25 @@ def test_live_page_offers_the_companion_only_for_opaque_mirroring():
     assert 'href="/companion"' in portal._HTML
 
 
+def test_first_open_on_the_smoothcast_computer_asks_and_guests_are_never_asked(room, monkeypatch, tmp_path):
+    import portal
+    asked = portal._page(host_client=True).decode()
+    assert sender_companion_files.OFFER_SCRIPT in asked
+    assert sender_companion_files.OFFER_SCRIPT not in portal._page(host_client=False).decode()
+    assert sender_companion_files.OFFER_SCRIPT not in portal._page(host_client=True, pin_required=True).decode()
+    monkeypatch.setattr(sender_companion_files, "offer_pending", lambda root=None: False)
+    assert sender_companion_files.OFFER_SCRIPT not in portal._page(host_client=True).decode()  # installer answered
+
+    folder = sender_companion_files.write(tmp_path / "companion" / sender_companion_files.FOLDER)
+    monkeypatch.setattr(sender_companion_files, "local_folder", lambda: folder)
+    (folder / "popup.js").write_text("stale")
+    _, body, _ = room.rig.request("GET", "/companion")  # loopback client: this computer
+    assert "It is already on this computer" in body.decode() and str(folder) in body.decode()
+    assert (folder / "popup.js").read_bytes() == sender_companion_files.files()["popup.js"]
+    guest = portal_sender_http.page(host=False)
+    assert str(folder) not in guest and "Download SmoothCast Companion" in guest
+
+
 # --- real Chromium with the packaged extension ---------------------------------------------
 
 _TONE = """<script>
@@ -368,3 +387,22 @@ def test_live_stream_reports_a_title_without_inventing_a_length_and_blank_pages_
     assert snapshot["duration_label"] == "Source length unknown"
     tab.close()  # closing the tab ends sharing at once
     _live_shows(journey, title='Title unavailable')
+
+
+def test_first_open_offer_explains_opens_the_guide_and_stays_answered(journey):
+    from playwright.sync_api import expect
+    live = journey.live
+    card = live.locator("#companionOffer")
+    expect(card.locator("h2")).to_have_text("See the title, artwork and length of tabs you cast")
+    expect(card.locator("p")).to_contain_text("never web addresses or history")
+    assert live.evaluate("document.querySelector('#playback').nextElementSibling.id") == "companionOffer"
+    with live.context.expect_page() as opened:
+        card.get_by_role("button", name="Set up the Companion").click()
+    guide = opened.value
+    guide.wait_for_load_state("domcontentloaded")
+    assert guide.url == journey.origin + "/companion"
+    expect(guide.locator("h1")).to_have_text("SmoothCast Companion")
+    expect(card).to_have_count(0)
+    live.reload(wait_until="domcontentloaded")
+    live.locator("#dashboard").wait_for()
+    expect(live.locator("#companionOffer")).to_have_count(0)  # answered once in this browser

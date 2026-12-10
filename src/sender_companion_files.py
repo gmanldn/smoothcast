@@ -12,8 +12,12 @@ Only title, length, position, paused and speed leave the tab; never its address.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 VERSION = "1.0.0"
+# Written in the install folder by setup/companion_offer.py once the person has answered.
+CHOICE = ".smoothcast-companion-choice"
+FOLDER = "smoothcast-companion"
 
 MANIFEST = {
     "manifest_version": 3,
@@ -500,8 +504,8 @@ li p{margin:0 0 8px}li p:last-child{margin:0}code{background:var(--bg);border:1p
 the title, artwork or length. The Companion is a small browser extension that tells SmoothCast
 what the tab you choose is playing.</p>
 <ol>
-<li><h2>Download it</h2><p><a class="button" href="/companion/smoothcast-companion.zip">Download SmoothCast Companion</a></p>
-<p>Unzip the download. You get a folder called <code>smoothcast-companion</code>.</p></li>
+<!--SC_COMPANION_GET--><li><h2>Download it</h2><p><a class="button" href="/companion/smoothcast-companion.zip">Download SmoothCast Companion</a></p>
+<p>Unzip the download. You get a folder called <code>smoothcast-companion</code>.</p></li><!--/SC_COMPANION_GET-->
 <li><h2>Add it to your browser</h2><p>In Chrome, Edge or Brave, open <code>chrome://extensions</code> and switch on
 <strong>Developer mode</strong> (top right). Press <strong>Load unpacked</strong> and choose the
 <code>smoothcast-companion</code> folder.</p>
@@ -527,3 +531,52 @@ def files() -> dict[str, bytes]:
             "worker.js": WORKER_JS, "popup.html": POPUP_HTML, "popup.js": POPUP_JS}
     return {**{name: body.encode("utf-8") for name, body in text.items()},
             **{f"icon-{size}.png": portal_pwa.icon_png(size) for size in (16, 48, 128)}}
+
+
+def local_folder() -> Path:
+    """Where the installer unpacks the extension for this computer's own browser."""
+    import paths
+    return paths.data_dir() / "companion" / FOLDER
+
+
+def write(folder: Path) -> Path:
+    """Unpack the extension into ``folder``; rewriting refreshes an already loaded copy."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in files().items():
+        target = folder / name
+        try:
+            if target.read_bytes() == data:
+                continue
+        except OSError:
+            pass
+        scratch = folder / (name + ".new")
+        scratch.write_bytes(data)
+        scratch.replace(target)
+    return folder
+
+
+def offer_pending(root: Path | None = None) -> bool:
+    """True until the person has answered the install-time question for this install."""
+    choice = (root or Path(__file__).resolve().parents[1]) / CHOICE
+    return not (choice.exists() or choice.is_symlink())
+
+
+# First-run question for the person on the SmoothCast computer, on every platform
+# (the terminal installer asks the same once; installers without a terminal rely on this).
+OFFER_SCRIPT = (
+    '<script>addEventListener("DOMContentLoaded",function(){var key="sc_companion_offer",at=document.getElementById("playback");'
+    'try{if(localStorage.getItem(key))return}catch(_){}if(!at||document.getElementById("companionOffer"))return;'
+    'var card=document.createElement("section"),h=document.createElement("h2"),p=document.createElement("p"),'
+    'row=document.createElement("div"),yes=document.createElement("button"),no=document.createElement("button");'
+    'card.id="companionOffer";card.setAttribute("aria-labelledby","companionOfferTitle");h.id="companionOfferTitle";'
+    'h.textContent="See the title, artwork and length of tabs you cast";'
+    'p.textContent="When you cast a browser tab, the TV only receives a picture of it, so SmoothCast shows Title unavailable. '
+    'The SmoothCast Companion is a small browser extension that tells SmoothCast what the tab you choose is playing. '
+    'It sends only the title, length and position, only to this computer, and never web addresses or history.";'
+    'row.className="actions";yes.type=no.type="button";yes.textContent="Set up the Companion";'
+    'yes.title="Open the three-step guide in a new tab";no.textContent="Not now";no.className="secondary";'
+    'no.title="Hide this. The guide stays available from the Live page while a tab is cast.";'
+    'function done(v){try{localStorage.setItem(key,v)}catch(_){}card.remove()}'
+    'yes.addEventListener("click",function(){window.open("/companion","_blank","noopener");done("accepted")});'
+    'no.addEventListener("click",function(){done("declined")});'
+    'row.append(yes,no);card.append(h,p,row);at.after(card)});</script>')

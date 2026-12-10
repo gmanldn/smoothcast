@@ -102,6 +102,14 @@ its reports over `POST /api/sender/bind|report|release`.
   cast answers `portal.sender_session_changed` and the companion stops. Closing the tab
   or pressing Stop sharing releases the lease at once.
 
+- **Asking at install.** `setup/companion_offer.py` explains why and what it
+  does and asks once per install, in the first-launch slot on Linux, macOS and
+  Windows; yes unpacks the extension into the user data folder
+  (`companion/smoothcast-companion`) and prints the three browser steps. On the
+  SmoothCast computer the WebUI asks the same on first open (covers installs
+  with no terminal) and `/companion` names that folder. A browser only accepts
+  an extension its user adds, so SmoothCast never installs it silently.
+
 Remaining: a browser-store listing (today it is loaded unpacked), durable
 sender-evidence harvesting with its own provenance, and catalogue runtime for a
 title-only report. Players inside a cross-origin frame need the per-site Allow

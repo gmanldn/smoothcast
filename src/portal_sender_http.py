@@ -18,6 +18,7 @@ can command a receiver, seek, or read playback back.
 from __future__ import annotations
 
 import hmac
+import html
 import io
 import re
 import zipfile
@@ -64,7 +65,8 @@ def route(handler, method: str, path: str) -> bool:
         if not _origin_allowed(handler):
             handler._error(400, "Invalid host")
         elif path == PAGE:
-            handler._send(200, page().encode(), content_type="text/html; charset=utf-8")
+            host = handler.server.is_host_client(handler.client_address[0])
+            handler._send(200, page(host=host).encode(), content_type="text/html; charset=utf-8")
         else:
             handler._send(200, archive(), content_type="application/zip", extra_headers={
                 "Content-Disposition": 'attachment; filename="smoothcast-companion.zip"'})
@@ -149,6 +151,20 @@ def archive() -> bytes:
     return out.getvalue()
 
 
-def page() -> str:
+def page(*, host: bool = False) -> str:
+    """The guide; on the SmoothCast computer it names the folder the installer unpacked."""
     import sender_companion_files
-    return sender_companion_files.GUIDE_HTML
+    guide = sender_companion_files.GUIDE_HTML
+    if not host:  # the folder path names this computer's account: never shown to other devices
+        return guide
+    try:
+        folder = sender_companion_files.local_folder()
+        if not (folder / "manifest.json").is_file():
+            return guide
+        sender_companion_files.write(folder)  # keep an already loaded copy current after updates
+    except OSError:
+        return guide
+    start, end = guide.index("<!--SC_COMPANION_GET-->"), guide.index("<!--/SC_COMPANION_GET-->")
+    return (guide[:start] + "<li><h2>It is already on this computer</h2><p>The installer put the "
+            "Companion in this folder:</p><p><code>" + html.escape(str(folder)) + "</code></p></li>"
+            + guide[end:])
