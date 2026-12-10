@@ -297,3 +297,41 @@ def test_failed_settlement_diagnostic_cannot_block_verified_idle_restart(monkeyp
         bounce=lambda _: True, quit_app=lambda: exits.append(TIP))
     assert runner.check()["state"] == "restarting"
     assert exits == [TIP]
+
+
+@pytest.mark.parametrize("change", ["enabled", "baseline", "candidate", "busy"])
+def test_claim_cannot_authorize_exit_after_admission_changes(monkeypatch, change):
+    gate = update_admission.Admission()
+    monkeypatch.setattr(update_admission, "shared", gate)
+    initial = dict(enabled=True, baseline=OLD, candidate=TIP, busy=False)
+    state = dict(initial)
+    inner = SimpleNamespace(tip=TIP, check=lambda: None,
+                            snapshot=lambda: {"state": "available", "restart_scope": "core"})
+    claims, exits = [], []
+    changed = dict(enabled=False, baseline=TIP, candidate=OLD, busy=True)
+
+    def claim(tip):
+        claims.append(tip)
+        if state == initial and not recovered[0]:
+            state[change] = changed[change]
+            inner.tip = state["candidate"]
+        return True
+
+    recovered = [False]
+    runner = portal_update_runner.PersistentStageRunner(
+        inner, lambda: state["enabled"], min_uptime=0,
+        busy=lambda: state["busy"], baseline=lambda: state["baseline"],
+        settle=lambda _: False, restart_required=lambda _: True,
+        prepare=lambda _: True, bounce=claim, release_bounce=claims.remove,
+        quit_app=lambda: exits.append(TIP))
+    runner.check()
+    assert not exits and not claims
+    assert gate.reserve(lambda: False)
+    gate.release()
+    state.update(initial)
+    inner.tip = TIP
+    recovered[0] = True
+    assert runner.check()["state"] == "restarting"
+    assert exits == claims == [TIP]
+    runner.check()
+    assert exits == claims == [TIP]
