@@ -91,3 +91,43 @@ def test_advisory_polling_cooldown_and_new_arrival(monkeypatch):
     now[0] += q.LOOKAHEAD_COOLDOWN
     q.preflight_waiting([2, 3])
     assert seen == [2, 3, 2, 3]
+
+
+def test_base_probe_failure_backoff(monkeypatch):
+    q._lookahead_seen.clear()
+    q._lookahead_observed.clear()
+    monkeypatch.setattr(q, "_lookahead_base_retry_at", float("-inf"))
+    now = [100.0]
+    calls = []
+    monkeypatch.setattr(q.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    def unavailable():
+        calls.append(now[0])
+        raise q.Refused("remote unavailable")
+    monkeypatch.setattr(q, "remote_base", unavailable)
+    q.preflight_waiting([2])
+    q.preflight_waiting([2, 3])
+    assert calls == [100.0]
+    now[0] += q.LOOKAHEAD_COOLDOWN
+    q.preflight_waiting([2, 3])
+    assert len(calls) == 2
+
+
+def test_base_movement_retains_already_fetched_immutable_pair(monkeypatch):
+    q._lookahead_seen.clear()
+    q._lookahead_observed.clear()
+    monkeypatch.setattr(q, "_lookahead_base_retry_at", float("-inf"))
+    base, first, second = "a" * 40, "b" * 40, "c" * 40
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "remote_base", lambda: base)
+    monkeypatch.setattr(q, "inspect", lambda n: {
+        "headRefName": f"sc/issue-{n}-work",
+        "headRefOid": first if n == 2 else second})
+    monkeypatch.setattr(q, "refresh_ticket", lambda branch, head:
+                        base if head == first else "d" * 40)
+    checked = []
+    monkeypatch.setattr(q, "merge_tree", lambda b, h: checked.append((b, h)))
+    q.preflight_waiting([2, 3])
+    assert checked == [(base, first)]
+    assert (base, first) in q._lookahead_seen
+    assert (base, second) not in q._lookahead_seen
