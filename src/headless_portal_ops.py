@@ -11,6 +11,7 @@ import portal_cast_upload
 import portal_dispatch
 import portal_host_ops
 import portal_host_receivers
+import portal_sender_http
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 
@@ -69,6 +70,8 @@ class HeadlessOpsMixin:
             return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
         if operation == "upload_target":
             return self._portal_upload_target()
+        if operation in portal_sender_http.OPERATIONS.values():
+            return portal_sender_http.apply(self.owner.external, operation, payload)
         if operation == "cast_upload":
             return self._cast_upload(payload)
         if operation == "status":

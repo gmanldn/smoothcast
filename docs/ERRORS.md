@@ -580,6 +580,42 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed to keep using SmoothCast on this computer.
   2. Run the LAN listener setup so other devices can reach the usual node port.
 
+<a id="errors-portal-sender-session-required"></a>
+## `portal.sender_session_required`
+
+- Severity: warning; retryable: yes
+- Message: Open SmoothCast in this browser and join the room first.
+- Try:
+  1. Open SmoothCast in the same browser as the tab you are casting.
+  2. Join the room, then share the tab again.
+
+<a id="errors-portal-sender-no-mirror"></a>
+## `portal.sender_no_mirror`
+
+- Severity: info; retryable: yes
+- Message: No tab is being mirrored to a TV right now. Start casting the tab, then share it.
+- Try:
+  1. Cast the tab from the browser menu.
+  2. Share the tab again.
+
+<a id="errors-portal-sender-session-changed"></a>
+## `portal.sender_session_changed`
+
+- Severity: info; retryable: yes
+- Message: The cast changed. Share the tab again to keep showing its title.
+- Try:
+  1. Press the SmoothCast Companion button on the tab you are casting.
+  2. Press Share with SmoothCast.
+
+<a id="errors-portal-sender-lease-ended"></a>
+## `portal.sender_lease_ended`
+
+- Severity: info; retryable: yes
+- Message: Sharing ended. Share the tab again to show its title.
+- Try:
+  1. Press the SmoothCast Companion button on the tab you are casting.
+  2. Press Share with SmoothCast.
+
 <a id="errors-portal-missing-capability"></a>
 ## `portal.missing_capability`
 

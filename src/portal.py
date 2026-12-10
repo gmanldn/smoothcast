@@ -87,6 +87,8 @@ import settings_catalog
 import portal_route_label
 import portal_routing
 import portal_screens_http
+import portal_sender_http
+import sender_companion_files
 import portal_uploads
 import link_acquisition
 import magnet_sources
@@ -289,6 +291,9 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
                             + portal_pool_panel.panel_html() + portal_survey_panel.panel_html()
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
+    # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
+    if host_client and not pin_required and sender_companion_files.offer_pending():
+        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
             .replace("__SC_VERSION__", _display_version())
             .replace("<!--SC_DEMO-->", _demo_badge())
@@ -1722,6 +1727,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         path = self._path()
+        # The companion extension has its own origin rule; see portal_sender_http.
+        if portal_sender_http.route(self, "GET", path):
+            return
         if not self._safe_origin(required=False):
             return self._error(400, "Invalid host")
         public = portal_routing.match("GET", path)
@@ -1761,6 +1769,9 @@ class _Handler(BaseHTTPRequestHandler):
         return self._error(404, "Not found")
 
     def do_POST(self) -> None:  # noqa: N802
+        # The companion extension has its own origin rule; see portal_sender_http.
+        if portal_sender_http.route(self, "POST", self._path()):
+            return
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         path = self._path()
@@ -2531,7 +2542,7 @@ li a:hover{border-color:var(--accent)}
 
 _HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
-<meta name="color-scheme" content="light dark"><title>SmoothCast</title>
+<meta name="color-scheme" content="light dark"><meta name="smoothcast-portal" content="1"><title>SmoothCast</title>
 <style>
 __SC_PAGE_CSS__
 </style><script id="scBootInit">
@@ -2662,6 +2673,7 @@ __SC_ROOM_NAV__
 <progress id="progress" max="1" value="0" aria-label="Playback progress" title="Playback position relative to a known duration."></progress>
 <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
 <p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
+<p id="sourceTabHint" class="field-hint" hidden><span id="sourceTabText"></span> <a id="sourceTabLink" href="/companion" target="_blank" rel="noopener">Show the real title, artwork and length</a></p>
 <details id="scrubPreview" hidden title="Open the frame preview when the current source supports it."><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
 </div>
 <div class="np-control-deck"><div class="actions np-transport" role="group" aria-label="Playback controls"><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button></div>

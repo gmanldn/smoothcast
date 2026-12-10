@@ -435,9 +435,9 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback .np-time-labels{font-size:.85rem;font-variant-numeric:tabular-nums;color:var(--muted);align-items:center}
 #playback #elapsed{color:var(--text);font-weight:650}
 #playback #progress{margin:var(--sc-space-md) 0 6px;height:6px;display:block}
-#playback #progress[hidden],#playback #seek[hidden],#playback #seekHelp[hidden]{display:none}
+#playback #progress[hidden],#playback #seek[hidden],#playback #seekHelp[hidden],#playback #sourceTabHint[hidden]{display:none}
 #playback #seek{display:block;margin:2px 0 0;min-height:44px}
-#playback #seekHelp{font-size:.78rem;margin:var(--sc-space-sm) 0 0}
+#playback #seekHelp,#playback #sourceTabHint{font-size:.78rem;margin:var(--sc-space-sm) 0 0}
 #playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-sm)}
 #homePanel #playback .np-transport button{min-width:0;padding:var(--sc-space-sm) var(--sc-space-xs);min-height:44px;border-radius:var(--sc-radius-sm);font-size:.85rem;white-space:normal}
 #homePanel #playback .np-transport button[data-action="play_pause"]{min-height:44px;font-size:.95rem;border-radius:var(--sc-radius-sm)}
