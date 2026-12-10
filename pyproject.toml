@@ -456,6 +456,7 @@ py-modules = [
     "portal_survey",
     "portal_survey_panel",
     "portal_target_picker",
+    "portal_toast_assets",
     "portal_toasts",
     "portal_track_choices",
     "portal_tracks",
