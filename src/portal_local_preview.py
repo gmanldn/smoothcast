@@ -41,7 +41,28 @@ CSS = """
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
-#dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])) #livePoster{display:none}
+#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
+#dashboard #homePanel #playback #localPreview{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
+#dashboard #homePanel #playback #localPreview .local-preview-bar{gap:var(--sc-space-xs);align-items:center}
+#dashboard #homePanel #playback #localPreview .local-preview-bar button{width:auto;min-height:44px}
+#dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm);gap:var(--sc-space-xs)}
+#dashboard #homePanel #playback #progress{height:6px;margin:var(--sc-space-xs) 0}
+#dashboard #homePanel #playback .np-description{padding:var(--sc-space-sm);gap:2px}
+#dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.65rem);line-height:1.18}
+#dashboard #homePanel #playback .np-description p{margin-block:2px}
+#dashboard #homePanel #playback .np-description #nowFilename{font-size:.7rem}
+@media(min-width:768px){
+ #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]):not([data-portrait="true"]),#nowArt:not([hidden])){grid-template-columns:minmax(0,clamp(160px,26%,288px)) minmax(0,1fr);align-items:center;justify-items:stretch}
+ #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"]:not([data-portrait="true"]),#dashboard #homePanel #playback .np-overview #nowArt{width:100%;max-width:288px;margin:0;justify-self:start}
+ #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden]))>.np-description{text-align:left;justify-content:center;align-self:center;min-height:0}
+}
+#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
+@media(forced-colors:none){
+ #dashboard #homePanel #playback #seek::-webkit-slider-runnable-track{height:6px;border-radius:3px}
+ #dashboard #homePanel #playback #seek::-webkit-slider-thumb{width:16px;height:16px;margin-top:-5px}
+ #dashboard #homePanel #playback #seek::-moz-range-track,#dashboard #homePanel #playback #seek::-moz-range-progress{height:6px}
+}
+
 """
 
 HTML = """
@@ -49,7 +70,8 @@ HTML = """
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
 <select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
-<button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play here</button>
+<button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
+<button id="localPreviewDevice" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
 <button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
 </div>
@@ -93,7 +115,7 @@ SCRIPT = r"""
 (function(){
 "use strict";
 const root=document.getElementById("localPreview"),video=document.getElementById("localPreviewVideo"),
-      play=document.getElementById("localPreviewPlay"),stop=document.getElementById("localPreviewStop"),
+      device=document.getElementById("localPreviewDevice"),play=document.getElementById("localPreviewPlay"),stop=document.getElementById("localPreviewStop"),
       status=document.getElementById("localPreviewStatus"),
       controls=document.getElementById("localPreviewControls"),rate=document.getElementById("localPreviewRate"),
       mute=document.getElementById("localPreviewMute"),volume=document.getElementById("localPreviewVolume"),
@@ -510,23 +532,30 @@ video.addEventListener("error",()=>{
   clear();note("Local playback unavailable. Retry or choose another item.");
 });
 play.addEventListener("click",()=>void begin());
+device?.addEventListener("click",()=>{
+  if(session&&source&&playlist.some(row=>row.id===source.id))
+    window.dispatchEvent(new CustomEvent("sc-play-to-device",{detail:{id:source.id}}));
+});
 stop.addEventListener("click",()=>{clear();removed=false;ready();play.focus()});
 window.addEventListener("pagehide",()=>clear());
 window.scLocalPreview={
   update(s,credential){
+    // Mount below the room timeline before any local playback starts.
+    const timeline=document.querySelector?.("#playback .np-timeline");
+    if(timeline&&root.previousElementSibling!==timeline)timeline.after(root);
     const changedSession=session!==credential;
     if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
-      if(current){source={...source,title:current.title};root.hidden=false;syncControls();return}
+      if(current){source={...source,title:current.title};root.hidden=false;if(device)device.disabled=false;syncControls();return}
       clear();removed=true;
     }
     const next=credential?select(s):null;
     if(source?.key!==next?.key){source=next;if(!removed)ready()}
     else source=next;
     root.hidden=!source&&!removed;
-    play.disabled=!source;syncControls();
+    play.disabled=!source;if(device)device.disabled=!source;syncControls();
     if(removed)note("Local playback stopped: the current item was removed from the room queue.");
   },
   reset(){clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
