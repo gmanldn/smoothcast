@@ -113,6 +113,63 @@ def test_refresh_reveals_hydrated_queue_once_and_keeps_route():
         rig.close()
 
 
+def test_mobile_route_scroll_failure_releases_splash_without_bypassing_pin():
+    """Optional navigation failure must not strand an authenticated mobile room (#4798)."""
+    from playwright.sync_api import expect, sync_playwright
+
+    rig = PortalRig()
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(
+                viewport={"width": 390, "height": 800}, is_mobile=True,
+                device_scale_factor=1, service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.add_init_script("""(() => {
+              let route;
+              window.__routeFailures = 0;
+              Object.defineProperty(window, "scBootRoute", {
+                configurable: true,
+                get: () => route,
+                set: () => { route = () => {
+                  window.__routeFailures += 1;
+                  throw new TypeError("Unsupported mobile route API");
+                }; }
+              });
+            })()""")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                expect(page.locator("#loginForm")).to_be_visible()
+                expect(page.locator("#dashboard")).to_be_hidden()
+
+                page.locator("#name").fill("Mobile recovery test")
+                page.locator("#pin").fill("234567")
+                page.locator("#loginForm button").click()
+                expect(page.locator("#dashboard")).to_be_visible(timeout=5000)
+
+                # A saved authenticated session restores the route during boot.
+                # The forced mobile API error must not re-cover or strand it.
+                page.goto(origin + "/#queuePanel", wait_until="domcontentloaded")
+                expect(page.locator("#dashboard")).to_be_visible(timeout=5000)
+                expect(page.locator("#scBoot")).to_be_hidden(timeout=3000)
+                assert page.evaluate("window.__routeFailures") == 1
+                assert page.evaluate("window.scBootPending()") is False
+                assert not page.evaluate(
+                    "document.documentElement.classList.contains('sc-boot')")
+                assert not errors, errors
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()
+
+
 @pytest.mark.parametrize("autojoin", [False, True], ids=["manual", "saved-name"])
 def test_stalled_login_returns_to_usable_join_form(autojoin):
     from playwright.sync_api import expect, sync_playwright
