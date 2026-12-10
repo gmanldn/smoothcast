@@ -98,3 +98,46 @@ def test_local_playback_still_hides_onboarding(page):
     page.evaluate("window.localActive=false;window.dispatchEvent(new Event('sc-local-preview-change'))")
     assert page.locator("#getStarted").is_visible()
     assert page.evaluate("window.playCalls") == 0
+
+
+def set_discovery(page, rows, screens=()):
+    page.evaluate('''({rows,screens})=>{
+      window.shortcutState={queue_total:0,receiver:"",active:false,receivers:rows,screens};
+      window.scSyncGetStarted();
+    }''', {"rows": rows, "screens": list(screens)})
+    return page.locator("#getStartedTarget .get-started-detail").inner_text()
+
+
+def test_discovery_separates_selectable_unavailable_and_unknown(page):
+    detail = set_discovery(page, [
+        {"name": "Kitchen speaker", "selectable": True},
+        {"name": "Bedroom TV", "selectable": False},
+        {"name": "Old TV"},
+        {"name": "Other TV", "selectable": "true"},
+    ])
+    assert detail == ("Choose in Settings on this computer: Kitchen speaker. "
+                      "Not available yet: Bedroom TV. "
+                      "Check availability in Settings: Old TV, Other TV.")
+    assert not page.locator("#getStartedHealth").is_visible()
+    assert page.evaluate("window.playCalls") == 0
+
+
+def test_availability_changes_repaint_without_renaming_device(page):
+    for selectable, expected in [
+        (True, "Choose in Settings on this computer: TV."),
+        (False, "Not available yet: TV."),
+        (None, "Check availability in Settings: TV."),
+        (True, "Choose in Settings on this computer: TV."),
+    ]:
+        assert set_discovery(page, [{"name": "TV", "selectable": selectable}]) == expected
+    assert page.evaluate("window.playCalls") == 0
+
+
+def test_empty_receiver_discovery_does_not_contradict_open_screens(page):
+    detail = set_discovery(page, [], [{"id": "browser-screen"}])
+    assert "1 screen is open" in detail
+    health = page.locator("#getStartedHealth")
+    assert health.is_visible()
+    assert "No additional TVs or speakers discovered yet" in health.inner_text()
+    set_discovery(page, [])
+    assert "Nothing found" in health.inner_text()

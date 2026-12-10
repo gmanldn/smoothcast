@@ -100,7 +100,8 @@ assert.match(health.textContent,/Looking for TVs and speakers/);assert.equal(hea
 shortcutState={...shortcutState,receivers_scanning:false};tick();
 assert.match(health.textContent,/Nothing found on your network yet/);
 shortcutState={...shortcutState,receivers:[{name:"Kitchen speaker",selectable:true},{name:"Bedroom TV",selectable:false}]};tick();
-assert.match(text(target),/Found on your network: Kitchen speaker, Bedroom TV/);
+assert.match(text(target),/Choose in Settings on this computer: Kitchen speaker\./);
+assert.match(text(target),/Not available yet: Bedroom TV\./);
 assert.equal(health.textContent,"");assert.equal(health.hidden,true);
 shortcutState={...shortcutState,receivers:undefined,screens:[{id:"a"},{id:"b"}]};tick();
 // Something queued, still no TV or speaker: stays, media step done.
