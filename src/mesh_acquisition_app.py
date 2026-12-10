@@ -243,7 +243,10 @@ class RemoteAcquisition:
                     last = counters
                     progress(counters[0], counters[1])
                 if state == "transfer":
-                    result = collector.collect(job_id)
+                    result = collector.collect(job_id, cancelled=cancelled)
+                    if result == "cancelled" or (result != "queued" and cancelled()):
+                        host.cancel(job_id)
+                        raise links.LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
                     if result == "queued":
                         return self._adopt(job_id, Path(directory))
                     if result == "failed":
