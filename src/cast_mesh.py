@@ -44,7 +44,8 @@ def start(window: object, address: str) -> None:
             if remote is not None else getattr(jobs, "snapshot", lambda: []),
             acquisition_worker=getattr(remote, "worker", None),
             acquisition_accept=lambda: bool(mesh_service.load_settings()["accept_acquisition"]),
-            acquisition_attach=remote.attach if remote is not None else None)
+            acquisition_attach=remote.attach if remote is not None else None,
+            background_diagnostics=getattr(getattr(remote, "server", None), "diagnostics", None))
         adapter = mesh_discovery.DiscoveryAdapter()
         config.discovery = adapter.snapshot
         window._mesh_discovery = adapter             # type: ignore[attr-defined]
