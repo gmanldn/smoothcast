@@ -271,6 +271,7 @@ class PyChromecastBackend:
         self._awaiting_media_status: set[str] = set()
         self._subscribers: dict[str, set[StatusListener]] = {}
         self._connection_state: dict[str, str] = {}
+        self._passive_evidence: dict[str, tuple[Any, float]] = {}
         self._status_refreshing: set[str] = set()
         self._manual_connects: dict[tuple[str, int], _ManualConnectAttempt] = {}
         self._discovering = False
@@ -368,7 +369,8 @@ class PyChromecastBackend:
                         registration_error = exc
                         for table in (self._casts, self._devices, self._media_listeners,
                                       self._cast_status_listeners, self._connection_listeners,
-                                      self._status, self._connection_state, self._subscribers):
+                                      self._status, self._connection_state, self._subscribers,
+                                      self._passive_evidence):
                             table.pop(identifier, None)
                         self._awaiting_media_status.discard(identifier)
                         self._status_refreshing.discard(identifier)
@@ -761,6 +763,8 @@ class PyChromecastBackend:
                     or (connection is not None and self._casts.get(identifier) is not connection)
                     or (status and self._connection_state.get(identifier, "CONNECTED") != "CONNECTED")):
                 return
+            if status and connection is not None and self._connection_state.get(identifier) == "CONNECTED":
+                self._passive_evidence[identifier] = (connection, time.monotonic())
             self._status[identifier] = cast(ReceiverInfo, dict(status))
             listeners = tuple(self._subscribers.get(identifier, ()))
         for listener in listeners:
@@ -773,6 +777,20 @@ class PyChromecastBackend:
                 listener(cast(ReceiverInfo, dict(status)))
             except Exception:  # noqa: BLE001 - one bad listener must not stop the others
                 continue
+
+    def passive_reachable(self, host: str, port: int) -> bool:
+        """Fresh accepted status on the same connected endpoint; no socket I/O."""
+        with self._lock:
+            if self._closed:
+                return False
+            now = time.monotonic()
+            return any(
+                device.host == host and device.port == port
+                and self._connection_state.get(identifier) == "CONNECTED"
+                and (evidence := self._passive_evidence.get(identifier)) is not None
+                and self._casts.get(identifier) is evidence[0]
+                and 0 <= now - evidence[1] <= 30.0
+                for identifier, device in self._devices.items())
 
     def _cached_status(self, identifier: str) -> ReceiverInfo | None:
         with self._lock:
@@ -792,6 +810,7 @@ class PyChromecastBackend:
                 # Empty status is explicit unavailability, not IDLE or proof
                 # of completion. Discard all previously cached media evidence.
                 self._status[identifier] = {}
+                self._passive_evidence.pop(identifier, None)
                 self._awaiting_media_status.add(identifier)
         if value != "CONNECTED":
             self._publish(identifier, {}, connection=connection)
@@ -836,6 +855,7 @@ class PyChromecastBackend:
                 return
             self._closed = True
             self._status.clear()
+            self._passive_evidence.clear()
             self._subscribers.clear()
             browser = self._browser
             casts = tuple(self._casts.values())
