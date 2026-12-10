@@ -90,6 +90,7 @@ py-modules = [
     "cache_first",
     "cache_policy",
     "cache_privacy",
+    "cache_repair",
     "capability_gate",
     "capability_plan",
     "cast_ab_repeat_ui",
