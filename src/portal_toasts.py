@@ -51,11 +51,22 @@ SCRIPT = """(()=>{
   let prev=state.textContent||"";
   const MSG={error:"__ERR__",warn:"__LOST__",info:"__FIN__"};
   const entries=new Map();
+  let returnFocus=null;
   function cancel(entry){
     if(entry.timer!==null){clearTimeout(entry.timer);entry.timer=null}
   }
   function remove(entry){
     cancel(entry);entries.delete(entry.el);entry.el.remove();
+    if(!entries.size)returnFocus=null;
+  }
+  function dismiss(entry){
+    if(entry.el.contains(document.activeElement)){
+      const next=[...entries.values()].find(other=>other!==entry);
+      const target=next?next.close:returnFocus;
+      if(target?.isConnected&&!target.matches(":disabled")&&target.getClientRects().length
+          &&getComputedStyle(target).visibility==="visible")target.focus();
+    }
+    remove(entry);
   }
   function schedule(entry){
     cancel(entry);
@@ -71,9 +82,12 @@ SCRIPT = """(()=>{
     const el=document.createElement("div");el.className="toast";el.dataset.kind=kind;
     const msg=document.createElement("span");msg.textContent=text;
     const close=document.createElement("button");close.type="button";close.textContent="Dismiss";close.setAttribute("aria-label","Dismiss notification");
-    const entry={el,timer:null,focused:false,hovered:false};
-    close.addEventListener("click",()=>remove(entry));
-    el.addEventListener("focusin",()=>{entry.focused=true;schedule(entry)});
+    const entry={el,close,timer:null,focused:false,hovered:false};
+    close.addEventListener("click",()=>dismiss(entry));
+    el.addEventListener("focusin",event=>{
+      if(!region.contains(event.relatedTarget))returnFocus=event.relatedTarget||null;
+      entry.focused=true;schedule(entry);
+    });
     el.addEventListener("focusout",event=>{if(!el.contains(event.relatedTarget)){entry.focused=false;schedule(entry)}});
     el.addEventListener("pointerenter",()=>{entry.hovered=true;schedule(entry)});
     el.addEventListener("pointerleave",()=>{entry.hovered=false;schedule(entry)});
