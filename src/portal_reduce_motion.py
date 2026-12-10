@@ -8,7 +8,8 @@ browser only" also offers one explicit toggle.
 The stored choice is the single source of truth on ``<html>``: the boot script
 in ``portal.py`` reads ``localStorage[PREFERENCE_KEY]`` and sets ``ATTRIBUTE``
 before the page paints, ``portal_page_css`` mirrors the media query for that
-attribute, and the script below only reflects and updates the attribute. The
+attribute, and the script below reflects and updates the attribute, including changes made
+in another same-origin tab. The
 toggle is client-side only: it never reaches the host and changes no playback,
 ownership or receiver state.
 """
@@ -18,7 +19,7 @@ PREFERENCE_KEY = "sc_reduce_motion"
 ATTRIBUTE = "data-sc-reduce-motion"
 
 # Loaded at the end of <body>, so the Settings checkbox exists by then. It never
-# re-decides the preference from storage: the attribute set by the boot script is
+# re-decides the initial preference from storage: the attribute set by the boot script is
 # the one source of truth, which also keeps the checkbox honest if storage is
 # unavailable (private mode) and the write below fails silently.
 SCRIPT = """(function(){
@@ -29,6 +30,13 @@ SCRIPT = """(function(){
   box.addEventListener("change",()=>{
     try{localStorage.setItem("__SC_REDUCE_MOTION_KEY__",box.checked?"1":"0")}catch(_){}
     apply(box.checked);
+  });
+  window.addEventListener("storage",event=>{
+    try{
+      if(event.storageArea!==localStorage||(event.key!=="__SC_REDUCE_MOTION_KEY__"&&event.key!==null))return;
+      box.checked=localStorage.getItem("__SC_REDUCE_MOTION_KEY__")==="1";
+      apply(box.checked);
+    }catch(_){}
   });
 })();
 """
