@@ -189,8 +189,15 @@ def network_document(server) -> dict:
     for peer in (directory.snapshot() if directory is not None else []):
         joined = peer.get("id") in joined_ids or str(peer.get("name", "")).casefold() in joined_names
         peers.append({**peer, "joined": joined if feed is not None else None})
+    background = None
+    reader = getattr(server, "mesh_background_snapshot", None)
+    if feed is not None and callable(reader):
+        background = reader()
+        if getattr(server, "mesh_feed", None) is not feed:
+            background = None
     return {"ok": True, "link": link, "mesh_running": feed is not None,
-            "discovery": directory is not None, "peers": peers}
+            "discovery": directory is not None, "peers": peers,
+            "background_transfer": background}
 
 
 def get(handler, path: str) -> bool:
