@@ -232,6 +232,35 @@ def test_direct_command_failure_falls_back_only_after_explicit_idle_rejection(co
     probe.assert_called_once_with("TV A", "film", content_id=None)
 
 
+@pytest.mark.parametrize("code", ["cast.command_failed", "cast.playback_unconfirmed"])
+def test_direct_command_failure_does_not_train_codec_workaround(code):
+    import receiver_memory
+    learned = mock.Mock()
+    learned.advice.return_value = None
+    with mock.patch.object(receiver_memory, "ReceiverMemory", return_value=learned):
+        work, first, second, _, _ = cast_worker(status="rejected")
+        first.start_direct.side_effect = streamer.StreamPreparationError(
+            "direct load did not start", code=code,
+        )
+        selected, _media = work()
+    assert selected is second
+    assert [call.args[2:] for call in learned.record.call_args_list] == [("hls", True)]
+
+
+def test_confirmed_idle_after_load_can_train_codec_workaround():
+    import receiver_memory
+    learned = mock.Mock()
+    learned.advice.return_value = None
+    with mock.patch.object(receiver_memory, "ReceiverMemory", return_value=learned):
+        work, first, second, _, _ = cast_worker(status="rejected")
+        first.state = SimpleNamespace(direct_content_id="http://host/ours.mp4")
+        selected, _media = work()
+    assert selected is second
+    assert [call.args[2:] for call in learned.record.call_args_list] == [
+        ("direct", False), ("hls", True),
+    ]
+
+
 def test_direct_command_failure_with_ambiguous_status_does_not_fallback():
     work, first, second, probe, _fake = cast_worker(status="uncertain")
     first.start_direct.side_effect = streamer.StreamPreparationError(
