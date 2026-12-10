@@ -794,6 +794,60 @@ def queued_numbers():
                                   "--label", LABEL, "--limit", "100", "--json", "number")))
 
 
+# Lookahead is advisory: never allocate or publish younger candidates while an
+# exact-head candidate is pending. Fetch serially into the existing private ref;
+# merge-tree operates only on immutable objects, so its local work can overlap.
+LOOKAHEAD_LIMIT = 3
+LOOKAHEAD_CACHE = 128
+_lookahead_seen = {}
+
+
+def preflight_waiting(numbers):
+    """Expose conflicts earlier, without consuming a PATCH or qualifying a tree."""
+    try:
+        base = remote_base()
+    except (Refused, OSError, subprocess.SubprocessError):
+        return
+    jobs = []
+    # Bound observations too: a huge queue must not postpone the pending head.
+    for number in numbers[:LOOKAHEAD_CACHE]:
+        if len(jobs) >= LOOKAHEAD_LIMIT or pressure():
+            break
+        try:
+            row = inspect(number)
+            head, branch = row["headRefOid"], row["headRefName"]
+            key = (base, head)
+            if key in _lookahead_seen:
+                continue
+            if refresh_ticket(branch, head) != base:
+                return
+            jobs.append((number, head))
+        except (Refused, OSError, subprocess.SubprocessError):
+            continue
+    if not jobs:
+        return
+
+    def check(job):
+        number, head = job
+        try:
+            merge_tree(base, head)
+            return number, head, "source tree merges at observed base"
+        except Conflict as exc:
+            return number, head, str(exc)
+        except (Refused, OSError, subprocess.SubprocessError):
+            return number, head, None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=LOOKAHEAD_LIMIT) as pool:
+        for number, head, result in pool.map(check, jobs):
+            if result is None:
+                continue
+            _lookahead_seen[(base, head)] = result
+            while len(_lookahead_seen) > LOOKAHEAD_CACHE:
+                del _lookahead_seen[next(iter(_lookahead_seen))]
+            print(f"PR #{number}: lookahead {base[:12]}/{head[:12]}: {result}; advisory only", flush=True)
+
+
 def sweep(apply, limit, holder=None, rows=None):
     rows = queued_numbers() if rows is None else rows
     if not rows:
@@ -803,7 +857,7 @@ def sweep(apply, limit, holder=None, rows=None):
         conflicts_store({k: v for k, v in memo.items() if k in {str(n) for n in rows}})
     attempted = 0
     admitted = 0
-    for number in rows:
+    for index, number in enumerate(rows):
         if admitted >= limit:
             break
         reason = pressure()
@@ -833,6 +887,8 @@ def sweep(apply, limit, holder=None, rows=None):
             attempted += 1
             admitted += 1
             if pending:
+                if apply:
+                    preflight_waiting(rows[index + 1:])
                 break  # keep the allocated head stable until readback and checks complete
     return attempted > 0
 
