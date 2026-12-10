@@ -118,6 +118,33 @@ step; that path has no automated browser case yet.
     python3 -m pytest -q tests/test_sender_companion.py
 
 
+## Typed title for an unrecognised stream (#4241)
+
+When nothing the receiver or a paired tab reports identifies external media
+(`status.external.needs_identity`), the Live pane shows a small box under the
+timeline. The person types what is playing; `external_identify.candidates`
+searches the film catalogue (two storefronts) and the TV catalogue through the
+pinned catalogue transport, ranks exact, partial and misspelt matches, and the
+page asks one question at a time, for example `Movie: Field of Dreams (1989)?`.
+
+- **Nothing is applied without Yes.** No shows the next match. `confirm` can
+  only apply a candidate the catalogue returned to that session for the stream
+  still playing; another cast or media session drops it.
+- **What Yes gives.** Title, catalogue identity (so the existing artwork lookup
+  runs) and the catalogue runtime, labelled estimated. A receiver-reported
+  length always wins.
+- **Playhead.** An estimate: it starts at the optional "Now at" time, otherwise
+  at the cast's elapsed time, and runs while the receiver reports playing. A
+  pause or seek in a mirrored tab is invisible to the receiver, so it drifts;
+  the Companion gives the true position. It never grants seeking.
+- **Consent.** The owner's title-lookup setting must be on; the typed text goes
+  only to the two catalogues.
+
+Routes: `POST /api/external/identify|confirm|forget` (`portal_external_identify.py`).
+
+    python3 -m pytest -q tests/test_external_identify.py
+
+
 ## Permanent regression contracts (2.7.0)
 
 Run the focused tests in addition to the full platform and browser gates:
