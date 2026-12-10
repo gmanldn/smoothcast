@@ -14,8 +14,11 @@ subtitle, audio, security and session-ownership checks.
   and codec signature prefer HLS next time **only while both failures are less
   than 24 hours old**. Once either expires, the next otherwise-eligible new cast
   may try direct again; this never interrupts playback or retries an active cast.
-  Expired failures remain in the bounded diagnostic history. An attempt is *rejected* only after
-  the bounded receiver probe observes three consecutive `IDLE` statuses.
+  Expired failures remain in the bounded diagnostic history. A learning rejection
+  requires a successful direct LOAD with a known content identity, three
+  consecutive `IDLE` statuses and a still-current, uncancelled attempt.
+  IDLE after a failed or unconfirmed LOAD may permit the existing HLS fallback,
+  but is not codec-learning evidence.
 - Three consecutive **confirmed accepted direct attempts** prefer direct play
   again. Only a matching title in actual receiver `PLAYING`/`PAUSED`
   status counts as acceptance. Unknown state, timeouts, errors, conflicting
