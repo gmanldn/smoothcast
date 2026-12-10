@@ -25,6 +25,27 @@ def test_extracted_media_style_is_used_once_in_served_panel():
     assert "#smartUploadBox" in portal_pool_style.STYLE
 
 
+def test_extracted_toast_assets_compose_the_served_panel_byte_identically():
+    """The toast CSS/script live in their own module and are used exactly once."""
+    import portal_toast_assets as assets
+    import portal_toasts
+
+    panel = portal_toasts.panel_html()
+    assert panel.startswith(f"<style>{assets.CSS}</style>")
+    assert panel.count(assets.CSS) == 1
+    assert panel.count("<style>") == panel.count("</style>") == 1
+    assert panel.count('<script type="text/javascript">') == 1
+    assert "__LABELS__" not in panel and "__ERR__" not in panel
+    assert f"MAX={portal_toasts.MAX_TOASTS}" in panel.replace(" ", "")
+    # The public contract stays on portal_toasts and delegates to the assets.
+    for name in ("panel_html", "transition", "_labels", "MAX_TOASTS", "HIDE_MS"):
+        assert hasattr(portal_toasts, name), name
+    labels = portal_toasts._labels()
+    assert assets.style_and_script(labels=labels, max_toasts=portal_toasts.MAX_TOASTS,
+                                   hide_ms=portal_toasts.HIDE_MS,
+                                   titles=assets.messages()) == panel
+
+
 def test_extracted_transfer_policy_preserves_public_contract():
     import transfer_metrics as metrics
     import transfer_gate as gate
