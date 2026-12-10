@@ -2678,6 +2678,7 @@ async function smartUploadRun(){
       throw Error("Smart Upload needs the storage-only host update. No files sent.");
     while(job.index<job.files.length){
       const file=job.files[job.index],label=(job.index+1)+"/"+job.files.length+" · "+file.name;
+      if(!job.id)$("smartUploadProgress").value=0;
       if(!job.digest){
         const sha=scSha256(),step=1024*1024;
         for(let at=0;at<file.size;at+=step){
@@ -2700,14 +2701,19 @@ async function smartUploadRun(){
       const valid=s=>s.storage_only===true&&s.id===job.id&&s.size===file.size&&validUploadProgress(s.received,file.size)&&s.ready_to_cast===false;
       const stored=s=>valid(s)&&s.received===file.size&&s.committed===file.size&&s.complete===true&&s.receipt_saved===true&&s.dispatch_state==="stored";
       if(!valid(state)||!validUploadChunkSize(state.chunk_size))throw Error("Storage-only reservation not confirmed");
+      const reportProgress=()=>{
+        const received=state.received;
+        $("smartUploadProgress").value=received*100/file.size;
+        say(label+" · "+fileUnits(received)+" received · "+fileUnits(Math.min(received,Math.max(0,Number(state.committed)||0)))+" durable");
+      };
+      reportProgress();
       let chunk=initialUploadChunkSize(state.chunk_size),limit=state.chunk_size;
       while(state.received<file.size){
         const offset=state.received,end=Math.min(offset+chunk,file.size),started=performance.now();
         state=await request("PUT",path,file.slice(offset,end),{"Content-Type":"application/octet-stream","Content-Range":`bytes ${offset}-${end-1}/${file.size}`});
         if(state.received!==end||state.size!==file.size||state.ready_to_cast!==false)throw Error("Unexpected upload acknowledgement. Resume to check host progress.");
         chunk=nextUploadChunkSize(chunk,end-offset,Math.max(1,performance.now()-started),limit);
-        $("smartUploadProgress").value=end*100/file.size;
-        say(label+" · "+fileUnits(end)+" received · "+fileUnits(Math.min(end,Math.max(0,Number(state.committed)||0)))+" durable");
+        reportProgress();
       }
       state=await request("GET",path);
       if(!valid(state)||state.received!==file.size)throw Error("Host has not confirmed all bytes");
