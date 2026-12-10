@@ -124,7 +124,7 @@ PATHS: dict[str, dict] = {
         "get": _op("Media known to the room: shared libraries, earlier uploads and unfinished shares",
                    params=[_p("kind", desc="video, music, pictures or other"), _p("q"), _p("cursor")],
                    tag="search"),
-        "post": _op("Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "post": _op("Ask for a file again, note a wanted library item, queue or remove an earlier upload",
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
@@ -400,7 +400,7 @@ SCHEMAS = {
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
-        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
+        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant", "remove"]},
         "id": {"type": "string"}}},
     "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},

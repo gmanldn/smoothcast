@@ -260,7 +260,8 @@
               "dismiss",
               "play",
               "want",
-              "unwant"
+              "unwant",
+              "remove"
             ],
             "type": "string"
           },
@@ -1555,7 +1556,7 @@
             "csrf": []
           }
         ],
-        "summary": "Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "summary": "Ask for a file again, note a wanted library item, queue or remove an earlier upload",
         "tags": [
           "search"
         ]

@@ -1787,6 +1787,66 @@ class UploadManager:
             if accepted and upload.cast_submitted and not upload.receipt_saved:
                 self._save_receipt(upload)
 
+    def remove_room_media(self, upload_id: str, name: str) -> None:
+        """Remove only room-owned, idle published bytes by server-resolved identity."""
+        if not isinstance(upload_id, str) or not _UPLOAD_ID.fullmatch(upload_id):
+            raise UploadError(404, "That file is not a managed room upload.")
+        _, suffix, _ = _safe_name(name)
+        with self._lock:
+            upload = self._uploads.get(upload_id)
+            if upload is not None and not upload.lock.acquire(blocking=False):
+                raise UploadError(409, "This transfer is still in use. Try again later.")
+            try:
+                if upload is not None and (
+                        not upload.receipt_saved or upload.dispatch_pending
+                        or upload.early_cast in {"requested", "active"}):
+                    raise UploadError(409, "This transfer is still in use. Try again later.")
+                pinned, active = self._checkpoint_pins(), self._active_playback_pin()
+                if (pinned is None or active is None
+                        or upload_id in pinned | active | self._pending_queue_pins):
+                    raise UploadError(409, "Remove the file from Up Next and stop playback before deleting it.")
+                self._remove_idle_media(upload_id, name, suffix, upload)
+            finally:
+                if upload is not None:
+                    upload.lock.release()
+
+    def _remove_idle_media(self, upload_id: str, name: str, suffix: str, upload: _Upload | None) -> None:
+        # Caller holds both applicable locks; no new queue pin or upload write can race deletion.
+        final = self.root / f"{upload_id}{suffix}"
+        # Progressive aliases can outlive the receipt and are not normal queue
+        # paths. Until their reader lease is reconciled, never reclaim them.
+        partials = [self._partial_path(upload_id), self._partial_path(upload_id, storage_only=True)]
+        metadata = [self._metadata_path(upload_id), self._metadata_path(upload_id, storage_only=True)]
+        try:
+            if any(path.exists() or path.is_symlink() for path in partials):
+                raise UploadError(409, "A progressive or resumable source is still retained.")
+            catalogue = self._media_catalogue()
+            record = catalogue.get(upload_id)
+            if record is None:
+                if any(path.exists() or path.is_symlink() for path in [final, *metadata]):
+                    raise UploadError(409, "This file has no verified storage record; deletion is not safe.")
+                return  # Missing historical share: only the ledger row needs removal.
+            if (record.location_key != upload_id or record.display_name != name
+                    or record.state not in {"published", "unavailable"}):
+                raise UploadError(409, "The stored file is not confirmed safe to remove.")
+            # Remove recovery handles before unpublishing; a crash cannot recover
+            # a stale receipt or partial and republish previously removed bytes.
+            for path in metadata:
+                path.unlink(missing_ok=True)
+            self._sync_directory()
+            catalogue.put(media_catalogue.MediaRecord(
+                record.media_id, record.digest, record.byte_length, record.display_name,
+                "unavailable", record.location_key))
+            if upload is not None:
+                _cancel_progress(upload)
+                self._uploads.pop(upload_id, None)
+            final.unlink(missing_ok=True)
+            self._sync_directory()
+        except UploadError:
+            raise
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise UploadError(507, "Could not finish removing the stored file. Retry shortly.") from exc
+
     def cancel(self, owner: str, upload_id: str) -> None:
         upload = self._get(owner, upload_id)
         with upload.lock:
