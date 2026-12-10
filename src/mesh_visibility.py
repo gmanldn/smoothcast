@@ -151,12 +151,15 @@ class LocalObserver:
             self._tick_timer = None
         if self._closed:
             return
-        self.refresh()
-        self._tick_timer = self._admit(self._tick_delay(), self._tick)
-        # If a previous probe timer was refused, recover it on the existing
-        # refresh cadence rather than adding another retry loop.
-        if self._prober is not None and self._probe_timer is None:
-            self._probe_timer = self._admit(PROBE_INTERVAL_S, self._probe_round)
+        try:
+            self.refresh()
+        finally:
+            # A failed refresh is retryable on the existing cadence.
+            if not self._closed:
+                self._tick_timer = self._admit(self._tick_delay(), self._tick)
+                # Recover refused probe admission without another retry loop.
+                if self._prober is not None and self._probe_timer is None:
+                    self._probe_timer = self._admit(PROBE_INTERVAL_S, self._probe_round)
 
     def close(self) -> None:
         self._closed = True
@@ -221,9 +224,9 @@ class LocalObserver:
         signature = (targets, edges)
         if signature == self._last:
             return False
+        self._publish(targets=targets, edges=edges)
         self._last = signature
         self.refreshes += 1
-        self._publish(targets=targets, edges=edges)
         return True
 
     # -- passive reachability probes ------------------------------------------
