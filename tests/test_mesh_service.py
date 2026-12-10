@@ -652,6 +652,11 @@ def test_app_hook_wires_remote_acquisition_only_when_opted_in_and_restores_on_st
             assert hint is remote
             assert (service.acquisition_bridge is not None) is remote
             assert isinstance(jobs.provider, mesh_acquisition_app.CompositeProvider) is remote
+            background = service.diagnostics()["background_transfer"]
+            assert (background is not None) is remote
+            if remote:
+                assert background["bytes_sent"] == 0
+                assert background["rate_bytes_s"] is None
         finally:
             cast_mesh.stop(window)
             assert wait_for(lambda: not mesh_threads())
@@ -913,3 +918,32 @@ def test_restart_waits_for_retired_cache_without_overlapping(tmp_path, monkeypat
         assert "cache is still stopping" in service.error
     else:
         assert service._retired_cache_writer is None
+
+
+def test_background_diagnostics_are_optional_live_and_redacted(pair):
+    a, _, _ = pair
+    assert a.diagnostics()["background_transfer"] is None
+    sample = {"active_transfers": 1, "bytes_sent": 65536,
+              "rate_bytes_s": 4194304, "pacing_wait_s": 0.25,
+              "token": "private", "path": "/private/media"}
+    a.config.background_diagnostics = lambda: sample
+    assert a.diagnostics()["background_transfer"] == {
+        "active_transfers": 1, "bytes_sent": 65536,
+        "rate_bytes_s": 4194304, "pacing_wait_s": 0.25}
+    sample["bytes_sent"] *= 2
+    sample["rate_bytes_s"] = None
+    assert a.diagnostics()["background_transfer"]["bytes_sent"] == 131072
+    assert a.diagnostics()["background_transfer"]["rate_bytes_s"] is None
+    for invalid in (True, -1, "1"):
+        sample["active_transfers"] = invalid
+        assert a.diagnostics()["background_transfer"] is None
+    sample["active_transfers"] = 1
+    sample["pacing_wait_s"] = float("nan")
+    assert a.diagnostics()["background_transfer"] is None
+
+    def broken():
+        raise RuntimeError("private")
+    a.config.background_diagnostics = broken
+    diag = a.diagnostics()
+    assert diag["background_transfer"] is None
+    assert diag["state"] == "running"
