@@ -60,7 +60,7 @@ _PANEL = STYLE + r"""
     other:"Nothing else in the pool."};
   const pages=new Map();let kind="video",picked=false,query="",request=null,generation=0,timer=null,typing=null;
   const sort=$("mediaSort"),availability=$("mediaAvailability"),source=$("mediaSource");
-  let loaded=[],loadedKey="";
+  let loaded=[],loadedKey="",loadedMore=false;
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
   const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="mediaPanel";
   const size=n=>!Number.isFinite(n)||n<=0?"":n>=1073741824?(n/1073741824).toFixed(1)+" GB":n>=1048576?(n/1048576).toFixed(0)+" MB":Math.max(1,Math.round(n/1024))+" KB";
@@ -77,7 +77,7 @@ _PANEL = STYLE + r"""
     try{
       const d=await post("/api/pool",body);
       if(csrf!==session)return;
-      say(d.message||"Done.");done&&done(d);load(false);
+      say(d.message||"Done.");done&&done(d);load(false,0,body.action==="remove");
     }catch(error){if(csrf===session){say(error.message||"That did not work. Try again.");button.disabled=false}}
   }
   function chooseResendFile(){
@@ -150,6 +150,18 @@ _PANEL = STYLE + r"""
       item.asked_by?item.note+" · asked for by "+item.asked_by:item.note;
     row.append(cell("Availability",(playable?"":item.state==="receiving"?"Receiving · ":"Unavailable · ")+note,"media-state"));
     const button=action(item);if(button)foot.append(button);
+    if(item.source==="shared"&&item.state!=="receiving"){
+      const remove=el("button","tiny secondary","Delete");remove.type="button";
+      remove.title="Delete this room upload for everyone; original library files are not affected.";
+      remove.setAttribute("aria-label","Delete "+item.title+" from the room");
+      remove.addEventListener("click",()=>{
+        if(remove.disabled||!window.confirm("Delete “"+item.title+"” from the room for everyone?"))return;
+        act(remove,{action:"remove",id:item.id},()=>{
+          pages.clear();loaded=loaded.filter(row=>row.id!==item.id);renderRows();
+        });
+      });
+      foot.append(remove);
+    }
     row.append(foot);return row;
   }
   function visibleRows(){
@@ -210,7 +222,7 @@ _PANEL = STYLE + r"""
       return chip;
     }));
   }
-  function render(page,append){
+  function render(page,append,preserveMore=false){
     for(const [key,id] of [["video","mediaCountVideo"],["music","mediaCountMusic"],["pictures","mediaCountPictures"],["other","mediaCountOther"]]){
       const text=(page.counts[key]||0).toLocaleString();if($(id).textContent!==text)$(id).textContent=text;
     }
@@ -224,17 +236,18 @@ _PANEL = STYLE + r"""
     $("mediaTotal").textContent=total.toLocaleString()+(total===1?" file known":" files known");
     renderNodes(page.nodes||[]);renderAsks(page.asks||[]);
     const key=kind+"\n"+query;
+    loadedMore=preserveMore||(append&&loadedKey===key);
     loaded=append&&loadedKey===key?[...loaded,...page.items]:page.items.slice();
     loadedKey=key;
     more.hidden=page.next===null||page.next===undefined;more.dataset.cursor=more.hidden?"":String(page.next);
     renderRows();
   }
-  async function load(append,cursor){
+  async function load(append,cursor,refresh=false){
     if(typeof csrf==="undefined"||!csrf)return;
     if(request)request.abort();
     const mine=++generation,controller=request=new AbortController(),session=csrf,wanted=kind,text=query;
     const cached=pages.get(wanted+"\n"+text);
-    if(!append&&cached)render(cached,false);else if(!append)say("Loading…");
+    if(!refresh&&!append&&cached)render(cached,false);else if(!refresh&&!append)say("Loading…");
     try{
       const r=await fetch("/api/pool?kind="+encodeURIComponent(wanted)+"&q="+encodeURIComponent(text)+"&cursor="+(cursor||0),
         {credentials:"same-origin",cache:"no-store",signal:controller.signal});
@@ -242,7 +255,12 @@ _PANEL = STYLE + r"""
       if(mine!==generation||csrf!==session)return;
       if(!r.ok)throw Error(d.error||"The media pool is unavailable right now.");
       if(!append)pages.set(wanted+"\n"+text,d);
-      render(d,append);
+      if(refresh&&loadedMore&&loadedKey===wanted+"\n"+text){
+        // Refresh shared rows even after Show more, without collapsing loaded library pages.
+        const ids=new Set(d.items.map(item=>item.id));
+        const later=loaded.filter(row=>row.source==="library"&&!ids.has(row.id));
+        render({...d,items:[...d.items,...later],next:more.hidden?null:Number(more.dataset.cursor)},false,true);
+      }else render(d,append);
     }catch(error){
       if(controller.signal.aborted||mine!==generation)return;
       say(error.message||"The media pool is unavailable right now.");
@@ -277,7 +295,7 @@ _PANEL = STYLE + r"""
     if(!visible())return;
     load(false);
     // Availability changes as computers come and go; keep the first page honest.
-    timer=setInterval(()=>{if(visible()&&!document.hidden&&more.hidden&&loaded.length<=120)load(false)},20000);
+    timer=setInterval(()=>{if(visible()&&!document.hidden&&!request)load(false,0,true)},20000);
   }
   window.addEventListener("sc-smart-upload-stored",()=>{pages.clear();if(visible())load(false)});
   new MutationObserver(sync).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});

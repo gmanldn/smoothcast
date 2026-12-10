@@ -23,7 +23,7 @@ from portal_errors import PortalRequestError
 
 KINDS = ("video", "music", "pictures", "other")
 GET_PATHS = {"/api/pool", "/api/network"}
-ACTIONS = ("ask", "dismiss", "play", "want", "unwant")
+ACTIONS = ("ask", "dismiss", "play", "want", "unwant", "remove")
 
 
 def ledger_for(server) -> share_ledger.ShareLedger | None:
@@ -189,8 +189,15 @@ def network_document(server) -> dict:
     for peer in (directory.snapshot() if directory is not None else []):
         joined = peer.get("id") in joined_ids or str(peer.get("name", "")).casefold() in joined_names
         peers.append({**peer, "joined": joined if feed is not None else None})
+    background = None
+    reader = getattr(server, "mesh_background_snapshot", None)
+    if feed is not None and callable(reader):
+        background = reader()
+        if getattr(server, "mesh_feed", None) is not feed:
+            background = None
     return {"ok": True, "link": link, "mesh_running": feed is not None,
-            "discovery": directory is not None, "peers": peers}
+            "discovery": directory is not None, "peers": peers,
+            "background_transfer": background}
 
 
 def get(handler, path: str) -> bool:
@@ -238,6 +245,19 @@ def post(handler, body: dict) -> None:
         return handler._send(200 if done else 404, {"ok": done})
     entry = next((e for e in ledger.entries()
                   if share_ledger.entry_id(e["upload_id"]) == item_id), None)
+    if action == "remove":
+        if entry is None:
+            return handler._error(404, "That file is not a room upload.")
+        if entry["state"] == "receiving":
+            return handler._error(409, "This file is still arriving. Try again after the transfer finishes.")
+        try:
+            server.uploads.remove_room_media(entry["upload_id"], entry["name"])
+            ledger.remove(item_id)
+        except portal_uploads.UploadError as exc:
+            return handler._exception_error(exc)
+        except OSError:
+            return handler._error(507, "Could not save the room removal. Retry shortly.")
+        return handler._send(200, {"ok": True, "message": "Removed from the room's Media pane."})
     if entry is None or entry["state"] != "complete":
         return handler._error(404, "That file is not available to play.")
     try:

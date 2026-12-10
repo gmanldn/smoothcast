@@ -98,3 +98,35 @@ def test_activity_summary_values_are_redacted(tmp_path):
     assert json.loads(text)["activity_summary"]["total"] == 1
     for secret in ("alice", "SECRET1"):
         assert secret not in text
+
+
+def test_bundle_and_activity_exclude_cookies_urls_and_media_urls(tmp_path):
+    """#5145: synthetic cookie, URL and watch-history strings never reach the saved bundle."""
+    a = attempt_log.begin(tmp_path, argv=["ffmpeg", "-i", "http://192.168.1.5:8080/media/Private%20Film.mkv?x=1"],
+                          plan_reason="software")
+    a.write("stderr.txt", "Cookie: sid=COOKIESECRET1; Set-Cookie: a=COOKIESECRET2\n"
+                          "GET https://cdn.example.com/watch/SECRETTITLE.m3u8 failed")
+    a.finish("failed", "exit 1")
+    out = db.write_bundle(tmp_path, tmp_path / "d.json", activity=[
+        {"event_type": "cast_start", "details": {"url": "http://nas.local/Shows/SECRETTITLE/s01e01.mkv",
+                                                 "cookie": "Cookie: sid=COOKIESECRET3"}}])
+    text = out.read_text()
+    for secret in ("COOKIESECRET1", "COOKIESECRET2", "COOKIESECRET3", "Private", "SECRETTITLE", "192.168.1.5", "nas.local"):
+        assert secret not in text
+
+
+def test_preview_text_matches_the_same_redaction(tmp_path):
+    import diagnostics_preview
+    a = attempt_log.begin(tmp_path, argv=["ffmpeg"], plan_reason="x")
+    a.write("stderr.txt", "fetch http://host.local/Private%20Film.mkv cookie=COOKIESECRET9")
+    a.finish("failed", "exit 1")
+    text = diagnostics_preview.preview_default(tmp_path)["text"]
+    assert "Private" not in text and "COOKIESECRET9" not in text and "host.local" not in text
+
+
+def test_failing_activity_store_does_not_break_the_bundle(tmp_path, monkeypatch):
+    import install_store
+    def boom(*a, **k): raise RuntimeError("store down /home/u/x")
+    monkeypatch.setattr(install_store, "recent_activity", boom)
+    out = db.write_default(tmp_path, tmp_path / "home", now=5)
+    assert json.loads(out.read_text())["activity"] == []

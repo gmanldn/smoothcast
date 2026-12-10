@@ -113,9 +113,11 @@ def _attach_feed(window: object, service: mesh_service.MeshService, portal: obje
         server.mesh_feed = service.feed
         server.mesh_heartbeat = service.heartbeat_snapshot
         server.mesh_acquisition_activity = service.acquisition_activity
+        server.mesh_background_snapshot = service.background_snapshot
         # If stop won the race, remove only our own stale feed.
         if getattr(window, "_mesh", None) is not service and server.mesh_feed is service.feed:
             server.mesh_feed = server.mesh_heartbeat = server.mesh_acquisition_activity = None
+            server.mesh_background_snapshot = None
 
 
 def recover(window: object, service: mesh_service.MeshService) -> bool:
@@ -215,6 +217,7 @@ def stop(window: object, *, graceful: bool | None = None) -> None:
             portal.server.mesh_feed = None
             portal.server.mesh_heartbeat = None
             portal.server.mesh_acquisition_activity = None
+            portal.server.mesh_background_snapshot = None
         _submit_mesh_cleanup(window, remote, entry if owned else None, service, graceful)
     except Exception:  # noqa: BLE001 - mesh stop must never break the app
         return

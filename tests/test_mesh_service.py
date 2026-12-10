@@ -947,3 +947,28 @@ def test_background_diagnostics_are_optional_live_and_redacted(pair):
     diag = a.diagnostics()
     assert diag["background_transfer"] is None
     assert diag["state"] == "running"
+
+
+def test_network_document_background_snapshot_follows_mesh_owner(pair):
+    import cast_mesh
+    import portal_pool
+    from types import SimpleNamespace
+    a, _, _ = pair
+    window = FakeWindow()
+    window._mesh = a
+    server = window._portal.server = SimpleNamespace(
+        mesh_feed=None, server_address=(LOOP, 8123),
+        network_sampler=SimpleNamespace(sample=lambda address: {"available": False}))
+    assert portal_pool.network_document(server)["background_transfer"] is None
+    a.config.background_diagnostics = lambda: {
+        "active_transfers": 2, "bytes_sent": 65536,
+        "rate_bytes_s": 4194304, "pacing_wait_s": 1.25, "token": "private"}
+    cast_mesh._attach_feed(window, a, window._portal)
+    assert portal_pool.network_document(server)["background_transfer"] == {
+        "active_transfers": 2, "bytes_sent": 65536,
+        "rate_bytes_s": 4194304, "pacing_wait_s": 1.25}
+    a.config.background_diagnostics = lambda: {"active_transfers": -1}
+    assert portal_pool.network_document(server)["background_transfer"] is None
+    cast_mesh.stop(window)
+    assert server.mesh_background_snapshot is None
+    assert portal_pool.network_document(server)["background_transfer"] is None

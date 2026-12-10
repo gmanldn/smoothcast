@@ -24,7 +24,8 @@ _GROUPS = {
                "survey", "survey_prefs", "settings", "settings_update", "magnet_settings",
                "magnet_settings_update", "state_import", "export_bundle", "update_status",
                "update_apply", "screens", "screen_create", "screen", "screen_command",
-               "screen_delete", "sender", "sender_session"),
+               "screen_delete", "sender", "sender_session", "external_identify",
+               "external_confirm", "external_forget"),
 }
 _HANDLER_LABEL = {h: label for label, hs in _GROUPS.items() for h in hs}
 OTHER = "other"

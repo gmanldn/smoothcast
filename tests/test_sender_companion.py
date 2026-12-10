@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import portal_external_identify
 import portal_sender_http
 import sender_companion_files
 from headless_external import ExternalPlayback
@@ -37,12 +38,15 @@ class SenderRoom(ExternalRoom):
 
     def __init__(self):
         super().__init__()
+        self.cfg = {}
         self.model = self.external_sample = ExternalPlayback(
             cfg=lambda: {"external_duration_lookup": False, "external_title_duration_lookup": False})
 
     def dispatch(self, action, payload):
         if action in portal_sender_http.OPERATIONS.values():
             return portal_sender_http.apply(self.model, action, payload)
+        if action in portal_external_identify.OPERATIONS:
+            return portal_external_identify.apply(self.model, self.cfg, action, payload)
         return super().dispatch(action, payload)
 
 
