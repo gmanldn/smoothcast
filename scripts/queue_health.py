@@ -116,6 +116,65 @@ def report(fetch, now: datetime | None = None) -> list[str]:
             raise ValueError("unexpected response")
         now = now or datetime.now(timezone.utc)
         health = summarize(rows, now)
-        return lines(health, coordinator_reason() if health.count else None) + conflict_lines(now)
+        return (lines(health, coordinator_reason() if health.count else None) + conflict_lines(now)
+                + recovery_lines(fetch, now))
     except Exception as exc:  # noqa: BLE001 - diagnostics must never break fleet/board
         return [f"integration queue: unavailable ({type(exc).__name__})"]
+
+
+def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10) -> list[str]:
+    """Bounded, read-only inventory; a local memo is evidence only for its exact head."""
+    try:
+        path = path or _memo_path()
+        try:
+            memo = json.loads(path.read_text(encoding="utf-8")) if path else {}
+        except (OSError, ValueError):
+            memo = {}
+        if not isinstance(memo, dict):
+            memo = {}
+        found = []
+        for page in range(1, max_pages + 1):
+            rows = fetch(f"repos/gmanldn/smoothcast/pulls?state=open&base=develop&per_page=100&page={page}")
+            if not isinstance(rows, list):
+                return ["PR recovery inventory: unavailable"]
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                head = row.get("head") or {}
+                base = row.get("base") or {}
+                source = head.get("repo") or {}
+                branch = head.get("ref")
+                sha = head.get("sha")
+                n = row.get("number")
+                if (source.get("full_name", "").casefold() != "gmanldn/smoothcast"
+                        or base.get("ref") != "develop" or type(n) is not int
+                        or not isinstance(branch, str) or not re.fullmatch(r"sc/issue-[1-9]\\d*-.+", branch)
+                        or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+                    continue
+                labels = {label.get("name") for label in row.get("labels") or [] if isinstance(label, dict)}
+                entry = memo.get(str(n))
+                if row.get("draft") is True:
+                    reason = "draft; review blocker before admission"
+                elif isinstance(entry, dict) and entry.get("head") == sha:
+                    reason = "exact-head conflict; owner recovery required"
+                elif LABEL in labels:
+                    reason = "queued; coordinator outcome not established"
+                else:
+                    reason = "not queued; review handoff"
+                try:
+                    made = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+                    age = max(0, int((now - made).total_seconds() // 60))
+                except (KeyError, ValueError, TypeError):
+                    age = None
+                found.append((age, n, sha, reason))
+            if len(rows) < 100:
+                break
+        else:
+            return ["PR recovery inventory: incomplete (pagination bound)"]
+        out = [f"PR recovery inventory: {len(found)} open ticket PRs (oldest first)"]
+        for age, n, sha, reason in sorted(found, key=lambda item: (-(item[0] if item[0] is not None else -1), item[1])):
+            age_text = f"{age} min" if age is not None else "age unknown"
+            out.append(f"  #{n} {sha[:12]} {age_text}: {reason}")
+        return out
+    except Exception as exc:  # diagnostics must not interrupt dispatch
+        return [f"PR recovery inventory: unavailable ({type(exc).__name__})"]
