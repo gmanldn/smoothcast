@@ -32,7 +32,17 @@ const calls=[],handlers={},store={},windowEvents={};
 let previewActive=false,csrf="test-csrf",stalePage=false;
 global.window={scLocalPreview:{active:()=>previewActive},
   addEventListener:(name,fn)=>{windowEvents[name]=fn}};
-let shortcutState={state:"PAUSED",position:50};
+let shortcutState={state:"PAUSED",title:"Remote",position:50};
+const localCalls=[],videoEvents={};
+const video={src:"local",paused:false,hidden:false,ended:false,error:null,readyState:4,
+ duration:100,currentTime:20,playbackRate:1,getAttribute(){return this.src},
+ addEventListener(n,f){videoEvents[n]=f},
+ play(){this.paused=false;localCalls.push("play");return Promise.resolve()},
+ pause(){this.paused=true;localCalls.push("pause")}};
+const nodes={localPreviewVideo:video,localPreviewItem:{selectedOptions:[{textContent:"Episode"}]},
+ localPreviewNext:{click:()=>localCalls.push("next")},
+ localPreviewPrevious:{click:()=>localCalls.push("previous")}};
+const $=id=>nodes[id];
 const act=(a,v)=>calls.push([a,v]);
 global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};
 global.MediaMetadata=function(o){Object.assign(this,o)};
@@ -115,9 +125,9 @@ const out={playing,buffering,paused,malformed};
 def test_handlers_call_existing_actions_with_source_seconds():
     out = run("""
 syncMediaSession({state:"PAUSED",title:"T",duration:100,position:50});
-shortcutState={state:"PAUSED",position:50};
+shortcutState={state:"PAUSED",title:"T",position:50};
 handlers.play();handlers.pause();                // pause is a no-op while paused
-shortcutState={state:"PLAYING",position:50};
+shortcutState={state:"PLAYING",title:"T",position:50};
 handlers.play();handlers.pause();                // play is a no-op while playing
 handlers.nexttrack();handlers.previoustrack();
 handlers.seekto({seekTime:30});handlers.seekto({seekTime:-5});handlers.seekto({});
@@ -138,31 +148,38 @@ syncMediaSession({state:"PLAYING",title:"T",duration:10,position:1});
 store.sc_lockscreen="0";
 navigator.mediaSession.playbackState="x";
 syncMediaSession({state:"PAUSED",title:"T2"});
-const out={idle,disabledUntouched:navigator.mediaSession.playbackState,title:navigator.mediaSession.metadata.title};
+const out={idle,disabledState:navigator.mediaSession.playbackState,metadata:navigator.mediaSession.metadata};
 """)
     assert out["idle"] == {"state": "none", "paused": True}
-    assert out["disabledUntouched"] == "x" and out["title"] == "T"    # opt-out touches nothing
+    assert out["disabledState"] == "none" and out["metadata"] is None
 
 
-def test_local_preview_suspends_remote_media_session_and_fences_actions():
+def test_local_media_session_controls_only_the_local_player_and_fences_old_actions():
     out = run("""
 shortcutState={state:"PLAYING",title:"Remote",duration:100,position:20};
 syncMediaSession(shortcutState);
+const oldRoom=handlers.pause;
 previewActive=true;
 windowEvents["sc-local-preview-change"]();
-const local={state:navigator.mediaSession.playbackState,
-             metadata:navigator.mediaSession.metadata,paused:MEDIA.audio.paused};
-handlers.pause();handlers.seekto({seekTime:35});handlers.nexttrack();
+const local={state:navigator.mediaSession.playbackState,title:navigator.mediaSession.metadata.title,
+             album:navigator.mediaSession.metadata.album,paused:MEDIA.audio.paused};
+oldRoom();handlers.pause();handlers.play();handlers.seekto({seekTime:60});
+handlers.seekbackward({seekOffset:5});handlers.seekforward({seekOffset:10});
+handlers.nexttrack();handlers.previoustrack();
+const oldLocal=handlers.seekto;
 previewActive=false;
 windowEvents["sc-local-preview-change"]();
-const remote={state:navigator.mediaSession.playbackState,
-              title:navigator.mediaSession.metadata.title,paused:MEDIA.audio.paused};
+oldRoom();oldLocal({seekTime:90});
+const remote={state:navigator.mediaSession.playbackState,title:navigator.mediaSession.metadata.title};
 handlers.pause();
-const out={local,remote,calls};
+const out={local,remote,calls,localCalls,position:video.currentTime};
 """)
-    assert out["local"] == {"state": "none", "metadata": None, "paused": True}
-    assert out["remote"] == {"state": "playing", "title": "Remote", "paused": False}
+    assert out["local"] == {"state": "playing", "title": "Episode",
+                            "album": "SmoothCast - This device", "paused": True}
+    assert out["remote"] == {"state": "playing", "title": "Remote"}
     assert out["calls"] == [["play_pause", None]]
+    assert out["localCalls"] == ["pause", "play", "next", "previous"]
+    assert out["position"] == 65
 
 
 def test_unsupported_browser_is_a_silent_noop():
@@ -233,3 +250,44 @@ const out={remoteDisabled,denied,calls};
     assert out["remoteDisabled"] is True
     assert out["denied"] == []
     assert out["calls"] == [["play_pause", None]]
+
+
+@pytest.mark.parametrize("change", [
+    'csrf="new";syncMediaSession(shortcutState)',
+    'csrf="";windowEvents["sc-local-preview-change"]()',
+    'stalePage=true;syncMediaSession(shortcutState)',
+    'store.sc_lockscreen="0";syncMediaSession(shortcutState)',
+    'shortcutState={...shortcutState,session_id:"new"};syncMediaSession(shortcutState)',
+    'shortcutState={state:"IDLE",title:""};syncMediaSession(shortcutState)',
+])
+def test_old_room_media_callback_cannot_act_after_ownership_changes(change):
+    out = run("""
+shortcutState={state:"PLAYING",title:"Remote",session_id:"old"};
+syncMediaSession(shortcutState);const old=handlers.pause;
+""" + change + """;
+old();const out={calls};
+""")
+    assert out["calls"] == []
+
+
+def test_local_media_session_fences_source_replacement_and_unknown_duration():
+    out = run("""
+previewActive=true;syncMediaSession(null);
+const old=handlers.seekto;video.src="new";videoEvents.loadedmetadata();
+old({seekTime:90});const before=video.currentTime;
+handlers.seekto({seekTime:30});const after=video.currentTime;
+video.readyState=0;handlers.seekto({seekTime:70});
+video.readyState=4;video.duration=Infinity;videoEvents.durationchange();handlers.seekforward({});
+const out={before,after,position:video.currentTime,calls,played,metadata:navigator.mediaSession.metadata.title};
+""")
+    assert out == {"before": 20, "after": 30, "position": 30, "calls": [],
+                   "played": [], "metadata": "Episode"}
+
+
+def test_pending_local_source_never_falls_back_to_tv_controls():
+    out = run("""
+previewActive=true;video.src="";video.hidden=true;syncMediaSession(null);
+handlers.play();handlers.nexttrack();handlers.seekto({seekTime:30});
+const out={calls,localCalls,played,state:navigator.mediaSession.playbackState};
+""")
+    assert out == {"calls": [], "localCalls": [], "played": [], "state": "none"}
