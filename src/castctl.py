@@ -764,6 +764,12 @@ def configure_backend(name: str | None = None) -> None:
         raise ValueError("SMOOTHCAST_CAST_BACKEND must be 'catt' or 'pychromecast'")
 
 
+def passive_reachable(host: str, port: int) -> bool:
+    """Optional backend-local evidence; never connect or issue a command."""
+    reader = getattr(_backend, "passive_reachable", None)
+    return callable(reader) and reader(host, port) is True
+
+
 def supports_push_status() -> bool:
     """Whether the selected backend delivers receiver status changes."""
     return bool(getattr(_backend, "supports_push_status", False))
