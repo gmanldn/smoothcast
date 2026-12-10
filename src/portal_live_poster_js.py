@@ -97,7 +97,7 @@ async function lpFetchCover(){
     }
     if(!current())return;
     const type=r.headers.get("Content-Type");
-    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png")){lpMissingCover();return} // keep the placeholder
+    if(r.status!==200||(type!=="image/jpeg"&&type!=="image/png"&&type!=="image/webp")){lpMissingCover();return} // keep the placeholder
     const blob=await r.blob();
     if(!current())return;
     if(blob.size>MAX_ART||typeof createImageBitmap!=="function"){lpMissingCover();return}

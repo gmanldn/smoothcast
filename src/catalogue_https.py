@@ -67,6 +67,14 @@ def endpoint(url):
                      and params["format"] == "json" and params["languages"] == "en"
                      and params["props"] == "claims|labels|aliases"
                      and bool(re.fullmatch(r"Q[1-9]\d{0,11}(?:\|Q[1-9]\d{0,11}){0,4}", params["ids"])))
+    elif host == "commons.wikimedia.org" and path == "/w/api.php":
+        from wikimedia_duration import commons_filename
+        title = params.get("titles", "")
+        valid = (set(params) == {"format", "action", "titles", "prop", "iiprop", "iiextmetadatafilter"}
+                 and params["format"] == "json" and params["action"] == "query"
+                 and title.startswith("File:") and commons_filename(title[5:]) is not None
+                 and params["prop"] == "imageinfo" and params["iiprop"] == "url|size|mime|extmetadata"
+                 and params["iiextmetadatafilter"] == "LicenseShortName|AttributionRequired")
     if not valid:
         raise ValueError("catalogue endpoint not allowed")
     return host, path + "?" + parts.query

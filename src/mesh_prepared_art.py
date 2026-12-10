@@ -46,7 +46,7 @@ def shared_artwork(indexer, key, entry, *, cache=None):
                 or indexer.revalidate(key) is None
                 or queue_metadata.file_fingerprint(path) != before):
             return None
-        if not (isinstance(art.data, bytes) and 0 < len(art.data) <= MAX_BYTES
+        if not (art.mime in {"image/jpeg", "image/png"} and isinstance(art.data, bytes) and 0 < len(art.data) <= MAX_BYTES
                 and portal_cover._sniff(art.data) == art.mime):
             return None
         return {"mime": art.mime, "sha256": hashlib.sha256(art.data).hexdigest(),
@@ -66,7 +66,7 @@ def decode_artwork(payload):
     except (ValueError, binascii.Error):
         return None
     mime = portal_cover._sniff(data)
-    if (not mime or mime != payload.get("mime") or len(data) > MAX_BYTES
+    if (mime not in {"image/jpeg", "image/png"} or mime != payload.get("mime") or len(data) > MAX_BYTES
             or hashlib.sha256(data).hexdigest() != payload.get("sha256")):
         return None
     if mime == "image/jpeg" and not data.endswith(b"\xff\xd9"):

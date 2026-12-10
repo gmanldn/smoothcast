@@ -700,7 +700,8 @@
           "200": {
             "content": {
               "image/jpeg": {},
-              "image/png": {}
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Cover art image"
           },

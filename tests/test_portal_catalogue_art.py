@@ -398,3 +398,142 @@ def test_cancelled_catalogue_fetch_never_publishes_positive_cache(tmp_path, monk
                        fetch=lambda _: {"results": [row()]}, fetch_image=image) is None
     assert not list(tmp_path.glob("*.art"))
 
+
+
+@pytest.mark.parametrize("primary", ["empty", "cdn_failed", "slow_cdn"])
+def test_darling_independent_commons_art_survives_storefront_or_cdn_failure(tmp_path, monkeypatch, primary):
+    import base64
+    import hashlib
+    from urllib.parse import quote
+
+    import catalogue_https
+    from external_identity import external_title_query
+    from portal_cover_cache import PreparedCoverCache
+    from wikimedia_duration import commons_image_url
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    query = external_title_query({"title": "Darling.1965.1080p.BluRay.x264.YIFY.mp4"})
+    assert query == ("film", "darling", 1965, 0)
+    file = "Darling_(1965_film).webp"
+    digest = hashlib.md5(file.encode(), usedforsecurity=False).hexdigest()
+    url = f"https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/{quote(file, safe='')}"
+    data = base64.b64decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQssqUtv+BiOh/AAA=")
+    assert commons_image_url(url, file) == url
+    assert art.image_url(url) is None  # Apple rows cannot bypass licence qualification.
+    assert art._approved_image_variant(url)
+    def claim(value):
+        return {"mainsnak": {"snaktype": "value", "datavalue": {"value": value}}}
+    film = {"labels": {"en": {"value": "Darling"}}, "claims": {
+        "P31": [claim({"id": "Q11424"})],
+        "P577": [claim({"time": "+1965-01-01T00:00:00Z", "precision": 9})],
+        "P18": [claim(file)],
+    }}
+    image_info = {"url": url, "width": 2, "height": 2, "size": len(data), "mime": "image/webp",
+                  "extmetadata": {"LicenseShortName": {"value": "Public domain"},
+                                   "AttributionRequired": {"value": "false"}}}
+    calls, images = [], []
+
+    def fetch(target):
+        calls.append(catalogue_https.endpoint(target)[0])
+        if "itunes.apple.com" in target:
+            if primary == "empty":
+                return {"results": []}
+            return {"results": [{**row(), "trackName": "Darling", "releaseDate": "1965-01-01"}]}
+        if "wbsearchentities" in target:
+            return {"search": [{"id": "Q1", "label": "Darling"}]}
+        if "wbgetentities" in target:
+            return {"entities": {"Q1": film}}
+        assert target.startswith("https://commons.wikimedia.org/")
+        return {"query": {"pages": {"1": {"ns": 6, "title": "File:" + file, "imageinfo": [image_info]}}}}
+
+    def fetch_image(target):
+        images.append(target)
+        assert art._approved_image_variant(target)
+        return data if target == url else None
+
+    kwargs = {"fetch": fetch, "fetch_image": fetch_image}
+    if primary == "slow_cdn":
+        now = [100.0]
+        monkeypatch.setattr(art.time, "monotonic", lambda: now[0])
+
+        def slow_metadata(target, cancelled, deadline):
+            assert not cancelled() and deadline > now[0]
+            expected = 2 if "itunes.apple.com" in target else 3
+            assert deadline - now[0] == expected
+            now[0] = deadline - .1
+            return fetch(target)
+
+        def slow_image(target, cancelled, deadline):
+            assert not cancelled()
+            assert deadline - now[0] == (5 if target == url else 2)
+            if target != url:
+                images.append(target)
+                now[0] = deadline
+                raise TimeoutError("CDN unavailable")
+            now[0] = deadline - .1
+            return fetch_image(target)
+
+        monkeypatch.setattr(catalogue_https, "fetch_json", slow_metadata)
+        monkeypatch.setattr(art, "_pinned_image", slow_image)
+        kwargs = {}
+
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       **kwargs) == pc.Art(data, "image/webp")
+    assert calls[-3:] == ["www.wikidata.org", "www.wikidata.org", "commons.wikimedia.org"]
+    assert images[-1] == url
+    calls.clear()
+    images.clear()
+    assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
+                       fetch=fetch, fetch_image=fetch_image) == pc.Art(data, "image/webp")
+    assert not calls and not images
+
+    # Changing any licence, identity or byte-budget assertion must fail closed.
+    from wikimedia_duration import film_image_url
+    original = image_info.copy()
+    for invalid in (
+        {"extmetadata": {"LicenseShortName": {"value": "CC BY-SA"},
+                         "AttributionRequired": {"value": "true"}}},
+        {"url": "https://127.0.0.1/private.webp"},
+        {"width": 999999}, {"size": pc.MAX_ART_BYTES + 1}, {"mime": "text/html"},
+    ):
+        image_info.update(invalid)
+        assert film_image_url("darling", 1965, fetch, lambda: False) is None
+        image_info.clear()
+        image_info.update(original)
+    assert commons_image_url(url + "?secret=x") is None
+    assert commons_image_url(url.replace("/commons/", "/commons/thumb/")) is None
+    assert pc._sniff(data[:-1]) is None
+    assert pc._sniff(data[:8] + b"WAVE" + data[12:]) is None
+
+
+def test_webp_admission_rejects_oversized_animated_and_inconsistent_rasters():
+    import base64
+
+    # Actual encoder-generated VP8, VP8L and extended alpha WebP images.
+    lossless = base64.b64decode("UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ/Y/+ByKi/wEA")
+    lossy = base64.b64decode("UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=")
+    alpha = base64.b64decode("UklGRl4AAABXRUJQVlA4WAoAAAAQAAAAAgAAAQAAQUxQSAcAAAAAZGRkZGRkAFZQOCAwAAAA0AEAnQEqAwACAAFAJiWgAnS6AfgAA7AA/vLrf/zYFc1z7/f/0uD9Lg/S4P/SkAAA")
+    for image in (lossless, lossy, alpha):
+        assert pc._sniff(image) == "image/webp"
+
+    def replace(image, offset, value):
+        return image[:offset] + value + image[offset + len(value):]
+
+    def append_chunk(image, tag, payload):
+        result = image + tag + len(payload).to_bytes(4, "little") + payload
+        if len(payload) & 1:
+            result += b"\0"
+        return replace(result, 4, (len(result) - 8).to_bytes(4, "little"))
+
+    for invalid in (
+        replace(lossless, 21, (0x3FFF | (0x3FFF << 14)).to_bytes(4, "little")),
+        replace(lossy, 26, (4097).to_bytes(2, "little")),
+        replace(alpha, 20, b"\x12"),  # animated extended canvas
+        replace(alpha, 24, b"\x03\0\0"),  # mismatched canvas/image dimensions
+        append_chunk(alpha, b"ANMF", b"frame"),
+        append_chunk(lossy, b"VP8 ", lossy[20:]),
+        replace(lossless, 16, (65535).to_bytes(4, "little")),
+        lossless[:-1],
+        replace(lossless, len(lossless) - 1, b"\xff"),  # invalid RIFF padding
+    ):
+        assert pc._sniff(invalid) is None
