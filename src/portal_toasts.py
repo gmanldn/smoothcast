@@ -1,10 +1,6 @@
-"""In-page notification toasts for the web room (#3360, GTK retirement #2007).
+"""Bounded, dismissible in-page playback notifications (#3360, #2007).
 
-Web counterpart of the desktop Adw.Toast alerts (``notifications.py``): playback
-finished, playback error and receiver lost. In-app only by policy, so it never
-uses the browser or OS Notification API and asks for no permission. The page script
-watches the Now Playing state text (``#state``), so it adds no polling and needs no
-change to the status feed. Bounded (``MAX_TOASTS``), dismissible, announced politely.
+Observe the existing state text; no polling, OS notifications or permission requests.
 """
 from __future__ import annotations
 
