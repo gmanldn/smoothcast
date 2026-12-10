@@ -87,6 +87,8 @@ import settings_catalog
 import portal_route_label
 import portal_routing
 import portal_screens_http
+import portal_external_identify
+import portal_identify_panel
 import portal_sender_http
 import sender_companion_files
 import portal_uploads
@@ -1984,6 +1986,8 @@ class _Handler(BaseHTTPRequestHandler):
                                          if handler_name == "magnet_settings_update" else None))
         except PortalRequestError as exc:
             return self._exception_error(exc)
+        if handler_name in portal_external_identify.HANDLERS:
+            return portal_external_identify.post(self, handler_name, body)
         if handler_name == "pool_action":
             return portal_pool.post(self, body)
         if handler_name == "login":
@@ -2674,7 +2678,7 @@ __SC_ROOM_NAV__
 <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
 <p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
 <p id="sourceTabHint" class="field-hint" hidden><span id="sourceTabText"></span> <a id="sourceTabLink" href="/companion" target="_blank" rel="noopener">Show the real title, artwork and length</a></p>
-<details id="scrubPreview" hidden title="Open the frame preview when the current source supports it."><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
+<!--SC_IDENTIFY--><details id="scrubPreview" hidden title="Open the frame preview when the current source supports it."><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
 </div>
 <div class="np-control-deck"><div class="actions np-transport" role="group" aria-label="Playback controls"><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button></div>
 
@@ -2848,7 +2852,11 @@ __SC_PAGE_JS__
 
 </script><!--SC_REDUCE_MOTION--><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
 _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
-         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n"))
+         # Its own classic script after the page script: same globals, separate source slice.
+         .replace("</script><!--SC_REDUCE_MOTION-->",
+                  "</script><script>" + portal_identify_panel.JS + "</script><!--SC_REDUCE_MOTION-->")
+         .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
+         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS)
          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
