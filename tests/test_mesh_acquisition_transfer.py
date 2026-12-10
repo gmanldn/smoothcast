@@ -323,3 +323,49 @@ def test_overlapping_collection_cannot_touch_same_destination(tmp_path):
     assert calls == ["ticket", "cancel"]
     assert not collector._collecting
     assert collector.collect(job) == "not_ready"
+
+
+def test_background_rate_is_conservative_and_recovers():
+    rate = transfer.background_rate
+    mib = 1 << 20
+    assert rate({}) == 2 * mib
+    assert rate({"kind": "wired", "speed_mbps": 1000}) == 16 * mib
+    assert rate({"kind": "wifi", "speed_mbps": 1000}) == 4 * mib
+    assert rate({"kind": "wifi", "speed_mbps": 1000,
+                 "wifi": {"quality_percent": 25}}) == mib
+    assert rate({"kind": "wired", "speed_mbps": 1000,
+                 "errors_per_s": 2}) == mib
+    assert rate({"kind": "wired", "speed_mbps": 1000,
+                 "errors_per_s": 0}) == 16 * mib
+    assert rate({"kind": "wired", "speed_mbps": 10}) < mib
+
+
+def test_shared_background_pacer_reserves_aggregate_budget():
+    now = [100.0]
+    waits = []
+    pacer = transfer._BackgroundPacer(lambda: 1024,
+                                      clock=lambda: now[0])
+    def wait(seconds):
+        waits.append(seconds)
+        return False
+    # Both callers see the same clock, as concurrent handlers can.
+    assert pacer.admit(256, wait)
+    assert pacer.admit(256, wait)
+    assert waits == [0.25, 0.5]
+    now[0] = 102
+    assert pacer.admit(256, wait)
+    assert waits[-1] == 0.25
+    assert not pacer.admit(256, lambda seconds: True)
+
+
+def test_background_server_paces_each_chunk(server, tmp_path, monkeypatch):
+    data = b"x" * (transfer.SEND_CHUNK * 2 + 17)
+    job, token, _ = served(server, tmp_path, data=data)
+    calls = []
+    monkeypatch.setattr(server._pacer, "admit",
+                        lambda size, wait: calls.append(size) or True)
+    dest = tmp_path / "paced.mp4"
+    transfer.fetch("127.0.0.1", server.port, job, token, dest,
+                   expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest())
+    assert calls == [transfer.SEND_CHUNK, transfer.SEND_CHUNK, 17]
+    assert dest.read_bytes() == data

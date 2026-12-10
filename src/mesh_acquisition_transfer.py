@@ -30,12 +30,14 @@ from http_listener import ThreadingHTTPServer
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
 import mesh_model
+import network_conditions
 import store
 import task_runtime
 
 TICKET_SECONDS = 900.0
 MAX_CONCURRENT = 2
 CHUNK = 1 << 20
+SEND_CHUNK = 64 << 10
 _PATH = re.compile(r"/acq/([A-Za-z0-9_-]{8,64})/([A-Za-z0-9_-]{16,64})\Z")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")
 _RANGE = re.compile(r"bytes=(\d{1,19})-\Z")
@@ -83,6 +85,43 @@ class _Server(ThreadingHTTPServer):
     request_queue_size = 8
 
 
+def background_rate(sample: dict) -> int:
+    """Conservative aggregate byte/s allowance, not a claim of available capacity."""
+    mib = 1 << 20
+    kind = sample.get("kind")
+    rate = {"wired": 16 * mib, "wifi": 4 * mib}.get(kind, 2 * mib)
+    speed = sample.get("speed_mbps")
+    if type(speed) is int and speed > 0:
+        # Reserve at least three quarters of the reported nominal link rate.
+        rate = min(rate, speed * 1_000_000 // 32)
+    wifi = sample.get("wifi") or {}
+    quality = wifi.get("quality_percent")
+    errors = sample.get("errors_per_s")
+    if ((isinstance(quality, (int, float)) and quality < 40)
+            or (isinstance(errors, (int, float)) and errors >= 1)):
+        rate = min(rate, mib)
+    return max(1, rate)
+
+
+class _BackgroundPacer:
+    """One no-credit pacing schedule shared by all background HTTP handlers."""
+
+    def __init__(self, rate: Callable[[], int], *,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._rate, self._clock = rate, clock
+        self._lock = threading.Lock()
+        self._next = 0.0
+
+    def admit(self, size: int, wait: Callable[[float], bool]) -> bool:
+        rate = self._rate()
+        with self._lock:
+            now = self._clock()
+            self._next = max(now, self._next) + size / rate
+            delay = self._next - now
+        # The server shutdown event interrupts the wait; no registry lock held.
+        return not wait(delay)
+
+
 class TransferServer:
     def __init__(self, bind_ip: str, port: int = 0, *,
                  clock: Callable[[], float] = time.monotonic) -> None:
@@ -92,6 +131,9 @@ class TransferServer:
         self._lock = threading.Lock()
         self._tickets: dict[str, tuple[str, Path, int, float]] = {}  # job -> (token, file, size, expiry)
         self._slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self._closing = threading.Event()
+        sampler = network_conditions.Sampler()
+        self._pacer = _BackgroundPacer(lambda: background_rate(sampler.sample(bind_ip)))
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -140,8 +182,8 @@ class TransferServer:
                         self.end_headers()
                         remaining = size - start
                         while remaining > 0:
-                            chunk = stream.read(min(CHUNK, remaining))
-                            if not chunk:
+                            chunk = stream.read(min(SEND_CHUNK, remaining))
+                            if not chunk or not outer._pacer.admit(len(chunk), outer._closing.wait):
                                 break
                             self.wfile.write(chunk)
                             remaining -= len(chunk)
@@ -193,6 +235,7 @@ class TransferServer:
         return path, size
 
     def close(self) -> None:
+        self._closing.set()
         self._server.shutdown()
         self._server_scope.cancel()
         self._server.server_close()
