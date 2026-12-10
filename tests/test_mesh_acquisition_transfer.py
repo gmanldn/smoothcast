@@ -395,3 +395,34 @@ def test_background_pacer_reports_rate_and_actual_wait():
     assert pacer.diagnostics() == {"rate_bytes_s": 1024, "pacing_wait_s": 0.25}
     assert not pacer.admit(256, lambda _: True)
     assert pacer.diagnostics()["pacing_wait_s"] == 0.25
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_revocation_during_pacing_stops_active_payload(server, tmp_path, monkeypatch, replace):
+    job, token, path = served(server, tmp_path, data=b"x" * (transfer.SEND_CHUNK + 1))
+    original = server._pacer.admit
+    replacement = []
+    def admit(size, wait):
+        if replace:
+            replacement.append(server.register(job, path, path.stat().st_size))
+        else:
+            server.revoke(job)
+        return True
+
+    monkeypatch.setattr(server._pacer, "admit", admit)
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=3)
+    try:
+        conn.request("GET", f"/acq/{job}/{token}")
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.read(1) == b""
+    finally:
+        conn.close()
+    assert server.diagnostics()["bytes_sent"] == 0
+    monkeypatch.setattr(server._pacer, "admit", original)
+    if replace:
+        data = path.read_bytes()
+        dest = tmp_path / "replacement.mp4"
+        transfer.fetch("127.0.0.1", server.port, job, replacement[0], dest,
+                       expect_size=len(data), expect_sha=hashlib.sha256(data).hexdigest())
+        assert dest.read_bytes() == data
