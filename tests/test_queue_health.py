@@ -120,3 +120,15 @@ def test_recovery_inventory_canonical_branches_and_malformed_rows(tmp_path):
     out = q.recovery_lines(lambda _: rows, NOW, tmp_path / "missing")
     assert out[0] == "PR recovery inventory: 2 open ticket PRs (oldest first)"
     assert "#123 " in out[1] and "#7 " in out[2]
+
+
+def test_inventory_marks_stale_conflict_memo_as_changed_head(tmp_path):
+    memo = tmp_path / "memo.json"
+    memo.write_text(json.dumps({"8": {"head": "b" * 40}}))
+    pr = {**row(8, 8, labels=(q.LABEL,)), "draft": False,
+          "head": {"sha": "c" * 40, "ref": "sc/issue-8-work", "repo": {"full_name": "gmanldn/smoothcast"}},
+          "base": {"ref": "develop"}}
+    out = q.recovery_lines(lambda _: [pr], NOW, memo)
+    assert "head changed since last block" in out[1] and "owner recovery" not in out[1]
+    memo.write_text(json.dumps({"8": {"head": "c" * 40}}))
+    assert "exact-head conflict" in q.recovery_lines(lambda _: [pr], NOW, memo)[1]

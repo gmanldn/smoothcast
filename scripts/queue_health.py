@@ -166,6 +166,8 @@ def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages:
                     reason = "draft; review blocker before admission"
                 elif isinstance(entry, dict) and entry.get("head") == sha:
                     reason = "exact-head conflict; owner recovery required"
+                elif isinstance(entry, dict) and LABEL in labels:
+                    reason = "queued; head changed since last block; coordinator will retry"
                 elif LABEL in labels:
                     reason = "queued; coordinator outcome not established"
                 else:
