@@ -11,7 +11,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import chapters as _chapters
+import chapters as _chapters
 
 MAX_CUES = 20000
 MAX_TEXT = 500

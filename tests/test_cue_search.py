@@ -1,7 +1,8 @@
 """Local timestamped subtitle/chapter search (#5150). Pure, no UI."""
 import unittest
 
-from src import chapters, cue_search
+import chapters
+import cue_search
 
 SRT = """1
 00:00:01,000 --> 00:00:03,500
