@@ -398,3 +398,17 @@ def test_verified_comparison_uses_total_attempt_cost():
     assert result["delta"]["tokens_per_verified_ticket"] == -150
     assert result["delta"]["tokens_per_verified_ticket_ratio"] == .5
     assert result["candidate"]["verified_tickets"] == 1
+
+
+def test_comparability_flags_confounders_and_withholds_target_verdict():
+    def agg(model, n):
+        recs = [_record(attempt_id=f"{model}{i}", issue=i, model=model,
+                        input_tokens=100, output_tokens=0) for i in range(n)]
+        return usage.aggregate(recs, model)
+    result = usage.compare(agg("m1", 2), agg("m2", 2))["comparability"]
+    provider = _record()["provider"]
+    assert result["models_only_baseline"] == [f"m1/{provider}"]
+    assert result["models_only_candidate"] == [f"m2/{provider}"]
+    assert "model mix differs between windows" in result["confounders"]
+    assert any("fewer than" in c for c in result["confounders"])
+    assert result["target_50pct_met"] is None
