@@ -1576,6 +1576,10 @@ function applyStatus(d){
     seek.hidden=!seekable;pr.hidden=seekable;
     const seekHelp=$("seekHelp");seekHelp.hidden=seekable||!s.active;
     if(!seekHelp.hidden)monitorText("seekHelp",s.starting?"Seeking opens once the TV or speaker confirms playback.":duration>0?"Position is read-only for this playback session.":s.external_provenance==="mirroring"?"Cast elapsed time; video position is controlled in the source tab.":"Source duration unavailable; seeking is disabled.");
+    // Tab mirroring hides the film from the receiver; the companion reports it from the source tab (#4241).
+    {const hint=$("sourceTabHint"),mirror=s.external_provenance==="mirroring",paired=s.external_provenance==="sender";
+      hint.hidden=!(mirror||paired);
+      if(!hint.hidden){monitorText("sourceTabText",paired?"Title and time come from the tab you shared with SmoothCast Companion.":"Chrome tab mirroring does not tell the TV what is playing.");$("sourceTabLink").hidden=paired}}
     const estimated=typeof s.length_label==="string"&&s.length_label.endsWith(" (estimated)");
     const length=duration>0?(estimated?s.length_label:clock(duration)):(typeof s.length_label==="string"&&s.length_label?s.length_label:(s.active?"length not reported":"—"));
     if(durationText.textContent!==length)durationText.textContent=length;

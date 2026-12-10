@@ -274,9 +274,15 @@ class ExternalPlayback:
             self.on_change()
         return accepted
 
-    def revoke_sender(self) -> None:
+    def sender_session(self) -> str | None:
+        """Opaque fingerprint of the mirror session a sender may pair with, else None."""
         with self._lock:
-            changed = self._sender.revoke()
+            return sender_metadata.fingerprint(sender_metadata.mirror_key(self._receiver, self._info))
+
+    def revoke_sender(self, token: str | None = None) -> None:
+        """Drop the lease; with a token, only when that token holds it."""
+        with self._lock:
+            changed = (token is None or self._sender.owns(token)) and self._sender.revoke()
         if changed and self.on_change is not None:
             self.on_change()
 

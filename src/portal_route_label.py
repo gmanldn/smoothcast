@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 import portal_routing
 
 _GROUPS = {
-    "page": ("page", "nodes_page", "screen_page", "openapi", "silence"),
+    "page": ("page", "nodes_page", "screen_page", "openapi", "silence", "companion_page",
+             "companion_archive"),
     "status": ("status", "events", "config", "session", "login", "profile"),
     "search": ("search", "search_stream", "search_magnets", "search_youtube", "libraries"),
     "media": ("media", "preview", "cover", "browser_range_poll", "browser_range_reply"),
@@ -23,7 +24,7 @@ _GROUPS = {
                "survey", "survey_prefs", "settings", "settings_update", "magnet_settings",
                "magnet_settings_update", "state_import", "export_bundle", "update_status",
                "update_apply", "screens", "screen_create", "screen", "screen_command",
-               "screen_delete"),
+               "screen_delete", "sender", "sender_session"),
 }
 _HANDLER_LABEL = {h: label for label, hs in _GROUPS.items() for h in hs}
 OTHER = "other"
