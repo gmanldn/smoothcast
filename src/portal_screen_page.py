@@ -376,8 +376,8 @@ document.addEventListener("keydown",e=>{
   if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
   if(!e.repeat&&!typing&&tag!=="BUTTON"&&(!$("slate").hidden||!$("player").hidden)&&(e.key==="f"||e.key==="F")){e.preventDefault();fullscreen();return}
   if(typing)return;
-  if(e.key==="ArrowRight"||e.key==="ArrowDown"){if(navStep(1))e.preventDefault()}
-  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){if(navStep(-1))e.preventDefault()}
+  if(e.key==="ArrowRight"||e.key==="ArrowDown"){if(navStep(1,e.key==="ArrowDown"))e.preventDefault()}
+  else if(e.key==="ArrowLeft"||e.key==="ArrowUp"){if(navStep(-1,e.key==="ArrowUp"))e.preventDefault()}
   else if(e.key==="Escape"){
     if(document.fullscreenElement){document.exitFullscreen()}
     else if(document.activeElement&&document.activeElement!==document.body){document.activeElement.blur()}
@@ -395,16 +395,33 @@ $("fsButton").addEventListener("click",e=>{e.stopPropagation();fullscreen()});$(
 function navControls(){
   if(typeof document.querySelectorAll!=="function")return [];
   return [...document.querySelectorAll("a[href],button,input,select")]
-    .filter(el=>!el.disabled&&!el.hidden
+    .filter(el=>!el.disabled&&!el.hidden&&el.tabIndex>=0
+      &&getComputedStyle(el).visibility==="visible"
       &&typeof el.getClientRects==="function"&&el.getClientRects().length>0
       &&((el.classList&&el.classList.contains("home-link"))
         ||(typeof el.closest==="function"&&!!el.closest("#loginView,#startView,#slate,#tools,#hud,#player"))));
 }
-function navStep(dir){
+function navStep(dir,vertical=false){
   const list=navControls();
   if(!list.length)return false;
   const at=list.indexOf(document.activeElement);
-  const i=at<0?(dir>0?0:list.length-1):(at+dir+list.length)%list.length;
+  let i=at<0?(dir>0?0:list.length-1):(at+dir+list.length)%list.length;
+  if(at>=0){
+    const from=list[at].getBoundingClientRect();
+    let best=Infinity;
+    for(let n=0;n<list.length;n++){
+      if(n===at)continue;
+      const rect=list[n].getBoundingClientRect();
+      const dx=(rect.left+rect.right-from.left-from.right)/2;
+      const dy=(rect.top+rect.bottom-from.top-from.bottom)/2;
+      const forward=dir*(vertical?dy:dx);
+      if(forward<=0)continue;
+      // Prefer nearby controls along the intended axis. At an edge, retain
+      // the original circular focus order so every control remains reachable.
+      const score=forward+2*Math.abs(vertical?dx:dy);
+      if(score<best){best=score;i=n}
+    }
+  }
   list[i].focus();
   return true;
 }
