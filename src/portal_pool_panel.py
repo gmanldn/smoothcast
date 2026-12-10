@@ -8,72 +8,14 @@ an explicit press. Unavailable rows are dimmed and always say why in words.
 """
 from __future__ import annotations
 
+from portal_pool_style import STYLE
+
 
 def panel_html() -> str:
     return _PANEL
 
 
-_PANEL = r"""
-<style>
-#mediaPanel #smartUploadBox{display:grid;gap:var(--sc-space-sm);padding:var(--sc-space-md,12px);margin:var(--sc-space-sm) 0;border:1px solid var(--accent);border-radius:var(--sc-radius-md);background:var(--input);min-width:0}
-#mediaPanel #smartUploadBox h3,#mediaPanel #smartUploadBox p{margin:0;overflow-wrap:anywhere}
-#mediaPanel #smartUploadBox .smart-upload-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm)}
-#mediaPanel #smartUploadBox button,#mediaPanel #smartUploadFiles{min-height:44px;min-width:44px;max-width:100%;box-sizing:border-box}
-#mediaPanel #smartUploadFiles{flex:1 1 14rem;width:100%;margin:0}
-#mediaPanel #smartUploadProgress{width:100%;height:8px;accent-color:var(--accent)}
-#mediaPanel #smartUploadBox [hidden]{display:none!important}
-#mediaPanel .media-nodes{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
-#mediaPanel .media-nodes:empty{display:none}
-#mediaPanel .media-node{display:flex;align-items:center;gap:8px;padding:7px 12px;border:var(--hair);border-radius:var(--sc-radius-pill);background:var(--input);font-size:.84rem;min-width:0}
-#mediaPanel .media-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem}
-#mediaPanel .media-node span{color:var(--muted);white-space:nowrap}
-#mediaPanel .media-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
-#mediaPanel .media-node.away .media-dot{background:transparent;border:2px solid var(--dim)}
-#mediaPanel .media-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
-@media(min-width:760px){#mediaPanel .media-bar{grid-template-columns:auto minmax(0,1fr);align-items:center}}
-#mediaPanel .media-tabs{display:flex;gap:2px;padding:4px;border:var(--hair);border-radius:var(--sc-radius-md);background:var(--input);overflow-x:auto;scrollbar-width:none}
-#mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:0;border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
-#mediaPanel .media-tabs button[aria-selected="true"]{background:var(--accent);color:var(--on-accent)}
-#mediaPanel .media-tabs .n{font-size:.74rem;font-variant-numeric:tabular-nums;padding:1px 7px;border-radius:var(--sc-radius-pill);background:var(--tint)}
-#mediaPanel .media-tabs button[aria-selected="true"] .n{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
-@media(max-width:480px){#mediaPanel .media-tabs button{padding:0 8px;gap:5px;font-size:.88rem}}
-#mediaPanel #mediaSearch{min-height:48px;margin:0}
-#mediaPanel .media-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:var(--sc-space-sm);align-items:end;margin:var(--sc-space-sm) 0}
-#mediaPanel .media-filters label{display:grid;gap:var(--sc-space-xs);min-width:0;font-size:.78rem;color:var(--muted)}
-#mediaPanel .media-filters select{width:100%;min-height:44px;margin:0}
-#mediaPanel .media-columns,#mediaPanel .media-item{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,1.1fr) minmax(0,1.25fr) minmax(0,1.35fr);gap:8px;align-items:center}
-#mediaPanel .media-columns{padding:8px;color:var(--muted);font-size:.76rem;font-weight:650;border-bottom:var(--hair)}
-#mediaPanel #mediaList{margin:0;padding:0;list-style:none}
-#mediaPanel .media-item{padding:6px 8px;border-bottom:var(--hair);min-width:0;background:var(--input);font-size:.84rem}
-#mediaPanel .media-item:hover,#mediaPanel .media-item:focus-within{background:var(--tint)}
-#mediaPanel .media-title{display:flex;align-items:center;gap:8px;min-width:0}
-#mediaPanel .media-title>div{min-width:0}
-#mediaPanel .media-glyph{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
-#mediaPanel .media-glyph svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#mediaPanel .media-item strong{display:block;font-size:.88rem;line-height:1.3;overflow-wrap:anywhere}
-#mediaPanel .media-meta,#mediaPanel .media-cell,#mediaPanel .media-state{font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
-#mediaPanel .media-cell{font-variant-numeric:tabular-nums}
-#mediaPanel .media-action{min-width:0;text-align:right}
-#mediaPanel .media-item button,#mediaPanel .media-ask button{min-height:44px;min-width:44px;padding:6px 8px;font-size:.78rem;max-width:100%;white-space:normal;overflow-wrap:anywhere}
-#mediaPanel .media-item.away{background:transparent}
-#mediaPanel .media-item.away .media-glyph{background:var(--tint);color:var(--dim)}
-#mediaPanel .media-item.back{border-left:2px solid var(--accent)}
-#mediaPanel .media-label{display:none}
-@media(max-width:850px){
-#mediaPanel .media-columns{display:none}
-#mediaPanel .media-item{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 8px;padding:8px}
-#mediaPanel .media-title,#mediaPanel .media-state{grid-column:1/-1}
-#mediaPanel .media-label{display:inline}
-#mediaPanel .media-action{text-align:left;grid-column:1/-1}
-}
-#mediaPanel .media-ask{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;margin:10px 0 0;border:1px solid var(--accent);border-radius:var(--r-md);background:color-mix(in srgb,var(--accent) 10%,transparent)}
-#mediaPanel .media-ask p{margin:0;color:var(--text)}
-#mediaPanel .media-ask div{display:flex;gap:8px}
-#mediaPanel #mediaMore{display:block;margin:14px auto 0}
-#mediaPanel #mediaBrowseFolders{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
-@media(prefers-reduced-motion:no-preference){#mediaPanel .media-item{animation:mediain .18s ease-out both}}
-@keyframes mediain{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-</style>
+_PANEL = STYLE + r"""
 <section id="mediaPanel" aria-labelledby="mediaHeading"><div class="room-heading"><h2 id="mediaHeading" tabindex="-1">Media</h2><span id="mediaTotal" class="muted" title="Known media across the room; availability depends on the computers holding it."></span></div>
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
 <div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
