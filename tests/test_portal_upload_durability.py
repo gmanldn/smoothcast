@@ -1017,3 +1017,37 @@ def test_finalize_checkpoint_failure_keeps_bytes_and_retries_before_dispatch(
     status = manager.status("owner", uid)
     assert status["complete"] and status["receipt_saved"]
     assert status["committed"] == 6
+
+
+def test_two_guests_uploading_concurrently_keep_exact_isolated_bytes(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    manager = portal_uploads.UploadManager(tmp_path)
+    parts = 8
+    step = 4096
+    payloads = {"guest-a": os.urandom(parts * step), "guest-b": os.urandom(parts * step)}
+    ids = {owner: manager.create(owner, f"{owner}.mkv", len(data))["id"]
+           for owner, data in payloads.items()}
+    gate = Barrier(2)
+
+    def send(owner):
+        data = payloads[owner]
+        gate.wait(timeout=3)
+        for start in range(0, len(data), step):
+            end = start + step
+            manager.append(owner, ids[owner], f"bytes {start}-{end - 1}/{len(data)}",
+                           step, BytesIO(data[start:end]))
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(send, payloads))
+        for owner, data in payloads.items():
+            status = manager.status(owner, ids[owner])
+            assert status["received"] == len(data)
+            stored = (tmp_path / f"{ids[owner]}.partial").read_bytes()
+            assert hashlib.sha256(stored).digest() == hashlib.sha256(data).digest()
+        with pytest.raises(portal_uploads.UploadError):
+            manager.status("guest-b", ids["guest-a"])
+    finally:
+        manager.close()
