@@ -309,26 +309,33 @@ class Replicator:
         self._repair_timer = None
         if self._closed:
             return
-        self.refresh_incarnation()
-        now = self._clock.monotonic()
-        # Only pending due links with no wake handle need recovery. Bound the
-        # burst and prefer oldest deadlines so repeated failures cannot hog it.
-        due = sorted((link for link in self._links.values()
-                      if not link.inflight and link.timer is None
-                      and (link.want_sync or link.want_push) and link.next_ok <= now),
-                     key=lambda link: (link.next_ok, link.node_id))
-        recovered = due[:MAX_RECOVERED_LINKS_PER_REPAIR]
-        for link in recovered:
-            self._pump(link)
-        recovered_ids = {link.node_id for link in recovered}
-        peers = [member for member in self._membership.members()
-                 if member.node_id not in recovered_ids]
-        if peers:
-            member = self._rng.choice(peers)
-            link = self._link(member.node_id)
-            link.want_sync = True
-            self._pump(link)
-        self._schedule_repair()
+        try:
+            self.refresh_incarnation()
+            if self._closed:
+                return
+            now = self._clock.monotonic()
+            # Only pending due links with no wake handle need recovery. Bound the
+            # burst and prefer oldest deadlines so repeated failures cannot hog it.
+            due = sorted((link for link in self._links.values()
+                          if not link.inflight and link.timer is None
+                          and (link.want_sync or link.want_push) and link.next_ok <= now),
+                         key=lambda link: (link.next_ok, link.node_id))
+            recovered = due[:MAX_RECOVERED_LINKS_PER_REPAIR]
+            for link in recovered:
+                self._pump(link)
+                if self._closed:
+                    return
+            recovered_ids = {link.node_id for link in recovered}
+            peers = [member for member in self._membership.members()
+                     if member.node_id not in recovered_ids]
+            if peers:
+                member = self._rng.choice(peers)
+                link = self._link(member.node_id)
+                link.want_sync = True
+                self._pump(link)
+        finally:
+            if not self._closed:
+                self._schedule_repair()
 
     # -- protocol compatibility -----------------------------------------------------------
     def _agree(self, message: dict[str, Any], *, node_id: str = "") -> pp.Agreement:
