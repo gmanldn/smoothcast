@@ -141,6 +141,7 @@ py-modules = [
     "daemon_service",
     "daemon_spawn",
     "daemon_telemetry",
+    "delivery_path",
     "demo_cast_helper",
     "demo_launch",
     "demo_mode",
