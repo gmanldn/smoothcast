@@ -140,18 +140,27 @@ def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages:
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                head = row.get("head") or {}
-                base = row.get("base") or {}
-                source = head.get("repo") or {}
+                head, base = row.get("head"), row.get("base")
+                if not isinstance(head, dict) or not isinstance(base, dict):
+                    continue
+                source = head.get("repo")
+                if not isinstance(source, dict):
+                    continue
+                repository = source.get("full_name")
                 branch = head.get("ref")
                 sha = head.get("sha")
                 n = row.get("number")
-                if (source.get("full_name", "").casefold() != "gmanldn/smoothcast"
-                        or base.get("ref") != "develop" or type(n) is not int
-                        or not isinstance(branch, str) or not re.fullmatch(r"sc/issue-[1-9]\\d*-.+", branch)
+                if (not isinstance(repository, str) or repository.casefold() != "gmanldn/smoothcast"
+                        or base.get("ref") != "develop" or type(n) is not int or n <= 0
+                        or not isinstance(branch, str)
+                        or not re.fullmatch(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+", branch)
                         or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)):
                     continue
-                labels = {label.get("name") for label in row.get("labels") or [] if isinstance(label, dict)}
+                raw_labels = row.get("labels")
+                if not isinstance(raw_labels, list):
+                    continue
+                labels = {label["name"] for label in raw_labels if isinstance(label, dict)
+                          and isinstance(label.get("name"), str)}
                 entry = memo.get(str(n))
                 if row.get("draft") is True:
                     reason = "draft; review blocker before admission"
