@@ -18,6 +18,7 @@ from concurrent.futures import Future
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import json
+import math
 import platform
 from pathlib import Path
 import random
@@ -125,6 +126,7 @@ class MeshConfig:
     acquisition_worker: object | None = None
     acquisition_accept: Callable[[], bool] = lambda: False
     acquisition_attach: Callable[[object], None] | None = None
+    background_diagnostics: Callable[[], dict] | None = None
 
 
 class MeshService:
@@ -735,9 +737,31 @@ class MeshService:
             bytes={"sent": self._udp.sent_bytes, "received": self._udp.recv_bytes},
             control_timing=self._loop.timing_diagnostics() if self._loop is not None else {},
             cache=self.cache.counts() if self.cache is not None else {},
+            background_transfer=_background_diagnostics(self.config.background_diagnostics),
             threads=sorted(t.name for t in threading.enumerate()
                            if t.name.startswith("smoothcast-mesh")))
         return out
+
+
+def _background_diagnostics(reader: Callable[[], dict] | None) -> dict | None:
+    """Project only known aggregate counters; unavailable is not zero."""
+    if reader is None:
+        return None
+    try:
+        sample = reader()
+        if not isinstance(sample, dict):
+            return None
+        active, sent, rate, wait = (sample.get(key) for key in (
+            "active_transfers", "bytes_sent", "rate_bytes_s", "pacing_wait_s"))
+        if (type(active) is not int or active < 0
+                or type(sent) is not int or sent < 0
+                or (rate is not None and (type(rate) is not int or rate <= 0))
+                or type(wait) not in (int, float) or not math.isfinite(wait) or wait < 0):
+            return None
+        return {"active_transfers": active, "bytes_sent": sent,
+                "rate_bytes_s": rate, "pacing_wait_s": wait}
+    except Exception:  # noqa: BLE001 - optional diagnostics must not break health reporting
+        return None
 
 
 def _public(stats: Any) -> dict[str, int]:
