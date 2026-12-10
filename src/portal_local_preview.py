@@ -9,6 +9,8 @@ CSS = """
 #localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
 #localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm)}
 #localPreviewControls[hidden]{display:none}
+#localPreviewAudioRow[hidden]{display:none}
+#localPreviewAudio{max-width:min(100%,20rem);min-width:0}
 #localPreviewControls button,#localPreviewControls select,#localPreviewControls input{min-height:44px}
 #localPreviewControls label{display:flex;align-items:center;gap:6px;min-width:0}
 #localPreviewControls input[type=range]{width:clamp(80px,22vw,150px)}
@@ -61,6 +63,7 @@ HTML = """
 <button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
 <button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
 <label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
+<label for="localPreviewAudio" id="localPreviewAudioRow" hidden>Soundtrack <select id="localPreviewAudio" title="Choose which soundtrack plays on this device; the TV and the room queue are unchanged"></select></label>
 <details id="localPlaybackOptions"><summary>Playback options</summary>
 <div class="local-options-grid">
 <label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
@@ -97,7 +100,8 @@ const root=document.getElementById("localPreview"),video=document.getElementById
       volumeText=document.getElementById("localPreviewVolumeText"),
       back=document.getElementById("localPreviewBack"),forward=document.getElementById("localPreviewForward"),
       previous=document.getElementById("localPreviewPrevious"),nextItem=document.getElementById("localPreviewNext"),
-      picker=document.getElementById("localPreviewItem"),autoplay=document.getElementById("localPreviewAutoplay");
+      picker=document.getElementById("localPreviewItem"),autoplay=document.getElementById("localPreviewAutoplay"),
+      audioRow=document.getElementById("localPreviewAudioRow"),audioPick=document.getElementById("localPreviewAudio");
 const rates=new Set([.25,.5,.75,1,1.25,1.5,1.75,2]);
 const picture=document.getElementById("localPicture"),fit=document.getElementById("localPictureFit"),
       aspect=document.getElementById("localPictureAspect"),pictureReset=document.getElementById("localPictureReset");
@@ -143,6 +147,10 @@ function syncControls(){
   if(index>=0)set(picker,"value",source.id);
   const speed=String(video.playbackRate);
   set(rate,"value",rates.has(video.playbackRate)?speed:"");
+  if(audioChoice!==null&&!audioTracks.some(row=>row.index===audioChoice))audioChoice=null;
+  set(audioRow,"hidden",!active||audioTracks.length<2);
+  set(audioPick,"disabled",!active);
+  set(audioPick,"value",audioChoice===null?"":String(audioChoice));
   set(volume,"value",String(Math.round(video.volume*100)));
   set(volumeText,"textContent",volume.value+"%");
   const muted=String(video.muted);
@@ -169,7 +177,7 @@ volume.addEventListener("input",()=>{
 mute.addEventListener("click",()=>{if(localReady())video.muted=!video.muted;syncControls()});
 back.addEventListener("click",()=>seekLocal(video.currentTime-10));
 forward.addEventListener("click",()=>seekLocal(video.currentTime+10));
-for(const event of ["volumechange","ratechange","durationchange"])video.addEventListener(event,syncControls);
+for(const event of ["volumechange","ratechange","durationchange","ended","seeked","playing"])video.addEventListener(event,syncControls);
 root.addEventListener("keydown",event=>{
   if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
       event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
@@ -231,10 +239,66 @@ picker.addEventListener("change",()=>chooseLocal(picker.value));
 function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
+let audioTracks=[],audioKey="",audioChoice=null,audioLoadedFor="",preparedGeneration=null;
+function validAudioRow(row){
+  return !!row&&Number.isInteger(row.index)&&row.index>=0&&row.index<=65535
+      &&typeof row.label==="string"&&row.label.length>0&&row.label.length<=120;
+}
+function updateAudio(rows){
+  audioTracks=(Array.isArray(rows)?rows:[]).filter(validAudioRow);
+  const key=JSON.stringify(audioTracks.map(row=>[row.index,row.label,!!row.available,row.reason||""]));
+  if(key!==audioKey){
+    audioKey=key;
+    audioPick.replaceChildren();
+    const own=document.createElement("option");
+    own.value="";own.textContent="Default soundtrack";audioPick.append(own);
+    for(const row of audioTracks){
+      const option=document.createElement("option");
+      option.value=String(row.index);
+      option.textContent=row.label+(row.available?"":" · "+(row.reason||"Unavailable"));
+      option.disabled=!row.available;option.dataset.available=row.available?"1":"0";
+      audioPick.append(option);
+    }
+  }
+  syncControls();
+}
+async function loadTracks(generation,token){
+  if(!running||!generation||!source||audioLoadedFor===generation)return;
+  const base="/api/media/"+source.id+"?preview=1",credential=session;
+  audioLoadedFor=generation;
+  for(let attempt=0;attempt<8;attempt++){
+    if(token!==epoch||!running)return;
+    let reply;
+    try{reply=await descriptor(base+"&tracks=1&generation="+generation,new AbortController(),credential)}
+    catch(_){return}
+    if(token!==epoch||!running)return;
+    if(reply.status===200){
+      if(reply.data?.ok&&Array.isArray(reply.data.audio_tracks))updateAudio(reply.data.audio_tracks);
+      return;
+    }
+    if(reply.status!==202)return;
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+}
+function chooseAudio(value){
+  if(!running||!source)return;
+  const index=value===""?null:Number(value);
+  if(index!==null&&(!Number.isInteger(index)||index<0))return;
+  if(index===audioChoice){syncControls();return}
+  const position=metadataReady&&Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):startAt;
+  note(index===null?"Restoring this file's own soundtrack · TV unchanged"
+                   :"Switching soundtrack on this device · TV unchanged");
+  preparedAttempted=false;
+  audioChoice=index;
+  syncControls();
+  void prepareLocal(nativeGeneration||preparedGeneration,position,index);
+}
+audioPick.addEventListener("change",()=>chooseAudio(audioPick.value));
 function clear(){
   endDialogue();epoch++;if(request)request.abort();request=null;
   wantsPlayback=false;metadataReady=false;
-  const was=running;running=false;nativeGeneration=null;preparedAttempted=false;
+  const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
+  audioChoice=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
   if(was)changed();
@@ -289,16 +353,17 @@ async function attachMedia(url,position,token){
     if(token===epoch&&localTransportLive()&&wantsPlayback&&video.paused)note("Press play in the local player to begin.");
   }
 }
-async function prepareLocal(generation,position){
+async function prepareLocal(generation,position,audio=null){
   if(!source||!session||!running||preparedAttempted)return;
   endDialogue();preparedAttempted=true;
-  const token=++epoch,selected=source,credential=session;
+  const token=++epoch,selected=source,credential=session,chosen=audio===null?null:audio;
   if(request)request.abort();
   const controller=new AbortController();request=controller;
   nativeGeneration=null;metadataReady=false;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;syncControls();
   const base="/api/media/"+selected.id+"?preview=1";
+  const pick=chosen===null?"":"&audio="+chosen;
   const mime=selected.kind==="audio"?"audio/mp4":"video/mp4";
   const deadline=performance.now()+17*60*1000;
   let first=true;
@@ -306,7 +371,7 @@ async function prepareLocal(generation,position){
     if(!video.canPlayType(mime))throw new Error("This browser cannot decode the available prepared format.");
     note("Preparing compatible media · TV unchanged");
     while(performance.now()<deadline){
-      const url=base+"&prepare=1"+(generation?"&generation="+generation:"")+(first?"&retry=1":"");
+      const url=base+"&prepare=1"+pick+(generation?"&generation="+generation:"")+(first?"&retry=1":"");
       first=false;
       const {status,data}=await descriptor(url,controller,credential);
       if(token!==epoch)return;
@@ -314,11 +379,15 @@ async function prepareLocal(generation,position){
       if(status!==200&&status!==202)throw new Error(preparationFailure(status,data));
       if(!data?.ok||!validGeneration(data.generation)||(generation&&generation!==data.generation))
         throw new Error("Local source changed. Retry.");
-      generation=data.generation;
+      generation=data.generation;preparedGeneration=generation;
+      void loadTracks(generation,token);
       if(status===200){
         if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
           throw new Error("Invalid prepared media response.");
-        await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition,position,token);
+        // The server echoes the soundtrack this rendition carries.
+        audioChoice=chosen===null?(data.audio??null):Number.isInteger(data.audio)?data.audio:chosen;
+        await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition+pick,position,token);
+        syncControls();
         return;
       }
       if(!["verifying","pending","busy"].includes(data.state))throw new Error("Invalid preparation status.");
@@ -345,7 +414,8 @@ async function begin(){
     if(!data?.ok||!validGeneration(data.generation)||typeof data.mime!=="string")
       throw new Error("Invalid local media response.");
     if(!video.canPlayType(data.mime)){void prepareLocal(data.generation,selected.position);return}
-    nativeGeneration=data.generation;
+    nativeGeneration=data.generation;preparedGeneration=data.generation;
+    void loadTracks(data.generation,token);
     await attachMedia(url+"&generation="+data.generation,selected.position,token);
   }catch(err){failLocal(err,token)}
   finally{if(request===controller)request=null}

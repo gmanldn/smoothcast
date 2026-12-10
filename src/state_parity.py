@@ -135,6 +135,8 @@ FIELDS: tuple[StateField, ...] = (
                "absent for external playback or media without chapters"),
     StateField("stream_health", "stream_health.read_snapshot(cache_dir)", "measured health dict | absent", "source/wall",
                "absent when no measurement exists"),
+    StateField("levels", "live_levels.status_payload(host, position)", "stereo dBFS payload dict | null", "none",
+               "null before the first analysed window, while another app plays, or with no local meter"),
     StateField("recovery", "recovery_view.view(self._stream_watchdog.status())",
                "recovery banner dict {show, level, title, detail, stage}", "none",
                "show=false (a hidden banner) when no recovery state is measured"),

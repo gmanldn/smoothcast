@@ -2627,6 +2627,7 @@ __SC_ROOM_NAV__
 
 <div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted" title="Volume reported by the TV or speaker; unavailable volume is shown as unknown, not zero.">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
+<div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
 </div>
 <div id="quickCastCard" role="group" aria-labelledby="quickCastHeading">
 <h3 id="quickCastHeading">Cast &amp; add</h3>
