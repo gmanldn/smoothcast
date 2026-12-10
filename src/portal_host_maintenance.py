@@ -213,6 +213,7 @@ ACTIONS = {
     "playback": "playback_response",
     "link_setup": "link_setup_response",
     "diagnostics": "diagnostics_response",
+    "diagnostics_preview": "diagnostics_preview_response",
     "browse": "browse_response",
     "folders": "folders_response",
     "console": "console_response",
@@ -288,6 +289,22 @@ def diagnostics_response(handler) -> None:
         handler._send(result.pop("status"), {"ok": True, **result})
     else:
         handler._error(result["status"], result["error"])
+
+
+def diagnostics_preview_response(handler) -> None:
+    """``POST /api/update {action: diagnostics_preview}``: host-only, bounded, redacted, writes nothing (#5145)."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import diagnostics_preview
+    import paths
+    try:
+        preview = diagnostics_preview.preview_default(paths.cache_dir())
+    except Exception:  # noqa: BLE001 - a diagnostics failure must never surface a path or break playback
+        handler._error(500, "Could not prepare the diagnostics preview")
+        return
+    handler._send(200, {"ok": True, **preview,
+                        "note": "Media paths and tokens are removed. Nothing is sent anywhere."})
 
 
 def panel_html() -> str:
