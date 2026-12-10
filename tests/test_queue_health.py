@@ -76,3 +76,27 @@ def test_report_appends_the_conflict_memo(monkeypatch, tmp_path):
     monkeypatch.setattr(q, "coordinator_reason", lambda: None)
     out = q.report(lambda path: [], NOW)
     assert out[0] == "integration queue: empty" and out[1].startswith("  waiting on owner rebase: #7 since 06:00Z")
+
+
+def test_all_open_ticket_prs_classified_without_stale_conflict(tmp_path):
+    memo = tmp_path / "memo.json"
+    memo.write_text(json.dumps({"7": {"head": "a" * 40}, "8": {"head": "b" * 40}}))
+    def pr(n, head, draft=False, labels=(), repo="gmanldn/smoothcast"):
+        return {**row(n, n, labels=labels), "draft": draft,
+                "head": {"sha": head, "ref": f"sc/issue-{n}-work", "repo": {"full_name": repo}},
+                "base": {"ref": "develop"}}
+    rows = [pr(7, "a" * 40, labels=(q.LABEL,)), pr(8, "c" * 40, labels=(q.LABEL,)),
+            pr(9, "d" * 40, draft=True, labels=(q.LABEL,)), pr(10, "e" * 40),
+            pr(11, "f" * 40, repo="someone/fork")]
+    out = q.recovery_lines(lambda _: rows, NOW, memo)
+    assert len(out) == 5
+    assert "#10" in out[1] and "not queued" in out[1]
+    assert "#9" in out[2] and "draft" in out[2]
+    assert "#8" in out[3] and "queued" in out[3] and "conflict" not in out[3]
+    assert "#7" in out[4] and "conflict" in out[4] and "a" * 12 in out[4]
+
+
+def test_recovery_inventory_reports_incomplete_data(tmp_path):
+    assert "unavailable" in q.recovery_lines(lambda _: None, NOW, tmp_path / "missing")[0]
+    out = q.recovery_lines(lambda _: [None] * 100, NOW, tmp_path / "missing", max_pages=1)
+    assert "incomplete" in out[0]
