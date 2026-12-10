@@ -388,7 +388,11 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     queued = [entry["item"] for entry in service.status()["room"]["queue"]["items"]]
     assert len(queued) == 2, queued
     assert not service.calls("LOAD")
-    receipt = service.client.action("queue_play", id=first)
+    # Match the browser's explicit device confirmation before an authenticated
+    # first LOAD; this fixture is a real HTTP client, so it must carry the target.
+    status, target, _ = service.client.request("POST", "/api/uploads/target", {})
+    assert status == 200 and target.get("target_id"), target
+    receipt = service.client.action("queue_play", id=first, cast_target=target["target_id"])
     # A replay of item 1 could also send two LOADs. Require the core to report item 2 (#3238).
     # Retain a bounded transition history so a red run distinguishes a failed LOAD,
     # a missing finish and a rejected successor without changing the test deadline.
