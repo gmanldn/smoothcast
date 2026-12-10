@@ -291,3 +291,25 @@ handlers.play();handlers.nexttrack();handlers.seekto({seekTime:30});
 const out={calls,localCalls,played,state:navigator.mediaSession.playbackState};
 """)
     assert out == {"calls": [], "localCalls": [], "played": [], "state": "none"}
+
+
+@pytest.mark.parametrize("change", ['csrf=""', "stalePage=true"])
+def test_session_expiry_or_update_notice_releases_lock_screen_ownership(change):
+    out = run("""
+shortcutState={state:"PLAYING",title:"Remote",session_id:"old"};
+syncMediaSession(shortcutState);const old=handlers.pause;const audio=MEDIA.audio;
+""" + change + """;window.scReleaseMediaSession();old();
+const out={calls,handlers:Object.values(handlers).filter(Boolean).length,
+ metadata:navigator.mediaSession.metadata,state:navigator.mediaSession.playbackState,
+ audioPaused:audio.paused};
+""")
+    assert out == {"calls": [], "handlers": 0, "metadata": None,
+                   "state": "none", "audioPaused": True}
+
+
+def test_expiry_and_update_paths_release_media_session_in_the_page():
+    html = portal._page().decode("utf-8")
+    for name in ("function expireSession(){", "function showUpdateNotice(){"):
+        start = html.index(name)
+        body = html[start:html.index("\n}\n", start)]
+        assert "window.scReleaseMediaSession?.()" in body, name

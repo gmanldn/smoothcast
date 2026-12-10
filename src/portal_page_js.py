@@ -12,6 +12,7 @@ function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
   window.scLocalPreview?.reset();
+  window.scReleaseMediaSession?.();
   stopPlayhead();
   roomEvents.stop();
   void syncRemoteWakeLock();
@@ -267,6 +268,7 @@ function expireSession(){
   roomEvents.stop();
   void syncRemoteWakeLock();
   shortcutState=null;
+  window.scReleaseMediaSession?.();
   pendingControls.clear();
   statusFailures=0;
   $("dashboard").hidden=true;
@@ -2986,6 +2988,8 @@ function syncMediaSession(s){
   const rate=typeof s.rate==="number"&&Number.isFinite(s.rate)&&s.rate>=0.05&&s.rate<=4?s.rate:1;
   mediaPosition(Number(s.duration)||0,projectPosition(s,s.snapshot_age_ms,0),rate);
 }
+// Logout, expiry and update-notice paths drop OS media ownership immediately.
+window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}};
 (()=>{
   const box=$("lockControls");if(!box)return;
   box.checked=lockControlsOn();
