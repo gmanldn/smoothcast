@@ -230,7 +230,7 @@ class _Service:
     def get(self, *, create=False):
         return self
 
-    def request(self, path, generation, kind, *, retry=False, route=None):
+    def request(self, path, generation, kind, *, retry=False, route=None, audio=None):
         self.requests += 1
         return self.state
 
