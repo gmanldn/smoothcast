@@ -292,7 +292,7 @@ def test_roll_over_marks_the_splash_as_an_update_restart_and_recovers_state():
     assert "rolling=false;busy=false;" in roll
     assert "if(!joined)window.scBootReady?.();" in roll
     if not shutil.which("node"):
-        pytest.skip("requires Node.js; mandatory browser lane also exercises update recovery")
+        raise unittest.SkipTest("requires Node.js; mandatory browser lane also exercises update recovery")
     harness = r"""
 const assert=require("node:assert/strict");
 let busy=true,rolling=false,callback=null,loads=0,joined=false;
