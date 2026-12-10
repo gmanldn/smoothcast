@@ -199,19 +199,22 @@ class PersistentStageRunner:
             if not self._bounce(tip):
                 return self._refuse("claim_refused")
             claimed = True
+            if self._casting() or not self._preparation_current(tip, proof_key):
+                return self._refuse("admission_changed")
             self._refuse.reason, self._restarting = None, True
             self._quit()
         except Exception:  # noqa: BLE001 - do not force an unsafe or failed bounce
             self._restarting = False
-            if claimed and self._release_bounce is not None:
-                try:
-                    self._release_bounce(tip)
-                except OSError as exc:
-                    self._step_diagnostic_failed = not update_admission.log_failure("update_release_claim", exc)
             return self._refuse("bounce_error")
         finally:
             if not self._restarting:
-                update_admission.shared.release()
+                try:
+                    if claimed and self._release_bounce is not None:
+                        self._release_bounce(tip)
+                except OSError as exc:
+                    self._step_diagnostic_failed = not update_admission.log_failure("update_release_claim", exc)
+                finally:
+                    update_admission.shared.release()
 
     def apply(self, *, confirmed=False):
         """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
