@@ -1336,3 +1336,30 @@ def test_receiver_volume_and_mute_after_reconnect_across_timeout_signatures(lega
         assert receiver.media_controller.calls.count(("update_status",)) >= 1
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("fault", ["media", "cast", "connection"])
+def test_partial_listener_registration_rolls_back_and_can_retry(fault):
+    failed = FakeCast()
+    healthy = FakeCast(identifier=failed.uuid)
+    backend, _ = discovered_backend([])
+    target, method = {
+        "media": (failed.media_controller, "register_status_listener"),
+        "cast": (failed, "register_status_listener"),
+        "connection": (failed, "register_connection_listener"),
+    }[fault]
+    try:
+        with mock.patch.object(target, method, side_effect=RuntimeError("listener failed")):
+            with pytest.raises(RuntimeError, match="listener failed"):
+                backend._register(failed)
+        assert failed.disconnected == [1]
+        assert not backend._casts and not backend._devices
+        assert not backend._media_listeners and not backend._cast_status_listeners
+        assert not backend._connection_listeners
+        assert backend._register(healthy) == str(healthy.uuid)
+        assert backend._casts[str(healthy.uuid)] is healthy
+        assert not healthy.disconnected
+        assert failed.media_controller.calls == []
+        assert all(call[0] == "update_status" for call in healthy.media_controller.calls)
+    finally:
+        backend.close()
