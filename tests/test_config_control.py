@@ -341,3 +341,18 @@ def test_writer_submissions_survive_idle_retirement_race(monkeypatch):
         assert writer.flush()
         time.sleep(0.001)
     assert writes == list(range(60))
+
+
+def test_room_name_confirmation_checks_durable_exact_value(tmp_path, monkeypatch):
+    import config_persistence as persistence
+    import json
+    path = tmp_path / "config.json"
+    monkeypatch.setattr(persistence, "_path", path)
+    monkeypatch.setattr(persistence, "flush_config", lambda: True)
+    assert not persistence.confirm_room_name("Widget")
+    path.write_text(json.dumps({"room_name": "Other"}))
+    assert not persistence.confirm_room_name("Widget")
+    path.write_text(json.dumps({"room_name": "Widget", "schema_version": 1}))
+    assert persistence.confirm_room_name("Widget")
+    monkeypatch.setattr(persistence, "flush_config", lambda: False)
+    assert not persistence.confirm_room_name("Widget")
