@@ -3209,3 +3209,27 @@ def test_restart_proof_refuses_incomplete_tree_and_recovers(tmp_path, monkeypatc
         assert A._tree_manifest(installed if side == "installed" else stage) == ({}, "unreadable")
         assert not A.service_restart_proof(installed, stage, tip)
     assert A.service_restart_proof(installed, stage, tip)
+
+
+def test_latest_qualified_tip_swallows_only_the_real_fetch_error(tmp_path, monkeypatch):
+    import managed_fetch
+
+    installed, green, pending = "b" * 40, "c" * 40, "d" * 40
+    monkeypatch.setattr(A, "_sync_cache", lambda *args: (_ for _ in ()).throw(FileNotFoundError("git")))
+
+    def kwargs():
+        return dict(tip_fn=lambda: pending, verdict_fn=lambda sha: False,
+                    fetch=lambda _: _runs(head_sha=green))
+
+    def failing(error):
+        def history(_limit):
+            raise error
+        return history
+
+    monkeypatch.setattr(managed_fetch, "recent_history", failing(managed_fetch.FetchError("offline")))
+    assert A.latest_qualified_tip(tmp_path, installed, **kwargs()) == pending
+    # A different class that merely shares the name is not a history fetch failure.
+    lookalike = type("FetchError", (RuntimeError,), {})("unrelated")
+    monkeypatch.setattr(managed_fetch, "recent_history", failing(lookalike))
+    with pytest.raises(RuntimeError, match="unrelated"):
+        A.latest_qualified_tip(tmp_path, installed, **kwargs())
