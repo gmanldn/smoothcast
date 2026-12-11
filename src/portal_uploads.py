@@ -557,7 +557,7 @@ class UploadManager:
             return None
 
     def _active_playback_pin(self) -> frozenset[str] | None:
-        """Return the current uploaded-media lease, failing closed on owner errors."""
+        """Return the lease of the upload artefact in playback (final name or a .partial alias)."""
         provider = self._active_playback_path
         if provider is None:
             return frozenset()
@@ -572,8 +572,7 @@ class UploadManager:
         try:
             path = Path(value)
             if (path.parent.resolve() != self.root.resolve()
-                    or not _UPLOAD_STEM.fullmatch(path.stem)
-                    or path.suffix.lower() not in VIDEO_SUFFIXES | AUDIO_SUFFIXES):
+                    or not _UPLOAD_STEM.fullmatch(path.stem)):
                 return frozenset()
         except (OSError, RuntimeError, TypeError, ValueError):
             return None
@@ -1813,17 +1812,17 @@ class UploadManager:
     def _remove_idle_media(self, upload_id: str, name: str, suffix: str, upload: _Upload | None) -> None:
         # Caller holds both applicable locks; no new queue pin or upload write can race deletion.
         final = self.root / f"{upload_id}{suffix}"
-        # Progressive aliases can outlive the receipt and are not normal queue
-        # paths. Until their reader lease is reconciled, never reclaim them.
+        # A completed early-cast upload keeps its live source at the partial name
+        # with a final-name hard link; reclaim it once growing_http releases its lease (#5470).
         partials = [self._partial_path(upload_id), self._partial_path(upload_id, storage_only=True)]
         metadata = [self._metadata_path(upload_id), self._metadata_path(upload_id, storage_only=True)]
         try:
-            if any(path.exists() or path.is_symlink() for path in partials):
-                raise UploadError(409, "A progressive or resumable source is still retained.")
+            if any(growing_http.is_arriving(path) for path in partials):
+                raise UploadError(409, "A progressive source is still being read.")
             catalogue = self._media_catalogue()
             record = catalogue.get(upload_id)
             if record is None:
-                if any(path.exists() or path.is_symlink() for path in [final, *metadata]):
+                if any(path.exists() or path.is_symlink() for path in [final, *metadata, *partials]):
                     raise UploadError(409, "This file has no verified storage record; deletion is not safe.")
                 return  # Missing historical share: only the ledger row needs removal.
             if (record.location_key != upload_id or record.display_name != name
@@ -1840,7 +1839,8 @@ class UploadManager:
             if upload is not None:
                 _cancel_progress(upload)
                 self._uploads.pop(upload_id, None)
-            final.unlink(missing_ok=True)
+            for path in [final, *partials]:
+                path.unlink(missing_ok=True)
             self._sync_directory()
         except UploadError:
             raise
