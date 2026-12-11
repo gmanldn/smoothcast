@@ -816,7 +816,11 @@ def test_owner_external_film_length_appears_without_manual_refresh(external_page
 
     def fetch(url, cancelled, _deadline):
         assert not cancelled()
-        assert catalogue_https.endpoint(url)[0] == "itunes.apple.com"
+        host = catalogue_https.endpoint(url)[0]
+        if host != "itunes.apple.com":
+            # Metadata enrichment (#4173) also asks the other fixed catalogues; they know nothing here.
+            assert host in {"api.tvmaze.com", "www.wikidata.org"}
+            return [] if host == "api.tvmaze.com" else {"search": []}
         return {"results": [
             {"kind": "feature-movie", "trackName": REGRESSION_QUERY[1],
              "releaseDate": "2004-01-01", "trackTimeMillis": 90_000},
