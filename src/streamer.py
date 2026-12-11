@@ -14,6 +14,7 @@ import re
 import secrets
 import socket
 import stat
+import signal
 import subprocess
 import threading
 import time
@@ -997,15 +998,32 @@ class PidHandle:
         return 0
 
 
+def _signal_group_or_proc(proc, sig: int) -> None:
+    """Signal the whole process group of a child we started in its own session."""
+    pid = getattr(proc, "pid", 0)
+    killpg = getattr(os, "killpg", None)
+    if killpg is not None and type(pid) is int and pid > 1 and isinstance(proc, subprocess.Popen):
+        try:
+            killpg(pid, sig)
+            return
+        except OSError as exc:  # not a group leader / already gone: signal the leader itself
+            _ATTEMPT_LOG.debug("process-group signal failed (%s); signalling the leader", exc)
+    if sig == getattr(signal, "SIGKILL", None) or not hasattr(proc, "terminate"):
+        proc.kill()
+    else:
+        proc.terminate()
+
+
 def _terminate(proc) -> None:
     if proc is None or proc.poll() is not None:
         return
     try:
-        proc.terminate()
+        _signal_group_or_proc(proc, signal.SIGTERM)
         proc.wait(timeout=4)
     except (OSError, subprocess.SubprocessError):
         try:
-            proc.kill()
+            _signal_group_or_proc(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+            proc.wait(timeout=2)   # reap: never leave the killed child a zombie
         except (OSError, subprocess.SubprocessError):
             pass
 
@@ -1913,7 +1931,17 @@ class Session:
             duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
             _record_transcode_event("transcode_stop", "stopped", duration_ms=duration_ms)
         self._stop_sampler()
+        # #5575: the receiver STOP must not wait behind slow local teardown (each
+        # _terminate can wait 4 s). A load helper still running is ended first so
+        # it cannot LOAD again after the STOP; encoder and server follow.
         _terminate(self.caster)
+        remote_error: BaseException | None = None
+        if send_stop:
+            try:
+                remote_stopped, _message = castctl.stop(device)
+                remote_stopped = bool(remote_stopped)
+            except Exception as exc:  # noqa: BLE001 - local teardown must finish; re-raised below
+                remote_error = exc
         _terminate(self.ffmpeg)
         _terminate(self.server)
         if self._growing_input_path is not None:
@@ -1927,9 +1955,6 @@ class Session:
             ):
                 if type(created) in (int, float) and math.isfinite(created) and created > 0:
                     _terminate_pid(pid, role, created)
-        if send_stop:
-            remote_stopped, _message = castctl.stop(device)
-            remote_stopped = bool(remote_stopped)
         clear_session()
         # Revoke this session's generation so a kept-alive server stops
         # answering for a cast that has ended (#228) -- but only if the policy
@@ -1955,6 +1980,8 @@ class Session:
         self.ffmpeg = None
         self.server = None
         self.caster = None
+        if remote_error is not None:
+            raise remote_error
         return remote_stopped
 
     def _start_server(self, bind_ip: str | None = None,

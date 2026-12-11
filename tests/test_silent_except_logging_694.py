@@ -178,6 +178,7 @@ def test_backend_close_logs_discovery_stop_failure(monkeypatch):
     b._lock = threading.RLock()
     b._changed = threading.Condition(b._lock)
     b._closed, b._status, b._subscribers, b._casts = False, {}, {}, {}
+    b._passive_evidence = {}
     b._browser = SimpleNamespace(stop_discovery=lambda: (_ for _ in ()).throw(RuntimeError("stop")))
     try:
         b.close()

@@ -242,3 +242,63 @@ def test_only_the_watching_service_waits():
     assert 0 < q.IDENTITY_POLL <= 5 and 30 <= q.IDENTITY_WAIT <= 100
     # The in-place wait stays inside one lease lifetime; the lease is re-read afterwards anyway.
     assert q.IDENTITY_WAIT < q.LEASE_TTL
+
+
+# -- publication readback (#5551) --------------------------------------------------------
+HEAD = "d" * 40
+
+
+def _publishing(monkeypatch, lane, heads):
+    """A source head that needs a candidate; the PR API reports *heads* in turn."""
+    seen = []
+
+    def inspect(number):
+        seen.append(number)
+        return {"headRefName": "sc/issue-7-x", "headRefOid": heads[min(len(seen), len(heads)) - 1]}
+
+    monkeypatch.setattr(q, "inspect", inspect)
+    monkeypatch.setattr(q, "git", lambda *args, **kw: lane.append(("git", args[0])))
+    monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
+    return seen
+
+
+def test_service_mode_polls_a_lagging_publication_readback_and_merges_in_the_same_pass(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+    # admission, pre-publication check, then two stale readbacks before the new head shows.
+    _publishing(monkeypatch, lane, [HEAD, HEAD, HEAD, HEAD, CANDIDATE])
+    assert q.integrate(7, True, "holder", wait=90) is True
+    assert lane.count(("sleep", q.PUBLISH_SETTLE_POLL)) == 2
+    assert ("git", "push") in lane and ("pr", "merge", "--match-head-commit", CANDIDATE) in lane
+    assert lane.index(("git", "push")) < lane.index(("pr", "merge", "--match-head-commit", CANDIDATE))
+    assert "waiting for publication readback" not in capsys.readouterr().out
+
+
+def test_readback_polling_is_bounded_and_then_retains_the_head_as_before(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+    _publishing(monkeypatch, lane, [HEAD])
+    assert q.integrate(7, True, "holder", wait=90) is False
+    assert lane.count(("sleep", q.PUBLISH_SETTLE_POLL)) == q.PUBLISH_SETTLE_TRIES
+    assert ("pr", "merge", "--match-head-commit", CANDIDATE) not in lane
+    assert "waiting for publication readback; retained " + CANDIDATE[:12] in capsys.readouterr().out
+
+
+def test_one_shot_callers_do_not_poll_the_readback(monkeypatch, lane):
+    verdicts(monkeypatch, "pass")
+    _publishing(monkeypatch, lane, [HEAD])
+    assert q.integrate(7, True, "holder") is False
+    assert not [c for c in lane if isinstance(c, tuple) and c[0] == "sleep"]
+
+
+def test_a_foreign_head_seen_while_polling_is_still_refused(monkeypatch, lane):
+    verdicts(monkeypatch, "pass")
+    _publishing(monkeypatch, lane, [HEAD, HEAD, HEAD, "e" * 40])
+    with pytest.raises(q.Refused, match="PR head changed before merge"):
+        q.integrate(7, True, "holder", wait=90)
+    assert ("pr", "merge", "--match-head-commit", CANDIDATE) not in lane
+
+
+def test_an_already_allocated_head_is_never_polled(monkeypatch, lane):
+    verdicts(monkeypatch, "pass")
+    monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
+    assert q.integrate(7, True, "holder", wait=90) is True   # lane fixture: head is the candidate
+    assert ("sleep", q.PUBLISH_SETTLE_POLL) not in lane

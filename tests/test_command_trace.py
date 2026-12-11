@@ -1,7 +1,10 @@
 """Command correlation without GTK, LAN, media or real receiver calls."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import re
 import time
+
+import pytest
 
 import command_trace
 
@@ -100,3 +103,89 @@ def test_receiver_mutation_invalidates_only_older_status_reads():
     assert command_trace.receiver_mutation_after("TV", started)
     assert not command_trace.receiver_mutation_after("Other", started)
     assert not command_trace.receiver_mutation_after("TV", time.monotonic())
+
+
+@pytest.fixture
+def empty_ring():
+    saved = list(command_trace._RECORDS.items())
+    command_trace._RECORDS.clear()
+    yield
+    command_trace._RECORDS.clear()
+    command_trace._RECORDS.update(saved)
+
+
+def _row(record):
+    return next(row for row in command_trace.recent() if row["id"] == record.id)
+
+
+def test_export_says_who_what_when_and_outcome_without_identities(empty_ring):
+    before = int(time.time())
+    with command_trace.scope("portal", "seek", command_id="c1",
+                             client_id="guest@192.168.1.20") as record:
+        pass
+    row = _row(record)
+    assert set(row) == {"id", "started_at", "source", "action", "outcome", "stages"}
+    assert (row["source"], row["action"], row["outcome"]) == ("portal", "seek", "completed")
+    assert before <= row["started_at"] <= int(time.time())
+    assert "192.168.1.20" not in str(row) and "guest" not in str(row)
+
+
+def test_outcome_reports_failures_confirmation_and_only_the_latest_attempt(empty_ring):
+    with pytest.raises(PermissionError):
+        with command_trace.scope("portal", "play", command_id="retry", client_id="g") as record:
+            raise PermissionError("token=SECRET /home/alice/film.mkv")
+    assert _row(record)["outcome"] == "rejected"
+    assert "SECRET" not in str(command_trace.recent()) and "alice" not in str(command_trace.recent())
+    # The same command retried and confirmed must not keep reporting the old rejection.
+    with command_trace.scope("portal", "play", command_id="retry", client_id="g") as again:
+        command_trace.stage("receiver_ack")
+        command_trace.stage("unconfirmed")
+        command_trace.stage("receiver_confirmed")
+    assert again is record and _row(record)["outcome"] == "confirmed"
+    with command_trace.scope("cli", "stop") as failed:
+        command_trace.stage("receiver_failed", code=502)
+    assert _row(failed)["outcome"] == "failed"
+    with command_trace.scope("cli", "pause") as unconfirmed:
+        command_trace.stage("unconfirmed")
+    assert _row(unconfirmed)["outcome"] == "unconfirmed"
+    with command_trace.scope("cli", "pause") as running:
+        assert _row(running)["outcome"] == "pending"
+
+
+def test_ring_and_export_are_bounded_and_unsafe_labels_never_stored(empty_ring):
+    for index in range(command_trace.MAX_TRACES + 20):
+        with command_trace.scope("/home/alice/secret.mkv", f"token={index}&ip=10.0.0.7"):
+            for _ in range(command_trace.MAX_STAGES + 5):
+                command_trace.stage("dispatched")
+    assert len(command_trace._RECORDS) == command_trace.MAX_TRACES
+    rows = command_trace.recent(10_000)
+    assert len(rows) == command_trace.MAX_EXPORT
+    assert all(len(row["stages"]) <= command_trace.MAX_STAGES for row in rows)
+    assert {(row["source"], row["action"]) for row in rows} == {("other", "other")}
+    text = json.dumps(rows)
+    assert "alice" not in text and "10.0.0.7" not in text and "token" not in text
+    # The fullest possible export leaves most of the capped bundle for everything else.
+    import diagnostics
+    assert len(text.encode("utf-8")) < diagnostics.MAX_BUNDLE_BYTES // 4
+
+
+def test_recording_failure_never_changes_the_command_result(empty_ring, monkeypatch):
+    class Broken(list):
+        def append(self, _event):
+            raise MemoryError("ring unavailable")
+
+    def no_ring(*_args):
+        raise RuntimeError("ring unavailable")
+
+    monkeypatch.setattr(command_trace, "_open", no_ring)
+    with command_trace.scope("portal", "stop") as record:
+        record.stages = Broken()
+        command_trace.stage("dispatched")
+        result = "stopped"
+    assert result == "stopped" and command_trace.recent() == []
+    # The command's own failure still reaches its caller unchanged.
+    with pytest.raises(ValueError, match="bad seek"):
+        with command_trace.scope("portal", "seek") as record:
+            record.stages = Broken()
+            raise ValueError("bad seek")
+    assert command_trace.current_id() is None

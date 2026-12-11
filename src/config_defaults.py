@@ -95,5 +95,6 @@ DEFAULTS: dict = {
     "auto_crop": False,  # Detect and crop black bars before casting (#54).
     "auto_deinterlace": False,  # Deinterlace only when the film is clearly interlaced (#54).
     "cache_cap_mb": 8192,  # Scratch cap per DLNA conversion; 0 = unlimited (#277).
+    "mesh_cache_gb": 20,  # Most disk the mesh cache folder may hold; 0 = keep nothing (#5547).
     "screenshot_dir": "",  # Last frame-capture folder; empty falls back to Pictures.
 }

@@ -774,7 +774,8 @@ class ExternalWatch:
                 try:
                     self.tick()
                 except Exception:  # noqa: BLE001 - observation must never end the daemon
-                    error_log.log_throttled("external-watch", "External playback observation failed",
+                    error_log.log_throttled("external-watch",
+                                            error_log.site_tag("external_watch") + "External playback observation failed",
                                             code="runtime.background_job_failed")
                 if self._wake.wait(self.next_interval()):
                     self._wake.clear()

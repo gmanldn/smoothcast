@@ -186,6 +186,45 @@ def log_throttled(key: str, message: str, *, code: str, interval: float = 60.0) 
 _CODE_RE = re.compile(r"\[code:([A-Za-z0-9_.-]{1,64})\]")
 UNCODED = "uncoded"
 
+# #5558: ``runtime.background_job_failed`` is emitted by many unrelated jobs. Each emit
+# site tags its entry with one label from this closed set so a rising count can be
+# attributed. The tag rides in the message, so the per-code aggregate is unchanged.
+SITE_OTHER = "other"
+SITE_UNLABELLED = "unlabelled"
+BACKGROUND_SITES = frozenset({
+    SITE_OTHER, "ui_async", "scrub_preview", "house_pin_republish", "library_start",
+    "library_stop", "library_repoint_abandoned", "library_repoint", "queue_crawl_sync",
+    "external_watch", "link_delivery", "link_download", "local_verify", "rendition_cleanup",
+    "rendition_prepare", "update_admission", "host_subscriber", "queue_crawl_observer",
+    "queue_crawl_prepare",
+})
+_SITE_RE = re.compile(r"\[site:([a-z0-9_]{1,32})\]")
+BACKGROUND_CODE = "runtime.background_job_failed"
+
+
+def site_tag(site: object) -> str:
+    """Message prefix naming the failing job; anything outside the closed set is ``other``."""
+    label = site if isinstance(site, str) and site in BACKGROUND_SITES else SITE_OTHER
+    return f"[site:{label}] "
+
+
+def group_by_site(entries: list[str]) -> dict[str, int]:
+    """Count background-job failures per job label (most frequent first).
+
+    Only entries coded ``runtime.background_job_failed`` count. A missing tag is
+    ``unlabelled`` and a tag outside the closed set is ``other``.
+    """
+    counts: dict[str, int] = {}
+    for entry in entries:
+        code = _CODE_RE.search(entry)
+        if code is None or code.group(1) != BACKGROUND_CODE:
+            continue
+        match = _SITE_RE.search(entry)
+        key = SITE_UNLABELLED if match is None else (
+            match.group(1) if match.group(1) in BACKGROUND_SITES else SITE_OTHER)
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
 
 def group_by_code(entries: list[str]) -> dict[str, int]:
     """Count log entries per stable error code (most frequent first).

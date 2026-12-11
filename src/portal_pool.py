@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import mesh_upload_cache
 import network_conditions
 import portal_uploads
 import share_ledger
@@ -61,6 +62,15 @@ def note_finished(server, upload_id: object, *, complete: bool) -> None:
         (ledger.note_complete if complete else ledger.note_stopped)(upload_id)
     except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
         pass
+
+
+def _stored_path(server, entry: dict) -> Path | None:
+    try:
+        _name, suffix, _audio = portal_uploads._safe_name(entry["name"])
+    except portal_uploads.UploadError:
+        return None
+    path = Path(server.uploads.root) / f"{entry['upload_id']}{suffix}"
+    return path if path.is_file() else None
 
 
 def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
@@ -251,8 +261,11 @@ def post(handler, body: dict) -> None:
         if entry["state"] == "receiving":
             return handler._error(409, "This file is still arriving. Try again after the transfer finishes.")
         try:
+            stored = _stored_path(server, entry)
+            key = mesh_upload_cache.key_of(stored) if stored is not None else None
             server.uploads.remove_room_media(entry["upload_id"], entry["name"])
             ledger.remove(item_id)
+            mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
         except portal_uploads.UploadError as exc:
             return handler._exception_error(exc)
         except OSError:

@@ -206,5 +206,6 @@ class HeadlessPreviewMixin:
                 self._crawl_last = seen
                 crawler.sync(*seen)
         except Exception:  # noqa: BLE001 - a crawl problem must never break status publishing
-            error_log.log_throttled("queue-crawl-sync", "Up Next crawl sync failed",
+            error_log.log_throttled("queue-crawl-sync",
+                                    error_log.site_tag("queue_crawl_sync") + "Up Next crawl sync failed",
                                     code="runtime.background_job_failed")

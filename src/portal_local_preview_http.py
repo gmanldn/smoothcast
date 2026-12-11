@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import threading
 
+import delivery_path
 import guest_messages
 import portal_media
 import portal_screens
@@ -97,6 +98,15 @@ def _confirmed(handler):
     return bool(expected) and hmac.compare_digest(expected.encode(), supplied.encode())
 
 
+def _delivery(hit):
+    """Product-facing path of the leased output (#5153): observed, never planned.
+
+    A lease that cannot say how its output was produced is reported as Unknown.
+    """
+    summary = delivery_path.summarize_delivery({"mode": getattr(hit, "mode", None)})
+    return {"chip": summary.chip, "reason": summary.reason}
+
+
 def _prepared(handler, path, kind, query, *, head, write_headers):
     generation = _generation(path)
     if "generation" in query and query["generation"] != [generation]:
@@ -116,7 +126,8 @@ def _prepared(handler, path, kind, query, *, head, write_headers):
             with service.lease(path, generation, kind, audio=audio) as hit:
                 if hit is not None:
                     payload = {"ok": True, "generation": generation,
-                               "rendition": hit[1], "mime": mime}
+                               "rendition": hit[1], "mime": mime,
+                               "delivery": _delivery(hit)}
                     if audio is not None:
                         payload["audio"] = audio
                     handler._send(200, payload)
