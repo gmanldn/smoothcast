@@ -197,6 +197,27 @@ class SeekTests(unittest.TestCase):
             self.assertEqual(kwargs[key], value, key)
         self.assertEqual((code, payload["method"], payload["position"]), (0, "restart", 120.0))
 
+    def test_restart_keeps_lip_sync_caption_delay_and_aspect(self):
+        saved = state(audio_delay_ms=-250, subtitle_delay_ms=1500, aspect_mode="16:9",
+                      music_autogain=True, burn_subs=True)
+        with mock.patch.object(streamer, "load_session", return_value=saved), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "2:00", "-d", DEVICE)
+        kwargs = session_class.return_value.start_transcode.call_args.kwargs
+        for key, value in (("audio_delay_ms", -250), ("subtitle_delay_ms", 1500),
+                           ("aspect_mode", "16:9"), ("music_autogain", True)):
+            self.assertEqual(kwargs[key], value, key)
+
+    def test_restart_of_a_default_session_keeps_default_delays(self):
+        with mock.patch.object(streamer, "load_session", return_value=state()), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "10", "-d", DEVICE)
+        kwargs = session_class.return_value.start_transcode.call_args.kwargs
+        self.assertEqual((kwargs["audio_delay_ms"], kwargs["subtitle_delay_ms"], kwargs["aspect_mode"]),
+                         (0, 0, "original"))
+
     def test_restart_position_is_clamped_inside_the_film(self):
         with mock.patch.object(streamer, "load_session", return_value=state()), \
              mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
