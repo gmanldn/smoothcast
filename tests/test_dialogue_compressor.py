@@ -44,7 +44,6 @@ def test_profiles_and_presets_build_a_compressor_then_gain_then_limiter():
 
 
 def _decoded_peak(filters, amplitude):
-    samples = int(RATE * 1.5)
     # lavfi sine peaks at 0.125, so amplitude is scaled by 8 to be the true peak.
     source = f"sine=frequency=440:sample_rate={RATE}:duration=1.5"
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source,
