@@ -1849,6 +1849,13 @@ class Session:
 
     _attempt = None  # per-attempt artifact folder for the encoder start in flight (#698)
     _attempt_started = 0.0  # monotonic-ish wall clock of the current attempt (#822)
+    _attempt_phases = None  # seconds into the attempt at which each start phase was reached (#5696)
+
+    def _phase(self, name: str) -> None:
+        """Note that the current encoder start reached ``name``; never raises."""
+        phases, started = self._attempt_phases, getattr(self, "_attempt_started", 0.0)
+        if phases is not None and started:
+            phases[name] = round(max(0.0, time.time() - started), 3)
 
     def _begin_attempt(self, args: list[str], software: bool) -> str:
         """Open an attempt folder (argv, plan reason); returns the plan reason. Never raises."""
@@ -1858,6 +1865,7 @@ class Session:
                 "hardware encode (VAAPI), software fallback on stall")
         self._attempt = None
         self._attempt_started = time.time()
+        self._attempt_phases = {}
         try:
             import attempt_log
             self._attempt = attempt_log.begin(paths.cache_dir(), argv=[str(a) for a in args],
@@ -1873,8 +1881,15 @@ class Session:
         duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
         _record_transcode_event(*_transcode_outcome_event(outcome), duration_ms=duration_ms)
         attempt, self._attempt = self._attempt, None
+        phases, self._attempt_phases = self._attempt_phases, None
         if attempt is None:
             return
+        if phases:
+            # Where a start's seconds went: encoder, first segments or receiver (#5696).
+            try:
+                attempt.write("phases.json", json.dumps(phases))
+            except OSError as exc:
+                _ATTEMPT_LOG.warning("could not keep this attempt's phase timings: %s", exc)
         try:
             attempt.write("ffmpeg.log", _ffmpeg_log_tail())
         except OSError as exc:
@@ -2531,8 +2546,10 @@ class Session:
                 **process_priority.launch_kwargs(low_priority),
             )
             process_priority.lower(self.ffmpeg, low_priority)
+        self._phase("encoder_spawned")
         try:
             self._start_server(local_ip, device_ip, token=generation)
+            self._phase("server_ready")
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"stream server did not start: {exc}")
             _terminate(self.ffmpeg)
@@ -2550,6 +2567,8 @@ class Session:
             timeout *= 3
         segments_ready = self._wait_for_segments(
             timeout, **({"cancel": cancel} if cancel is not None else {}))
+        if segments_ready:
+            self._phase("segments_ready")
         if cancel is not None and cancel.is_set():
             self._end_attempt("cancelled", "Superseded while preparing media segments")
             _terminate(self.ffmpeg)
@@ -2611,6 +2630,7 @@ class Session:
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 start_new_session=True, text=True,
             )
+            self._phase("receiver_load_sent")
             self._await_receiver(
                 device,
                 lambda info: playback_state.hls_session_matches(info, url, title),
@@ -2618,6 +2638,7 @@ class Session:
             )
             if cancel is not None and cancel.is_set():
                 raise StreamError("Cast cancelled while waiting for receiver readiness")
+            self._phase("receiver_playing")
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
             if self.caster is not None:
