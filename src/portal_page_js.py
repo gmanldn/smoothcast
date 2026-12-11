@@ -1718,12 +1718,16 @@ function downFor(ms){const s=Math.max(0,Math.round(ms/1000));return s<60?s+" s":
 // update splash, so the strip stays out of its way. Bounded: an observed restart
 // ends within 90 s; otherwise only an update read from the last 90 s counts,
 // because the host announces "restarting" as it drops and a 5 s poll misses it.
+function updateRolloverState(d){
+  return !!d&&(d.state==="updating"||d.state==="restarting"||
+    (d.state==="deferred"&&d.needs_restart!==false&&(d.auto_restart===true||d.restart_armed===true)));
+}
+// The last good read stays valid for the whole install-and-restart window
+// (compileall and a cold start outlast 90 s), not just one poll interval.
 function updateRolloverExpected(){
   if(typeof scReloadWhenBack==="function"&&scReloadWhenBack.pending)return true;
-  const snap=window.scUpdateSnapshot,d=snap?.d;
-  if(!d||!(Date.now()-snap.at<90000))return false;
-  return d.state==="updating"||d.state==="restarting"||
-    (d.state==="deferred"&&d.needs_restart!==false&&(d.auto_restart===true||d.restart_armed===true));
+  const snap=window.scUpdateSnapshot;
+  return !!snap&&Date.now()-snap.at<240000&&updateRolloverState(snap.d);
 }
 // One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
 function renderRecoveryStrip(live,why){
@@ -1761,7 +1765,8 @@ function reportRoomInterruption(why,message){
   const joined=!!lastRoomStatusAt&&dashboard&&!dashboard.hidden&&!window.scBootPending?.();
   const publish=()=>{
     renderRecoveryStrip(false,recoveryNoticeReason);
-    showError("errorDash",recoveryNoticeError);
+    // An expected update restart is explained by the header; never alarm over it.
+    showError("errorDash",updateRolloverExpected()?"":recoveryNoticeError);
   };
   if(!joined||!strip||!strip.hidden){cancelRecoveryNotice();recoveryNoticeReason=why;recoveryNoticeError=message;publish();return}
   if(recoveryNoticeTimer!==null)return;

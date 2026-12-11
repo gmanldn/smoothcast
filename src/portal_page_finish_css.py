@@ -365,7 +365,7 @@ CSS += r"""
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
-  background:linear-gradient(180deg,var(--entry-fill),var(--entry-fill-end));
+  background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 92%,transparent),color-mix(in srgb,var(--entry-fill-end) 92%,transparent));
   color:var(--entry-text);border:2px solid var(--entry-outline);
   border-radius:var(--sc-radius-md);font-weight:750;font-size:.9rem;
   box-shadow:0 0 0 1px color-mix(in srgb,var(--entry-outline) 42%,transparent),
@@ -417,19 +417,19 @@ CSS += r"""
 CSS += r"""
 #dashboard #homePanel>.room-heading{margin:2px 0 0;align-items:center;gap:var(--sc-space-sm)}
 #dashboard #roomIdentityBox{
-  position:relative;display:flex;flex:0 0 auto;align-items:center;flex-wrap:nowrap;
+  position:relative;display:flex;flex:0 0 auto;align-items:baseline;flex-wrap:nowrap;
   gap:var(--sc-space-sm);box-sizing:border-box;max-width:100%;min-width:0;min-height:44px;
-  padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--nav-outline);
-  border-radius:var(--sc-radius-sm);background:var(--nav);
-  box-shadow:0 0 3px var(--nav-outline),0 0 10px color-mix(in srgb,var(--nav-active) 52%,transparent),inset 0 0 9px color-mix(in srgb,var(--nav-active) 14%,transparent)
+  padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.3rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere}
+/* The room name itself carries the highlight: bold letters with a soft green glow, no box. */
+#dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.3rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;
+  color:var(--text);text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
 #dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
 #dashboard #roomRenameLink[hidden]{display:none}
 #dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #dashboard #homePanel .home-lead{min-width:0;overflow-wrap:anywhere}
 @media(prefers-contrast:more),(forced-colors:active){
- #dashboard #roomIdentityBox{border-color:var(--text);box-shadow:none}
+ #dashboard #homePanel #homeHeading{text-shadow:none;text-decoration:underline;text-underline-offset:.2em}
 }
 """

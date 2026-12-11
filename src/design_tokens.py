@@ -122,10 +122,12 @@ _CINEMATIC = {
 _MASTHEAD = {"brand_mark_from": "#153B65", "brand_mark_to": "#102237",
              "brand_mark_edge": "#387CBA", "brand_mark_glow": "#2764F526"}
 # Inviting entry actions use a fixed brand pair, independent of user accent.
-_ENTRY_ACTION = {"entry_fill": "#CFF9A8", "entry_fill_end": "#A7E991",
+_ROOM_GLOW = {"dark": "#6FE08F", "light": "#1F9A4F"}
+_ENTRY_ACTION = {"entry_fill": "#B4DE9C", "entry_fill_end": "#93C985",
                  "entry_text": "#102128"}
 for _palette in (DARK, LIGHT):
     _palette.update(_ENTRY_ACTION)
+    _palette["room_glow"] = _ROOM_GLOW["dark" if _palette is DARK else "light"]
     _palette.update(_CINEMATIC)
     _palette.update(_MASTHEAD)
 SCHEMES = {"dark": DARK, "light": LIGHT}
