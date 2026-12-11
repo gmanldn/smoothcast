@@ -75,7 +75,8 @@ def test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock(tmp_pa
             release_prepare.set()
             release_retry.set()
         future.result(timeout=60)
-    assert len(attempts) == (3 if persistent else 2)
+    # One attempt per delay in _discard_unpublished (6 sleeps) plus the final one (#6139).
+    assert len(attempts) == (7 if persistent else 2)
     assert diagnostics == (["runtime.background_job_failed"] if persistent else [])
     assert job.exists() is persistent
     assert not (root / "renditions.json").exists()
