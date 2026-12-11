@@ -6,6 +6,8 @@ import pathlib
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import playback_state
@@ -100,3 +102,55 @@ def test_memory_is_bounded():
     for index in range(10):
         memory.note([f"/x{index}", "/keep"], ["/keep"])
     assert len(memory._successor) == 3
+
+
+@pytest.fixture(params=["headless", "desktop"])
+def successor_room(request):
+    if request.param == "headless":
+        return _room()
+    import room_events
+    return room_service.RoomService(queue_store=room_events.QueueStore([A, B, C, D]))
+
+
+def test_sequential_removals_follow_the_surviving_successor(successor_room):
+    room = successor_room
+    for item, following in [(B, C), (C, D), (D, None)]:
+        assert room.command({"kind": "remove", "key": "remove-" + item, "item": item})["ok"]
+        queue = _queue(room)
+        assert room.successors.after(B, queue) == following
+        assert receiver_watch.next_item(B, queue, CFG,
+                                        successor=room.successors.after(B, queue)) == following
+    assert _queue(room) == [A]
+
+
+def test_stale_and_replayed_removals_do_not_change_successor(successor_room):
+    room = successor_room
+    command = {"kind": "remove", "key": "remove-b", "item": B}
+    removed = room.command(command)
+    assert removed["ok"]
+    stale = room.command({"kind": "remove", "key": "stale-c", "item": C,
+                          "base_revision": removed["revision"] - 1})
+    assert not stale["ok"] and stale["reason"] == "stale_revision"
+    assert _queue(room) == [A, C, D]
+    assert room.successors.after(B, _queue(room)) == C
+    assert room.command({"kind": "add", "key": "readd-b", "item": B})["ok"]
+    replay = room.command(command)
+    assert replay["ok"] and replay["duplicate"]
+    assert _queue(room) == [A, C, D, B]
+    assert room.successors.after(B, _queue(room)) is None
+    assert room.command({"kind": "remove", "key": "remove-b-again", "item": B})["ok"]
+    assert room.successors.after(B, _queue(room)) is None
+
+
+@pytest.mark.parametrize("repeat_current,auto_next,repeat_all,expected", [
+    (True, False, False, B),
+    (True, True, True, B),
+    (False, False, True, None),
+    (False, True, False, C),
+    (False, True, True, C),
+])
+def test_removed_item_obeys_playback_policy(repeat_current, auto_next, repeat_all, expected):
+    assert playback_state.next_media(
+        B, [A, C], repeat_current=repeat_current, auto_next=auto_next,
+        repeat_all=repeat_all, successor=C,
+    ) == expected
