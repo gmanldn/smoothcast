@@ -50,10 +50,12 @@ def test_missing_baseline_and_size_mismatch_fail(tmp_path):
 def test_required_scenario_absent_on_both_sides_fails(tmp_path):
     b, c = tmp_path / "b", tmp_path / "c"
     b.mkdir(), c.mkdir()
+    rules = g.contract()
+    expected = len(rules["widths"]) * len(rules["themes"]) * len(rules["panes"])
     ok, lines = g.check_dir(b, c, tmp_path / "d")
-    assert not ok and len(lines) == 32
+    assert not ok and len(lines) == expected
     assert all("missing baseline and render" in line for line in lines)
-    assert len(set(g.room_names())) == 32
+    assert len(set(g.room_names())) == expected
     assert not g.check_dir(b, c, tmp_path / "d", ())[0]
 
 
