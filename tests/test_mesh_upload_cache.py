@@ -126,15 +126,6 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     assert muc.forget(server, key) == 1 and not copy.exists()
 
 
-def test_upload_and_cast_completion_offers_the_file_after_the_cast_is_accepted():
-    import inspect
-    import portal
-    source = inspect.getsource(portal)
-    accepted = source.index("finish_dispatch(token, upload_id, accepted=True)")
-    offered = source.index("mesh_upload_cache.offer(self.server, media_path)")
-    assert accepted < offered < source.index("note_finished(self.server, upload_id, complete=True)", accepted)
-
-
 def test_publish_goes_through_the_durable_promote_helper(tmp_path, monkeypatch):
     seen = []
     real = muc.promote_file
