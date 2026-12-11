@@ -186,7 +186,7 @@ def test_command_cost_does_not_grow_with_event_history(monkeypatch):
     _churn(store, 300)
     calls = []
     real = room_store.apply
-    monkeypatch.setattr(room_store, "apply", lambda q, e: calls.append(e.seq) or real(q, e))
+    monkeypatch.setattr(room_store, "apply", lambda q, e, *rest: calls.append(e.seq) or real(q, e, *rest))
     assert store.submit(Command(ADD, "new", "keep", "t")).ok
     assert store.snapshot().items == (("keep", "t"),) and store.snapshot().revision == 601
     assert len(calls) <= 3, f"replayed {len(calls)} events"
@@ -205,3 +205,45 @@ def test_incremental_queue_matches_full_replay_and_survives_event_list_replaceme
     assert store.queue == replay(store.events) == [("x1", "tx"), ("y1", "ty")]
     store.events = store.events + [store.events[-1].__class__(len(store.events) + 1, CLEAR)]
     assert store.queue == []
+
+
+class _Counted(str):
+    """An item id that counts how often it is compared against another id (#6029)."""
+    compares = 0
+
+    def __eq__(self, other):
+        type(self).compares += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_queue_commands_do_not_rescan_the_whole_queue_for_membership():
+    _Counted.compares = 0
+    s = RoomStore()
+    for n in range(400):
+        assert add(s, f"k{n}", _Counted(f"/m/{n}.mp3")).ok
+    assert not add(s, "dup", _Counted("/m/7.mp3")).ok
+    assert not s.submit(Command(REMOVE, "gone", _Counted("/m/none.mp3"))).ok
+    assert s.submit(Command(MOVE, "mv", _Counted("/m/399.mp3"), index=0)).ok
+    assert s.submit(Command(REMOVE, "rm", _Counted("/m/5.mp3"))).ok
+    # A linear scan per command costs ~N*N/2 = 80000 comparisons here.
+    assert _Counted.compares < 400 * 20
+    assert [i for i, _ in s.queue][:2] == ["/m/399.mp3", "/m/0.mp3"]
+    assert len(s.queue) == 399
+
+
+def test_incremental_membership_survives_clear_remove_readd_and_replica_ingest():
+    s = RoomStore()
+    for n in range(5):
+        assert add(s, f"a{n}", f"i{n}").ok
+    assert s.submit(Command(REMOVE, "r", "i2")).ok
+    assert not s.submit(Command(REMOVE, "r2", "i2")).ok
+    assert add(s, "re", "i2").ok
+    assert not add(s, "d", "i2").ok
+    assert s.submit(Command(CLEAR, "c")).ok
+    assert s.queue == []
+    assert add(s, "again", "i0").ok
+    replica = Replica()
+    assert replica.ingest(s.events_since(0))
+    assert replica.queue == s.queue == [("i0", "I0")]
