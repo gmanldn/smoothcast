@@ -11,6 +11,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import integration_queue as q
 
 
+@pytest.fixture(autouse=True)
+def looked(monkeypatch):
+    """Rows each pending admission hands to the advisory lookahead.
+
+    The lookahead (tests/test_integration_wait_preflight.py) runs real Git plumbing
+    and keeps module-level caches, so leaving it live made these sweep cases depend
+    on each other's leftovers and on stubs it was never written for (#5524).
+    """
+    rows = []
+    monkeypatch.setattr(q, "preflight_waiting", lambda waiting: rows.append(list(waiting)))
+    return rows
+
+
 def _git(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
@@ -340,7 +353,7 @@ def test_required_check_observation_fences_candidate(monkeypatch, changed, retur
 
 
 @pytest.mark.parametrize("failed,expected", [(["lint"], [1, 2]), ([], [1])])
-def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed, expected, capsys):
+def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed, expected, capsys, looked):
     base, candidate = "a" * 40, "b" * 40
     branch = "sc/issue-42-work"
     seen = []
@@ -365,6 +378,8 @@ def test_sweep_continues_after_terminal_failure_not_pending(monkeypatch, failed,
     assert q.sweep(True, 20, "host")
     assert seen == expected
     assert ("terminal required checks failed" if failed else "waiting for merge eligibility") in capsys.readouterr().out
+    # A pending admission hands the rows behind it to the lookahead; a terminal failure moves on.
+    assert looked == ([] if failed else [[2]])
 
 
 def test_confirmed_stale_base_is_retried_in_same_sweep(monkeypatch):
