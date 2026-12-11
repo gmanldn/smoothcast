@@ -662,6 +662,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   assert.equal(btn.textContent,"Checking updates…");
   assert.equal(btn.disabled,true);
   assert.equal(btn.dataset.statusDetail,undefined);
+  assert.doesNotMatch(btn.title,/up to date|restart|reboot/i);
   // Only once the bounded window ends does the control return to its idle label.
   await tick({state:"current"});
   assert.equal(btn.textContent,"Up to date");
