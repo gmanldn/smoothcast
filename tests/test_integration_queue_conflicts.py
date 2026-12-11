@@ -113,14 +113,19 @@ def test_sweep_skips_a_remembered_conflict_silently_and_retries_a_new_head(monke
 def test_a_real_source_conflict_in_prepare_is_remembered(repo, monkeypatch, tmp_path):
     _r, base, source = repo
     seen = []
+    impact = []
     monkeypatch.setattr(q, "remember_conflict", lambda *a: seen.append(a))
     monkeypatch.setattr(q, "require_lease", lambda holder: None)
-    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-7-x", "headRefOid": source})
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-7-x", "headRefOid": source,
+                                                   "body": "source declaration"})
+    monkeypatch.setattr(q.review_handoff, "report_test_impact",
+                        lambda number, head, body: impact.append((number, head, body)))
     monkeypatch.setattr(q, "remembered_conflict", lambda n, h: False)
     monkeypatch.setattr(q, "refresh_ticket", lambda branch, head: base)
     with pytest.raises(q.Conflict):
         q.integrate(7, True, "holder")
     assert seen and seen[0][4] == ["a.py"]
+    assert impact == [(7, source, "source declaration")]
     assert os.path.basename(str(q.CONFLICTS_NAME)) == "sc-integration-conflicts.json"
 
 
