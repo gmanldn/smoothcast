@@ -72,6 +72,7 @@ import portal_mesh_http
 import portal_update_http
 import portal_pwa
 import portal_host_welcome
+import portal_accents
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
@@ -306,7 +307,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
             .replace("<!--SC_DEMO-->", _demo_badge())
             .replace("__SC_SCHEMA__", str(CLIENT_SCHEMA))
             .replace("__SC_SHORTCUTS__", shortcut_map.browser_json())
-            .replace("__SC_ACCENTS__", json.dumps(json.dumps(design_tokens.web_accents(), separators=(",", ":"))))
+            .replace("__SC_ACCENTS__", portal_accents.literal())
             )
     if pin_required is not None:
         markup = markup.replace("__PIN_REQUIRED__", "1" if pin_required else "0")
