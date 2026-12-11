@@ -18,6 +18,7 @@ import time
 import threading
 
 import cache_privacy
+from store import is_sqlite_corruption
 from sqlite_observe import metrics as db_metrics
 
 TTL = 30 * 86400
@@ -96,6 +97,15 @@ class MediaKnowledge:
             raise
         return db
 
+    def _quarantine_if_corrupt(self, exc):
+        """Set a damaged rebuildable cache aside on positive evidence only."""
+        if not is_sqlite_corruption(exc):
+            return
+        try:
+            self.path.rename(self.path.with_name(f"{self.path.name}.corrupt-{int(self.clock())}"))
+        except OSError:
+            pass
+
     def _read_connect(self):
         """Open existing knowledge without creating files or executing schema DDL."""
         if self.path.is_symlink():
@@ -157,7 +167,8 @@ class MediaKnowledge:
                         db_metrics.cache_result("disk_hit")
                         self._counts["disk_hits"] += 1
                         return float(row[0])
-            except (sqlite3.Error, OSError, ValueError, TypeError):
+            except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+                self._quarantine_if_corrupt(exc)
                 db_metrics.cache_result("error")
                 self._counts["misses"] += 1
                 return None
@@ -182,8 +193,8 @@ class MediaKnowledge:
                         LIMIT -1 OFFSET ?)""", (LIMIT,))
                 self._remember(key, seconds, now, now)
                 self._counts["writes"] += 1
-            except (sqlite3.Error, OSError, ValueError):
-                pass  # unavailable knowledge must never interrupt playback
+            except (sqlite3.Error, OSError, ValueError) as exc:
+                self._quarantine_if_corrupt(exc)  # unavailable knowledge must never interrupt playback
 
     def remembered_video_duration(self, key):
         """Use only unambiguous finite evidence for an exact public video ID.
