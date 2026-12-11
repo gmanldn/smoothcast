@@ -25,6 +25,7 @@ import mesh_files
 import paths
 import replica_manager
 import replica_store
+from sqlite_observe import metrics as db_metrics
 import search_engine
 import base64
 
@@ -133,7 +134,7 @@ class MeshLibrary:
         return rows
 
     def _replica_rows(self, text: str, limit: int) -> list[dict]:
-        with self._lock:
+        with db_metrics.operation("replica_search", self._lock):
             rows, _p = search_engine.run(self.store.conn, text, limit,
                                          source=search_engine.REPLICA)
         return rows
@@ -269,7 +270,7 @@ class MeshLibrary:
 
     def known_copy(self, key: str) -> dict | None:
         """Title and holder of a replicated item, whether or not its computer is online."""
-        with self._lock:
+        with db_metrics.operation("replica_holders", self._lock):
             row = self.store.conn.execute(
                 # Drive the existing composite PK from the bounded origin roster.
                 # CROSS JOIN prevents SQLite choosing a full replica-table scan.
@@ -342,7 +343,7 @@ class MeshLibrary:
 
     def _peers_with(self, key: str) -> list[str]:
         """Online peers whose replica holds this content key, best first."""
-        with self._lock:
+        with db_metrics.operation("replica_holders", self._lock):
             rows = self.store.conn.execute(
                 "SELECT r.origin_id FROM origins o CROSS JOIN rentries r ON o.origin_id=r.origin_id "
                 "WHERE r.content_key=? AND o.state IN ('fresh','stale') "
