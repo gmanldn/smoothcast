@@ -369,6 +369,8 @@ def test_verifier_timeout_and_non_lan_targets_fail_closed(monkeypatch):
 
 # ---- #5567: an endpoint is announced only for a verified SmoothCast daemon -------------------
 
+@pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
+                    reason="pid identity needs /proc; macOS and Windows announce a recycled pid (#6114)")
 def test_attach_never_announces_an_endpoint_naming_an_unrelated_live_pid(endpoint):
     """A killed daemon's leftover endpoint (recycled pid) must not be shown as the web UI."""
     dl.write_endpoint("http://127.0.0.1:50002/", None, path=endpoint)   # pid == this pytest process
@@ -386,6 +388,8 @@ def test_attach_still_follows_a_verified_daemon(endpoint):
     assert opened == ["http://127.0.0.1:50003/"]
 
 
+@pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
+                    reason="pid identity needs /proc; macOS and Windows announce a recycled pid (#6114)")
 def test_held_core_lock_with_previous_daemons_stale_endpoint_prints_no_old_url(endpoint):
     """The core lock is held by a new daemon that has not published yet; the old URL stays unseen."""
     dl.write_endpoint("http://127.0.0.1:50004/", None, path=endpoint)
