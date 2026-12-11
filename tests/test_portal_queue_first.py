@@ -60,6 +60,8 @@ const elements={roomRenameLink:{hidden:true},roomNameForm:{hidden:true},roomName
 const document={activeElement:null};
 const $=id=>elements[id];
 let hostSettingsLoads=0;
+const accessRenders=[];
+const window={scRenderHostAccess:room=>accessRenders.push(room)};
 function loadHostSettings(){hostSettingsLoads++}
 """
     scenario = r"""
@@ -77,6 +79,7 @@ assert.equal(elements.roomRenameLink.hidden,true);
 assert.equal(elements.roomNameForm.hidden,true);
 assert.equal(hostSettingsLoads,1);
 assert.equal(elements.hostSettingsControls.hidden,true);
+assert.deepEqual(accessRenders,[{name:"Lounge",can_rename:true},{name:"Studio",can_rename:false}]);
 """
     subprocess.run(["node", "-"], input=harness + identity + scenario,
                    text=True, check=True, timeout=30)
