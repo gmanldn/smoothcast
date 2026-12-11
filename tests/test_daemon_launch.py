@@ -369,8 +369,6 @@ def test_verifier_timeout_and_non_lan_targets_fail_closed(monkeypatch):
 
 # ---- #5567: an endpoint is announced only for a verified SmoothCast daemon -------------------
 
-@pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
-                    reason="pid identity needs /proc; macOS and Windows announce a recycled pid (#6114)")
 def test_attach_never_announces_an_endpoint_naming_an_unrelated_live_pid(endpoint):
     """A killed daemon's leftover endpoint (recycled pid) must not be shown as the web UI."""
     dl.write_endpoint("http://127.0.0.1:50002/", None, path=endpoint)   # pid == this pytest process
@@ -388,8 +386,6 @@ def test_attach_still_follows_a_verified_daemon(endpoint):
     assert opened == ["http://127.0.0.1:50003/"]
 
 
-@pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
-                    reason="pid identity needs /proc; macOS and Windows announce a recycled pid (#6114)")
 def test_held_core_lock_with_previous_daemons_stale_endpoint_prints_no_old_url(endpoint):
     """The core lock is held by a new daemon that has not published yet; the old URL stays unseen."""
     dl.write_endpoint("http://127.0.0.1:50004/", None, path=endpoint)
@@ -407,8 +403,42 @@ def test_is_core_process_checks_the_command_line(tmp_path):
     assert not core_process.is_core_process(os.getpid())          # a live, same-user, non-daemon process
 
 
-def test_is_core_process_without_proc_falls_back_to_the_liveness_the_caller_already_proved(tmp_path):
-    assert core_process.is_core_process(os.getpid(), proc_root=tmp_path / "no-proc") is True
+def _no_proc(tmp_path):
+    return tmp_path / "no-proc"          # simulates macOS / Windows: no /proc tree
+
+
+def test_without_proc_a_recycled_pid_running_something_else_is_not_the_daemon(tmp_path):
+    def other(pid):
+        return True, ["/usr/bin/python3", "-m", "pytest"]
+    assert core_process.is_core_process(4242, proc_root=_no_proc(tmp_path), process_info=other) is False
+
+
+def test_without_proc_the_users_own_daemon_is_recognised(tmp_path):
+    root = _no_proc(tmp_path)
+    def daemon(pid):
+        return True, ["python3", "/app/src/sc_core_daemon.py"]
+
+    def frozen(pid):
+        return True, ["C:\\SmoothCast\\SmoothCast.exe", "--core"]
+    assert core_process.is_core_process(4242, proc_root=root, process_info=daemon) is True
+    assert core_process.is_core_process(4242, proc_root=root, process_info=frozen) is True
+
+
+def test_without_proc_another_users_daemon_or_a_gone_or_unreadable_pid_fails_closed(tmp_path):
+    root = _no_proc(tmp_path)
+    assert core_process.is_core_process(4242, proc_root=root,
+                                        process_info=lambda pid: (False, ["py", "sc_core_daemon.py"])) is False
+    assert core_process.is_core_process(4242, proc_root=root, process_info=lambda pid: None) is False
+
+    def denied(pid):
+        raise PermissionError("access denied")
+    assert core_process.is_core_process(4242, proc_root=root, process_info=denied) is False
+
+
+def test_the_default_provider_reads_this_process_through_psutil(tmp_path):
+    info = core_process.psutil_process_info(os.getpid())
+    assert info is not None and info[0] is True and info[1]          # our own pid, our own argv
+    assert core_process.is_core_process(os.getpid(), proc_root=_no_proc(tmp_path)) is False   # pytest, not a daemon
 
 
 def test_is_core_process_for_a_gone_pid_with_proc_present(tmp_path):
