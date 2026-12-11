@@ -144,7 +144,7 @@ jobs:
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
         # Explicit setuptools is needed by isolated setup.py metadata tests.
-        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
       - name: Verify the portable interpreter has no PyGObject
         run: python -c "import importlib.util; import sys; sys.exit('PyGObject must be absent from the portable regression lane' if importlib.util.find_spec('gi') else 0)"
       - name: Compile application and launchers
@@ -168,10 +168,17 @@ jobs:
         run: |
           rm -f regression-exit.txt regression-results.xml regression-identity.txt
           code=0
-          python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
+          coverage_args=()
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then
+            coverage_args=(--cov=src --cov-report=term --cov-fail-under=38)
+          fi
+          python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
           printf '%s\n' "$code" > regression-exit.txt
           printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
           exit "$code"
+      - name: Per-module coverage ratchet for the Settings catalogue
+        if: matrix.os == 'ubuntu-24.04'
+        run: python -m coverage report --include="src/settings_catalog.py" --fail-under=97
       - name: Summarise regression cost from existing JUnit
         if: always() && hashFiles('regression-results.xml') != ''
         shell: bash
