@@ -37,6 +37,8 @@ def test_failed_cast_offers_one_click_try_again_that_recovers_once(journey):  # 
 
     # Share the music folder so there is something to play (as the daemon journey does).
     go(host, "Settings")
+    # Settings shows one section at a time; the folder controls live in "Library and folders".
+    host.locator("#settingsJump .settings-jump-links a", has_text="Library and folders").click()
     host.locator("#hostLibraryAdd").click()
     host.locator("#hostFolderBrowser").wait_for(state="visible", timeout=10000)
     host.locator("#hostFolderEntries button", has_text="Music").first.click()
