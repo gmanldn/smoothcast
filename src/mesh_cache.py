@@ -37,6 +37,11 @@ MAX_EDGES = 8192
 MAX_QUARANTINED = 2
 MIN_RELIABILITY_SAMPLES = 3
 PRUNE_EVERY_WRITES = 200
+MAX_ROUTES = 4096
+ROUTE_TTL_S = 14 * 86400
+ROUTE_FRESH_S = 6 * 3600
+ROUTE_SOURCES = ("measured", "probe", "playback")
+_ROUTE_KEY_LEN = 64
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -52,6 +57,12 @@ CREATE TABLE IF NOT EXISTS edges (
   node_id TEXT NOT NULL, target_id TEXT NOT NULL, ok_count INTEGER NOT NULL DEFAULT 0,
   fail_count INTEGER NOT NULL DEFAULT 0, rtt_ms INTEGER, last_seen INTEGER NOT NULL,
   PRIMARY KEY (node_id, target_id));
+CREATE TABLE IF NOT EXISTS route_outcomes (
+  node_id TEXT NOT NULL, target_id TEXT NOT NULL, route TEXT NOT NULL,
+  ok_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0,
+  last_ok INTEGER, last_fail INTEGER, rtt_ms INTEGER, source TEXT NOT NULL,
+  last_seen INTEGER NOT NULL, PRIMARY KEY (node_id, target_id, route));
+CREATE INDEX IF NOT EXISTS route_outcomes_seen ON route_outcomes(last_seen);
 CREATE INDEX IF NOT EXISTS peers_seen ON peers(last_seen);
 CREATE INDEX IF NOT EXISTS targets_seen ON targets(last_seen);
 CREATE INDEX IF NOT EXISTS edges_seen ON edges(last_seen);
@@ -80,6 +91,26 @@ class CachedTarget:
     last_seen: int
     reliability: float | None
     cached: bool = True
+
+
+@dataclass(frozen=True)
+class RouteOutcome:
+    """Measured result of one route (``node_id`` reaching ``target_id`` via ``route``).
+
+    ``fresh`` is False once the newest sample is older than ``ROUTE_FRESH_S``;
+    stale history is context only and must not drive a route choice.
+    """
+    node_id: str
+    target_id: str
+    route: str
+    ok_count: int
+    fail_count: int
+    last_ok: int | None
+    last_fail: int | None
+    rtt_ms: int | None
+    source: str
+    last_seen: int
+    fresh: bool
 
 
 @dataclass(frozen=True)
@@ -231,6 +262,73 @@ class MeshCache:
             else:
                 self._cap_locked()
 
+    def record_route_outcome(self, node_id: str, target_id: str, route: str, ok: bool, *,
+                             rtt_ms: int | None = None, source: str = "measured") -> bool:
+        """Persist one measured route result; returns False for rejected input.
+
+        Only identifiers, a short route label, counters, rtt and provenance are
+        kept. Unknown provenance is rejected so guesses are never stored as facts.
+        """
+        if (source not in ROUTE_SOURCES
+                or not all(isinstance(v, str) and 0 < len(v) <= _ROUTE_KEY_LEN
+                           for v in (node_id, target_id, route))):
+            return False
+        if rtt_ms is not None and (type(rtt_ms) is not int or not 0 <= rtt_ms < 2**31):
+            rtt_ms = None
+        now = int(self._wall())
+        good, bad = (1, 0) if ok else (0, 1)
+        with self._lock:
+            db = self._conn()
+            db.execute(
+                "INSERT INTO route_outcomes(node_id,target_id,route,ok_count,fail_count,"
+                "last_ok,last_fail,rtt_ms,source,last_seen) VALUES(?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(node_id,target_id,route) DO UPDATE SET"
+                " ok_count=ok_count+?, fail_count=fail_count+?,"
+                " last_ok=COALESCE(excluded.last_ok, last_ok),"
+                " last_fail=COALESCE(excluded.last_fail, last_fail),"
+                " rtt_ms=COALESCE(excluded.rtt_ms, rtt_ms), source=excluded.source,"
+                " last_seen=excluded.last_seen",
+                (node_id, target_id, route, good, bad, now if ok else None,
+                 None if ok else now, rtt_ms, source, now, good, bad))
+            db.commit()
+            self._writes += 1
+            if self._writes % PRUNE_EVERY_WRITES == 0:
+                self._prune_locked()
+            else:
+                self._cap_locked()
+        return True
+
+    def route_outcomes(self, target_id: str) -> tuple[RouteOutcome, ...]:
+        """Remembered outcomes for a target, newest first, each marked fresh or stale."""
+        now = int(self._wall())
+        with self._lock:
+            rows = self._conn().execute(
+                "SELECT node_id,target_id,route,ok_count,fail_count,last_ok,last_fail,rtt_ms,"
+                "source,last_seen FROM route_outcomes WHERE target_id=?"
+                " ORDER BY last_seen DESC, node_id, route", (target_id,)).fetchall()
+        return tuple(RouteOutcome(*row, fresh=now - row[9] <= ROUTE_FRESH_S) for row in rows)
+
+    def invalidate_routes(self, *, target_id: str | None = None,
+                          node_id: str | None = None) -> int:
+        """Drop route history after a topology change; at least one key is required."""
+        clauses, args = [], []
+        for column, value in (("target_id", target_id), ("node_id", node_id)):
+            if value is not None:
+                clauses.append(f"{column}=?")
+                args.append(value)
+        if not clauses:
+            return 0
+        with self._lock:
+            db = self._conn()
+            removed = db.execute("DELETE FROM route_outcomes WHERE " + " AND ".join(clauses),
+                                 args).rowcount
+            db.commit()
+            return removed
+
+    def route_count(self) -> int:
+        with self._lock:
+            return self._conn().execute("SELECT COUNT(*) FROM route_outcomes").fetchone()[0]
+
     def set_last_primary(self, node_id: str) -> None:
         if not isinstance(node_id, str) or len(node_id) != 32:
             return
@@ -262,6 +360,7 @@ class MeshCache:
         db.execute("DELETE FROM peers WHERE last_seen < ?", (now - PEER_TTL_S,))
         db.execute("DELETE FROM targets WHERE last_seen < ?", (now - TARGET_TTL_S,))
         db.execute("DELETE FROM edges WHERE last_seen < ?", (now - TARGET_TTL_S,))
+        db.execute("DELETE FROM route_outcomes WHERE last_seen < ?", (now - ROUTE_TTL_S,))
         db.commit()
         self._cap_locked()
 
@@ -273,6 +372,8 @@ class MeshCache:
                        f" ORDER BY last_seen DESC LIMIT -1 OFFSET ?)", (cap,))
         db.execute("DELETE FROM edges WHERE rowid IN (SELECT rowid FROM edges"
                    " ORDER BY last_seen DESC LIMIT -1 OFFSET ?)", (MAX_EDGES,))
+        db.execute("DELETE FROM route_outcomes WHERE rowid IN (SELECT rowid FROM route_outcomes"
+                   " ORDER BY last_seen DESC LIMIT -1 OFFSET ?)", (MAX_ROUTES,))
         db.commit()
 
     # -- reads -----------------------------------------------------------------------
@@ -478,4 +579,4 @@ def cached_records(cache: CachedMesh, live_ids: set[str]) -> list[mm.NodeRecord]
             for p in cache.peers if p.node_id not in live_ids]
 
 
-__all__ = ["CachedMesh", "CachedPeer", "CachedTarget", "MeshCache", "cached_records"]
+__all__ = ["CachedMesh", "CachedPeer", "CachedTarget", "MeshCache", "RouteOutcome", "cached_records"]
