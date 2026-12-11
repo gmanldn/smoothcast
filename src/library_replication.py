@@ -132,8 +132,10 @@ class Replication:
     """Routing + limits for the three GET endpoints (used by the HTTP layer)."""
 
     def __init__(self, indexer: library_index_v2.LibraryIndexer,
-                 limiter: RateLimiter | None = None) -> None:
+                 limiter: RateLimiter | None = None,
+                 rendition: Callable[[object, str], dict | None] | None = None) -> None:
         self.indexer = indexer
+        self.rendition = rendition  # (shared file path, rendition key) -> verified identity (#5065)
         self.limiter = limiter or RateLimiter()
         self._snapshots = threading.BoundedSemaphore(2)
 
@@ -178,6 +180,19 @@ class Replication:
             if params.get("artwork") == "1":
                 from mesh_prepared_art import shared_artwork
                 payload["artwork"] = shared_artwork(self.indexer, key, entry)
+            wanted = params.get("rendition")
+            if wanted and self.rendition is not None:
+                payload["rendition"] = self._rendition(key, wanted)
         else:
             return 404, {"error": "not found"}, {}
         return status, payload, {}
+
+    def _rendition(self, key: str, wanted: str) -> dict | None:
+        """This node's verified rendition identity for a just-revalidated shared entry."""
+        if len(wanted) != 64 or any(c not in "0123456789abcdef" for c in wanted):
+            return None
+        try:
+            path = self.indexer.resolve_path(key)
+            return None if path is None else self.rendition(path, wanted)
+        except Exception:  # noqa: BLE001 - an optional offer must not break entry revalidation
+            return None

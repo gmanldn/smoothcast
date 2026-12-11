@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import threading
 
 import error_log
+import mesh_rendition_reuse
 import task_runtime
 
 import portal_local_probe
@@ -45,6 +47,7 @@ class RenditionAdmission:
         self._facts = OrderedDict()
         self._refusals = OrderedDict()
         self._pending = None
+        self._offering = False
         self._closed = False
         self._cancel = threading.Event()
 
@@ -212,6 +215,57 @@ class RenditionAdmission:
         with self._cache.lease(key[0], generation, digest, kind, **options) as hit:
             # Same route as the held output, so the mode can never describe another one.
             yield hit if hit is None else Leased(hit, worker.profile_mode(route))
+
+    def offer(self, source, generation, key):
+        """Reuse identity of the default rendition *key* for an authorised peer (#5065).
+
+        Answers only from a full-source receipt and an output digest this node already
+        holds: the calling request thread never verifies a source, prepares an output,
+        hashes or accepts a digest from the caller. An output not hashed yet is hashed
+        once on a runtime worker, so that question answers ``None`` and a later one hits.
+        """
+        try:
+            wanted = os.path.realpath(self._identity(source, generation, "video")[0])
+        except (ValueError, OSError):
+            return None
+        with self._lock:
+            held = [] if self._closed else [
+                (path, kind, digest) for (path, held_generation, kind), digest
+                in self._receipts.items() if held_generation == generation and digest is not None]
+        for path, kind, digest in held:  # receipts keep the route's own spelling of the path
+            if worker.rendition_key(digest, kind) != key or os.path.realpath(path) != wanted:
+                continue
+            found = mesh_rendition_reuse.offer(self._cache, path, generation, digest, kind,
+                                               compute=False)
+            if found is None:
+                self._hash_for_offer(path, generation, digest, kind)
+            return found
+        return None
+
+    def _hash_for_offer(self, path, generation, digest, kind):
+        """Record one output digest off the request path; one at a time, never queued."""
+        with self._lock:
+            if self._closed or self._offering:
+                return
+            self._offering = True
+
+        def work(scope):
+            try:
+                mesh_rendition_reuse.offer(
+                    self._cache, path, generation, digest, kind,
+                    cancelled=lambda: self._cancel.is_set() or scope.cancelled)
+            finally:
+                with self._lock:
+                    self._offering = False
+
+        try:
+            runtime = task_runtime.shared()
+            started = runtime.spawn_daemon("rendition-offer", runtime.scope(deadline=120.0), work)
+        except RuntimeError:
+            started = None
+        if started is None:
+            with self._lock:
+                self._offering = False
 
     def close(self):
         with self._lock:
