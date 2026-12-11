@@ -92,6 +92,11 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
     restart recommendation with the live runner's actual blocking reason.
     """
     state = snapshot.get("state")
+    # A live current verdict supersedes a leftover offline stage recommendation.
+    # A genuine loaded-code mismatch is reported separately by runtime_staleness.
+    if state == "current" and install.get("restart_needed"):
+        return {**install, "state": "current", "restart_needed": False, "tone": "ok",
+                "headline": "No pending update", "detail": "The live updater reports no pending update."}
     if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable", "waiting", "paused", "deferred"):
         return install
     if state in ("paused", "deferred"):
