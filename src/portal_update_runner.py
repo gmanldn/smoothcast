@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 import link_acquisition
+import media_activity
 import settings
 import update_action
 from portal_persistent_update import PersistentStageRunner as PersistentStageRunner
@@ -152,11 +153,33 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
 
 
 
+WATCHING_STATES = frozenset({"loading", "playing", "paused", "buffering"})
+
+
+def room_viewers_active(server) -> bool:
+    """Somebody is watching or pulling media from this room without a cast (#5600).
+
+    A room screen says so itself (a paused screen is still somebody's film). Browser
+    playback and a mesh peer's read have no such report, so the stream itself is the
+    evidence. Unknown or unreadable evidence counts as watching: never restart on a guess."""
+    screens = getattr(server, "screens", None)
+    try:
+        rows = screens.snapshot() if screens is not None else []
+        if any(not isinstance(row, dict) or row.get("state") in WATCHING_STATES for row in rows):
+            return True
+        return media_activity.shared.busy() is not False
+    except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
+        return True
+
+
 def room_transfers_active(server) -> bool:
-    """A link download, mesh copy or browser upload is still in flight on this room.
+    """A link download, mesh copy, browser upload or media stream is still in flight.
 
     A restart for an update loses it: the job journal marks it interrupted and the
-    staging directory is removed, so the guest's download vanishes (#588)."""
+    staging directory is removed, so the guest's download vanishes (#588). A viewer's
+    stream is cut the same way (#5600)."""
+    if room_viewers_active(server):
+        return True
     jobs = getattr(server, "link_jobs", None)
     if jobs is not None and any(row.get("stage") not in link_acquisition.TERMINAL
                                 for row in jobs.snapshot()):

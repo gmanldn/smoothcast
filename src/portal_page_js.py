@@ -11,7 +11,8 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
-  window.scLocalPreview?.reset();
+  // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
+  if(!localWatching())window.scLocalPreview?.reset();
   window.scReleaseMediaSession?.();
   stopPlayhead();
   roomEvents.stop();
@@ -26,7 +27,8 @@ function showUpdateNotice(){
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
 }
-function reloadBlocked(){return !!(uploading||casting||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function localWatching(){return !!window.scLocalPreview?.active?.()}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function flipForward(){
   if(reloadBlocked())return false;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
