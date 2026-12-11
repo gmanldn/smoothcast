@@ -445,3 +445,58 @@ def test_snapshot_epoch_replacement_counts_remaining_rows_not_old_cursor(tmp_pat
         assert store.origin("o")["epoch"] == "new"
     finally:
         store.close()
+
+
+def test_identical_replica_replay_only_writes_sequence_receipt(tmp_path):
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    try:
+        store.touch_origin("peer", "Peer", 1.0)
+        entry = {"content_key": "a", "kind": "video", "title": "Original",
+                 "sort_title": "original", "duration": 600, "rel_path": "old.mp4"}
+        store.apply_snapshot_page("peer", "e", [entry], None, 1, 2.0)
+        before = store.conn.total_changes
+        store.apply_changes("peer", "e", [
+            {"op": "upsert", "entry": dict(entry)},
+            {"op": "upsert", "entry": {**entry, "duration": 600.0}},
+        ], 3, 3.0)
+        assert store.conn.total_changes - before == 1  # only the origin receipt
+        assert store.origin("peer")["seq"] == 3
+        assert store.origin("peer")["entry_count"] == 1
+        assert store.conn.execute(
+            "SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'original'").fetchall() == [("Original",)]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("change", [
+    {"rel_path": "new.mp4"},
+    {"duration": None},
+    {"title": "Replacement", "sort_title": "replacement"},
+    {"artist": "New artist"},
+])
+def test_replica_replay_comparison_preserves_real_changes(tmp_path, change):
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    try:
+        store.touch_origin("peer", "Peer", 1.0)
+        entry = {"content_key": "a", "kind": "video", "title": "Original",
+                 "sort_title": "original", "duration": 600, "rel_path": "old.mp4"}
+        store.apply_snapshot_page("peer", "e", [entry], None, 1, 2.0)
+        updated = {**entry, **change}
+        store.apply_changes("peer", "e", [{"op": "upsert", "entry": updated}], 2, 3.0)
+        cur = store.conn.execute("SELECT * FROM rentries")
+        record = dict(zip((column[0] for column in cur.description), cur.fetchone()))
+        assert all(record[field] == value for field, value in updated.items())
+        assert store.origin("peer")["entry_count"] == 1
+        token = updated["title"].lower()
+        assert store.conn.execute(
+            "SELECT title FROM rentries_fts WHERE rentries_fts MATCH ?", (token,)).fetchall() == [(updated["title"],)]
+        assert store.conn.execute(
+            "SELECT sort_title FROM rentries_tri WHERE rentries_tri MATCH ?",
+            (token[:4],)).fetchall() == [(updated["sort_title"],)]
+        if "title" in change:
+            assert not store.conn.execute(
+                "SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'original'").fetchall()
+            assert not store.conn.execute(
+                "SELECT sort_title FROM rentries_tri WHERE rentries_tri MATCH 'orig'").fetchall()
+    finally:
+        store.close()
