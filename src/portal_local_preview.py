@@ -280,6 +280,7 @@ function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
 let audioTracks=[],audioKey="",audioChoice=null,playingAudio=null,audioLoadedFor="",preparedGeneration=null;
+let trackRequest=null;
 function validAudioRow(row){
   return !!row&&Number.isInteger(row.index)&&row.index>=0&&row.index<=65535
       &&typeof row.label==="string"&&row.label.length>0&&row.label.length<=120;
@@ -302,23 +303,31 @@ function updateAudio(rows){
   }
   syncControls();
 }
+function cancelTrackDiscovery(){
+  if(trackRequest){trackRequest.abort();trackRequest=null}
+}
 async function loadTracks(generation,token){
-  if(!running||!generation||!source||audioLoadedFor===generation)return;
+  if(token!==epoch||!running||!validGeneration(generation)||!source
+      ||audioLoadedFor===generation||trackRequest)return;
   const base="/api/media/"+source.id+"?preview=1",credential=session;
-  audioLoadedFor=generation;
-  for(let attempt=0;attempt<8;attempt++){
-    if(token!==epoch||!running)return;
-    let reply;
-    try{reply=await descriptor(base+"&tracks=1&generation="+generation,new AbortController(),credential)}
-    catch(_){return}
-    if(token!==epoch||!running)return;
-    if(reply.status===200){
-      if(reply.data?.ok&&Array.isArray(reply.data.audio_tracks))updateAudio(reply.data.audio_tracks);
-      return;
+  const controller=new AbortController();trackRequest=controller;
+  try{
+    for(let attempt=0;attempt<8;attempt++){
+      if(token!==epoch||!running||controller.signal.aborted)return;
+      const reply=await descriptor(base+"&tracks=1&generation="+generation,controller,credential);
+      if(token!==epoch||!running||controller.signal.aborted)return;
+      if(!reply.data?.ok||reply.data.generation!==generation)return;
+      if(reply.status===200){
+        if(Array.isArray(reply.data.audio_tracks)){
+          audioLoadedFor=generation;updateAudio(reply.data.audio_tracks);
+        }
+        return;
+      }
+      if(reply.status!==202)return;
+      await waitPoll(1500,controller.signal);
     }
-    if(reply.status!==202)return;
-    await new Promise(resolve=>setTimeout(resolve,1500));
-  }
+  }catch(_){/* optional track discovery never stops or alters playback */}
+  finally{if(trackRequest===controller)trackRequest=null}
 }
 function chooseAudio(value){
   if(!running||!source)return;
@@ -345,10 +354,10 @@ function syncRoomTimeline(){
   if(timeline&&timeline.hidden!==own)timeline.hidden=own;
 }
 function clear(){
-  endDialogue();epoch++;if(request)request.abort();request=null;
+  endDialogue();epoch++;if(request)request.abort();request=null;cancelTrackDiscovery();
   wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
-  audioChoice=null;playingAudio=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
+  audioChoice=null;playingAudio=null;audioLoadedFor="";updateAudio([]);audioRow.hidden=true;audioPick.disabled=true;
   pathPending=null;showPath(null);
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();syncRoomTimeline();
@@ -431,6 +440,7 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
   if(!source||!session||!running||preparedAttempted)return;
   endDialogue();preparedAttempted=true;
   const token=++epoch,selected=source,credential=session,chosen=audio===null?null:audio;
+  cancelTrackDiscovery();
   if(request)request.abort();
   const controller=new AbortController();request=controller;
   // A soundtrack switch prepares the alternative before disturbing what is playing.
