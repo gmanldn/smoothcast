@@ -35,7 +35,7 @@ LEASE_TTL = 120          # seconds a silent holder keeps the lease
 LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-skew margin
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
-MAX_LOAD_PER_CPU = 1.5
+MAX_LOAD_PER_CPU = 3.0  # #5535: 1.5 stood the queue down whenever a few agents ran tests
 # The queue only moves git objects and calls gh, so a busy or memory-tight host must not starve
 # it forever (a host at load 40 never merged anything). After this many seconds of CPU *or*
 # memory stand-down the gate opens and stays open until the queue is empty, so a backlog drains
@@ -43,7 +43,7 @@ MAX_LOAD_PER_CPU = 1.5
 # lasting PRESSURE_CLEAR_GRACE does, which is what keeps the cap reachable on a host whose load
 # oscillates across the threshold. The temp-disk gate is never bypassed: publishing needs the
 # space, and a full disk is a durability problem rather than a transient busy host.
-PRESSURE_STARVATION_CAP = 600.0
+PRESSURE_STARVATION_CAP = 120.0  # #5535: ten minutes held every ticket behind a busy host
 PRESSURE_CLEAR_GRACE = 60.0
 _pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood down, or None
 _clear_since: list = [None]     # monotonic time the host last looked calm, or None
