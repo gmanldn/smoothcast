@@ -92,7 +92,7 @@ class ExternalHarvester:
         self._lock = threading.Lock()
         self._pending = OrderedDict()
         self._recent = OrderedDict()
-        self._active = False
+        self._active = None
 
     def observe(self, info):
         record = evidence(info)
@@ -101,38 +101,48 @@ class ExternalHarvester:
         with self._lock:
             if record in self._recent and time.monotonic() - self._recent[record] < 86400:
                 self._recent.move_to_end(record)
+            else:
+                self._pending[record] = None
+                while len(self._pending) > MAX_PENDING:
+                    self._pending.popitem(last=False)
+            if self._active is not None or not self._pending:
                 return
-            self._pending[record] = None
-            while len(self._pending) > MAX_PENDING:
-                self._pending.popitem(last=False)
-            if self._active:
-                return
-            self._active = True
+            token = object()
+            self._active = token
         try:
-            accepted = self.submit(self._drain, done=lambda: None)
+            accepted = self.submit(lambda: self._drain(token), done=lambda: self._release(token))
         except Exception:  # noqa: BLE001 - optional persistence must never interrupt playback
             accepted = False
         if accepted is False:
-            with self._lock:
-                self._active = False
+            self._release(token)
 
-    def _drain(self):
+    def _release(self, token):
+        with self._lock:
+            if self._active is token:
+                self._active = None
+
+    def _drain(self, token):
         # Drain a bounded backlog; each admission remains finite even during
         # rapid source changes. Repeat samples cannot amplify DB writes.
         try:
             for _ in range(MAX_PENDING):
                 with self._lock:
-                    if not self._pending:
+                    if self._active is not token or not self._pending:
                         break
                     record, _ = self._pending.popitem(last=False)
                     if record in self._recent and time.monotonic() - self._recent[record] < 86400:
                         continue
-                if self.store.record_observation(*record):
+                if not self.store.record_observation(*record):
+                    # Retry on a subsequent observation, not a busy loop.
                     with self._lock:
-                        self._recent[record] = time.monotonic()
-                        self._pending.pop(record, None)
-                        while len(self._recent) > MAX_RECENT:
-                            self._recent.popitem(last=False)
+                        self._pending[record] = None
+                        while len(self._pending) > MAX_PENDING:
+                            self._pending.popitem(last=False)
+                    break
+                with self._lock:
+                    self._recent[record] = time.monotonic()
+                    self._pending.pop(record, None)
+                    while len(self._recent) > MAX_RECENT:
+                        self._recent.popitem(last=False)
         finally:
-            with self._lock:
-                self._active = False
+            self._release(token)
