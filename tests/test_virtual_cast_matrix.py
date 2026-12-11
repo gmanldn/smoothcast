@@ -330,3 +330,98 @@ def test_native_cast_recovers_after_stale_media_session_event():
             (NS_MEDIA, "LOAD"),
         ]
         assert [call for call in observed if call not in READ_ONLY] == expected_changes
+
+
+def test_native_cast_observes_seek_capability_change_and_recovers():
+    with FakeCastReceiver(profile="chromecast-with-google-tv", advertise=False) as receiver:
+        cast = pychromecast.get_chromecast_from_host(
+            (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "Observer"),
+            tries=1, retry_wait=.1, timeout=1,
+        )
+
+        def discover(*, callback, **_kwargs):
+            callback(cast)
+            return SimpleNamespace(stop_discovery=lambda: None)
+
+        backend = PyChromecastBackend(discover=discover)
+        updates = []
+        unsubscribe = None
+        media_url = "http://127.0.0.1/capability-change-synthetic.mp4"
+        try:
+            assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
+            cast.wait(timeout=2)
+            unsubscribe = backend.subscribe("Observer", updates.append)
+            assert unsubscribe is not None
+            cast.media_controller.play_media(
+                media_url, "video/mp4", title="Capability change synthetic media",
+            )
+            assert wait_for(lambda: any(
+                status.get("content_id") == media_url
+                and status.get("player_state") == "PLAYING"
+                and status.get("supported_media_commands") == 15
+                for status in updates
+            )), updates
+
+            # The active renderer loses SEEK while the same session is playing.
+            with receiver._lock:
+                receiver.unsupported_seek = True
+            before = len(updates)
+            backend._refresh_status(str(cast.uuid))
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 1
+                and status.get("supported_media_commands") == 11
+                for status in updates[before:]
+            )), updates[before:]
+
+            # Record the receiver's explicit refusal and unchanged playhead.
+            assert backend.command("Observer", "seek", "42", timeout=3) == (True, "")
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 1
+                and status.get("idle_reason") == "ERROR"
+                and status.get("current_time") == 0.0
+                and status.get("supported_media_commands") == 11
+                for status in updates[before:]
+            )), updates[before:]
+            with receiver._lock:
+                assert receiver._current_time == 0.0
+                assert receiver._media_state == "PLAYING"
+
+            # Restore the advertised capability; status and subsequent seek recover.
+            with receiver._lock:
+                receiver.unsupported_seek = False
+            before = len(updates)
+            backend._refresh_status(str(cast.uuid))
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 1
+                and status.get("content_id") == media_url
+                and status.get("player_state") == "PLAYING"
+                and status.get("supported_media_commands") == 15
+                for status in updates[before:]
+            )), updates[before:]
+            assert backend.command("Observer", "seek", "42", timeout=3) == (True, "")
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 1
+                and status.get("content_id") == media_url
+                and status.get("player_state") == "PLAYING"
+                and status.get("current_time") == 42.0
+                and status.get("supported_media_commands") == 15
+                for status in updates[before:]
+            )), updates[before:]
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+            backend.close()
+
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            calls = list(receiver.calls)
+            assert receiver._media_state == "PLAYING"
+            assert receiver._current_time == 42.0
+        observed = [(namespace, data.get("type")) for namespace, data in calls]
+        expected_changes = [
+            (NS_RECEIVER, "LAUNCH"),
+            (NS_MEDIA, "LOAD"),
+            (NS_MEDIA, "SEEK"),
+            (NS_MEDIA, "SEEK"),
+        ]
+        assert [call for call in observed if call not in READ_ONLY] == expected_changes
