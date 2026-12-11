@@ -116,3 +116,24 @@ def test_health_row_for_unknown_node_falls_back_to_id():
 def test_quarantine_id_deterministic_and_distinct():
     q1, q2 = kn.Known.quarantine_id(ID, FP_A), kn.Known.quarantine_id(ID, FP_B)
     assert q1 == kn.Known.quarantine_id(ID, FP_A) and q1 != q2 and q1.startswith(ID + "~") and len(q1) == len(ID) + 9
+
+
+@pytest.mark.parametrize("junk", [b"", b"{\"version\": 1, \"nod", b"\xff\xfe garbage", b"[1, 2]", b"null"])
+def test_unparseable_file_is_set_aside_not_silently_overwritten(tmp_path, junk):
+    path = tmp_path / "known.json"
+    path.write_bytes(junk)
+    k = kn.Known(path, Tick())
+    assert k.nodes == {}
+    assert (tmp_path / "known.json.bad").read_bytes() == junk
+    assert not path.exists()
+    k.observe(ID, FP_A, "A")  # the next join writes a fresh file; the old bytes survive aside
+    assert (tmp_path / "known.json.bad").read_bytes() == junk
+    assert kn.Known(path, Tick()).nodes[ID]["fp"] == FP_A.lower()
+
+
+def test_missing_or_valid_file_is_not_set_aside(tmp_path):
+    path = tmp_path / "known.json"
+    assert kn.Known(path, Tick()).nodes == {}
+    disk(path, {ID: {"fp": FP_A, "first_seen": 1.0, "name": "A"}})
+    assert ID in kn.Known(path, Tick()).nodes
+    assert not (tmp_path / "known.json.bad").exists()
