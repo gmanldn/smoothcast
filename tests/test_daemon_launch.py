@@ -408,14 +408,18 @@ def _no_proc(tmp_path):
 
 
 def test_without_proc_a_recycled_pid_running_something_else_is_not_the_daemon(tmp_path):
-    other = lambda pid: (True, ["/usr/bin/python3", "-m", "pytest"])
+    def other(pid):
+        return True, ["/usr/bin/python3", "-m", "pytest"]
     assert core_process.is_core_process(4242, proc_root=_no_proc(tmp_path), process_info=other) is False
 
 
 def test_without_proc_the_users_own_daemon_is_recognised(tmp_path):
     root = _no_proc(tmp_path)
-    daemon = lambda pid: (True, ["python3", "/app/src/sc_core_daemon.py"])
-    frozen = lambda pid: (True, ["C:\\SmoothCast\\SmoothCast.exe", "--core"])
+    def daemon(pid):
+        return True, ["python3", "/app/src/sc_core_daemon.py"]
+
+    def frozen(pid):
+        return True, ["C:\\SmoothCast\\SmoothCast.exe", "--core"]
     assert core_process.is_core_process(4242, proc_root=root, process_info=daemon) is True
     assert core_process.is_core_process(4242, proc_root=root, process_info=frozen) is True
 
