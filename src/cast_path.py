@@ -137,8 +137,10 @@ class CastPathMixin:
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
         learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
+        master_filters = (streamer.master_strip_filters(typed.audio)
+                          if typed.audio.strip_mode == "manual" else [])
         use_direct = (
-            bool(cfg["direct"]) and cfg["audio"] == "original"
+            not master_filters and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
             and not picture_adjustments.active(picture_config)
             and not getattr(self, "_portal_early", False)
@@ -268,6 +270,9 @@ class CastPathMixin:
                         self._preflight_ok.clear()
                     self._preflight_ok.add(fingerprint)
             if renderer is not None:
+                if master_filters:
+                    raise UserFacingError("Manual master EQ requires a Cast encoder; reset tone or choose a Cast receiver.",
+                                          code="cast.settings_unsupported")
                 if speed != 1.0 or rotation != 0:
                     raise UserFacingError(
                         "This receiver needs normal speed and unrotated video. Reset those settings and try again.",
@@ -426,6 +431,7 @@ class CastPathMixin:
                         audio_delay_ms=adelay,
                         music_autogain=music_enabled,
                         picture_config=picture_config,
+                        **({"master_strip": typed.audio} if master_filters else {}),
                         cancel=cancel,
                     )
                 except streamer.StreamError as exc:
@@ -543,6 +549,10 @@ class CastPathMixin:
                 gain = session.state.audio_gain_db if session.state else 0.0
                 chain, hint = streamer.monitor_summary(
                     profile, gain, streamer.state_loudness(session.state))
+                if master_filters:
+                    emitted = getattr(session, "audio_chain", None)
+                    chain = list(emitted) if isinstance(emitted, list) else chain + master_filters
+                    hint += " · Manual master EQ"
             else:
                 chain = []
                 hint = ("DLNA progressive MP4"
