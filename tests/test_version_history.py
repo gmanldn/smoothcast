@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,39 +21,6 @@ spec.loader.exec_module(guard)
 
 def source(major=1, minor=2, patch=1):
     return f"MAJOR = {major}\nMINOR = {minor}\nPATCH = {patch}\n"
-
-
-def batch_version_sources(root: Path, revisions: list[str]) -> list[str | None]:
-    """Read the immutable version files in one Git process, preserving order."""
-    if not revisions:
-        return []
-    queries = [f"{rev}:src/version.py" for rev in revisions]
-    data = subprocess.run(
-        ["git", "cat-file", "--batch"], cwd=root,
-        input=("\n".join(queries) + "\n").encode("ascii"),
-        capture_output=True, check=True, timeout=45,
-    ).stdout
-    cursor = 0
-    sources = []
-    for query in queries:
-        end = data.index(b"\n", cursor)
-        header = data[cursor:end].decode("ascii")
-        cursor = end + 1
-        if header == query + " missing":
-            sources.append(None)
-            continue
-        name, kind, size_text = header.split()
-        size = int(size_text)
-        if kind != "blob" or not 0 <= size <= 131072 or len(name) not in (40, 64):
-            raise ValueError("invalid release history blob")
-        stop = cursor + size
-        if data[stop:stop + 1] != b"\n":
-            raise ValueError("incomplete release history blob")
-        sources.append(data[cursor:stop].decode("utf-8").strip())
-        cursor = stop + 1
-    if cursor != len(data):
-        raise ValueError("unexpected release history batch output")
-    return sources
 
 
 class ReleaseIdentityMonotonicityTests(unittest.TestCase):
@@ -89,8 +57,7 @@ class ReleaseIdentityMonotonicityTests(unittest.TestCase):
             "log", "--first-parent", f"-{self.WINDOW}", "--format=%H%x09%cI",
             "HEAD", "--", "src/version.py").splitlines()]
         rows = [(revision, date) for revision, date in rows if revision not in affected]
-        sources = batch_version_sources(Path(__file__).resolve().parents[1],
-                                        [revision for revision, _date in rows])
+        sources = guard.batch_version_sources([revision for revision, _date in rows])
         for (revision, date_text), version_source in zip(rows, sources):
             if version_source is None:
                 continue
@@ -148,10 +115,65 @@ class VersionHistoryTests(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "second")
             second = git("rev-parse", "HEAD")
-            self.assertEqual(batch_version_sources(root, [second, missing, first]),
+            self.assertEqual(guard.batch_version_sources([second, missing, first], cwd=root),
                              [git("show", f"{second}:src/version.py"), None,
                               git("show", f"{first}:src/version.py")])
-            self.assertEqual(batch_version_sources(root, []), [])
+            self.assertEqual(guard.batch_version_sources([], cwd=root), [])
+            self.assertEqual(guard.batch_version_sources([second] * 129, cwd=root),
+                             [source(patch=2).strip()] * 129)
+
+    def test_recovered_incident_span_batches_versions_and_preserves_recovery(self):
+        previous_cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            try:
+                git("init", "-q")
+                git("config", "user.email", "test@example.invalid")
+                git("config", "user.name", "Test")
+                path = root / "src/version.py"
+                path.parent.mkdir()
+                path.write_text(source(2, 6, 729), encoding="utf-8")
+                git("add", ".")
+                git("commit", "-qm", "incident")
+                incident = git("rev-parse", "HEAD")
+                git("branch", "-M", "develop")
+                monkey_cwd = Path.cwd()
+                os.chdir(root)
+                try:
+                    with mock.patch.object(guard, "INCIDENT_DEVELOP", incident), \
+                            mock.patch.object(guard, "INCIDENT_LOW", (2, 6, 729)), \
+                            mock.patch.object(guard, "INCIDENT_PEAK", (2, 6, 738)):
+                        bad = []
+                        for patch in range(730, 739):
+                            path.write_text(source(2, 6, patch), encoding="utf-8")
+                            git("add", ".")
+                            git("commit", "-qm", f"invalid identity {patch}")
+                            bad.append(git("rev-parse", "HEAD"))
+                        git("checkout", "-qb", "recovery", incident)
+                        path.write_text(source(2, 6, 739), encoding="utf-8")
+                        git("add", ".")
+                        git("commit", "-qm", guard.RECOVERY_SUBJECT)
+                        recovery = git("rev-parse", "HEAD")
+                        git("checkout", "develop")
+                        tree = git("rev-parse", f"{recovery}^{{tree}}")
+                        merge = git("commit-tree", tree, "-p", bad[-1], "-p", recovery,
+                                    "-m", "integrated recovery")
+                        git("update-ref", "refs/heads/develop", merge)
+                        with mock.patch.object(guard, "check_integrated_tip") as check, \
+                                mock.patch.object(subprocess, "run", wraps=subprocess.run) as run:
+                            affected = guard.recovered_incident_span(merge)
+                        check.assert_called_once_with(merge)
+                        self.assertEqual(run.call_count, 4)
+                        self.assertEqual(affected, frozenset([incident, *bad]))
+                finally:
+                    os.chdir(monkey_cwd)
+            finally:
+                os.chdir(previous_cwd)
 
     def test_exactly_one_literal_bounded_version(self):
         self.assertEqual(guard.parse_version(source()), (1, 2, 1))
