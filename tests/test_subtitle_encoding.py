@@ -113,11 +113,22 @@ class SubtitleSenderIntegrationTests(unittest.TestCase):
             self.assertEqual(session.state.subs, str(source))
 
     def test_transcode_external_receiver_and_burn_in_both_normalise_srt(self):
+        original = (
+            "1\n00:00:00,000 --> 00:00:01,000\nBefore seek\n\n"
+            "2\n00:00:11,000 --> 00:00:13,000\nCafé déjà vu\n\n"
+            "3\n00:00:14,000 --> 00:00:15,000\nAprès\n\n"
+        )
+        # Independent oracle: the receiver plays a stream beginning at 12 s.
+        # Burn-in uses the source timeline; receiver sidecar uses stream time.
+        receiver = (
+            "1\n00:00:00,000 --> 00:00:01,000\nCafé déjà vu\n\n"
+            "2\n00:00:02,000 --> 00:00:03,000\nAprès\n\n"
+        )
         for burn in (False, True):
             with self.subTest(burn=burn), TemporaryDirectory() as folder:
                 root = Path(folder)
                 source = root / "captions.srt"
-                source.write_bytes(CAPTION.encode("cp1252"))
+                source.write_bytes(original.encode("cp1252"))
                 media = streamer.MediaInfo(
                     path=root / "video.mkv", duration=50.0,
                     pix_fmt="yuv420p", width=1280, height=720,
@@ -143,7 +154,7 @@ class SubtitleSenderIntegrationTests(unittest.TestCase):
                         burn_subs=burn, title="Film",
                     )
                 media_path = root / ("burned_subs.srt" if burn else "receiver_subs.srt")
-                self.assertEqual(media_path.read_bytes(), CAPTION.encode("utf-8"))
+                self.assertEqual(media_path.read_bytes(), (original if burn else receiver).encode("utf-8"))
                 caster_args = popen.call_args_list[-1].args[0]
                 if burn:
                     self.assertIn("--no-subs", caster_args)
@@ -153,7 +164,7 @@ class SubtitleSenderIntegrationTests(unittest.TestCase):
                     self.assertEqual(caster_args[caster_args.index("-s") + 1],
                                      str(media_path))
                 self.assertEqual(session.state.subs, str(source))
-                self.assertEqual(source.read_bytes(), CAPTION.encode("cp1252"))
+                self.assertEqual(source.read_bytes(), original.encode("cp1252"))
 
     def test_failed_srt_does_not_spawn_cast_process(self):
         with TemporaryDirectory() as folder:
