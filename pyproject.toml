@@ -584,6 +584,7 @@ py-modules = [
     "slo_gate",
     "speaker_presets",
     "stall_capture_analysis",
+    "sqlite_observe",
     "stall_diagnostics",
     "start_minimised",
     "startup_cleanup",
