@@ -417,6 +417,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room_survey = None
         self.survey_sweeper = None   # lan_sweep.Sweeper (host-toggled light scan)
         self.survey_prefs_save = None
+        # Installed host supplies an off-owner-thread durable config receipt.
+        self.confirm_room_name: Callable[[str], bool] | None = None
         self._attempts: dict[str, deque[float]] = {}
         self._lockouts: dict[str, float] = {}
         self.failures = failure_boundary.Notifier()
@@ -2052,15 +2054,19 @@ class _Handler(BaseHTTPRequestHandler):
             previous_token = token
             resumed = self.server.resume_session(token)
             try:
-                if resumed is not None:
+                # Explicit login on the recognised host may replace a guest
+                # cookie, but it must pass the ordinary PIN check and mint a
+                # fresh session. Never upgrade a guest's existing credential.
+                local_reauth = (resumed is not None and self.server.is_host_client(client)
+                                and not self.server.session_is_host(token))
+                if resumed is not None and not local_reauth:
                     csrf, participant = resumed
                     assert token is not None
                 else:
                     token, csrf, participant = self.server.login(client, pin, name)
-                    # The old browser cookie proves ownership of queue-only
-                    # checkpoints after a process restart, but only after this
-                    # request has successfully authenticated a fresh session.
-                    if previous_token and self.server.uploads is not None:
+                    # Rebind only expired-session checkpoints, not a live guest
+                    # credential being replaced by local host authentication.
+                    if resumed is None and previous_token and self.server.uploads is not None:
                         self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
@@ -2085,8 +2091,17 @@ class _Handler(BaseHTTPRequestHandler):
                 renamed = self.server.dispatch("room_rename", {
                     "name": name, "_portal_auth_key": self.server._session_key(token or ""),
                 })
-                if isinstance(renamed, dict):  # live at once, whichever host saved it (#3148)
-                    self.server.room.set_name(renamed.get("name"))
+                if isinstance(renamed, dict):
+                    saved_name = renamed.get("name")
+                    confirm = self.server.confirm_room_name
+                    if confirm is not None:
+                        # Wait here on the HTTP worker, never on the owner loop.
+                        if not isinstance(saved_name, str) or not confirm(saved_name):
+                            return self._error(503, "Room name save not confirmed. Retry before restarting.")
+                        # A concurrently superseded rename is not a success.
+                        if not self.server.session_is_host(token):
+                            return self._error(401, "Session expired")
+                    self.server.room.set_name(saved_name)
             except (PortalRequestError, portal_room.RoomError) as exc:
                 return self._exception_error(exc)
             except OSError:
