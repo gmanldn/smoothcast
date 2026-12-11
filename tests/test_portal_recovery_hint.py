@@ -71,6 +71,18 @@ window.scBootPending=()=>false;renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").parentNode,main);
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351 · last update \d+ min ago\. Showing the room as it was\.$/);
 assert.equal($("recoveryDirect").hidden,false);assert.equal($("recoveryDirect").attrs.href,"http://192.168.0.200:8080/");
+// #5499: while an update rollover is being observed the strip stays out of the
+// way in both placements, and returns once that bounded observation ends.
+function scReloadWhenBack(){}
+scReloadWhenBack.pending=Promise.resolve(true);
+renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").hidden,true,"joined room: update owns the status");
+$("recoveryStrip").hidden=true;window.scBootPending=()=>true;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").hidden,true,"splash: update owns the status");
+window.scBootPending=()=>false;
+scReloadWhenBack.pending=null;renderRecoveryStrip(false,"");
+assert.equal($("recoveryStrip").hidden,false,"rollover gave up: recovery help returns");
+assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351/);
 scRecovery.update=null;renderRecoveryStrip(false,"");
 assert.match($("recoveryLine").textContent,/^Can't reach SmoothCast/);
 assert.match($("recoveryDetail").textContent,/v2\.6\.350/);
