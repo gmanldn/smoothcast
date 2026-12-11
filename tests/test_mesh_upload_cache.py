@@ -133,3 +133,25 @@ def test_upload_and_cast_completion_offers_the_file_after_the_cast_is_accepted()
     accepted = source.index("finish_dispatch(token, upload_id, accepted=True)")
     offered = source.index("mesh_upload_cache.offer(self.server, media_path)")
     assert accepted < offered < source.index("note_finished(self.server, upload_id, complete=True)", accepted)
+
+
+def test_publish_goes_through_the_durable_promote_helper(tmp_path, monkeypatch):
+    seen = []
+    real = muc.promote_file
+    monkeypatch.setattr(muc, "promote_file", lambda src, dst, **kw: seen.append((src, dst, kw)) or real(src, dst, **kw))
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    assert muc.store(source, cache, GB) == "cached"
+    assert len(seen) == 1 and seen[0][0].name.endswith(".part")
+    assert "mode" not in seen[0][2]  # part may be a hard link to the upload; never chmod it
+
+
+def test_crash_at_rename_leaves_no_partial_and_the_upload_untouched(tmp_path, monkeypatch):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    before, mode = source.read_bytes(), source.stat().st_mode
+
+    def boom(_src, _dst):
+        raise OSError("disk fell over at rename")
+    monkeypatch.setattr("store._replace", boom)
+    assert muc.store(source, cache, GB) == "unavailable"
+    assert source.read_bytes() == before and source.stat().st_mode == mode
+    assert not list(cache.glob("*.part")) and not any(p.suffix == ".mkv" for p in cache.iterdir())

@@ -20,6 +20,7 @@ import cache_policy
 import cache_privacy
 import fingerprint
 import room_checkpoint
+from store import promote_file
 
 _LOG = logging.getLogger(__name__)
 COPY_CHUNK = 1024 * 1024
@@ -72,7 +73,7 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
             part.unlink(missing_ok=True)
             return "unavailable"
-        os.replace(part, dest)
+        promote_file(part, dest)
         return "cached"
     except (OSError, house_fetch.FetchError):
         return "unavailable"
