@@ -615,13 +615,12 @@ class HeadlessHost(SessionMixin):
 
     def _stop_monitor(self, reset: bool = True) -> None:
         levels = getattr(self, "_live_levels", None)
-        if levels is None:
+        if levels is None or not reset:
+            # Pause keeps the bounded pass and its windows so play meters again;
+            # the status payload rests at the floor while the tracker is paused.
             return
-        if reset:
-            self._live_levels = None
-            levels.stop()
-        else:
-            levels.pause()
+        self._live_levels = None
+        levels.stop()
     def _resume_monitor(self) -> None: pass
     def _select_queue_path(self, path: str | None) -> None: pass
     def _refresh_thumbnail_strip(self, *_args, **_kwargs) -> None: pass
