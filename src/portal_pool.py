@@ -264,8 +264,8 @@ def post(handler, body: dict) -> None:
             stored = _stored_path(server, entry)
             key = mesh_upload_cache.key_of(stored) if stored is not None else None
             server.uploads.remove_room_media(entry["upload_id"], entry["name"])
-            ledger.remove(item_id)
             mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
+            ledger.remove(item_id)
         except portal_uploads.UploadError as exc:
             return handler._exception_error(exc)
         except OSError:
