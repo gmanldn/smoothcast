@@ -244,6 +244,19 @@ def cleanup_before_window(
                     report.files_removed += 1
             except OSError as exc:
                 report.errors.append(f"cleanup {file.name}: {exc}")
+        # A crash before stop() leaves the per-cast subtitle font directories.
+        # Only SmoothCast's own fonts-<token> names; never follow a symlink.
+        for fonts in root.glob("fonts-*"):
+            try:
+                if (re.fullmatch(r"fonts-[0-9a-f]{32}", fonts.name)
+                        and fonts.is_dir() and not fonts.is_symlink()):
+                    for child in fonts.iterdir():
+                        if child.is_file() and not child.is_symlink():
+                            child.unlink()
+                    fonts.rmdir()
+                    report.files_removed += 1
+            except OSError as exc:
+                report.errors.append(f"cleanup {fonts.name}: {exc}")
 
     # A crash seconds before startup must not leave temporary meter debris.
     # Only remove our own directories, never those referenced by a still-live
