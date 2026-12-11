@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
@@ -67,6 +68,43 @@ class CoverArtTests(unittest.TestCase):
             self.assertEqual(len(rgb), 3)
             self.assertGreater(rgb[0], 200)
             self.assertLess(max(rgb[1:]), 25)
+
+    def test_invalid_probe_never_launches_image_decoder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "audio.mka"
+            path.touch()
+            for payload in (
+                b"{", b'{"streams":[]}',
+                b'{"streams":[{"index":true,"codec_type":"video","disposition":{"attached_pic":1}}]}',
+                b'{"streams":[{"index":-1,"codec_type":"video","disposition":{"attached_pic":1}}]}',
+            ):
+                with self.subTest(payload=payload), mock.patch.object(
+                    screenshot.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout=payload),
+                ) as run:
+                    with self.assertRaises(screenshot.CaptureError):
+                        screenshot.cover_art(path)
+                    self.assertEqual(run.call_count, 1)
+
+    def test_cover_probe_and_decode_share_one_deadline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "audio.mka"
+            path.touch()
+            probe = subprocess.CompletedProcess([], 0, stdout=(
+                b'{"streams":[{"index":2,"codec_type":"video","disposition":{"attached_pic":1}}]}'
+            ))
+            image = subprocess.CompletedProcess([], 0, stdout=b"\xff\xd8x\xff\xd9")
+            with mock.patch.object(screenshot.time, "monotonic", side_effect=[10, 16]), \
+                    mock.patch.object(screenshot.subprocess, "run", side_effect=[probe, image]) as run:
+                self.assertEqual(screenshot.cover_art(path, timeout=8), image.stdout)
+                self.assertEqual(run.call_args_list[1].kwargs["timeout"], 2)
+                command = run.call_args_list[1].args[0]
+                self.assertEqual(command[command.index("-map") + 1], "0:2")
+            with mock.patch.object(screenshot.time, "monotonic", side_effect=[10, 19]), \
+                    mock.patch.object(screenshot.subprocess, "run", return_value=probe) as run:
+                with self.assertRaises(screenshot.CaptureError):
+                    screenshot.cover_art(path, timeout=8)
+                self.assertEqual(run.call_count, 1)
 
     def test_missing_source_is_a_capture_error(self):
         with self.assertRaises(screenshot.CaptureError):
