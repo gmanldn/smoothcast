@@ -59,6 +59,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_web_home_header.py",
     "tests/test_live_cast_add_compact.py",
     "tests/test_pane_brand_frames.py",
+    "tests/test_guest_cast_now_confirm.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
