@@ -172,3 +172,71 @@ def test_provider_labels_are_allowlisted_and_mirroring_is_excluded():
     key, payload = evidence({"display_name": "Amazon Prime Video", "title": "Amazon Prime Video"})
     assert key == "provider:prime-video"
     assert json.loads(payload) == {"reported_provider": "prime-video"}
+
+
+def test_expired_receiver_harvest_releases_reservation_and_preserves_pending(tmp_path):
+    jobs = []
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    harvester = ExternalHarvester(cache, lambda fn, *, done: jobs.append((fn, done)) or True)
+    first = sample(title="Example (2020)")
+    second = sample(title="Another (2021)")
+    harvester.observe(first)
+    expired_work, expired_done = jobs.pop()
+    expired_done()  # runtime completion without invoking the work
+    assert not harvester._active and len(harvester._pending) == 1
+    harvester.observe(second)
+    assert len(jobs) == 1
+    # A delayed completion or invocation from the expired admission must
+    # not release or consume the replacement reservation.
+    expired_done()
+    expired_work()
+    assert harvester._active and len(harvester._pending) == 2
+    harvester.observe(second)
+    assert len(jobs) == 1
+    work, done = jobs.pop()
+    work()
+    done()
+    reopened = MediaKnowledge(cache.path)
+    assert reopened.title_duration(("film", "example", 2020, 0)) == 600
+    assert reopened.title_duration(("film", "another", 2021, 0)) == 600
+    assert not harvester._active and not harvester._pending
+
+
+def test_known_receiver_sample_retries_unsaved_backlog_without_duplicate_write(tmp_path):
+    jobs = []
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
+    class Store:
+        def __init__(self):
+            self.fail = False
+            self.calls = []
+
+        def record_observation(self, key, payload):
+            self.calls.append(key)
+            return not self.fail and cache.record_observation(key, payload)
+
+    store = Store()
+    harvester = ExternalHarvester(store, lambda fn, *, done: jobs.append((fn, done)) or True)
+    first = sample(title="Example (2020)")
+    second = sample(title="Another (2021)")
+    harvester.observe(first)
+    work, done = jobs.pop()
+    work()
+    done()
+    store.fail = True
+    harvester.observe(second)
+    work, done = jobs.pop()
+    work()
+    done()
+    assert len(harvester._pending) == 1 and not harvester._active
+    assert not jobs  # no retry loop under storage failure
+    store.fail = False
+    harvester.observe(first)
+    assert len(jobs) == 1
+    work, done = jobs.pop()
+    work()
+    done()
+    assert not harvester._pending and not harvester._active
+    assert store.calls == [identity_key(query=("film", "example", 2020, 0)),
+                           identity_key(query=("film", "another", 2021, 0)),
+                           identity_key(query=("film", "another", 2021, 0))]
+    assert MediaKnowledge(cache.path).title_duration(("film", "another", 2021, 0)) == 600
