@@ -40,7 +40,7 @@ def connect_bounded(database: Any, budget: str = "background", **kwargs: Any) ->
     connection = sqlite3.connect(database, timeout=seconds, **kwargs)
     try:
         connection.execute(f"PRAGMA busy_timeout={int(seconds * 1000)}")
-    except Exception:
+    except Exception:  # noqa: BLE001 - close the half-open connection, then re-raise
         connection.close()
         raise
     return connection
