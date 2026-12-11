@@ -79,11 +79,18 @@ def test_virtual_dlna_transport_fault_matrix(profile, rendering, buffering):
         status = dlna.info(renderer)
         assert (status["player_state"], status["current_time"]) == ("PAUSED", 12 + delta)
 
-        tv.fail("Seek", upnp_code=711)
-        with pytest.raises(dlna.DlnaError, match="711"):
-            dlna.seek(renderer, 35)
-        expected.append("Seek")
-        assert dlna.info(renderer)["current_time"] == 12 + delta
+        for code, description in (
+            (710, "Seek mode not supported"),
+            (711, "Illegal seek target"),
+        ):
+            tv.fail("Seek", upnp_code=code, description=description)
+            with pytest.raises(dlna.DlnaError, match=str(code)):
+                dlna.seek(renderer, 35)
+            expected.append("Seek")
+            refused = dlna.info(renderer)
+            assert (refused["player_state"], refused["current_time"]) == (
+                "PAUSED", 12 + delta,
+            )
         dlna.seek(renderer, 35)
         expected.append("Seek")
         assert dlna.info(renderer)["current_time"] == 35 + delta
@@ -111,5 +118,5 @@ def test_virtual_dlna_transport_fault_matrix(profile, rendering, buffering):
         assert tv.state == "STOPPED"
         # Reject *any* extra non-read command, not just a known unsafe subset.
         assert [name for name, _ in tv.calls if name not in READ_ONLY] == expected
-        assert [args["Target"] for args in tv.calls_of("Seek")] == ["00:00:35"] * 2
+        assert [args["Target"] for args in tv.calls_of("Seek")] == ["00:00:35"] * 3
         assert tv.uri == uri
