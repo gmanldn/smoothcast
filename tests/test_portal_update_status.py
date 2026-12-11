@@ -122,6 +122,10 @@ def test_live_blocker_overrides_offline_restart_recommendation():
         assert result["detail"] == live["message"]
         assert result["settings"] == staged["settings"]
     assert pus.reconcile_install_status(staged, {"state": "available"}) == staged
+    current = pus.reconcile_install_status(staged, {"state": "current", "message": "SmoothCast is up to date."})
+    assert current["state"] == "current" and current["restart_needed"] is False
+    assert current["tone"] == "ok" and "restart" not in current["headline"].lower()
+    assert current["settings"] == staged["settings"]
     assert staged["restart_needed"]
 
 
