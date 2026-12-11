@@ -22,44 +22,36 @@ FLUSH_SECONDS = 30.0
 class ActivityRecorder:
     """A bounded FIFO of events with per-event or atomic batch persistence."""
 
-    def __init__(self, sink, *, capacity: int = MAX_QUEUE,
-                 batch_sink: Callable[[tuple[tuple[str, dict], ...]], int | None] | None = None) -> None:
+    def __init__(self, sink, *, capacity: int = MAX_QUEUE, batch_sink=None) -> None:
         self._sink = sink
-        self._batch_sink = batch_sink
+        self._batch_sink: Callable[[tuple[tuple[str, dict], ...]], int | None] | None = batch_sink
         self._queue: deque = deque()
         self._capacity = capacity
-        self._queue_lock = Lock()
         self._drain_lock = Lock()
         self.dropped = 0
 
     def record(self, event_type: str, details: dict | None = None) -> bool:
-        with self._queue_lock:
-            if len(self._queue) >= self._capacity:
-                self.dropped += 1
-                return False
-            self._queue.append((event_type, details or {}))
-            return True
+        if len(self._queue) >= self._capacity:
+            self.dropped += 1
+            return False
+        self._queue.append((event_type, details or {}))
+        return True
 
     def drain(self) -> int:
         """Persist everything queued; a sink failure is dropped and counted, never raised."""
         written = 0
-        # Keep two drains from persisting later batches ahead of earlier ones.
-        # Producers only hold the queue lock while the bounded queue is detached.
-        with self._drain_lock:
-            while True:
-                with self._queue_lock:
-                    batch = tuple(self._queue)
-                    self._queue.clear()
-                if not batch:
-                    return written
-
+        with self._drain_lock:  # Preserve FIFO order when shutdown and the worker drain together.
+            while self._queue:
+                count = len(self._queue)
+                batch = tuple(self._queue.popleft() for _ in range(count))
                 if self._batch_sink is not None:
                     try:
                         self._batch_sink(batch)
                         written += len(batch)
                         continue
                     except Exception:  # noqa: BLE001 - isolate a bad event through the normal sink
-                        pass
+                        error_log.log("Batched activity write failed; retrying events individually",
+                                      exc_info=True, code="ui.activity_batch_failed")
 
                 for event_type, details in batch:
                     try:
@@ -67,10 +59,10 @@ class ActivityRecorder:
                         written += 1
                     except Exception:  # noqa: BLE001 - a sink failure must not stall the drain
                         self.dropped += 1
+        return written
 
     def pending(self) -> int:
-        with self._queue_lock:
-            return len(self._queue)
+        return len(self._queue)
 
 
 def start(sink, *, runtime=None, interval: float = FLUSH_SECONDS,

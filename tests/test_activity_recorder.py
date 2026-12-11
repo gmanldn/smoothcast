@@ -29,8 +29,12 @@ def test_drain_sends_one_ordered_batch_to_the_batch_sink():
     assert fallback == [] and recorder.pending() == 0
 
 
-def test_batch_sink_failure_falls_back_to_individual_events():
+def test_batch_sink_failure_falls_back_to_individual_events(monkeypatch):
+    import error_log
+
     seen = []
+    logged = []
+    monkeypatch.setattr(error_log, "log", lambda message, **kw: logged.append((message, kw.get("code"))))
 
     def broken_batch(_events):
         raise OSError("batch unavailable")
@@ -42,11 +46,16 @@ def test_batch_sink_failure_falls_back_to_individual_events():
 
     assert recorder.drain() == 2
     assert seen == [("cast_start", {}), ("cast_stop", {"reason": "user"})]
+    assert logged == [("Batched activity write failed; retrying events individually",
+                       "ui.activity_batch_failed")]
     assert recorder.dropped == 0 and recorder.pending() == 0
 
 
-def test_batch_fallback_drops_only_the_event_the_sink_rejects():
+def test_batch_fallback_drops_only_the_event_the_sink_rejects(monkeypatch):
+    import error_log
+
     seen = []
+    monkeypatch.setattr(error_log, "log", lambda *_a, **_kw: None)
 
     def broken_batch(_events):
         raise OSError("batch unavailable")
