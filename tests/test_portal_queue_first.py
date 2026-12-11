@@ -36,7 +36,10 @@ def test_queue_is_first_and_links_remain_discoverable():
     assert "#dashboard>#queuePanel{grid-column:1/-1}" in html
     assert "#dashboard[data-room-blade]>#queuePanel{grid-column:1/-1}" in html
     assert "\n  #queuePanel{grid-column:1/-1}" not in html
-    assert '<a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a>' in html
+    assert page.ids["roomRenameLink"]["href"] == "#roomNameForm"
+    assert "hidden" in page.ids["roomRenameLink"]
+    assert '<span id="roomIdentityPrefix">In Room:</span>' in html
+    assert page.ids["roomIdentityBox"]["class"] == "home-room-title"
     assert 'id="roomNameForm" hidden' in html and 'id="roomNameInput" maxlength="40"' in html
     assert 'id="homeChooseScreen"' in html
     assert 'class="primary-action"' in html and "Choose a file to cast" in html
