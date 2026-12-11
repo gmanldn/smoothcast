@@ -68,8 +68,9 @@ def test_entry_green_is_softer_but_still_green_and_readable():
     assert dt.LIGHT["entry_fill"] == dt.DARK["entry_fill"]
 
 
-def test_entry_action_background_is_slightly_translucent():
-    assert "color-mix(in srgb,var(--entry-fill) 92%,transparent)" in finish.CSS
+def test_entry_action_background_is_soft_and_translucent():
+    assert "color-mix(in srgb,var(--entry-fill) 74%,transparent)" in finish.CSS
+    assert "color-mix(in srgb,var(--entry-fill-end) 74%,transparent)" in finish.CSS
     assert "background:var(--entry-fill);box-shadow:none" in finish.CSS  # solid in high contrast
 
 
@@ -103,3 +104,19 @@ window.scUpdateSnapshot=null;assert.equal(updateRolloverExpected(),false);
 """
     result = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_soft_green_composited_text_stays_legible(scheme):
+    colors = dt.SCHEMES[scheme]
+    for fill in ("entry_fill", "entry_fill_end"):
+        for surface in ("bg", "card", "input"):
+            composite = "#" + "".join(
+                f"{round(.74 * int(colors[fill][i:i+2], 16) + .26 * int(colors[surface][i:i+2], 16)):02x}"
+                for i in (1, 3, 5))
+            assert dt.contrast_ratio(colors["entry_text"], composite) >= 4.5
+
+
+def test_static_heading_focus_does_not_draw_a_box_but_rename_focus_does():
+    assert _rule("#dashboard #homePanel #homeHeading:focus") == "outline:none"
+    assert "outline:3px solid var(--focus)" in _rule("#dashboard #roomRenameLink:focus-visible")
