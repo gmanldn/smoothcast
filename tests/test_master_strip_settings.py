@@ -81,3 +81,65 @@ def test_catalogued_values_reach_the_saved_config_unchanged():
     assert (published["strip_bass"], published["strip_mid"]) == (-6.0, 2.5)
     assert (published["strip_top"], published["strip_trim"]) == (12.0, -1.5)
     assert published["strip_mode"] == "manual"
+
+
+def test_manual_master_filters_use_validated_settings_and_preserve_default():
+    import settings
+    import streamer
+
+    neutral = settings.AudioSettings.from_config({})
+    assert streamer.master_strip_filters(neutral) == []
+    assert streamer.master_strip_filters(None) == []
+    auto = settings.AudioSettings.from_config({"strip_bass": 6, "strip_trim": 3})
+    assert streamer.master_strip_filters(auto) == []
+    manual = settings.AudioSettings.from_config({"strip_mode": "manual", "strip_bass": 6,
+                                                  "strip_mid": -3, "strip_trim": 2})
+    assert streamer.master_strip_filters(manual) == [
+        "bass=g=6.0:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=-3.0",
+        "volume=2.0dB", tone_knobs.LIMITER]
+    cuts = settings.AudioSettings.from_config({"strip_mode": "manual", "strip_trim": -4})
+    assert streamer.master_strip_filters(cuts) == ["volume=-4.0dB"]
+
+
+def test_master_strip_session_roundtrip_rebuilds_safe_filters():
+    import dataclasses
+    import streamer
+
+    raw = dict(file="film.mkv", mode="transcode", offset=0.0, duration=120.0,
+               device="TV", title="Film", strip_mode="manual", strip_bass=3.5,
+               strip_mid=-2.0, strip_top=1.0, strip_trim=-3.0)
+    state = streamer._checked_state(raw)
+    saved = streamer._checked_state(dataclasses.asdict(state))
+    assert streamer.master_strip_filters(streamer.state_master_strip(saved)) == [
+        "bass=g=3.5:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=-2.0",
+        "treble=g=1.0:f=10000:w=0.7", "volume=-3.0dB", tone_knobs.LIMITER]
+    damaged = streamer._checked_state({**raw, "strip_bass": "volume=100dB", "strip_trim": 999})
+    assert streamer.state_master_strip(damaged).strip_bass == 0
+    assert streamer.state_master_strip(damaged).strip_trim == 12
+    old = streamer._checked_state({k: v for k, v in raw.items() if not k.startswith("strip_")})
+    assert streamer.master_strip_filters(streamer.state_master_strip(old)) == []
+
+
+def test_manual_trim_changes_actual_decoded_audio():
+    import math
+    import shutil
+    import struct
+    import subprocess
+    import settings
+    import streamer
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is required for decoded master-strip proof")
+
+    def rms(filters):
+        cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i",
+               "sine=frequency=1000:sample_rate=48000:duration=0.4"]
+        if filters:
+            cmd += ["-af", ",".join(filters)]
+        data = subprocess.check_output(cmd + ["-f", "f32le", "-acodec", "pcm_f32le", "-"], timeout=10)
+        samples = [v[0] for v in struct.iter_unpack("<f", data)]
+        return math.sqrt(sum(v*v for v in samples)/len(samples))
+
+    manual = settings.AudioSettings.from_config({"strip_mode": "manual", "strip_trim": -6})
+    assert 20*math.log10(rms(streamer.master_strip_filters(manual))/rms([])) == pytest.approx(-6, abs=0.1)
