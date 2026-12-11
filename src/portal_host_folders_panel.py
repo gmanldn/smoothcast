@@ -16,6 +16,7 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <p class="field-hint">Choose folders from the computer's own disks. Files are never removed by changing a folder here.</p>
 <section aria-label="Library folders settings"><h5>Library folders</h5>
 <p class="field-hint">Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house.</p>
+<p id="hostLibraryIndexNote" class="field-hint" role="status" aria-live="polite" hidden></p>
 <ul id="hostLibraryList" class="host-folder-list"></ul>
 <button id="hostLibraryAdd" type="button" class="secondary">Add folder…</button></section>
 <section aria-label="Subtitle search folders settings"><h5>Search other folders for subtitles</h5>
@@ -71,6 +72,8 @@ async function run(body,done){
   catch(error){status.textContent=error.message||"Could not change that folder."}
 }
 function render(d){
+  const note=byId("hostLibraryIndexNote"),bad=!!(d.indexer&&d.indexer.failed);
+  note.textContent=bad?d.indexer.message:"";note.hidden=!bad;
   const lib=byId("hostLibraryList");lib.replaceChildren();
   if(!d.library.length)lib.append(el("li","No library folders yet. Add the folders that hold your films, shows and music.","empty"));
   for(const f of d.library){
