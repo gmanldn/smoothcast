@@ -82,6 +82,7 @@ def test_hot_cache_avoids_sqlite_and_expires(tmp_path, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(fresh, "_connect", no_disk)
+        patch.setattr(fresh, "_read_connect", no_disk)
         assert fresh.get(key) == 6500
     assert fresh.statistics()["ram_hits"] == 1
     now[0] += HOT_TTL
@@ -271,6 +272,7 @@ def test_warm_exact_runtime_publishes_before_worker_and_refines_from_library(tmp
         def no_disk():
             raise AssertionError("first paint opened SQLite")
         patch.setattr(cache, "_connect", no_disk)
+        patch.setattr(cache, "_read_connect", no_disk)
         result, generation = observer.observe(sample, "tv", enabled=True, title_enabled=True)
         assert result.seconds == 5400 and result.generation == generation
         assert len(jobs) == 1 and not calls
@@ -300,3 +302,66 @@ def test_peek_never_waits_for_database_lock_and_rejects_stale_entries(tmp_path):
     assert cache.peek(key) is None
     assert cache.get(key) == 5400
     assert cache.peek(key) == 5400
+
+
+def test_disk_knowledge_reads_never_use_writer_connection(tmp_path, monkeypatch):
+    from contextlib import closing
+    import sqlite3
+    import pytest
+
+    path = tmp_path / "media # % knowledge.sqlite3"
+    cache = MediaKnowledge(path)
+    query = ("film", "example", 2020, 0)
+    key = identity_key(query=query)
+    cache.put(key, 600)
+    assert cache.record_observation(key, '{"duration":600,"stream_type":"BUFFERED"}')
+    fresh = MediaKnowledge(path)
+    before = path.read_bytes()
+
+    def no_writer():
+        raise AssertionError("read opened writer connection")
+
+    monkeypatch.setattr(fresh, "_connect", no_writer)
+    assert fresh.get(key) == 600
+    assert fresh.title_duration(("programme", "example", 0, 0)) == 600
+    assert fresh.observations(key) == [{"duration": 600, "stream_type": "BUFFERED"}]
+    with closing(fresh._read_connect()) as db:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.execute("DELETE FROM estimates_v1")
+    assert path.read_bytes() == before
+
+
+def test_read_only_knowledge_never_initialises_missing_schema(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "metadata.sqlite3"
+    cache = MediaKnowledge(path)
+    key = identity_key(query=("film", "example", 2020, 0))
+    assert cache.get(key) is None and not path.exists()
+    with closing(sqlite3.connect(path)):
+        pass
+    before = path.read_bytes()
+    assert cache.get(key) is None
+    assert cache.observations(key) == []
+    assert cache.title_duration(("programme", "example", 0, 0)) is None
+    assert path.read_bytes() == before
+    cache.put(key, 600)
+    assert MediaKnowledge(path).get(key) == 600
+
+
+def test_receiver_only_legacy_knowledge_is_readable_without_schema_repair(tmp_path):
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    path = tmp_path / "metadata.sqlite3"
+    query = ("film", "example", 2020, 0)
+    key = identity_key(query=query)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE receiver_facts_v1 (identity TEXT, facts TEXT, observed_at REAL)")
+        db.execute("INSERT INTO receiver_facts_v1 VALUES (?, ?, ?)",
+                   (key, '{"duration":600,"stream_type":"BUFFERED"}', time.time()))
+    before = path.read_bytes()
+    assert MediaKnowledge(path).title_duration(query) == 600
+    assert path.read_bytes() == before
