@@ -167,6 +167,7 @@ def _restart_transcode(state: streamer.SessionState, target: float) -> float:
     session = streamer.Session()
     session.restore(state)
     session.stop(state.device, send_stop=False)
+    started = False
     try:
         session.start_transcode(
             media, target, device=state.device, quality=state.quality,
@@ -178,8 +179,14 @@ def _restart_transcode(state: streamer.SessionState, target: float) -> float:
                                      else state.embedded_subtitle_index),
             audio_track_index=state.audio_track_index,
         )
+        started = True
     except streamer.StreamError as exc:
         raise CliError(EXIT_FAILED, str(exc)) from exc
+    finally:
+        if not started:
+            # A half-started encoder or stream server would outlive this
+            # process (own session) with no saved record: retire it, no receiver STOP.
+            session.stop(state.device, send_stop=False)
     return target
 
 
