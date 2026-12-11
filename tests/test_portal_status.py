@@ -248,3 +248,31 @@ def test_detach_matches_deepcopy_for_json_trees():
     assert portal_status._detach(state) == deepcopy(state)
     assert type(portal_status._detach(True)) is bool
     assert portal_status._detach({"d": {}, "l": []}) == {"d": {}, "l": []}
+
+
+def test_event_key_wakes_for_peer_directory_changes():
+    from portal import _Handler
+
+    peers = []
+    directory = SimpleNamespace(snapshot=lambda: [dict(row) for row in peers])
+    handler = SimpleNamespace(server=SimpleNamespace(
+        status_peek=None, uploads=None, room=SimpleNamespace(seq=1), link_jobs=None,
+        peer_directory=directory))
+    before = _Handler._event_key(handler)
+
+    peers.append({"id": "a" * 32, "name": "Study node", "version": 1,
+                  "compatible": True, "capabilities": ["room", "video-upload"],
+                  "url": "http://192.168.1.25:8765/"})
+    joined = _Handler._event_key(handler)
+    assert joined != before, "a newly discovered mesh node must wake room SSE"
+
+    peers[0]["url"] = "http://192.168.1.26:8765/"
+    endpoint_changed = _Handler._event_key(handler)
+    assert endpoint_changed != joined, "peer endpoint changes must reach connected rooms"
+
+    peers[0]["capabilities"].append("remote-cast")
+    capabilities_changed = _Handler._event_key(handler)
+    assert capabilities_changed != endpoint_changed, "capability changes must reach connected rooms"
+
+    peers.clear()
+    assert _Handler._event_key(handler) != capabilities_changed, "peer removal must reach connected rooms"
