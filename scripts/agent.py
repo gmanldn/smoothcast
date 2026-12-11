@@ -491,6 +491,32 @@ def _write_feed_cache(path: Path, state: dict) -> None:
             pass
 
 
+FEED_TMP_STALE_S = 300
+
+
+def _sweep_feed_tmp(directory: Path) -> None:
+    """Remove ``sc-feed-cache.json.<pid>.tmp`` left by a writer that died, once old and its pid is gone (#5805)."""
+    try:
+        names = [p for p in directory.iterdir() if p.name.startswith("sc-feed-cache.json.") and p.name.endswith(".tmp")]
+    except OSError:
+        return
+    for path in names:
+        pid = path.name[len("sc-feed-cache.json."):-len(".tmp")]
+        try:
+            if not pid.isdigit() or time.time() - path.stat().st_mtime < FEED_TMP_STALE_S:
+                continue
+            try:
+                os.kill(int(pid), 0)
+                continue                    # the writer is still alive (or not ours to signal)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue
+            path.unlink()
+        except (OSError, ValueError):
+            continue
+
+
 def _locked_feed_cache(directory: Path):
     """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
     from contextlib import contextmanager
@@ -543,6 +569,7 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
         if not locked:
             return _fetch_feed(window_start, pages)       # no safe shared state: read it all
         path = directory / "sc-feed-cache.json"
+        _sweep_feed_tmp(directory)
         state = _read_feed_cache(path)
         comments = state["comments"]
         full = (state["hours"] < hours or time.time() - state["full_at"] > FEED_FULL_REFRESH_S
