@@ -402,3 +402,12 @@ CSS += r"""
  }
 }
 """
+
+# Compact Find actions: shared entry-action green for SmartFind.
+CSS += r"""
+#dashboard #findPanel .find-source{padding:0;border:0;background:transparent;box-shadow:none;min-width:0}
+#dashboard #findPanel .find-source button{width:100%;min-height:44px;padding-inline:var(--sc-space-xs);white-space:normal;overflow-wrap:anywhere}
+#dashboard #findPanel .find-source p{overflow-wrap:anywhere}
+#dashboard #findPanel #smartFindHint{margin:var(--sc-space-xs) 0 var(--sc-space-sm);font-size:.8rem}
+#dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
+"""
