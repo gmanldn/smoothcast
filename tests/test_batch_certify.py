@@ -989,3 +989,61 @@ def test_pointer_ignores_superseded_entries_off_the_develop_line():
     hist = ["h0", "h1", "h2"]
     dec = bc.pointer_decision(ledger, hist, "h0", {"h1": [], "h2": []})
     assert dec.target == "h2" and dec.advance
+
+
+# ---------------------------------------------------------------- MAJOR-gate-only files (F4a)
+
+_MAJOR_SRC = "import pytest\npytestmark = [pytest.mark.e2e, pytest.mark.major_browser,\n    pytest.mark.skipif(not OPT_IN, reason='x')]\n"
+
+
+def test_major_only_membership_comes_from_the_marker_not_a_list():
+    assert bc.is_major_only(_MAJOR_SRC)
+    assert bc.is_major_only("@pytest.mark.major_browser\ndef test_x(): pass\n")
+    assert not bc.is_major_only("import pytest\n# major_browser mentioned in a comment only\n")
+    assert not bc.is_major_only("pytest.mark.skipif(os.environ.get('SMOOTHCAST_BROWSER_SMOKE'))\n")
+    assert not bc.is_major_only(None)
+
+
+def _major_ledger(tmp_path, tests):
+    ledger = tmp_path / "l.json"
+    ledger.write_text(json.dumps({"a" * 40: {"verdict": "deferred", "ts": 7, "issue": 3, "files": ["src/a.py"],
+                                              "tests": tests}}), encoding="utf-8")
+    return ledger
+
+
+def _major_run():
+    return _hosted(5, "t" * 40, [("tests.test_ok", "x", "passed")])
+
+
+def test_deferral_owing_only_major_browser_files_is_waived_with_an_explicit_reason(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_major_a.py", "tests/test_major_b.py"])
+    out = bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda s, p: True, is_major=lambda p: "major" in p, waiver_tip="d" * 40)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert out["a" * 40] == entry
+    assert entry["verdict"] == "certified" and entry["source"] == "major-gate-waiver"
+    assert "MAJOR" in entry["waiver"] and entry["waived"] == ["tests/test_major_a.py", "tests/test_major_b.py"]
+    assert entry["tip"] == "d" * 40 and entry["issue"] == 3 and entry["files"] == ["src/a.py"]
+
+
+def test_deferral_owing_any_other_file_stays_pending_even_with_major_files(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_major_a.py", "tests/test_pwa_playwright.py"])
+    bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda s, p: True, is_major=lambda p: "major" in p)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "deferred" and entry["tests"] == ["tests/test_major_a.py", "tests/test_pwa_playwright.py"]
+
+
+def test_hosted_pass_plus_only_major_remainder_is_waived(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_ok.py", "tests/test_major_a.py"])
+    bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda s, p: True, is_major=lambda p: "major" in p, waiver_tip="d" * 40)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "certified" and entry["waived"] == ["tests/test_major_a.py"]
+
+
+def test_no_waiver_without_the_marker_predicate(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_major_a.py"])
+    out = bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda s, p: True)
+    assert out == {} and json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
