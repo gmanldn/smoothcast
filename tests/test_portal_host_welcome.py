@@ -113,6 +113,7 @@ def test_join_copy_survives_room_renders_for_the_owner_only(owner):
     harness = (
         "const assert=require('node:assert/strict');\n"
         f"const HOST_CLIENT={'true' if owner else 'false'};\n"
+        "const window={};\n"
         "const el={pinRow:{hidden:false},pin:{required:true,value:''},loginHint:{textContent:''},"
         "joinTitle:{textContent:''},homeHeading:{textContent:''}};\n"
         "const $=id=>el[id],loginButton={textContent:''},document={activeElement:null};\n")
