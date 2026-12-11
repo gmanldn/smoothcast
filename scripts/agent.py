@@ -367,6 +367,21 @@ def gh(*args: str) -> object:
     return json.loads(out) if out.strip() else None
 
 
+_viewer_memo: list = []
+
+
+def viewer_login() -> str | None:
+    """The signed-in GitHub login, asked once per process; failures and empty answers are never remembered."""
+    if _viewer_memo:
+        return _viewer_memo[0]
+    who = gh("user")
+    login = who.get("login") if isinstance(who, dict) else None
+    if isinstance(login, str) and login:
+        _viewer_memo.append(login)
+        return login
+    return None
+
+
 def gh_cli(*args: str) -> subprocess.CompletedProcess:
     """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
     gh_tally.note(args)
@@ -1779,10 +1794,10 @@ def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: st
     if not getattr(a, "renewal", False):
         try:
             gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
-            login = gh("user")
-            if isinstance(login, dict) and login.get("login"):
+            login = viewer_login()
+            if login:
                 gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
-                   "-f", f"assignees[]={login['login']}")
+                   "-f", f"assignees[]={login}")
         except td.DigestError as exc:
             print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
     print(f"claimed #{a.number} as {me}; {phase} lease {ttl} min (heartbeat to extend). "
@@ -2123,11 +2138,11 @@ def release(number: int, note: str, as_agent: str | None = None) -> None:
         gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"])
         subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"],
                        capture_output=True)
-        me_login = gh("user")
-        if isinstance(me_login, dict) and me_login.get("login"):
+        me_login = viewer_login()
+        if me_login:
             gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees"])
             subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees",
-                            "-f", f"assignees[]={me_login['login']}"], capture_output=True)
+                            "-f", f"assignees[]={me_login}"], capture_output=True)
 
 
 def local_holders(number: int, me: str) -> list[str]:
