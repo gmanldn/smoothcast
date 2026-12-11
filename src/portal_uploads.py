@@ -702,7 +702,7 @@ class UploadManager:
                     candidate = self.root / f"{upload_id}{suffix}"
                     info = candidate.lstat()
                     if candidate.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size != size:
-                        raise ValueError("unsafe promoted upload")
+                        raise ValueError("unsafe promoted upload") from None
                     try:
                         record = self._media_catalogue().get(upload_id)
                     except (OSError, ValueError, sqlite3.Error):
