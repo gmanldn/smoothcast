@@ -1,12 +1,9 @@
 name: Develop regression gate
 
-# Lazy scheduling: do not block a coherent push; qualify only tested SHAs.
-# PATCH pushes keep the lightweight deployment verdict. Full qualification
-# runs ONLY through the half-hourly qualify-test caller; an unqualified
-# MINOR/MAJOR push remains red (deferred), never a lightweight green.
+# Qualification owns automatic regression scheduling and exact-SHA evidence.
+# Do not also enqueue this workflow on develop pushes: qualify-test calls it
+# with full=true for each admitted snapshot. Manual diagnostics remain available.
 on:
-  push:
-    branches: [develop]
   workflow_dispatch:
   # Reused by qualify-test.yml: promotion to test needs every lane to really run.
   workflow_call:
@@ -30,8 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Cheap every-push job: keeps the version-history guard always on and decides
-  # whether this push is a MINOR/MAJOR release that needs the full gate.
+  # Classify the pinned snapshot and retain cumulative version-history checks.
   classify:
     name: Classify release bump
     runs-on: ubuntu-24.04
