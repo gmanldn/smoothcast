@@ -199,3 +199,27 @@ def test_graph_does_not_commit_over_a_changed_host_setting(tab):
     assert page.evaluate("window.audioSaved") == []
     assert page.evaluate("document.getElementById('hostSetting-strip_bass').value") == "-2"
     page.wait_for_function("() => document.getElementById('audioSetting-strip_bass').value === '-2'")
+
+
+def test_compressor_console_uses_only_aligned_analysis_and_clears_missing_data(tab):
+    page = tab(1440, 1000, "dark")
+    assert page.locator("#audioDynGain").text_content() == "Unavailable"
+    assert page.locator("#audioDynNeedle").is_hidden()
+    page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
+      dynamics:{in_l:-36,in_r:-30,out_l:-24,out_r:-18,net_gain_db:12}})""")
+    page.wait_for_function("() => document.getElementById('audioDynGain').textContent === '+12.0 dB'")
+    angle = float(page.locator("#audioDynNeedle").get_attribute("transform").split("(")[1].split()[0])
+    assert angle == pytest.approx(32.4)
+    seen = page.evaluate("""() => ['InL','InR','OutL','OutR'].map(id =>
+      document.getElementById('audioDyn'+id).style.getPropertyValue('--level'))""")
+    assert [float(value.rstrip("%")) for value in seen] == [40, 50, 60, 70]
+    page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
+      dynamics:{in_l:-12,in_r:-9,out_l:-24,out_r:-18,net_gain_db:-8}})""")
+    page.wait_for_function("() => document.getElementById('audioDynGain').textContent === '-8.0 dB'")
+    assert float(page.locator("#audioDynNeedle").get_attribute("transform").split("(")[1].split()[0]) < 0
+    page.evaluate("renderLevels({l:-20,r:-20,peak_l:-10,peak_r:-10,clip:false,floor:-60})")
+    page.wait_for_function("() => document.getElementById('audioDynGain').textContent === 'Unavailable'")
+    assert page.locator("#audioDynNeedle").is_hidden()
+    assert page.evaluate("document.getElementById('audioDynInL').style.getPropertyValue('--level')") == "0%"
+    page.evaluate("renderLevels(null)")
+    assert page.locator("#audioDynNeedle").is_hidden()
