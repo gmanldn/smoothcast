@@ -1933,7 +1933,7 @@ def test_finish_retries_stale_pending_pr_without_releasing_on_conflict(monkeypat
 
 @pytest.mark.parametrize("stale", [False, True])
 @pytest.mark.parametrize("legacy_env", [None, "0", "1"])
-def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path, stale, legacy_env):
+def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path, stale, legacy_env, capsys):
     if legacy_env is None:
         monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
     else:
@@ -1975,7 +1975,10 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
         elif cmd == ("pr", "edit"):
             assert task["pending_pr"]["pr"] == 9
             labels.append(9)
-            state["labels"] = [{"name": agent.QUEUE_LABEL}]
+            # Model a successful transport acknowledgement with no durable
+            # label on the first stale-base attempt; recovery must retry.
+            if not stale or len(labels) > 1:
+                state["labels"] = [{"name": agent.QUEUE_LABEL}]
             return subprocess.CompletedProcess(args, 0, "", "")
         else:
             pytest.fail(f"unexpected GH call: {args}")
@@ -1988,8 +1991,16 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     assert agent.cmd_ship(args) == 7
     assert run(worker, "rev-parse", "HEAD") == source
     assert "PATCH = 51" in run(worker, "show", "HEAD:src/version.py")
+    output = capsys.readouterr().out
+    if stale:
+        assert "handoff not confirmed" in output
+        assert "handed to serial integration" not in output
+        assert task["pending_pr"]["pr"] == 9
+    else:
+        assert "handed to serial integration" in output
     assert agent.cmd_ship(agent.build_parser().parse_args(["ship"])) == 7
-    assert created == labels == [9]
+    assert "handed to serial integration" in capsys.readouterr().out
+    assert created == [9] and labels == ([9, 9] if stale else [9])
     # A distinct coordinator allocates the version and integrates the source.
     base = run(coordinator, "rev-parse", "HEAD")
     run(coordinator, "fetch", "-q", "origin", branch)

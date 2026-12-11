@@ -3260,6 +3260,26 @@ def resume_queued_shipment(task: dict) -> int:
                 label = gh_cli("pr", "edit", str(number), "--repo", REPO, "--add-label", QUEUE_LABEL)
                 if label.returncode:
                     return 7
+                # A successful edit acknowledgement is not queue membership.
+                # The coordinator may already advance the head; in that case
+                # preserve the receipt and let normal reconciliation prove it.
+                confirmed = queue_json("pr", "view", str(number), "--json",
+                                       "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                                       "isDraft,state,labels,autoMergeRequest")
+                if (not isinstance(confirmed, dict)
+                        or confirmed.get("number") != number
+                        or confirmed.get("headRefName") != branch
+                        or confirmed.get("headRefOid") != source
+                        or confirmed.get("baseRefName") != "develop"
+                        or confirmed.get("isCrossRepository") is not False
+                        or confirmed.get("isDraft") is not False
+                        or confirmed.get("state") != "OPEN"
+                        or "autoMergeRequest" not in confirmed
+                        or confirmed["autoMergeRequest"] is not None
+                        or QUEUE_LABEL not in {item.get("name") for item in confirmed.get("labels") or []
+                                               if isinstance(item, dict)}):
+                    print(f"PR #{number} handoff not confirmed; preserving receipt; rerun ship")
+                    return 7
             print(f"PR #{number} handed to serial integration; source {source[:12]}; rerun ship to reconcile")
             return 7
         if row.get("state") != "MERGED":
