@@ -367,7 +367,7 @@ CSS += r"""
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
   background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 74%,transparent),color-mix(in srgb,var(--entry-fill-end) 74%,transparent));
   color:var(--entry-text);border:2px solid var(--entry-outline);
-  border-radius:var(--sc-radius-md);font-weight:750;font-size:.9rem;
+  border-radius:var(--sc-radius-md);font-weight:750;font-size:.85rem;line-height:1.15;
   box-shadow:0 0 0 1px color-mix(in srgb,var(--entry-outline) 42%,transparent),
              0 0 10px color-mix(in srgb,var(--entry-outline) 45%,transparent);
   cursor:pointer;transition:none;
@@ -397,10 +397,10 @@ CSS += r"""
 CSS += r"""
 #dashboard #homePanel #playback #quickCastCard .actions > [data-entry-action]{
   box-sizing:border-box;min-height:44px;padding:0 var(--sc-space-xs);
-  font-size:.85rem;line-height:1.15;white-space:normal;text-wrap:balance;
+  white-space:normal;text-wrap:balance;
 }
 @media(max-width:480px){
- #dashboard #homePanel #playback #quickCastCard .actions > [data-entry-action]{font-size:.8rem;line-height:1.1}
+ #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){font-size:.8rem;line-height:1.1}
 }
 """
 
