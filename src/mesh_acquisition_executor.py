@@ -31,6 +31,16 @@ RESULT_TTL = 1800.0  # a verified copy nobody collected is dropped (ticket lasts
 REAP_EVERY = 30.0
 FINAL_ATTEMPTS = 3
 FINAL_RETRY_SECONDS = 1.0
+REMOVE_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.2)  # a sender that was just revoked releases its file within a chunk
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete *path*, retrying while a just-revoked sender still holds a file (Windows refuses to delete it)."""
+    for delay in (*REMOVE_DELAYS, None):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists() or delay is None:
+            return
+        time.sleep(delay)
 
 
 class RemoteExecutor:
@@ -158,7 +168,7 @@ class RemoteExecutor:
             result = self.results.pop(job, None)
             self.finished_at.pop(job, None)
         if result is not None:
-            shutil.rmtree(self.root / job, ignore_errors=True)
+            _remove_tree(self.root / job)
 
     def stop(self, job: str) -> None:
         if self.server is not None:
