@@ -199,3 +199,70 @@ def test_a_guest_stops_while_another_is_on_queue_which_keeps_its_rows_and_restar
             ben.assert_clean()
     finally:
         room.close()
+
+
+class StagedUpdate:
+    """The update runner's contract (``snapshot``/``apply``/``check``) for one staged candidate.
+    ``apply`` and ``check`` record the call: a pane detour must never start either."""
+
+    def __init__(self) -> None:
+        self.state = "available"
+        self.calls: list[str] = []
+
+    def snapshot(self) -> dict:
+        if self.state == "current":
+            return {"state": "current", "can_update": False, "message": "SmoothCast is up to date"}
+        return {"state": "available", "can_update": True, "restart_scope": "core",
+                "candidate_label": "9.9.9", "target_version": "9.9.9", "message": "Ready to install."}
+
+    def apply(self, confirmed: bool = False) -> dict:
+        self.calls.append("apply")
+        return {"ok": False, "message": "never from a detour"}
+
+    def check(self) -> None:
+        self.calls.append("check")
+
+
+def test_mesh_and_update_detour_during_playback_leaves_the_cast_and_queue_alone(monkeypatch):
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "load_config", lambda: {})  # never the real profile
+    songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
+    room = Room(songs)
+    room.app._cast_path(songs[0], 30.0)
+    updater = room.server.update_runner = StagedUpdate()
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1280, 900))
+            ben = Guest(browser, room, "Ben", (390, 844))
+            ben.open("queuePanel")
+            playing = ben.page.locator("#queue .queue-item").filter(has_text=shown(songs[0])).locator(
+                ".chip", has_text="Playing now")
+            playing.wait_for(timeout=10000)
+            button = ann.page.locator("#updateBtn")
+            button.filter(has_text="Update and restart page").wait_for(timeout=15000)
+            before = list(room.app.actions)
+
+            # Detour into Mesh while an update is staged: the header offer stays, nothing is applied.
+            ann.open("meshPanel")
+            ann.page.locator("#netLiveText").filter(has_text="Live").wait_for(timeout=10000)
+            button.filter(has_text="Update and restart page").wait_for()
+            assert button.is_enabled() and not updater.calls, updater.calls
+            assert room.app.now_playing == songs[0] and room.app.state == "PLAYING"
+            assert room.app.actions == before, room.app.actions
+
+            # The candidate is applied elsewhere: the header on the Mesh pane (and Ben's) follows.
+            updater.state = "current"
+            for guest in (ann, ben):
+                guest.page.locator("#updateBtn").filter(has_text="Up to date").wait_for(timeout=15000)
+
+            # Back on Home the cast, the Queue peer and Up Next are exactly as they were.
+            ann.open("homePanel")
+            ann.page.locator("#state").filter(has_text="Playing").wait_for(state="attached", timeout=8000)
+            ann.page.locator("#title").filter(has_text="song0.mp3").wait_for(state="attached", timeout=8000)
+            playing.wait_for()
+            assert room.app.queue == songs and room.app.now_playing == songs[0]
+            assert room.app.actions == before and not updater.calls
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
