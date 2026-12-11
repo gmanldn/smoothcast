@@ -232,3 +232,9 @@ def test_report_breaks_blocked_age_down_by_reason_separately_from_latency(monkey
     assert "  2 x queued; coordinator outcome not established: max 7 min" in out
     assert "  1 x not queued; review handoff: max 9 min" in out
     assert any(line.startswith("integration latency") and "max 40 min" in line for line in out)
+
+
+def test_main_prints_the_report_instead_of_nothing():
+    printed = []
+    assert q.main(lambda path: [], printed.append) == 0
+    assert printed and "integration queue: empty" in printed[0]

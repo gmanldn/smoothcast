@@ -272,3 +272,18 @@ def latency_lines(fetch, now: datetime, *, window: int = 100) -> list[str]:
 def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10) -> list[str]:
     """Bounded, read-only inventory; a local memo is evidence only for its exact head."""
     return _recovery_snapshot(fetch, now, path, max_pages=max_pages)[0]
+
+
+def _gh_api(path: str) -> object:
+    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=60, check=True)
+    return json.loads(out.stdout) if out.stdout.strip() else None
+
+
+def main(fetch=None, out=print) -> int:
+    """Standalone entry: print the same report fleet/board embed (it used to print nothing)."""
+    out("\n".join(report(fetch or _gh_api)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
