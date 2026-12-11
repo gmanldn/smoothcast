@@ -130,3 +130,27 @@ def test_failing_activity_store_does_not_break_the_bundle(tmp_path, monkeypatch)
     monkeypatch.setattr(install_store, "recent_activity", boom)
     out = db.write_default(tmp_path, tmp_path / "home", now=5)
     assert json.loads(out.read_text())["activity"] == []
+
+
+def test_recent_control_commands_ride_along_redacted_and_bounded(tmp_path):
+    import command_trace
+    with command_trace.scope("portal", "seek", command_id="/home/alice/x.mkv",
+                             client_id="guest token=SECRET1") as record:
+        command_trace.stage("receiver_failed", code=502)
+    out = db.write_bundle(tmp_path, tmp_path / "d.json")
+    rows = json.loads(out.read_text())["command_traces"]
+    assert len(rows) <= command_trace.MAX_EXPORT
+    row = next(r for r in rows if r["id"] == record.id)
+    assert (row["source"], row["action"], row["outcome"]) == ("portal", "seek", "failed")
+    assert row["started_at"] > 0 and row["stages"][-1]["stage"] == "completed"
+    assert "alice" not in out.read_text() and "SECRET1" not in out.read_text()
+
+
+def test_unavailable_command_ring_never_blocks_the_bundle(tmp_path, monkeypatch):
+    import command_trace
+
+    def broken():
+        raise RuntimeError("ring unavailable")
+
+    monkeypatch.setattr(command_trace, "recent", broken)
+    assert json.loads(db.write_bundle(tmp_path, tmp_path / "d.json").read_text())["command_traces"] == []
