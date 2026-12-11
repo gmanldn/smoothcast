@@ -28,6 +28,8 @@ def test_memory_and_cpu_pressure_shrink_the_pool_but_never_below_one():
     assert pb.default_slots(available_mib=pb.WORKER_MIB * 3 - 1, cpus=64) == 2
     assert pb.default_slots(available_mib=pb.WORKER_MIB * 3, cpus=64) == 3
     assert pb.default_slots(available_mib=10**6, cpus=3) == 1   # CPU pressure alone also caps
+    assert pb.default_slots(available_mib=10**6, cpus=4) == 1   # one heavy run per four CPUs (#5680)
+    assert pb.default_slots(available_mib=10**6, cpus=8) == 2
 
 
 def test_meminfo_is_read_and_unreadable_meminfo_falls_back_to_cpus(monkeypatch):
@@ -49,7 +51,7 @@ def test_meminfo_is_read_and_unreadable_meminfo_falls_back_to_cpus(monkeypatch):
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", broken_open)
-    assert pb.default_slots(cpus=8) == 4
+    assert pb.default_slots(cpus=8) == 2
 
 
 def test_permits_are_exclusive_and_bounded_wait(tmp_path):
@@ -333,6 +335,20 @@ def test_micro_slots_need_memory_above_the_heavy_reserve_and_have_no_floor(monke
     assert pb.micro_slots(available_mib=pb.MICRO_RESERVE_MIB + 2 * pb.MICRO_MIB, cpus=64) == 2
     assert pb.micro_slots(available_mib=10**6, cpus=64) == pb.MICRO_MAX
     assert pb.micro_slots(available_mib=10**6, cpus=1) == 1
+    assert pb.micro_slots(available_mib=10**6, cpus=4) == 2   # half the CPUs (#5680)
+
+
+def test_default_root_ignores_tmpdir_and_a_swapped_home(monkeypatch, tmp_path):
+    """Sessions with different TMPDIR or HOME must share one pool (#5680)."""
+    monkeypatch.delenv("SMOOTHCAST_PROCESS_BUDGET_DIR", raising=False)
+    first = pb.default_root()
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(pb.tempfile, "tempdir", None)
+    assert pb.default_root() == first
+    assert first.is_absolute() and tmp_path not in first.parents
+    monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path / "chosen"))
+    assert pb.default_root() == tmp_path / "chosen"
 
 
 def test_micro_lane_is_unavailable_without_proc_or_meminfo(monkeypatch):

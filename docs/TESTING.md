@@ -184,6 +184,10 @@ only; the symlink and foreign-user guards never touch real user files.
 
 ## Host test permits (#3271, #3444)
 
+- One pool per account: `~/.cache/smoothcast/process-budget` (real home, so `TMPDIR` or a swapped
+  `HOME` never forks it; only `SMOOTHCAST_PROCESS_BUDGET_DIR` moves it). Capacity: one heavy run per
+  four CPUs and micro runs on half the CPUs, so a 4-CPU host runs one large suite at a time (#5680).
+  Do not set `TMPDIR` for test runs; the plugin already moves test temp to disk.
 - A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
   `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
 - Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
