@@ -114,3 +114,71 @@ def test_native_cast_passive_observation_never_claims_receiver(profile, state):
             assert receiver._media_state == state
             assert receiver._content_id == FOREIGN_MEDIA
             assert receiver._current_time == (52.0 if active else 0.0)
+
+
+def test_native_cast_observes_external_session_without_taking_control():
+    with FakeCastReceiver(profile="chromecast-with-google-tv", advertise=False) as receiver:
+        observer_cast = pychromecast.get_chromecast_from_host(
+            (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "Observer"),
+            tries=1, retry_wait=.1, timeout=1,
+        )
+
+        def discover(*, callback, **_kwargs):
+            callback(observer_cast)
+            return SimpleNamespace(stop_discovery=lambda: None)
+
+        backend = PyChromecastBackend(discover=discover)
+        updates = []
+        unsubscribe = None
+        external_cast = None
+        try:
+            assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
+            observer_cast.wait(timeout=2)
+            unsubscribe = backend.subscribe("Observer", updates.append)
+            assert unsubscribe is not None
+            identifier = str(observer_cast.uuid)
+
+            external_cast = pychromecast.get_chromecast_from_host(
+                (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "External"),
+                tries=1, retry_wait=.1, timeout=1,
+            )
+            external_cast.wait(timeout=2)
+            external_cast.start_app("CC1AD845")
+            external_cast.media_controller.play_media(
+                FOREIGN_MEDIA, "video/mp4", title="External synthetic session",
+            )
+
+            assert wait_for(lambda: any(
+                status.get("app_id") == "CC1AD845"
+                and status.get("content_id") == FOREIGN_MEDIA
+                and status.get("player_state") == "PLAYING"
+                for status in updates
+            )), updates
+
+            # Refreshing through the live native connection remains observational.
+            before = len(receiver.calls)
+            backend._refresh_status(identifier)
+            assert wait_for(lambda: any(
+                namespace == NS_RECEIVER and data.get("type") == "GET_STATUS"
+                for namespace, data in receiver.calls[before:]
+            )), receiver.calls[before:]
+            with receiver._lock:
+                assert receiver._app_id == "CC1AD845"
+                assert receiver._media_state == "PLAYING"
+                assert receiver._content_id == FOREIGN_MEDIA
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+            backend.close()
+            if external_cast is not None:
+                external_cast.disconnect(timeout=1)
+
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            calls = list(receiver.calls)
+        observed = [(namespace, data.get("type")) for namespace, data in calls]
+        expected_changes = [
+            (NS_RECEIVER, "LAUNCH"),
+            (NS_MEDIA, "LOAD"),
+        ]
+        assert [call for call in observed if call not in READ_ONLY] == expected_changes
