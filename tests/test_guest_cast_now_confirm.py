@@ -213,7 +213,20 @@ def test_guest_is_asked_in_the_page_then_the_file_casts_even_when_native_dialogs
             # Nothing is sent, and the TV is untouched, until the guest answers.
             time.sleep(0.5)
             assert guest.created_uploads() == 0 and len(room.calls("LOAD")) == loads
-            seen: list[str] = []
+            # Observe each Live status mutation. Sampling through guest.live()
+            # after room.status() can miss short, valid progress updates when
+            # the fake receiver accepts a tiny upload quickly.
+            page.evaluate("""() => {
+              window.quickCastStatusHistory = [];
+              const playback = document.getElementById("playback");
+              window.quickCastStatusObserver = new MutationObserver(() => {
+                const text = document.getElementById("quickCastLive")?.textContent.trim();
+                const history = window.quickCastStatusHistory;
+                if (text && history[history.length - 1] !== text) history.push(text);
+              });
+              window.quickCastStatusObserver.observe(playback,
+                {childList:true, characterData:true, subtree:true});
+            }""")
             owners: set = set()  # sampled while it runs: a short clip can finish before a late look
             page.locator("#castConfirmYes").click()
 
@@ -222,15 +235,14 @@ def test_guest_is_asked_in_the_page_then_the_file_casts_even_when_native_dialogs
                 if state["status"] != "idle":
                     owners.add(state["owner"])
                 text = guest.live()
-                if text and (not seen or seen[-1] != text):
-                    seen.append(text)
                 return len(room.calls("LOAD")) > loads and "waiting for the TV" in text
 
-            assert _until(cast_started), (seen, room.failure())
+            assert _until(cast_started), (page.evaluate("window.quickCastStatusHistory"), room.failure())
+            seen = page.evaluate("window.quickCastStatusHistory")
             assert len(room.calls("LOAD")) == loads + 1
             assert page.evaluate("location.hash") in ("", "#homePanel")
             assert page.locator("#quickCastLive").is_visible() and page.locator("#uploadCastNow").is_visible()
-            assert all(text.startswith(f"Casting to {receiver} · ") for text in seen[1:]), seen
+            assert all(text.startswith(f"Casting to {receiver} · ") for text in seen), seen
             assert len(seen) >= 3, seen  # checking, sending, outcome: never a silent wait
             assert page.evaluate("window.nativeConfirms") == 0 and not guest.native_dialogs
             assert not page.locator("#uploadQueue").is_checked()  # never silently turned into Up Next
