@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 import portal_page_js
+import update_js_slice
 import runtime_staleness
 
 OLD, NEW = "a" * 40, "b" * 40
@@ -83,7 +84,7 @@ def test_update_route_publishes_runtime_status(monkeypatch):
 def test_header_shows_runtime_notice_above_install_status(runtime, expect, can_start):
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
-    block = js[start:js.index("\n})();", start) + len("\n})();")]
+    block = update_js_slice.with_rollover(js, js[start:js.index("\n})();", start) + len("\n})();")])
     payload = {"ok": True, "state": "current", "can_start": can_start,
                "home": {"state": "current", "headline": "Up to date", "tone": "ok",
                         "action": "check" if can_start else None},

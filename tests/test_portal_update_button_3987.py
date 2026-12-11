@@ -7,6 +7,7 @@ import pytest
 
 import portal_page_css
 import portal_page_js
+import update_js_slice
 import portal_update_runner
 
 
@@ -300,7 +301,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
 def _block():
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
-    return js[start:js.index("\n})();", start) + len("\n})();")]
+    return update_js_slice.with_rollover(js, js[start:js.index("\n})();", start) + len("\n})();")])
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
