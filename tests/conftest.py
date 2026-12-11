@@ -225,6 +225,18 @@ def _agent_feed_cache_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _agent_viewer_login_forgotten():
+    """The per-process signed-in login memo must not leak between tests (#5804)."""
+    agent = sys.modules.get("agent")
+    if agent is not None:
+        agent._viewer_memo.clear()
+    yield
+    agent = sys.modules.get("agent")
+    if agent is not None:
+        agent._viewer_memo.clear()
+
+
+@pytest.fixture(autouse=True)
 def _never_touch_real_runtime_dir():
     """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
     _real_runtime_hits.clear()
