@@ -430,10 +430,27 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
     def change(data: dict) -> dict:
         out = {}
         for sha, entry in data.items():
-            if isinstance(entry, dict) and entry.get("verdict") == "deferred":
+            if not isinstance(entry, dict):
+                continue
+            verdict = entry.get("verdict")
+            if verdict == "deferred":
                 new = drain_entry(sha, entry, runs, is_ancestor=is_ancestor, exists=exists, now=now)
-                if new is not None:
-                    out[sha] = new
+            elif verdict == "suspect" and entry.get("tests"):
+                # Same rule as a deferral, but all-or-nothing: any red or uncovered owed
+                # file keeps the suspect verdict (and its recorded failing ids) untouched.
+                owed = sorted({str(t).split("::")[0] for t in entry["tests"]})
+                new = drain_entry(sha, {**entry, "tests": owed}, runs, is_ancestor=is_ancestor,
+                                  exists=exists, now=now)
+                new = {**new, "was": "suspect"} if new and new["verdict"] == "certified" else None
+            elif verdict in ("suspect", "unverified"):
+                # No recorded owed list: reopen as a deferral that owes the whole suite
+                # (consume maps empty files to it). drain_entry never certifies an empty list.
+                new = {**{k: entry[k] for k in ("issue", "files", "ts") if k in entry},
+                       "verdict": "deferred", "tests": [], "reopened_from": verdict}
+            else:
+                new = None
+            if new is not None:
+                out[sha] = new
         return out
     if dry_run:
         return change(_load(ledger))
@@ -524,7 +541,8 @@ def fetch_hosted_runs(repo: str, cache: Path, limit: int = HOSTED_RUNS) -> list[
 
 def _reconcile_hosted_cli(args) -> int:
     ledger = ledger_path()
-    if not pending_deferrals(ledger):
+    if not any(isinstance(v, dict) and v.get("verdict") in ("deferred", "suspect", "unverified")
+               for v in _load(ledger).values()):
         print("no pending deferrals")
         return 0
     subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
@@ -604,7 +622,15 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     try:
         failing = runner(todo) if todo else []
     except Incomplete as exc:
-        out = {s: {**base, "verdict": "unverified", "reason": str(exc)[:200]} for s in commits}
+        # An incomplete run proves nothing and must not erase what a deferral still owes.
+        prior = _load(ledger)
+        out = {}
+        for s in commits:
+            old = prior.get(s)
+            if isinstance(old, dict) and old.get("verdict") == "deferred":
+                out[s] = {**old, "incomplete": {"tip": tip, "ts": now, "reason": str(exc)[:200]}}
+            else:
+                out[s] = {**base, "verdict": "unverified", "reason": str(exc)[:200]}
         _store(ledger, out)
         return out
     bad_files = {f.split("::")[0] for f in failing}

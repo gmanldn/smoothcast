@@ -835,3 +835,75 @@ def test_hosted_case_receipt_requires_complete_independent_collection_and_digest
     raw = b'{"version":1,"version":1}'
     assert rc.read_hosted_case_receipt(
         raw, receipt_sha256=hashlib.sha256(raw).hexdigest(), expected_cases={node}) is None
+
+
+# ---------------------------------------------------------------- suspect / unverified drain (#5639)
+
+def _put(ledger, entries):
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+
+
+def _reconcile(ledger, run, **kw):
+    return bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                               exists=lambda s, p: True, **kw)
+
+
+def test_incomplete_consume_keeps_the_owed_deferral(tmp_path):
+    repo = _repo(tmp_path)
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("c1", ["tests/test_a.py", "tests/test_b.py"], ledger, files=["src/a.py"],
+                       unverified=["tests/test_b.py"])
+
+    def runner(tests):
+        raise bc.Incomplete("timeout")
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="t", repo=repo, ledger=ledger,
+                     cache=rc.ResultCache(None), runner=runner)
+    entry = json.loads(ledger.read_text())["c1"]
+    assert entry["verdict"] == "deferred" and out["c1"]["verdict"] == "deferred"
+    assert entry["tests"] == ["tests/test_a.py", "tests/test_b.py"] and entry["files"] == ["src/a.py"]
+    assert entry["unverified"] == ["tests/test_b.py"] and "timeout" in entry["incomplete"]["reason"]
+
+
+def test_suspect_drains_only_when_every_owed_file_is_green_at_a_descendant(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put(ledger, {"a" * 40: {"verdict": "suspect", "ts": 5, "tip": "x",
+                             "tests": ["tests/test_a.py::test_one", "tests/test_a.py::test_two", "tests/test_b.py::t"]}})
+    run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed"), ("tests.test_b", "y", "passed")])
+    out = _reconcile(ledger, run)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert out["a" * 40] == entry
+    assert entry["verdict"] == "certified" and entry["source"] == "hosted" and entry["was"] == "suspect"
+    assert entry["tip"] == "t" * 40 and entry["runs"] == ["https://ci/5"]
+
+
+def test_suspect_stays_when_any_owed_file_is_red_or_uncovered(tmp_path):
+    for second in ("failed", "skipped"):
+        ledger = tmp_path / f"{second}.json"
+        before = {"a" * 40: {"verdict": "suspect", "ts": 5, "tests": ["tests/test_a.py::t", "tests/test_b.py::t"]}}
+        _put(ledger, before)
+        run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed"), ("tests.test_b", "y", second)])
+        assert _reconcile(ledger, run) == {}
+        assert json.loads(ledger.read_text()) == before
+
+
+def test_suspect_ignores_runs_that_do_not_descend_from_it(tmp_path):
+    ledger = tmp_path / "l.json"
+    before = {"b" * 40: {"verdict": "suspect", "ts": 5, "tests": ["tests/test_a.py::t"]}}
+    _put(ledger, before)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed")])
+    assert _reconcile(ledger, run) == {} and json.loads(ledger.read_text()) == before
+
+
+def test_unverified_entry_without_owed_list_is_reopened_not_left_permanent(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put(ledger, {"a" * 40: {"verdict": "unverified", "ts": 5, "tip": "x", "reason": "timeout: ..."},
+                  "c" * 40: {"verdict": "certified", "ts": 6, "tests": 3}})
+    run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed")])
+    _reconcile(ledger, run)
+    data = json.loads(ledger.read_text())
+    assert data["a" * 40]["verdict"] == "deferred" and data["a" * 40]["tests"] == []
+    assert data["a" * 40]["reopened_from"] == "unverified" and data["a" * 40]["ts"] == 5
+    assert data["c" * 40]["verdict"] == "certified"
+    # an empty owed list never self-certifies: a second pass leaves it deferred
+    assert _reconcile(ledger, run) == {}
+    assert json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
