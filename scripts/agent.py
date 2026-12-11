@@ -357,6 +357,8 @@ def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
 
 # ------------------------------------------------------------------- plumbing
 def gh(*args: str) -> object:
+    if _FEED_WRITE_FLAGS.intersection(args):
+        _feed_memo.clear()      # a write may change the claim feed: the next read must be fresh
     out = td._run_gh(["api", *args])
     return json.loads(out) if out.strip() else None
 
@@ -392,8 +394,17 @@ def git(*args: str, check: bool = True) -> str:
     return r.stdout
 
 
-def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
-    since = (utcnow() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+FEED_RECHECK_S = 600      # re-read this much recent history on every scan: it catches edits AND deletions
+FEED_OVERLAP_S = 120      # re-read slack before the newest cached update, for clock and ordering skew
+FEED_FULL_REFRESH_S = 1800  # a full read at least this often bounds any deletion the recheck window missed
+FEED_MEMO_S = 15          # same-process reuse; any write through gh() clears it
+_FEED_WRITE_FLAGS = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
+_feed_memo: dict = {}
+_feed_dir_cache: list = []
+
+
+def _fetch_feed(since: str, pages: int) -> list[dict]:
+    """Every comment updated since *since*; refuses a feed that fills *pages* full pages."""
     out: list[dict] = []
     for page in range(1, pages + 1):
         chunk = gh(f"repos/{ISSUE_REPO}/issues/comments?since={since}&per_page=100&page={page}&sort=created")
@@ -407,6 +418,145 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
     raise td.DigestError(
         f"global claim feed exceeded {100 * pages} recent comments; "
         "refusing an incomplete conflict check")
+
+
+def _feed_cache_dir() -> Path | None:
+    """Where the shared incremental feed cache lives; None disables it (SC_FEED_CACHE=off)."""
+    setting = os.environ.get("SC_FEED_CACHE", "")
+    if setting == "off":
+        return None
+    if setting:
+        return Path(setting)
+    if not _feed_dir_cache:
+        try:
+            _feed_dir_cache.append(ROOT / git("rev-parse", "--git-common-dir").strip())
+        except (OSError, subprocess.SubprocessError, SystemExit):
+            _feed_dir_cache.append(None)
+    return _feed_dir_cache[0]
+
+
+def _stamp(c: dict) -> str:
+    return str(c.get("updated_at") or c.get("created_at") or "")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _read_feed_cache(path: Path) -> dict:
+    """The cached feed, or an empty one when absent, unreadable or for another repo."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = data["comments"]
+        if (data["repo"] != ISSUE_REPO or not isinstance(rows, list)
+                or any(type(c) is not dict or type(c.get("id")) is not int for c in rows)):
+            raise ValueError("unusable cache")
+        return {"hours": float(data["hours"]), "full_at": float(data["full_at"]),
+                "comments": {c["id"]: c for c in rows}}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"hours": 0.0, "full_at": 0.0, "comments": {}}   # corrupt means a full read, never an empty feed
+
+
+def _write_feed_cache(path: Path, state: dict) -> None:
+    body = json.dumps({"repo": ISSUE_REPO, "hours": state["hours"], "full_at": state["full_at"],
+                       "comments": list(state["comments"].values())}, separators=(",", ":"))
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, path)       # atomic: a concurrent reader sees the old or the new file, never half
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _locked_feed_cache(directory: Path):
+    """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def lock():
+        try:
+            import fcntl
+            directory.mkdir(parents=True, exist_ok=True)
+            handle = open(directory / "sc-feed-cache.lock", "a+")
+        except (ImportError, OSError):
+            yield False
+            return
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        yield False
+                        return
+                    time.sleep(0.05)
+            yield True
+        finally:
+            handle.close()
+    return lock()
+
+
+def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
+    """Comments updated in the last *hours*, the same answer as a full read of the feed.
+
+    With the shared cache enabled this reads only what changed: every scan re-reads the last
+    FEED_RECHECK_S of history (or since the newest cached update, if older). A comment updated
+    in that range but absent from the read was deleted and is dropped, so a withdrawn
+    provisional claim never stays live; an edit is seen because ``since`` filters on
+    ``updated_at``. A full read happens when the cache is missing, corrupt, for another repo,
+    too narrow, or older than FEED_FULL_REFRESH_S. A feed that fills *pages* still raises.
+    """
+    directory = _feed_cache_dir()
+    if directory is None:
+        return _fetch_feed(_iso(utcnow() - timedelta(hours=hours)), pages)
+    memo = _feed_memo.get((hours, pages))
+    if memo is not None and time.monotonic() - memo[0] < FEED_MEMO_S:
+        return [dict(c) for c in memo[1]]
+    now = utcnow()
+    window_start = _iso(now - timedelta(hours=hours))
+    with _locked_feed_cache(directory) as locked:
+        if not locked:
+            return _fetch_feed(window_start, pages)       # no safe shared state: read it all
+        path = directory / "sc-feed-cache.json"
+        state = _read_feed_cache(path)
+        comments = state["comments"]
+        full = (state["hours"] < hours or time.time() - state["full_at"] > FEED_FULL_REFRESH_S
+                or time.time() < state["full_at"])
+        if full:
+            fetched = _fetch_feed(window_start, pages)
+            comments = {c["id"]: c for c in fetched if type(c.get("id")) is int}
+            state = {"hours": hours, "full_at": time.time(), "comments": comments}
+        else:
+            newest = max((_stamp(c) for c in comments.values()), default="")
+            horizon = _iso(now - timedelta(seconds=FEED_RECHECK_S))
+            if newest:
+                try:
+                    newest_cut = _iso(parse_time(newest) - timedelta(seconds=FEED_OVERLAP_S))
+                    horizon = min(horizon, newest_cut)
+                except (ValueError, TypeError):
+                    horizon = min(horizon, window_start)
+            horizon = max(horizon, window_start)
+            fetched = _fetch_feed(horizon, pages)
+            seen = {c["id"] for c in fetched if type(c.get("id")) is int}
+            for cid in [i for i, c in comments.items() if _stamp(c) > horizon and i not in seen]:
+                del comments[cid]            # updated inside the re-read range yet not returned: deleted
+            for c in fetched:
+                if type(c.get("id")) is int:
+                    old = comments.get(c["id"])
+                    if old is None or _stamp(c) >= _stamp(old):
+                        comments[c["id"]] = c    # the newer update wins
+        keep = _iso(now - timedelta(hours=state["hours"]))
+        state["comments"] = {i: c for i, c in comments.items() if _stamp(c) >= keep}
+        _write_feed_cache(path, state)
+    result = sorted((c for c in state["comments"].values() if _stamp(c) >= window_start),
+                    key=lambda c: (str(c.get("created_at") or ""), c["id"]))
+    _feed_memo[(hours, pages)] = (time.monotonic(), [dict(c) for c in result])
+    return result
 
 
 def issue_comments(number: int, max_pages: int = 10) -> list[dict]:
