@@ -1476,7 +1476,8 @@ def test_ship_pytest_checks_fail_fast_and_use_a_90s_cap(monkeypatch):
 
 def test_develop_log_reads_utf8_and_treats_absent_output_as_no_history(monkeypatch, tmp_path):
     """Windows can hand back stdout=None after a locale-codec decode failure: no history, no crash."""
-    import agent_dispatch
+    from types import SimpleNamespace
+    agent_dispatch = agent.agent_dispatch
     seen = {}
 
     def fake_run(cmd, **kwargs):
