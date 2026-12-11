@@ -2325,6 +2325,7 @@ for(const [id,action] of extraTransportControls){
 window.addEventListener("keydown",event=>{
   if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
   if(window.scLocalPreview?.active())return; // local preview must never trigger room shortcuts
+  if(event.target instanceof Element&&event.target.closest("#openLocal,#localPreview"))return; // nor keys typed in a local player (#5586)
   if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,video,audio,[contenteditable],[role=textbox],[role=slider]"))return;
   if($("shortcutsHelp").open)return;
   const key=event.key.length===1?event.key.toLowerCase():event.key;

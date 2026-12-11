@@ -441,6 +441,7 @@ py-modules = [
     "portal_mesh_panel",
     "portal_music_folder",
     "portal_network_panel",
+    "portal_open_local",
     "portal_page_css",
     "portal_page_finish_css",
     "portal_page_js",
