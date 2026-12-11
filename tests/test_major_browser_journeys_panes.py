@@ -22,7 +22,7 @@ def test_each_tab_shows_only_its_pane_and_does_not_drift():
         with chromium() as browser:
             page = Guest(browser, room, "Ann", (1280, 900)).page
             panes = page.evaluate("() => [...document.querySelectorAll('#dashboard > nav a')].map(a => a.getAttribute('href').slice(1))")
-            assert len(panes) == 9
+            assert len(panes) == 8
             for pane in panes:
                 page.locator(f'#dashboard > nav a[href="#{pane}"]').first.click()
                 page.wait_for_function(f"() => document.getElementById('dashboard').getAttribute('data-room-blade') === '{pane}'")
@@ -46,7 +46,7 @@ def test_every_pane_uses_the_same_available_workspace(width):
             panes = page.locator("#dashboard > nav a").evaluate_all(
                 "links => links.map(a => a.getAttribute('href').slice(1))")
             assert panes == ["homePanel", "queuePanel", "mediaPanel", "audioPanel", "peoplePanel",
-                             "findPanel", "meshPanel", "screensPanel", "advancedPanel"]
+                             "findPanel", "meshPanel", "advancedPanel"]
             dashboard = page.locator("#dashboard")
             main = page.locator("main").first
             # Default Live before navigation must share the same width.
@@ -79,7 +79,7 @@ def test_brand_glow_and_live_description_preserve_accessible_layout(width):
             page = guest.page
             page.emulate_media(color_scheme="dark", reduced_motion="reduce")
             links = page.locator("#dashboard > nav a")
-            expect(links).to_have_count(9)
+            expect(links).to_have_count(8)
             guest.open("homePanel")
             description = page.locator("#playback .np-description")
             expect(description).to_be_visible()

@@ -17,7 +17,7 @@ try:
 except ImportError:  # pragma: no cover - optional browser dependency
     sync_playwright = None
 
-PANES = ("queuePanel", "mediaPanel", "peoplePanel", "findPanel", "meshPanel", "screensPanel", "advancedPanel")
+PANES = ("queuePanel", "mediaPanel", "peoplePanel", "findPanel", "meshPanel", "advancedPanel")
 FRAME = "#dashboard>section:not(#homePanel)"
 
 

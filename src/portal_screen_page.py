@@ -441,7 +441,7 @@ _PANEL_HTML = r"""
 #screensList li[aria-busy="true"] button{cursor:wait}
 #screensList button[aria-disabled="true"]{opacity:.65}
 </style>
-<section id="screensPanel" hidden aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
+<section id="screensPanel" aria-labelledby="screensPanelHeading"><div class="row"><h2 id="screensPanelHeading" tabindex="-1">Screens</h2><span id="screensCount" class="muted"></span></div>
 <p>Any browser can be a screen or speaker for this room — no app, no account. Open <a href="/screen" target="_blank" rel="noopener">this room's screen page</a> on a TV, tablet or laptop and enter the House PIN only if one has been set. Tap Start screen once to allow sound.</p>
 <ul id="screensList"><li class="empty">No screens yet. Open the screen page on a TV, tablet or laptop to add one.</li></ul>
 <details class="help"><summary>How to use and control browser screens</summary><div class="help-body"><p><strong>Set up a screen:</strong> open the screen page on the device that will play sound or video, join with a name and the House PIN if required, then choose Start screen on that device.</p><p><strong>Choose from queue</strong> selects an item already in Up Next. <strong>Play</strong> starts it on that individual screen, not the main room TV. Pause, Resume and Stop affect only the named screen.</p><p>If a screen is not responding, controls remain unavailable until it reconnects. Add new media using the room's Find or Add files sections first.</p></div></details>
@@ -450,8 +450,6 @@ _PANEL_HTML = r"""
 (function(){
   const list=document.getElementById("screensList"),count=document.getElementById("screensCount"),msg=document.getElementById("screensMsg");
   if(!list)return;
-  const panel=document.getElementById("screensPanel"),dash=document.getElementById("dashboard");
-  setInterval(()=>{if(dash&&dash.hidden)panel.hidden=true},1000);
   let items=[],seq=0,queueOptionsKey="";const choice=Object.create(null);
   const pendingScreenCommands=new Map();
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
@@ -553,9 +551,6 @@ _PANEL_HTML = r"""
     markScreenPending(li,key);
   }
   window.scRenderScreens=function(s){
-    const homePanel=document.getElementById("homePanel");
-    if(homePanel&&panel.previousElementSibling!==homePanel)homePanel.after(panel);
-    panel.hidden=false;
     const screens=Array.isArray(s.screens)?s.screens:[];items=Array.isArray(s.queue)?s.queue:[];
     queueOptionsKey=JSON.stringify(items.map(q=>[q.id,q.title]));
     screenById.clear();for(const sc of screens)screenById.set(String(sc.id),sc);

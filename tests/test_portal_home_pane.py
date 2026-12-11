@@ -61,7 +61,7 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
     assert "homePanel" in page.ancestors["playback"]
     assert page.parent["queuePanel"] == "dashboard"
     assert "homePanel" not in page.ancestors["queuePanel"]
-    assert page.parent["screensPanel"] == "dashboard"
+    assert page.parent["screensPanel"] == "meshPanel"
     assert [(a.get("href"), label) for a, label, _ in room_nav_links(portal._page().decode("utf-8"))
             if a.get("href") == "#queuePanel"] == [("#queuePanel", "Queue")]
     assert page.tags["homeHeading"] == "h2"
@@ -203,12 +203,12 @@ def test_default_view_is_home_and_every_panel_is_a_blade():
     assert ("#dashboard:not([data-room-blade])>:not(nav):not(#errorDash)"
             ":not(#homePanel){display:none!important}") in html
     for panel in ("homePanel", "queuePanel", "peoplePanel",
-                  "screensPanel", "meshPanel", "findPanel",
+                  "meshPanel", "findPanel",
                   "advancedPanel"):
         assert f'#dashboard[data-room-blade="{panel}"]' in html
     assert ("#dashboard[data-room-blade]>#homePanel"
             ",#dashboard[data-room-blade]>#peoplePanel"
-            ",#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel"
+            ",#dashboard[data-room-blade]>#meshPanel"
             "{grid-column:1/-1}") in html
 
 
