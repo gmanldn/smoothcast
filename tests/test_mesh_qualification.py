@@ -140,12 +140,19 @@ def test_loopback_urgent_probe_survives_saturated_routine_timers(monkeypatch):
         assert routine.result(timeout=5) == (None, mesh_http.RETRYABLE_BUSY)
         assert not received
         assert peer_loop.timers_refused == 1
-        assert client_loop.timers_refused == 1
+        # Charged receipts use the independent completion lane first (#5737).
+        assert client_loop.timers_refused == 0
+        for loop in (client_loop, peer_loop):
+            assert loop.timing_diagnostics()["pending"]["normal"] == mesh_udp.MAX_PENDING_TIMERS
 
         client.request(address, b"ping\n{}", lambda *result: probe.set_result(result))
         assert probe.result(timeout=5) == (b"{}", None)
         assert received == [b"ping\n{}"]
-        assert peer_loop.timers_refused == client_loop.timers_refused == 1
+        assert peer_loop.timers_refused == 1
+        assert client_loop.timers_refused == 0
+        assert client.completion_refused == 0
+        for loop in (client_loop, peer_loop):
+            assert loop.timing_diagnostics()["pending"]["normal"] == mesh_udp.MAX_PENDING_TIMERS
 
 
 @pytest.mark.parametrize("bulk", [0, 3])
