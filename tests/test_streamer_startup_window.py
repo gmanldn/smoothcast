@@ -95,12 +95,29 @@ def test_cancelled_load_waits_for_exact_owned_status_only(monkeypatch, statuses,
     monkeypatch.setattr(streamer.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
 
     assert session.stop_owned_hls("TV", "http://host/owned.m3u8", settle=True) is expected
-    assert now[0] <= 2.0
+    assert now[0] <= streamer.CANCELLED_LOAD_SETTLE
     if expected:
         stop.assert_called_once_with("TV", "stop", timeout=2.0)
     else:
         stop.assert_not_called()
     assert info.call_count >= 2
+
+
+def test_cancelled_load_still_stops_when_the_receiver_status_is_slow(monkeypatch):
+    """A loaded host delays the receiver's media status past two seconds (#6200)."""
+    session = streamer.Session()
+    now = [0.0]
+    owned = {"player_state": "BUFFERING", "content_id": "http://host/owned.m3u8"}
+    info = mock.Mock(side_effect=lambda *a, **k: owned if now[0] >= 2.5 else None)
+    stop = mock.Mock(return_value=(True, ""))
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "command", stop)
+    monkeypatch.setattr(streamer.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(streamer.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
+
+    assert session.stop_owned_hls("TV", "http://host/owned.m3u8", settle=True) is True
+    stop.assert_called_once_with("TV", "stop", timeout=2.0)
+    assert streamer.CANCELLED_LOAD_SETTLE < 5.0  # inside the daemon's exit budget
 
 
 def test_stale_status_does_not_repeat_route_reset(monkeypatch):
