@@ -100,7 +100,7 @@ def test_report_filters_conflict_memo_against_one_current_pull_snapshot(monkeypa
     assert any("#8" in line and "head changed since last block" in line for line in out)
     assert any("#9" in line and "draft" in line for line in out)
     assert not any("#7" in line for line in out)
-    assert sum("/pulls?" in path for path in calls) == 1
+    assert sum("/pulls?state=open" in path for path in calls) == 1
 
 
 def test_report_does_not_claim_conflicts_when_open_pull_inventory_is_unavailable(monkeypatch, tmp_path):
@@ -193,3 +193,42 @@ def test_invalid_labelled_branches_are_visible_and_escalated(tmp_path):
     assert "INVESTIGATE" not in out[3] and "ESCALATE" not in out[3]
     assert "same source SHA" in out[1]
     assert "#4 " in out[4] and "queued" in out[4]
+
+
+def test_latency_percentiles_use_only_merged_integration_prs_and_one_bounded_read():
+    def done(mins, merged=True, labels=(q.LABEL,)):
+        r = row(mins + 10, labels=labels)
+        r["merged_at"] = (NOW - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ") if merged else None
+        return r
+    rows = [done(m) for m in range(1, 21)] + [done(999, merged=False), done(999, labels=("x",)), "junk"]
+    calls = []
+    out = q.latency_lines(lambda p: calls.append(p) or rows, NOW)
+    assert len(calls) == 1 and "state=closed" in calls[0] and "per_page=100" in calls[0]
+    assert out == ["integration latency (create to merge, last 20 integrated of 23 closed PRs): "
+                   "p50 10 min, p95 19 min, max 20 min"]
+    assert q.latency_lines(lambda _: [], NOW) == ["integration latency: no recent integrated PRs"]
+    assert q.latency_lines(lambda _: None, NOW) == ["integration latency: unavailable"]
+    assert "unavailable (RuntimeError)" in q.latency_lines(lambda _: (_ for _ in ()).throw(RuntimeError()), NOW)[0]
+
+
+def test_report_breaks_blocked_age_down_by_reason_separately_from_latency(monkeypatch, tmp_path):
+    def pr(n, age, *, draft=False, labels=(q.LABEL,)):
+        return {**row(age, n, labels=labels), "draft": draft,
+                "head": {"sha": "a" * 40, "ref": f"sc/issue-{n}-w", "repo": {"full_name": "gmanldn/smoothcast"}},
+                "base": {"ref": "develop"}}
+    open_rows = [pr(1, 5, draft=True), pr(2, 50, draft=True), pr(3, 7), pr(4, 3), pr(5, 9, labels=())]
+    merged = {**row(40, 6), "merged_at": NOW.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+    def fetch(path):
+        if "/issues?" in path:
+            return []
+        return [merged] if "state=closed" in path else open_rows
+
+    monkeypatch.setattr(q, "_memo_path", lambda: tmp_path / "none.json")
+    monkeypatch.setattr(q, "coordinator_reason", lambda: None)
+    out = q.report(fetch, NOW)
+    assert "blocked age by reason (open PRs, since creation):" in out
+    assert "  2 x draft; review blocker before admission: max 50 min" in out
+    assert "  2 x queued; coordinator outcome not established: max 7 min" in out
+    assert "  1 x not queued; review handoff: max 9 min" in out
+    assert any(l.startswith("integration latency") and "max 40 min" in l for l in out)
