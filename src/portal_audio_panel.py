@@ -87,7 +87,7 @@ STYLE = r"""<style>
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
-/* #6223: one console, using room tokens and existing live telemetry. */
+/* One console, using room tokens and existing live telemetry. */
 #audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(12rem,23%);grid-template-areas:"tone master" "voice master" "timing timing" "language language" "more more";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel .audio-grid,#audioPanel #audioShaping:not([hidden]){display:contents}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border-color:var(--entry-outline);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
