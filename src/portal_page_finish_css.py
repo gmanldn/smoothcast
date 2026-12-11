@@ -365,7 +365,7 @@ CSS += r"""
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
   display:inline-flex;align-items:center;justify-content:center;min-height:44px;
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 92%,transparent),color-mix(in srgb,var(--entry-fill-end) 92%,transparent));
+  background:linear-gradient(180deg,color-mix(in srgb,var(--entry-fill) 74%,transparent),color-mix(in srgb,var(--entry-fill-end) 74%,transparent));
   color:var(--entry-text);border:2px solid var(--entry-outline);
   border-radius:var(--sc-radius-md);font-weight:750;font-size:.9rem;
   box-shadow:0 0 0 1px color-mix(in srgb,var(--entry-outline) 42%,transparent),
@@ -384,7 +384,7 @@ CSS += r"""
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]){
   box-shadow:none;opacity:.55;cursor:default;filter:none;
 }
-@media(prefers-contrast:more),(forced-colors:active){
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]){
     background:var(--entry-fill);box-shadow:none;
   }
@@ -395,11 +395,12 @@ CSS += r"""
 # Compact desktop entry row (#5924): keep the owner-approved invitation style
 # while reducing label wrapping and maintaining 44px interactive targets.
 CSS += r"""
-@media(min-width:761px) and (max-width:1100px){
- #dashboard #homePanel #playback #quickCastCard .actions > :is([data-entry-action],#identifyExternal){
-   padding:var(--sc-space-xs) var(--sc-space-xs);
-   font-size:.85rem;line-height:1.2;min-height:44px;
- }
+#dashboard #homePanel #playback #quickCastCard .actions > [data-entry-action]{
+  box-sizing:border-box;min-height:44px;padding:0 var(--sc-space-xs);
+  font-size:.85rem;line-height:1.15;white-space:normal;text-wrap:balance;
+}
+@media(max-width:480px){
+ #dashboard #homePanel #playback #quickCastCard .actions > [data-entry-action]{font-size:.8rem;line-height:1.1}
 }
 """
 
@@ -413,11 +414,11 @@ CSS += r"""
 """
 
 
-# Live room identity: exact navigation outline, snapped to measured button edges.
+# Live room identity: borderless room name, snapped to measured button edges.
 CSS += r"""
 #dashboard #homePanel>.room-heading{margin:2px 0 0;align-items:center;gap:var(--sc-space-sm)}
 #dashboard #roomIdentityBox{
-  position:relative;display:flex;flex:0 0 auto;align-items:baseline;flex-wrap:nowrap;
+  position:relative;display:flex;flex:0 0 auto;align-items:center;flex-wrap:nowrap;
   gap:var(--sc-space-sm);box-sizing:border-box;max-width:100%;min-width:0;min-height:44px;
   padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
@@ -425,6 +426,9 @@ CSS += r"""
 /* The room name itself carries the highlight: bold letters with a soft green glow, no box. */
 #dashboard #homePanel #homeHeading{margin:0;min-width:0;font-size:clamp(1.3rem,2.8vw,1.75rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;
   color:var(--text);text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
+/* Keep screen-reader heading focus on join/navigation without painting a box around static text.
+   The interactive rename link retains its own visible keyboard focus indicator. */
+#dashboard #homePanel #homeHeading:focus{outline:none}
 #dashboard #roomRenameLink{position:absolute;inset:0;display:block;border-radius:inherit;cursor:pointer;text-decoration:none}
 #dashboard #roomRenameLink[hidden]{display:none}
 #dashboard #roomRenameLink:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
