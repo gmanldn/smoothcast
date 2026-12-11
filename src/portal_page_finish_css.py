@@ -376,6 +376,8 @@ CSS += r"""
   filter:brightness(1.04);border-color:var(--entry-outline);
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active{transform:none}
+/* Explicitly preserve hidden host-only entry controls despite inline-flex styling. */
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden]{display:none}
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible{
   outline:3px solid var(--focus);outline-offset:2px;
 }
