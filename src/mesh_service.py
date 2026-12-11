@@ -542,8 +542,8 @@ class MeshService:
         for listener in list(getattr(self, "primary_listeners", [])):
             try:
                 listener(change)
-            except Exception:  # noqa: BLE001 - a bad listener must not stop the others; counted
-                self.errors += 1
+            except Exception as exc:  # noqa: BLE001 - report the failure but continue listeners
+                self._on_error(exc)
         writer = self._cache_writer
         if writer is not None and change.new:
             writer.submit(primary=change.new)
