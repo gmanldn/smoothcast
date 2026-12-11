@@ -91,14 +91,14 @@ def _verified_sha256(path: Path, *, size: int | None = None, generation: str | N
 
 def _discard_unpublished(directory: Path) -> None:
     """Retry transient sharing failures on the worker, never under the cache lock."""
-    for delay in (.025, .05, None):
+    for delay in (.025, .05, .1, .2, .4, .8, None):
         try:
             shutil.rmtree(directory)
             return
         except OSError as exc:
             if isinstance(exc, FileNotFoundError) and not directory.exists():
                 return
-            if isinstance(exc, PermissionError) and delay is not None:
+            if delay is not None:       # Windows scanners and handles clear within a second or so
                 time.sleep(delay)
                 continue
             break
