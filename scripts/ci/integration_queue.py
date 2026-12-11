@@ -608,9 +608,6 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
     started = _stage_elapsed(number, candidate, "prepare", started, "prepared")
-    # Trusted, advisory audit of the actual candidate, before publication.
-    # The existing lease, source and hosted-identity fences remain authoritative.
-    review_handoff.report(number, base, candidate)
     if candidate != head:
         if inspect(number)["headRefOid"] != head:
             raise Refused("PR head changed before publication; preserve branch")
@@ -638,7 +635,34 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if visible_head != candidate:
         raise Refused("PR head changed before merge; preserve branch")
     started = _stage_elapsed(number, candidate, "publication", started, "visible")
-    verdict = await_identity(candidate, wait, while_waiting)
+
+    review_attempted = False
+
+    def review_candidate():
+        """Run the bounded advisory scan once, without making it a gate."""
+        nonlocal review_attempted
+        if review_attempted:
+            return
+        review_attempted = True
+        try:
+            review_handoff.report(number, base, candidate)
+        except Exception as exc:  # noqa: BLE001 - review findings and failures are advisory
+            print(f"PR #{number}: Granite review {base[:12]}..{candidate[:12]} "
+                  f"INCOMPLETE ({type(exc).__name__})", flush=True)
+
+    def waiting_work():
+        try:
+            if while_waiting is not None:
+                while_waiting()
+        finally:
+            # Use the existing hosted-check wait for this independent advisory
+            # scan; its deadline still starts before any waiting work.
+            review_candidate()
+
+    verdict = await_identity(candidate, wait, waiting_work)
+    # Terminal or zero-budget observations skip the wait callback. Keep the
+    # audit before any merge/refusal while preserving its once-per-attempt run.
+    review_candidate()
     started = _stage_elapsed(number, candidate, "identity", started, verdict)
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")
