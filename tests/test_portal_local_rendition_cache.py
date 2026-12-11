@@ -147,15 +147,18 @@ def test_failed_work_requires_explicit_retry(tmp_path):
 
 def test_close_cancels_inflight_conversion_without_publication(tmp_path):
     args = source(tmp_path, "one.avi", b"original")
-    started, cancelled = threading.Event(), threading.Event()
+    started, partial_output_ready = threading.Event(), threading.Event()
 
     def prepare(path, root, *a, **kw):
         started.set()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if kw["cancelled"]():
-                cancelled.set()
-                return output(root)
+                partial = output(root)
+                # close() is asynchronous; signal after the partial output
+                # exists so the cleanup assertion cannot race a late write.
+                partial_output_ready.set()
+                return partial
             time.sleep(.01)
         pytest.fail("worker did not receive cancellation")
 
@@ -164,7 +167,7 @@ def test_close_cancels_inflight_conversion_without_publication(tmp_path):
         assert cache.request(*args) == "pending"
         assert started.wait(5)
         cache.close()
-        assert cancelled.wait(5)
+        assert partial_output_ready.wait(5)
         deadline = time.monotonic() + 5
         while list((tmp_path / "cache").iterdir()) and time.monotonic() < deadline:
             time.sleep(.01)
