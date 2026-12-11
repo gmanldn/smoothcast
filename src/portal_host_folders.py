@@ -15,8 +15,8 @@ from pathlib import Path
 
 import library_folders
 import paths
-from portal_repoint import Repoint as _Repoint
 import subtitle_search
+from portal_repoint import Repoint as _Repoint
 
 MAX_ENTRIES = 300
 MAX_PATH = 1024

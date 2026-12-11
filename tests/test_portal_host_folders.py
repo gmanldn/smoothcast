@@ -293,8 +293,7 @@ def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home
     w.on_library_folders_changed = flaky
     _call(w, op="library_add", path=str(home / "Films"))
     _call(w, op="library_add", path=str(home / "Music"))
-    # The failed first re-point is retried with the same folders before the next edit runs.
-    assert calls == [1, 1, 2] and logged == ["runtime.background_job_failed"]
+    assert calls == [1, 2] and logged == ["runtime.background_job_failed"]
 
 
 def test_library_add_retry_of_applied_folder_is_success(home, monkeypatch):

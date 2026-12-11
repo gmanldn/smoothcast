@@ -697,6 +697,33 @@ def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
     assert "mypy" in [name for name, _ in agent.plan_checks(["src/cast_host.py"], {})]
 
 
+def test_ship_mypy_checks_only_changed_gated_files_with_a_shared_cache(monkeypatch, tmp_path):
+    """#5794: a cold per-worktree whole-scope mypy overran the ship budget every time."""
+    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/a.py", "src/b.py", "src/c.py"})
+    monkeypatch.setenv("SMOOTHCAST_MYPY_CACHE_DIR", str(tmp_path / "shared"))
+    (agent.ROOT / "src").mkdir(exist_ok=True)
+    cmd = dict(agent.plan_checks(["src/a.py", "src/other.py", "README.md"], {}))["mypy"]
+    assert cmd[0] == "mypy" and cmd[cmd.index("--cache-dir") + 1] == str(tmp_path / "shared")
+    assert cmd[cmd.index("--cache-dir") + 2:] == ["src/a.py"]  # not b.py, c.py or the whole table
+
+
+def test_mypy_cache_is_keyed_by_python_and_mypy_version(monkeypatch, tmp_path):
+    monkeypatch.delenv("SMOOTHCAST_MYPY_CACHE_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(agent, "_mypy_version", lambda: "1.0")
+    one = agent.mypy_cache_dir()
+    monkeypatch.setattr(agent, "_mypy_version", lambda: "2.0")
+    two = agent.mypy_cache_dir()
+    assert one != two and one.startswith(str(tmp_path)) and "mypy-1.0" in one
+    assert f"py{sys.version_info[0]}.{sys.version_info[1]}" in one
+
+
+def test_mypy_overrun_is_reported_loudly_and_owed_by_name():
+    note = agent.mypy_owed_note(["mypy", "--cache-dir", "/c", "src/a.py", "src/b.py"])
+    assert "UNVERIFIED" in note and "src/a.py" in note and "src/b.py" in note
+    assert "batch certification" in note and "/c" not in note
+
+
 def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeypatch):
     check, reason = agent.run_headless_check(["smoothcast-does-not-exist-584"])
     assert check is None and "unavailable" in reason
@@ -1472,3 +1499,18 @@ def test_ship_pytest_checks_fail_fast_and_use_a_90s_cap(monkeypatch):
     monkeypatch.setattr(agent, "_run_once", lambda cmd, timeout: seen.append(timeout) or (None, "x"))
     agent.run_headless_check(["pytest", "-q"])
     assert seen == [90]
+
+
+def test_develop_log_reads_utf8_and_treats_absent_output_as_no_history(monkeypatch, tmp_path):
+    """Windows can hand back stdout=None after a locale-codec decode failure: no history, no crash."""
+    from types import SimpleNamespace
+    agent_dispatch = agent.agent_dispatch
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=None)
+
+    monkeypatch.setattr(agent_dispatch.subprocess, "run", fake_run)
+    assert agent_dispatch.develop_log(tmp_path) == ({}, {})
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"

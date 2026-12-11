@@ -21,12 +21,13 @@ def test_portable_job_is_bounded_without_skipping_py310_or_py313():
     assert "verify-identity.txt" in job
     assert "GITHUB_RUN_ATTEMPT" in job
     assert "overwrite: true" in job
-    assert "python-version: ['3.10', '3.13']" in job
+    assert "python-version: ${{ fromJSON(inputs.skip_native_suite && '[\"3.10\"]' || " \
+           "'[\"3.10\", \"3.13\"]') }}" in job
     assert "python -m pytest -q tests" in job
     # xdist runs the whole suite in parallel; keep both matrix legs and coverage
     # while removing the serial wall-clock bottleneck.
     assert "pytest-xdist>=3,<4" in job
-    assert job.count("-n auto") == 2
+    assert job.count("-n logical") == 2
     assert "SMOOTHCAST_TEST_CONTEXT" in source
     assert "python -m compileall -q src scripts setup tests" in job
     assert "--ignore" not in job and "-k " not in job

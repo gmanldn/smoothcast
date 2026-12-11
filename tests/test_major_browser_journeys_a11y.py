@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 TRACKS = [f"/private/a11y-journey/track{i}.mp3" for i in range(3)]
-PANELS = ("homePanel", "queuePanel", "findPanel", "mediaPanel", "peoplePanel",
+PANELS = ("homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "peoplePanel",
           "screensPanel", "meshPanel", "advancedPanel")
 # Shrink-only exemptions: control id -> reason. A stale entry fails.
 REACH_EXEMPT: dict[str, str] = {}

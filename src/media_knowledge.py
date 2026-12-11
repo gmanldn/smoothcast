@@ -18,6 +18,7 @@ import time
 import threading
 
 import cache_privacy
+from sqlite_observe import metrics as db_metrics
 
 TTL = 30 * 86400
 LIMIT = 10_000
@@ -95,6 +96,13 @@ class MediaKnowledge:
             raise
         return db
 
+    def _read_connect(self):
+        """Open existing knowledge without creating files or executing schema DDL."""
+        if self.path.is_symlink():
+            raise ValueError("metadata database must not be a symlink")
+        return sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro",
+                               uri=True, timeout=0.15)
+
     def statistics(self):
         """Local aggregate counters; no titles, IDs or playback history."""
         with self._lock:
@@ -126,29 +134,34 @@ class MediaKnowledge:
     def get(self, key):
         if not isinstance(key, str) or len(key) > 2048:
             return None
-        with self._lock:
+        with db_metrics.operation("knowledge_get", self._lock):
             now = self.clock()
             cached = self._hot.get(key)
             if cached is not None:
                 seconds, observed, loaded = cached
                 if 0 <= now - observed < TTL and 0 <= now - loaded < HOT_TTL:
                     self._hot.move_to_end(key)
+                    db_metrics.cache_result("ram_hit")
                     self._counts["ram_hits"] += 1
                     return seconds
                 self._hot.pop(key, None)
             try:
                 if self.path.is_file():
-                    with closing(self._connect()) as db:
+                    with closing(self._read_connect()) as db:
                         row = db.execute(
                             "SELECT seconds, observed_at FROM estimates_v1 "
                             "WHERE identity=? AND schema=? AND provenance='provider'",
                             (key, SCHEMA)).fetchone()
                     if row and valid(row[0]) and 0 <= now - row[1] < TTL:
                         self._remember(key, row[0], row[1], now)
+                        db_metrics.cache_result("disk_hit")
                         self._counts["disk_hits"] += 1
                         return float(row[0])
             except (sqlite3.Error, OSError, ValueError, TypeError):
-                pass
+                db_metrics.cache_result("error")
+                self._counts["misses"] += 1
+                return None
+            db_metrics.cache_result("miss")
             self._counts["misses"] += 1
             return None
 
@@ -224,7 +237,7 @@ class MediaKnowledge:
             return None
         now = self.clock()
         try:
-            with closing(self._connect()) as db:
+            with closing(self._read_connect()) as db:
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}
                 candidates = set()
@@ -242,7 +255,7 @@ class MediaKnowledge:
                 estimates = db.execute(
                     "SELECT identity, seconds FROM estimates_v1 WHERE " + where
                     + " AND schema=? AND provenance='provider' AND observed_at>? AND observed_at<=? LIMIT 65",
-                    (*args, SCHEMA, now - TTL, now)).fetchall()
+                    (*args, SCHEMA, now - TTL, now)).fetchall() if "estimates_v1" in tables else []
                 if len(estimates) > 64:
                     return None
                 for key, seconds in estimates:
@@ -315,7 +328,7 @@ class MediaKnowledge:
         if not isinstance(identity, str) or not self.path.is_file():
             return []
         try:
-            with closing(self._connect()) as db:
+            with closing(self._read_connect()) as db:
                 rows = db.execute(
                     "SELECT facts, observed_at FROM receiver_facts_v1 WHERE identity=? "
                     "ORDER BY observed_at DESC LIMIT 8", (identity,)).fetchall()

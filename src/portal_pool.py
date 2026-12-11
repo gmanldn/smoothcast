@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import mesh_upload_cache
 import network_conditions
 import portal_uploads
 import share_ledger
@@ -61,6 +62,15 @@ def note_finished(server, upload_id: object, *, complete: bool) -> None:
         (ledger.note_complete if complete else ledger.note_stopped)(upload_id)
     except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
         pass
+
+
+def _stored_path(server, entry: dict) -> Path | None:
+    try:
+        _name, suffix, _audio = portal_uploads._safe_name(entry["name"])
+    except portal_uploads.UploadError:
+        return None
+    path = Path(server.uploads.root) / f"{entry['upload_id']}{suffix}"
+    return path if path.is_file() else None
 
 
 def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
@@ -251,14 +261,17 @@ def post(handler, body: dict) -> None:
         if entry["state"] == "receiving":
             return handler._error(409, "This file is still arriving. Try again after the transfer finishes.")
         try:
+            stored = _stored_path(server, entry)
+            key = mesh_upload_cache.key_of(stored) if stored is not None else None
             server.uploads.remove_room_media(entry["upload_id"], entry["name"])
+            mesh_upload_cache.forget(server, key)  # the cached mesh copy goes with it
             ledger.remove(item_id)
         except portal_uploads.UploadError as exc:
             return handler._exception_error(exc)
         except OSError:
             return handler._error(507, "Could not save the room removal. Retry shortly.")
         return handler._send(200, {"ok": True, "message": "Removed from the room's Media pane."})
-    if entry is None or entry["state"] != "complete":
+    if entry is None or entry["state"] != "complete" or _stored_path(server, entry) is None:
         return handler._error(404, "That file is not available to play.")
     try:
         _name, suffix, _audio = portal_uploads._safe_name(entry["name"])

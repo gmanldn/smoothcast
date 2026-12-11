@@ -19,6 +19,18 @@ def test_over_range_sample_is_infinite_not_dropped():
     assert s.percentile("startup", 99) == float("inf")
 
 
+def test_summary_reports_an_overflow_percentile_as_json_safe_above_ms():
+    # An overflow percentile is inf, and json.dumps writes that as the invalid
+    # token Infinity, which a browser JSON.parse rejects. The diagnose bundle
+    # carries this summary, so name the bound instead of lying about the value.
+    s = L.Stats()
+    s.record("startup", 99999)
+    summary = s.summary()["startup"]
+    assert summary["p99"] == {"above_ms": L.BOUNDS_MS[-1]}
+    text = json.dumps(summary)
+    assert "Infinity" not in text and json.loads(text) == summary
+
+
 def test_bad_names_and_values_are_refused_and_metrics_bounded():
     s = L.Stats()
     for bad in [("", 1), ("Bad Name", 1), ("a" * 60, 1), ("ok", -1), ("ok", float("nan")), ("ok", True), ("ok", "5"), (None, 1)]:

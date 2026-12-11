@@ -331,12 +331,26 @@ The holder releases its lease on exit and a crashed holder is replaced after
 expiry. The lease is advisory across the merge API; global safety still depends
 on strict server-side freshness checks and the exact-head fence.
 
-The worker is resource-aware: it runs at `nice 10`, skips a sweep (and backs off)
-while available memory is under 768 MiB, load per CPU is above 1.5 or the temp
-disk has under 1 GiB free. It also rechecks pressure between individual tickets
-and stops the batch if the host becomes constrained. It polls every 5 s while PRs are queued,
+The worker is resource-aware: it runs at `nice 10`, initially skips a sweep (and backs off)
+while available memory is under 768 MiB or load per CPU is above 3.0. CPU-only
+stand-down is capped at 60 seconds; memory stand-down at 120 seconds. A calm
+interval of 60 seconds re-arms these caps, not an empty queue. The temporary
+disk gate (under 1 GiB free) is never overridden. Pressure is rechecked between
+tickets; the bounded memory/CPU override is logged, not a guarantee of safe memory headroom. It polls every 5 s while PRs are queued,
 backing off to 60 s with jitter when idle. It only moves Git objects and calls
 `gh`; it never runs candidate code.
+For #5743, the coordinator emits `integration-stage` lines with PR number, full
+candidate SHA, stage (`prepare`, `publication`, `identity`, `merge`), monotonic
+elapsed milliseconds and observed outcome. Durations are per attempt, not whole
+PR lifetime: preparation includes admission, Git refresh and candidate build;
+publication includes candidate visibility readback; identity includes remote
+polling, advisory test-impact/Granite reviews and wait work; merge includes
+eligibility retries and confirmation. Pending attempts must not be added as
+independent completed PRs. The identity duration is not the hosted job execution
+duration; correlate with GitHub event/runner logs for that breakdown. Exceptions
+can leave the last stage unreported.
+No extra network queries or merge authority are introduced by these lines.
+
 The worker never checks out or executes candidate code. It merges source
 trees using Git objects, drops only an exactly verified generated allocation
 tail, preserves original source ancestry, generates the next PATCH from the

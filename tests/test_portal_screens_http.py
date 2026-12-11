@@ -993,7 +993,9 @@ def test_prepared_local_rendition_http_end_to_end(rig, tmp_path):
         assert status == 202
         time.sleep(.01)
     assert status == 200 and doc["mime"] == "video/mp4"
-    assert set(doc) == {"ok", "generation", "rendition", "mime"}
+    assert set(doc) == {"ok", "generation", "rendition", "mime", "delivery"}
+    # The default profile really re-encodes, and the route says only that (#5153).
+    assert doc["delivery"]["chip"] == "Transcode" and doc["delivery"]["reason"]
     assert doc["generation"] == generation
     stream = url + "&generation=" + generation + "&rendition=" + doc["rendition"]
     assert rig.request("GET", stream)[0] == 401

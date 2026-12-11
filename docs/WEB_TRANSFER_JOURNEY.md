@@ -76,6 +76,15 @@ later, vote and remove as distinct labelled actions; the server resolves
 conflicts and reports acceptance. Do not interpret command acknowledgement as
 receiver-confirmed playback.
 
+Re-adding a library result that is already queued or playing is not reported
+as a second add (#4459). `queue_add_key` answers 202 with "Already in Up Next."
+or "Already playing." plus `duplicate: {id, playing}`; the Find row then offers
+**Jump there** to the existing row. Identity is the resolved file behind the
+result's content key, never its filename. One file is one Up Next row, so
+**Add anyway** is offered only for a playing title that has no row: that add
+is held back solely for a caller that sent `warn_duplicate: true`, and the
+retry omits it. Every other caller, Play next and uploads add as before.
+
 ## Verification
 
 Run the compact headless browser contract:

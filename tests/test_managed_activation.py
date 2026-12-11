@@ -262,6 +262,41 @@ def test_live_lease_blocks_second_activator_but_expiry_allows_takeover(root):
     assert ma.acknowledge(root, txn2, B, clock=clock) == "acked"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX lock")
+def test_two_takers_of_an_expired_lease_never_both_win(root, monkeypatch):
+    """#5570: taker A judges the lease expired, then taker B completes a takeover before A
+    acts. A must not rename B's fresh live lease away and install its own."""
+    hook = lambda _point: None  # noqa: E731
+    ma._take_lease(root, "dead", 0.0, 10.0, hook)           # expired at now=100
+    outcome, real, injected, rivals = {}, ma._lease_live, [], []
+
+    def take(name):
+        try:
+            ma._take_lease(root, name, 100.0, 60.0, hook)
+            outcome[name] = "won"
+        except ma.ActivationError:
+            outcome[name] = "refused"
+
+    def interleaved(path, now):
+        verdict = real(path, now)
+        if not injected and threading.current_thread() is threading.main_thread():
+            injected.append(1)
+            rival = threading.Thread(target=take, args=("rival",))
+            rivals.append(rival)
+            rival.start()
+            rival.join(0.5)          # unfixed: the rival finishes its whole takeover here
+        return verdict
+
+    monkeypatch.setattr(ma, "_lease_live", interleaved)
+    take("first")
+    for rival in rivals:
+        rival.join(5)
+        assert not rival.is_alive(), "rival lease taker did not finish"
+    assert sorted(outcome.values()) == ["refused", "won"], outcome
+    winner = [n for n, v in outcome.items() if v == "won"][0]
+    assert json.loads((root / ma.LEASE).read_text())["txn"] == winner
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX ownership model")
 def test_lease_for_another_user_fails_closed(root):
     clock = Clock()
@@ -701,3 +736,41 @@ def test_equivalent_activation_expired_lease_never_switches(tmp_path):
                     clock=clock, ack_seconds=60)
     assert ma.read_active(install) == before
     assert ma.pending_transaction(install) is None
+
+
+# ---- #5660: a launch during a switch or rollback sees one verified generation, never waits ---
+
+def _launch_view(root):
+    """What a launch does on this path: pass the install-idle check (the updater's lock never
+    delays it, #5569), then resolve the active generation and verify it."""
+    import install_location
+    install_location.wait_install_idle(root, allow_update=True, timeout=0.5)
+    active = ma.read_active(root)
+    ma.verify_release(root, active["current"])
+    return active["current"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX flock model")
+def test_launch_during_switch_and_rollback_sees_one_verified_generation(root):
+    import install_location
+    clock, seen = Clock(), []
+
+    def launch_at(point):
+        result = {}
+        thread = threading.Thread(target=lambda: result.setdefault("commit", _launch_view(root)))
+        thread.start()
+        thread.join(5)
+        assert not thread.is_alive(), f"launch hung at {point}"
+        seen.append((point, result["commit"]))
+
+    settle_into_a(root, clock)
+    with install_location.update_lock(root):                     # the updater holds its lock throughout
+        txn = ma.activate(root, B, probe=ok, clock=clock, hook=launch_at)
+        launch_at("switched")
+        ma.rollback(root, txn, hook=launch_at)
+        launch_at("rolled_back")
+    commits = [commit for _point, commit in seen]
+    assert set(commits) <= {A, B}, seen                          # never a partial or third generation
+    assert commits[0] == A and (("after_switch", B) in seen or ("switched", B) in seen), seen
+    assert dict(seen)["rolled_back"] == A
+    assert any(point.startswith("active.json") for point, _c in seen)   # read while active.json was being replaced

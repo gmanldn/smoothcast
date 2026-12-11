@@ -50,6 +50,13 @@ def _clones_act_as_private_worktrees(request, monkeypatch):
         monkeypatch.setattr(agent, "primary_checkout_refusal", lambda: "")
 
 
+@pytest.fixture(autouse=True)
+def local_ship_tests(monkeypatch):
+    """This file exercises ship's local test-run path (selection, attribution, deferral on a
+    permit wait). Since #5669 that path is opt-in; the central default has its own file."""
+    monkeypatch.setenv("SC_SHIP_LOCAL_TESTS", "1")
+
+
 def run(cwd: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(cwd), *args], text=True).strip()
 
@@ -155,6 +162,10 @@ def queue_pr(monkeypatch, remote, task):
             assert receipt["queued"] is True
             assert run(remote, "rev-parse", f"refs/heads/{branch}") == source
             state.update(creates=state["creates"] + 1, source=source)
+            # The label is applied atomically by create; the edit stays a fallback.
+            if "--label" in args and args[args.index("--label") + 1] == agent.QUEUE_LABEL:
+                state["labels"] += 1
+                state["label_on_create"] = True
             return subprocess.CompletedProcess(args, 0, "https://example.invalid/pull/9", "")
         elif cmd == ("pr", "view"):
             payload = {"number": 9, "headRefName": branch, "headRefOid": state["source"],
@@ -166,6 +177,7 @@ def queue_pr(monkeypatch, remote, task):
         elif cmd == ("pr", "edit"):
             assert agent.private_task()["pending_pr"]["pr"] == 9
             state["labels"] += 1
+            state["edits"] = state.get("edits", 0) + 1
             return subprocess.CompletedProcess(args, 0, "", "")
         else:
             pytest.fail(f"unexpected queue operation: {args}")
@@ -604,6 +616,23 @@ def test_claim_freshness_rejects_rival_and_reclaims_expired(monkeypatch):
     monkeypatch.setattr(agent, "cmd_claim", lambda args: reclaimed.append(args.number) or 0)
     assert agent.ensure_live_task_claim(task) is True
     assert reclaimed == [584]
+
+
+def test_queue_pr_is_created_with_label_and_needs_no_edit(monkeypatch, tmp_path):
+    remote, first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **kw: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    state = queue_pr(monkeypatch, remote, task)
+    commit(worker, "native_result.txt", "finished\n")
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    agent.cmd_ship(args)
+    assert state["creates"] == 1
+    assert state.get("label_on_create") is True
+    assert state.get("edits", 0) == 0
 
 
 def test_legacy_assign_patch_flag_does_not_allocate(monkeypatch, tmp_path):
@@ -2537,3 +2566,79 @@ def test_snapshot_closure_does_not_close_after_attempt_changes(monkeypatch, caps
     assert ("claim", 584) in calls and ("release", 584) in calls
     assert not any(c[0] in ("record", "close") for c in calls)
     assert "closure evidence changed" in capsys.readouterr().out
+
+
+# -- #5669: by default ship leaves suites to central certification --------------------------
+def _ship_rig(monkeypatch, tmp_path, guards):
+    monkeypatch.delenv("SC_SHIP_LOCAL_TESTS", raising=False)   # the central default, not this file's opt-in
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    integrate = github_pr(monkeypatch, worker, remote)
+    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
+    for guard in guards:
+        commit(worker, guard, "def test_guard():\n    assert True\n")
+    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
+    run(worker, "push", "-q", "origin", "develop")
+    deferred, ran = [], []
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified",
+                        lambda files, changed, issue=None: deferred.append((list(files), issue)) or "0123456789ab")
+    monkeypatch.setattr(agent.ship_impact, "extra_tests", lambda changed, chosen: ([], ""))
+    monkeypatch.setattr(agent.ship_impact, "reuse", lambda selected: ([], list(selected), ""))
+    monkeypatch.setattr(agent.ship_impact, "record_passes", lambda files: 0)
+    monkeypatch.setattr(agent, "tests_for", lambda changed, tests: ["tests/test_feature.py"])
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())   # the fixture repository has no pyproject.toml
+    outcome = {"code": 0, "out": ""}
+
+    def check(cmd, timeout=180):
+        ran.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, outcome["code"], stdout=outcome["out"], stderr=""), ""
+
+    monkeypatch.setattr(agent, "run_headless_check", check)
+    queue_pr(monkeypatch, remote, task)
+    return worker, task, integrate, deferred, ran, outcome
+
+
+def test_ship_runs_guards_only_and_reports_the_suites_as_owed(monkeypatch, tmp_path, capsys):
+    guards = ["tests/test_guard_a.py", "tests/test_guard_b.py"]
+    worker, task, integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 1\n")
+    assert agent.cmd_ship(args) == 7      # queued for the coordinator, as every shipment is
+    out = capsys.readouterr().out
+    assert deferred == [(["tests/test_feature.py"], task["issue"])]
+    assert "1 file(s) left to central certification (ledger id 0123456789ab); not run here" in out
+    suites = [cmd for cmd in ran if "pytest" in cmd]      # compile and ruff also name changed files
+    tested = [arg for cmd in suites for arg in cmd if arg.startswith("tests/")]
+    assert sorted(set(tested)) == guards, "only the static guards ran locally"
+    verification = task["pending_pr"]["verification"]
+    assert "pytest (1 files) (UNVERIFIED; central certification, ledger id 0123456789ab)" in verification
+
+
+def test_a_newly_red_guard_still_blocks_the_ship(monkeypatch, tmp_path):
+    guards = ["tests/test_guard_a.py"]
+    worker, _task, _integrate, _deferred, _ran, outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    outcome.update(code=1, out="FAILED tests/test_guard_a.py::test_guard\n")
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 2\n")
+    assert agent.cmd_ship(args) == 1
+
+
+def test_opting_in_runs_the_selected_suites_locally_as_before(monkeypatch, tmp_path, capsys):
+    guards = ["tests/test_guard_a.py"]
+    worker, task, _integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    monkeypatch.setenv("SC_SHIP_LOCAL_TESTS", "1")
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 3\n")
+    assert agent.cmd_ship(args) == 7
+    assert deferred == []
+    assert any("pytest" in cmd and "tests/test_feature.py" in cmd for cmd in ran)
+    assert "central certification" not in capsys.readouterr().out
+    assert "central certification" not in task["pending_pr"]["verification"]

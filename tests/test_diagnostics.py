@@ -200,3 +200,74 @@ def test_tail_bounds_unbounded_iterables_and_survives_bad_sources():
     assert diagnostics._tail(endless(), 3) == ["line 999997", "line 999998", "line 999999"]
     assert diagnostics._tail(12345, 5) == []
     assert diagnostics._tail(["", "  ", "a"], 5) == ["a"]
+
+
+def test_sqlite_storage_reports_real_pages_without_mutating_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "private # % catalogue.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA auto_vacuum=NONE")
+        db.execute("PRAGMA user_version=7")
+        db.execute("CREATE TABLE media (title TEXT)")
+        db.executemany("INSERT INTO media VALUES (?)", [("PRIVATE-MEDIA-" + "x" * 4000,)] * 30)
+        db.execute("DELETE FROM media")
+    db.close()
+    before = path.read_bytes()
+    names = sorted(p.name for p in tmp_path.iterdir())
+    result = diagnostics.sqlite_storage(path)
+    assert result["status"] == "available"
+    assert result["main_bytes"] == len(before)
+    assert result["schema_version"] == 7
+    assert result["journal_mode"] == "delete"
+    assert result["free_pages"] > 0
+    assert result["free_bytes"] == result["free_pages"] * result["page_size"]
+    assert result["wal_bytes"] == 0
+    assert "PRIVATE" not in json.dumps(result)
+    assert str(tmp_path) not in json.dumps(result)
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == names
+
+
+def test_sqlite_storage_missing_busy_and_corrupt_are_not_zero(tmp_path):
+    import sqlite3
+
+    missing = tmp_path / "absent.sqlite3"
+    result = diagnostics.sqlite_storage(missing)
+    assert result["status"] == "missing"
+    assert result["page_count"] is None
+    assert not missing.exists()
+    damaged = tmp_path / "damaged.sqlite3"
+    damaged.write_bytes(b"not a database" * 100)
+    result = diagnostics.sqlite_storage(damaged)
+    assert result["status"] == "corrupt"
+    assert result["page_count"] is None
+    assert damaged.read_bytes() == b"not a database" * 100
+    busy = tmp_path / "busy.sqlite3"
+    db = sqlite3.connect(busy)
+    try:
+        db.execute("CREATE TABLE media (title TEXT)")
+        db.commit()
+        db.execute("BEGIN EXCLUSIVE")
+        result = diagnostics.sqlite_storage(busy)
+        assert result["status"] == "busy"
+        assert result["free_pages"] is None
+    finally:
+        db.close()
+
+
+def test_sqlite_inventory_is_fixed_and_integrated_into_bundle(tmp_path, monkeypatch):
+    import sqlite3
+    import paths
+
+    monkeypatch.setattr(paths, "legacy_cache_dir", lambda home=None: tmp_path / "cache")
+    monkeypatch.setattr(paths, "data_dir", lambda home=None: tmp_path / "data")
+    with mock.patch.object(diagnostics, "tool_version", return_value=""):
+        result = diagnostics.collect(home=tmp_path)["sqlite"]
+    assert result["runtime_version"] == sqlite3.sqlite_version
+    assert set(result["capabilities"]) == {"fts5", "trigram"}
+    assert set(result["databases"]) == {"library", "replicas", "media_knowledge"}
+    assert all(row["status"] == "missing" for row in result["databases"].values())
+    assert not (tmp_path / "cache").exists()
+    assert not (tmp_path / "data").exists()
+    assert str(tmp_path) not in json.dumps(result)

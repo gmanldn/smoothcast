@@ -9,6 +9,7 @@ every reply and event stays inside the slice-1 wire contract.
 from __future__ import annotations
 
 import itertools
+import os
 import random
 import sys
 from pathlib import Path
@@ -635,7 +636,8 @@ def test_state_events_are_journalled_in_order_and_samples_are_not(tmp_path):
     assert [m["event"] for m in lines] == ["loaded", "finished", "ended"]
     assert [m["seq"] for m in lines] == sorted(m["seq"] for m in lines)
     assert all(m["data"]["session"] == sid for m in lines)
-    assert (path.stat().st_mode & 0o777) == 0o600
+    if sys.platform != "win32":                      # Windows has no POSIX permission bits
+        assert (path.stat().st_mode & 0o777) == 0o600
 
 
 def test_the_journal_rotates_once_and_stays_bounded(tmp_path):
@@ -806,3 +808,46 @@ def test_random_command_storms_keep_every_invariant(seed):
     assert seqs == sorted(set(seqs))
     for message in rig.agent.ring:
         proto.parse_event(proto.decode(proto.encode(message)))
+
+
+def test_the_journal_appends_where_os_has_no_o_cloexec(tmp_path, monkeypatch):
+    """Windows' os module has no O_CLOEXEC (and needs O_BINARY): the flag is optional, not required."""
+    monkeypatch.delattr(cast_agent.os, "O_CLOEXEC", raising=False)
+    path = tmp_path / "j"
+    journal = cast_agent.Journal(path)
+    journal.append(b"one\n")
+    journal.append(b"two\n")
+    assert path.read_bytes() == b"one\ntwo\n" and journal.errors == 0
+
+
+def test_journal_completes_short_writes_without_tearing_the_record(tmp_path, monkeypatch):
+    # #5666: a write that returns a short count must be continued until the whole record lands.
+    path = tmp_path / "j"
+    real = os.write
+    monkeypatch.setattr(cast_agent.os, "write", lambda fd, data: real(fd, bytes(data)[:3]))
+    journal = cast_agent.Journal(path)
+    journal.append(b'{"a":1}\n')
+    journal.append(b'{"b":2}\n')
+    assert path.read_bytes() == b'{"a":1}\n{"b":2}\n' and journal.errors == 0
+
+
+def test_journal_full_disk_mid_record_leaves_no_partial_line(tmp_path, monkeypatch):
+    # Fault injection: the disk fills after a partial write. The torn bytes are removed so the
+    # next record is not glued onto them; the failure is counted and playback is not stopped.
+    path = tmp_path / "j"
+    journal = cast_agent.Journal(path)
+    journal.append(b'{"a":1}\n')
+    real, calls = os.write, []
+
+    def flaky(fd, data):
+        calls.append(1)
+        if len(calls) == 1:
+            return real(fd, bytes(data)[:4])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cast_agent.os, "write", flaky)
+    journal.append(b'{"b":2}\n')
+    assert journal.errors == 1
+    monkeypatch.setattr(cast_agent.os, "write", real)
+    journal.append(b'{"c":3}\n')
+    assert path.read_bytes() == b'{"a":1}\n{"c":3}\n'

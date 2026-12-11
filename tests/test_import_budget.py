@@ -171,3 +171,14 @@ def test_cache_first_does_not_load_house_fetch_until_a_candidate(tmp_path):
     result = subprocess.run([sys.executable, "-c", script, str(tmp_path)],
                             cwd=ROOT / "src", capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_daemon_entry_does_not_load_asyncio_until_the_media_key_thread(tmp_path):
+    """asyncio is only needed once the MPRIS bus thread runs (#5590)."""
+    script = ("import sys\n"
+              "import sc_core_daemon, mpris_service\n"
+              "assert 'asyncio' not in sys.modules, 'asyncio loaded at daemon import'\n"
+              "assert hasattr(mpris_service.DbusFastBus, '_run')\n")
+    result = subprocess.run([sys.executable, "-B", "-c", script], cwd=ROOT / "src",
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

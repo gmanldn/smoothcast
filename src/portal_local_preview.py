@@ -39,6 +39,8 @@ CSS = """
 #localPreviewVideo:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto}
 
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
+#localPreviewPath{flex:0 0 auto;padding:2px 8px;border:1px solid var(--sc-border,#364454);border-radius:999px;font-size:.8rem;font-weight:650;white-space:nowrap}
+#localPreviewPath[hidden]{display:none}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
 #dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
@@ -46,9 +48,10 @@ CSS = """
 #dashboard #homePanel #playback #localPreview .local-preview-bar{gap:var(--sc-space-xs);align-items:center}
 #dashboard #homePanel #playback #localPreview .local-preview-bar button{width:auto;min-height:44px}
 #dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm);gap:var(--sc-space-xs)}
+#dashboard #homePanel #playback .np-timeline[hidden]{display:none}
 #dashboard #homePanel #playback #progress{height:6px;margin:var(--sc-space-xs) 0}
 #dashboard #homePanel #playback .np-description{padding:var(--sc-space-sm);gap:2px}
-#dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.65rem);line-height:1.18}
+#dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.5rem);line-height:1.18}
 #dashboard #homePanel #playback .np-description p{margin-block:2px}
 #dashboard #homePanel #playback .np-description #nowFilename{font-size:.7rem}
 @media(min-width:768px){
@@ -73,6 +76,7 @@ HTML = """
 <button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
 <button id="localPreviewDevice" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
 <button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
+<span id="localPreviewPath" role="note" hidden></span>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
 </div>
 <div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
@@ -331,15 +335,48 @@ function chooseAudio(value){
   void prepareLocal(nativeGeneration||preparedGeneration,position,index,true);
 }
 audioPick.addEventListener("change",()=>chooseAudio(audioPick.value));
+// The room timeline (Start / Position / End, seek) describes the TV or speaker.
+// While a file plays in this window and nothing is casting it describes nothing,
+// and the video's own controls already scrub: hide it rather than show dashes (#5599).
+let roomBusy=false;
+function syncRoomTimeline(){
+  const timeline=document.querySelector?.("#playback .np-timeline");
+  const own=running&&!roomBusy;
+  if(timeline&&timeline.hidden!==own)timeline.hidden=own;
+}
 function clear(){
   endDialogue();epoch++;if(request)request.abort();request=null;
   wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
   audioChoice=null;playingAudio=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
+  pathPending=null;showPath(null);
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
-  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
+  video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();syncRoomTimeline();
   if(was)changed();
 }
+// Delivery path chip (#5153): what this device actually plays, never a plan.
+const pathChip=document.getElementById("localPreviewPath");
+const PATH_REASONS={Direct:"This device plays the original file as it is.",
+  Preparing:"A compatible copy is being prepared for this device.",
+  Unknown:"How this is reaching this device is not known."};
+let pathPending=null;
+function showPath(chip,reason=""){
+  const text=chip||"",why=chip?reason||PATH_REASONS[chip]||"":"";
+  pathChip.hidden=!chip;
+  if(pathChip.textContent!==text)pathChip.textContent=text;
+  pathChip.title=why;
+  if(chip)pathChip.setAttribute("aria-label","Delivery to this device: "+chip+(why?". "+why:""));
+  else pathChip.removeAttribute("aria-label");
+}
+// Only a prepared copy is described by the server; anything else is Unknown.
+function servedPath(d){
+  const chip=d&&["Remux","Transcode"].includes(d.chip)?d.chip:"Unknown";
+  return [chip,chip!=="Unknown"&&typeof d.reason==="string"?d.reason.slice(0,160):""];
+}
+// Shown only once this device has really loaded the media it was given.
+video.addEventListener("loadedmetadata",()=>{
+  if(localReady()&&video.readyState>=1)showPath(...(nativeGeneration?["Direct"]:pathPending||["Unknown"]));
+});
 function select(s){
   if(!s)return null;
   const chosen=playlist.find(x=>x.id===chosenLocal);
@@ -402,6 +439,7 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
     nativeGeneration=null;metadataReady=false;
     if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
     video.hidden=true;syncControls();
+    showPath("Preparing");
   }
   const base="/api/media/"+selected.id+"?preview=1";
   const pick=chosen===null?"":"&audio="+chosen;
@@ -426,7 +464,9 @@ async function prepareLocal(generation,position,audio=null,switchTrack=false){
         if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
           throw new Error("Invalid prepared media response.");
         // The server echoes the soundtrack this rendition carries; it is now what plays.
-        nativeGeneration=null;
+        nativeGeneration=null;pathPending=servedPath(data.delivery);
+        // The source is replaced now, so the previous claim is withdrawn until this copy loads.
+        showPath("Preparing");
         audioChoice=chosen===null?(data.audio??null):Number.isInteger(data.audio)?data.audio:chosen;
         playingAudio=audioChoice;
         await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition+pick,position,token);
@@ -454,7 +494,7 @@ async function begin(){
   if(!source||!session||running)return;
   removed=false;preparedAttempted=false;nativeGeneration=null;wantsPlayback=true;metadataReady=false;
   const selected=source,token=++epoch,controller=new AbortController();
-  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();changed();
+  request=controller;running=true;play.hidden=true;stop.hidden=false;syncControls();syncRoomTimeline();changed();
   note("Opening local preview…");
   const url="/api/media/"+selected.id+"?preview=1";
   try{
@@ -573,9 +613,11 @@ window.scLocalPreview={
     // Mount below the room timeline before any local playback starts.
     const timeline=document.querySelector?.("#playback .np-timeline");
     if(timeline&&root.previousElementSibling!==timeline)timeline.after(root);
+    roomBusy=!!(s&&(s.active||s.preparing));
     const changedSession=session!==credential;
     if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
+    syncRoomTimeline();
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
       if(current){source={...source,title:current.title};root.hidden=false;if(device)device.disabled=false;syncControls();return}
@@ -588,7 +630,7 @@ window.scLocalPreview={
     play.disabled=!source;if(device)device.disabled=!source;syncControls();
     if(removed)note("Local playback stopped: the current item was removed from the room queue.");
   },
-  reset(){clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
+  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;note("")},
   active(){return running}
 };
 })();

@@ -41,22 +41,30 @@ class Repoint:
     def _abandon(self, error: BaseException) -> None:
         with self._lock:
             self._pending, self._running = None, False
-        error_log.log(f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
+        error_log.log(error_log.site_tag("library_repoint_abandoned")
+                      + f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
 
     def _drain(self) -> None:
-        tries = {}
+        job = None
+        retries = 0
         while True:
             with self._lock:
-                job, self._pending = self._pending, None
+                if self._pending is not None:
+                    job, self._pending = self._pending, None
+                    retries = 0
                 if job is None:
                     self._running = False
                     return
             try:
                 job[0](job[1])
-            except Exception:  # noqa: BLE001 - re-point failure is logged; the saved folders stay
-                error_log.log("Library indexer re-point failed after a folder change",
-                              exc_info=True, code="runtime.background_job_failed")
-                tries[id(job)] = tries.get(id(job), 0) + 1
-                with self._lock:  # bounded retry; a newer edit wins
-                    if self._pending is None and tries[id(job)] <= self.RETRIES:
-                        self._pending = job
+            except Exception:  # noqa: BLE001 - retry transient failures; latest edit wins
+                retries += 1
+                with self._lock:
+                    superseded = self._pending is not None
+                if not superseded and retries <= self.RETRIES:
+                    continue
+                if not superseded:
+                    error_log.log(error_log.site_tag("library_repoint")
+                                  + "Library indexer re-point failed after a folder change",
+                                  exc_info=True, code="runtime.background_job_failed")
+            job = None

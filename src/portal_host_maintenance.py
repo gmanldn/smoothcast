@@ -519,6 +519,8 @@ function addDesktopShortcuts(){
   window.addEventListener("keydown",event=>{
     if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
     if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
+    // Keys pressed inside a local player belong to that player, never to the room's TV (#5586).
+    if(event.target instanceof Element&&event.target.closest("#openLocal,#localPreview"))return;
     if(document.querySelector("dialog[open]"))return;
     const key=event.key.length===1?event.key.toLowerCase():event.key,shift=event.shiftKey;
     let handled=true;

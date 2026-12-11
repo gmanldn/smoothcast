@@ -52,3 +52,11 @@ def log_backend_failure(message: str, *, exc_info: bool = False) -> None:
         error_log.log(message, exc_info=exc_info, code="cast.backend_failure")
     except OSError:
         pass
+
+
+def __getattr__(name: str):
+    # Backend-only helper, resolved on first access so the CLI import path stays free of cast_* modules.
+    if name == "stop_media":
+        from cast_stop_verdict import stop_media
+        return stop_media
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

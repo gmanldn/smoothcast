@@ -42,6 +42,23 @@ def classify_error(exc: OSError) -> str:
     return "io_error"
 
 
+def is_sqlite_corruption(exc: BaseException) -> bool:
+    """Positive corruption evidence only; never mistake admission/I/O for damage.
+
+    Python 3.10 lacks sqlite_errorcode. Recognise only SQLite's precise legacy
+    corruption messages there. Result codes (including extended codes) take
+    precedence when present. The caller decides whether its domain is rebuildable.
+    """
+    import sqlite3
+
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xff in (11, 26)  # SQLITE_CORRUPT, SQLITE_NOTADB
+    return str(exc).lower() in ("database disk image is malformed", "file is not a database")
+
+
 QUARANTINED: list[str] = []  # names of corrupt records set aside this run (#701)
 FUTURE_SET_ASIDE: list[str] = []  # names of newer-schema records set aside this run (#701)
 
@@ -142,6 +159,21 @@ def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
         raise
     if durable:
         _fsync_dir(target.parent)
+    return target
+
+
+def move_file(src: Path | str, dst: Path | str) -> Path:
+    """Atomically move an already-complete file to *dst* in another directory.
+
+    ``promote_file`` publishes within one directory; this is the cross-directory
+    form for a verified file handed to a cache that owns its own job directory.
+    Same-filesystem only (raises ``OSError`` otherwise, so the caller can copy),
+    keeps the source on failure, retries a transient Windows sharing violation
+    and fsyncs the destination directory afterwards.
+    """
+    target = Path(dst)
+    _replace(src, target)
+    _fsync_dir(target.parent)
     return target
 
 

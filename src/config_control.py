@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -163,9 +164,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 (0, 1440) if key == "sleep_timer_minutes" else (
                 (0, 600) if key == "sleep_fade_seconds" else (
                     (0, cache_policy.MAX_CAP_MB) if key == "cache_cap_mb" else (
+                    (0, cache_policy.MAX_MESH_CACHE_GB) if key == "mesh_cache_gb" else (
                         (1024, 65535) if key == "hls_port" else (
                             (0, 65535) if key == "portal_port" else (1, 10000)
-                        ))))
+                        )))))
             )
             if type(value) is int and lo <= value <= hi:
                 if key != "portal_port" or value == 0 or 49152 <= value <= 65535:
@@ -315,9 +317,28 @@ def _atomic_write(path: Path, cfg: dict) -> None:
     # exclusive 0600 temp, fsync, Windows-safe rename); the directory fsync
     # that orders the rename stays here.
     """Durably replace a config without sharing a temporary pathname."""
-    payload = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
-    store.replace_bytes(path, payload.encode("utf-8"))
+    payload = (json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    if _already_current(path, payload):
+        # Nothing changed (the normal case at every exit): skip two fsyncs, which
+        # stall the 1 s shutdown budget when the disk is busy.
+        return
+    store.replace_bytes(path, payload)
     _fsync_directory(path.parent)
+
+
+def _already_current(path: Path, payload: bytes) -> bool:
+    """True when *path* already holds exactly *payload* with its owner-only mode."""
+    try:
+        info = path.lstat()          # a symlink is replaced by the write path: never skip
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if len(payload) != info.st_size:
+            return False
+        if os.name != "nt" and info.st_mode & 0o777 != 0o600:
+            return False
+        return path.read_bytes() == payload
+    except OSError:
+        return False
 
 
 def _as_current_config(raw: dict | None, defaults: dict) -> dict:
@@ -499,6 +520,9 @@ def refresh_file(path: Path, cfg: dict, defaults: dict) -> bool:
     return True
 
 
+WRITER_IDLE_EXIT_S = 2.0
+
+
 class DebouncedWriter:
     """Coalesce bursty config updates onto one serialized background writer."""
 
@@ -545,7 +569,13 @@ class DebouncedWriter:
             while not scope.cancelled:
                 with self._condition:
                     while self._pending is None and not scope.cancelled:
-                        self._condition.wait(0.25)
+                        if not self._condition.wait(WRITER_IDLE_EXIT_S) and self._pending is None:
+                            # Retire atomically with admission; a new submit owns a new scope.
+                            if self._thread is threading.current_thread():
+                                self._thread = None
+                                self._scope = None
+                            scope.cancel()
+                            return
                     if scope.cancelled:
                         return
                     sequence, cfg, deadline = self._pending

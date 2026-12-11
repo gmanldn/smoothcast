@@ -30,6 +30,8 @@ import subprocess
 import sys
 from typing import Any, Iterable, Sequence
 
+import gh_tally
+
 DEFAULT_REPOSITORY = "gmanldn/smoothcast"
 DEFAULT_LIMIT = 30
 DEFAULT_SCAN = 300
@@ -182,6 +184,7 @@ def priority_counts(issues: Iterable[dict[str, Any]]) -> dict[str, int]:
 
 
 def _run_gh(args: Sequence[str], timeout: int = 30) -> str:
+    gh_tally.note(args)
     if shutil.which("gh") is None:
         raise DigestError(
             "GitHub CLI 'gh' is not installed. Install it and run 'gh auth login'."

@@ -11,7 +11,8 @@ let stalePage=false,shortcutState=null,rejoining=false;
 function showUpdateNotice(){
   if(stalePage)return;
   stalePage=true;
-  window.scLocalPreview?.reset();
+  // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
+  if(!localWatching())window.scLocalPreview?.reset();
   window.scReleaseMediaSession?.();
   stopPlayhead();
   roomEvents.stop();
@@ -26,7 +27,8 @@ function showUpdateNotice(){
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
 }
-function reloadBlocked(){return !!(uploading||casting||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
+function localWatching(){return !!window.scLocalPreview?.active?.()}
+function reloadBlocked(){return !!(uploading||casting||localWatching()||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())}
 function flipForward(){
   if(reloadBlocked())return false;
   window.scSaveDrafts?.();window.scBootShow?.();location.reload();return true;
@@ -1255,7 +1257,7 @@ function paintIncoming(){
       cancel:own?{kind:"upload"}:null});
   }
   localUploads.forEach((l,i)=>{if(l&&!seen.has(l.transferId))rows.push({id:"l"+i+"|"+l.name,cls:"incoming",title:l.name,stage:l.stage,
-    received:l.received,size:l.size,kind:/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(l.name)?"audio":"video",source:"This device → room",local:i===localUploadIndex&&l.stage!=="waiting",note:"From this device",cancel:{kind:"upload"}})});
+    received:l.received,size:l.size,kind:/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(l.name)?"audio":"video",source:"This device → room",local:i===localUploadIndex&&l.stage!=="waiting",note:"From this device",cancel:{kind:"upload"}})});
   for(const job of queueLinkJobs)rows.push({id:"j"+job.id,cls:"incoming",title:job.title||"Download",stage:job.stage,
     received:Number.isSafeInteger(job.received)?job.received:null,size:Number.isSafeInteger(job.total)?job.total:0,rate:job.rate,elapsed:job.elapsed,kind:job.kind,source:job.executor||"Link acquisition",note:"Link download",cancel:job.can_cancel?{kind:"link",id:String(job.id)}:null,cancelling:!!job.cancelling});
   for(const copy of queueLibraryCopies)rows.push({id:"m"+copy.id,cls:"incoming",title:copy.title||"Shared media",stage:"copying",received:Number.isSafeInteger(copy.received)?copy.received:null,size:Number.isSafeInteger(copy.size)?copy.size:0,source:copy.origin||"Mesh peer",note:"Shared-library copy"});
@@ -2325,6 +2327,7 @@ for(const [id,action] of extraTransportControls){
 window.addEventListener("keydown",event=>{
   if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
   if(window.scLocalPreview?.active())return; // local preview must never trigger room shortcuts
+  if(event.target instanceof Element&&event.target.closest("#openLocal,#localPreview"))return; // nor keys typed in a local player (#5586)
   if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,video,audio,[contenteditable],[role=textbox],[role=slider]"))return;
   if($("shortcutsHelp").open)return;
   const key=event.key.length===1?event.key.toLowerCase():event.key;
@@ -2712,7 +2715,7 @@ async function smartUploadRun(){
   const files=Array.from($("smartUploadFiles").files),session=csrf;
   if(!smartTransfer){
     if(!files.length)return;
-    if(files.some(f=>!validUploadProgress(0,f.size)||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(f.name))){
+    if(files.some(f=>!validUploadProgress(0,f.size)||!/\.(mp4|m4v|mkv|mov|avi|webm|ts|mpeg|mpg|wmv|m2ts|mts|vob|flv|ogv|3gp|3g2|mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(f.name))){
       showError("smartUploadStatus","Choose non-empty supported video or audio files.");return;
     }
     smartTransfer={files,index:0,id:null,digest:null,session};
@@ -2885,7 +2888,7 @@ $("videoFile").addEventListener("change",()=>{
   // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
   for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
   if(quick&&file){
-    if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif)$/i.test(file.name)){
+    if($("videoFile").files.length!==1||/\.(mp3|aac|m4a|flac|ogg|opus|wav|aiff|aif|wma|oga|mka)$/i.test(file.name)){
       $("uploadQueue").checked=true;updateUploadControls();
       showError("uploadStatus","Choose one video for Cast Now. Audio and batches can be added to Up Next.");return;
     }
@@ -3061,16 +3064,31 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const feedback=document.createElement("p");feedback.className="field-hint";feedback.setAttribute("role","status");text.append(feedback);
     const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
     if(!(it.copies||[]).some(c=>c.online)){add.disabled=true;add.title="Its computer is offline"}
+    // #4459: a re-add names the row it matched; the guest jumps there or, for a playing title with no row, adds it anyway.
+    let warn=true;
+    function jumpToQueued(id){
+      const go=()=>{const row=[...document.querySelectorAll("#queuePanel [data-queue-id]")].find(r=>r.dataset.queueId===id);
+        if(row){row.scrollIntoView({block:"center"});row.querySelector("button")?.focus()}};
+      if(location.hash==="#queuePanel")go();
+      else{addEventListener("hashchange",()=>setTimeout(go,0),{once:true});location.hash="#queuePanel"}
+    }
+    function offerDuplicate(dup){
+      const choice=document.createElement("button");choice.className="tiny secondary";choice.type="button";
+      if(dup.id){choice.textContent="Jump there";choice.addEventListener("click",()=>jumpToQueued(dup.id))}
+      else{choice.textContent="Add anyway";choice.addEventListener("click",()=>{warn=false;add.disabled=false;add.click()})}
+      feedback.append(" ",choice);
+    }
     add.addEventListener("click",async()=>{
       if(add.disabled)return;
       add.disabled=true;feedback.textContent="Submitting request…";
-      const session=csrf;
+      const session=csrf,warned=warn;warn=true;
       try{
-        const d=await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+        const d=await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,...(warned?{warn_duplicate:true}:{}),
           queue_command_id:"qa"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
         if(csrf!==session)return;
         // A remote copy may still be transferring. Acknowledgement is not queue confirmation.
         feedback.textContent=d.message||"Request accepted; check Up Next for confirmation.";
+        if(d.duplicate){add.textContent="Add to Up Next";add.disabled=false;offerDuplicate(d.duplicate);void refresh();return}
         add.textContent=d.message==="Added to the queue."?"Added":"Requested";
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}

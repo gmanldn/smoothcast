@@ -52,6 +52,7 @@ import portal_room
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
+import portal_open_local
 import portal_brand_scene
 import portal_toasts
 import portal_page_css
@@ -66,6 +67,7 @@ import room_activity
 import room_event_replay
 import portal_screen_page
 import portal_library_http
+import mesh_upload_cache
 import upload_probe
 import portal_mesh_http
 import portal_update_http
@@ -79,6 +81,7 @@ import portal_survey_panel
 import portal_audio_panel
 import portal_pool_panel
 import portal_queue_http
+import queue_duplicate
 import portal_browser_ranges
 import portal_cover
 import portal_preview
@@ -113,6 +116,8 @@ UPLOAD_CHUNK_TIMEOUT = 30  # Larger chunks from slower Wi-Fi clients.
 EVENT_STREAMS_TOTAL = 64
 MAX_HTTP_CONNECTIONS = 64
 EVENT_STREAMS_PER_PARTICIPANT = 4
+SEARCH_STREAMS_TOTAL = 16  # each stream fans out to every mesh peer
+SEARCH_STREAMS_PER_PARTICIPANT = 2
 EVENT_POLL_SECONDS = 0.25
 EVENT_PING_SECONDS = 15.0
 EVENT_RESEND_SECONDS = 10.0
@@ -390,6 +395,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._upload_index_lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
+        self._search_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
         self.library_search: Callable | None = None
         self.library_search_stream: Callable | None = None
@@ -411,6 +417,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room_survey = None
         self.survey_sweeper = None   # lan_sweep.Sweeper (host-toggled light scan)
         self.survey_prefs_save = None
+        # Installed host supplies an off-owner-thread durable config receipt.
+        self.confirm_room_name: Callable[[str], bool] | None = None
+        self._room_rename_lock = threading.Lock()
         self._attempts: dict[str, deque[float]] = {}
         self._lockouts: dict[str, float] = {}
         self.failures = failure_boundary.Notifier()
@@ -557,6 +566,23 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 self._event_streams[participant_id] = left
             else:
                 self._event_streams.pop(participant_id, None)
+
+    def acquire_search_stream(self, participant_id: str) -> bool:
+        """Admit one more house-search stream: at most 16 in total and 2 per participant."""
+        with self._event_lock:
+            if (sum(self._search_streams.values()) >= SEARCH_STREAMS_TOTAL
+                    or self._search_streams.get(participant_id, 0) >= SEARCH_STREAMS_PER_PARTICIPANT):
+                return False
+            self._search_streams[participant_id] = self._search_streams.get(participant_id, 0) + 1
+            return True
+
+    def release_search_stream(self, participant_id: str) -> None:
+        with self._event_lock:
+            left = self._search_streams.get(participant_id, 0) - 1
+            if left > 0:
+                self._search_streams[participant_id] = left
+            else:
+                self._search_streams.pop(participant_id, None)
 
     def server_close(self) -> None:
         # TCPServer.__init__ calls this when the bind fails, before the fields
@@ -891,7 +917,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     payload = ({**body, "_portal_auth_key": session_key}
                                if session_key is not None else body)
                     message = self.dispatch(action, payload)
-                    status, result = 202, str(message or "Queue updated")
+                    status, result = 202, (
+                        message if isinstance(message, queue_duplicate.QueueNotice)
+                        else str(message or "Queue updated"))
                 except PortalRequestError as exc:
                     status, result = exc.status, exc.message
                 except Exception:  # noqa: BLE001 - any queue edit failure becomes a 503
@@ -1061,11 +1089,7 @@ class _Handler(BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:
         uploads = getattr(self.server, "uploads", None)
         if uploads is not None:
-            try:
-                uploads.sweep_stale()
-            except Exception:  # noqa: BLE001 - retention never blocks a request
-                error_log.log_throttled("Portal upload retention sweep failed", "Portal upload retention sweep failed",
-                                        code="upload.retention_sweep_failed")
+            uploads.sweep_stale_soon()  # hourly directory scan runs off the request thread
         self._req_t0 = None
         self._is_stream = False
         try:
@@ -1095,6 +1119,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'unsafe-inline'; "
                          "script-src 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; "
+                         # A file opened on this device plays from an object URL (#5586): media only.
+                         "media-src 'self' blob:; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
@@ -1306,6 +1332,13 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
+        # The admitted slot is returned exactly once, on every exit below.
+        try:
+            return self._serve_events(session_token, participant_id)
+        finally:
+            self.server.release_event_stream(participant_id)
+
+    def _serve_events(self, session_token: str | None, participant_id: str) -> None:
         # Capture the wake cursor BEFORE building the first payload. A newer
         # publication during enrichment must wake the stream after first paint,
         # not be mistaken for a revision already delivered to the browser.
@@ -1315,7 +1348,6 @@ class _Handler(BaseHTTPRequestHandler):
             is_host = self.server.session_is_host(session_token)
             first = self._room_payload(participant_id, host=is_host)
         except PortalRequestError as exc:
-            self.server.release_event_stream(participant_id)
             return self._error(exc.status, exc.message)
         # Last-Event-ID is an untrusted hint; authentication has already passed.
         # Replay is scoped to the participant, then a full current snapshot
@@ -1382,8 +1414,6 @@ class _Handler(BaseHTTPRequestHandler):
                     last_write = now
         except (OSError, ValueError):
             pass
-        finally:
-            server.release_event_stream(participant_id)
 
     def _search_stream(self) -> None:
         """Server-sent events: cached results at once, late origins as they answer."""
@@ -1395,6 +1425,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(400, "Type something to search.")
         if stream is None:
             return self._error(404, "House search is not enabled")
+        if self._throttle("read"):
+            return
+        participant = self.server.session_participant(self._cookie_token())
+        if participant is None or not self.server.acquire_search_stream(participant):
+            return self._send(429, {"ok": False, "error": "Too many searches are running. Try again shortly.",
+                                    "code": "room.rate_limited"}, extra_headers={"Retry-After": "2"})
+        try:
+            self._serve_search_stream(stream, text)
+        finally:
+            self.server.release_search_stream(participant)
+
+    def _serve_search_stream(self, stream: Callable, text: str) -> None:
         self.send_response(200)
         self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
@@ -1402,12 +1444,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("Connection", "close")
         self.end_headers()
+        events = stream(text, 50)
         try:
-            for event, payload in stream(text, 50):
+            for event, payload in events:
                 self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode("utf-8"))
                 self.wfile.flush()
+                if self.server.stopping.is_set():
+                    break
         except (OSError, ValueError):
             pass
+        finally:
+            close = getattr(events, "close", None)
+            if close is not None:
+                close()
         self.close_connection = True
 
     def _search(self) -> None:
@@ -1970,6 +2019,7 @@ class _Handler(BaseHTTPRequestHandler):
                         raise PortalRequestError(503, "SmoothCast could not start this upload") from exc
                     self.server.uploads.finish_dispatch(token, upload_id, accepted=True)
                 upload_probe.for_server(self.server).warm(media_path)
+                mesh_upload_cache.offer(self.server, media_path)
                 portal_pool.note_finished(self.server, upload_id, complete=True)
                 message = ("Added to the shared queue." if queue_only else
                            "Upload received; playback request accepted.")
@@ -2005,15 +2055,19 @@ class _Handler(BaseHTTPRequestHandler):
             previous_token = token
             resumed = self.server.resume_session(token)
             try:
-                if resumed is not None:
+                # Explicit login on the recognised host may replace a guest
+                # cookie, but it must pass the ordinary PIN check and mint a
+                # fresh session. Never upgrade a guest's existing credential.
+                local_reauth = (resumed is not None and self.server.is_host_client(client)
+                                and not self.server.session_is_host(token))
+                if resumed is not None and not local_reauth:
                     csrf, participant = resumed
                     assert token is not None
                 else:
                     token, csrf, participant = self.server.login(client, pin, name)
-                    # The old browser cookie proves ownership of queue-only
-                    # checkpoints after a process restart, but only after this
-                    # request has successfully authenticated a fresh session.
-                    if previous_token and self.server.uploads is not None:
+                    # Rebind only expired-session checkpoints, not a live guest
+                    # credential being replaced by local host authentication.
+                    if resumed is None and previous_token and self.server.uploads is not None:
                         self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
@@ -2034,19 +2088,35 @@ class _Handler(BaseHTTPRequestHandler):
             participant_id = self.server.session_participant(token)
             if participant_id is None:
                 return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            # A slow disk receipt must not let concurrent HTTP renames
+            # publish an earlier label over a newer one.
+            if not self.server._room_rename_lock.acquire(blocking=False):
+                return self._error(409, "Another room name save is in progress. Retry shortly.")
             try:
-                renamed = self.server.dispatch("room_rename", {
-                    "name": name, "_portal_auth_key": self.server._session_key(token or ""),
-                })
-                if isinstance(renamed, dict):  # live at once, whichever host saved it (#3148)
-                    self.server.room.set_name(renamed.get("name"))
-            except (PortalRequestError, portal_room.RoomError) as exc:
-                return self._exception_error(exc)
-            except OSError:
-                return self._error(500, "Could not save the room name")
-            room = self.server.room.snapshot(participant_id)
-            room["can_rename"] = True
-            return self._send(200, {"ok": True, "room": room})
+                try:
+                    renamed = self.server.dispatch("room_rename", {
+                        "name": name, "_portal_auth_key": self.server._session_key(token or ""),
+                    })
+                    if isinstance(renamed, dict):
+                        saved_name = renamed.get("name")
+                        confirm = self.server.confirm_room_name
+                        if confirm is not None:
+                            # Wait here on the HTTP worker, never on the owner loop.
+                            if not isinstance(saved_name, str) or not confirm(saved_name):
+                                return self._error(503, "Room name save not confirmed. Retry before restarting.")
+                            # A concurrently superseded rename is not a success.
+                            if not self.server.session_is_host(token):
+                                return self._error(401, "Session expired")
+                        self.server.room.set_name(saved_name)
+                except (PortalRequestError, portal_room.RoomError) as exc:
+                    return self._exception_error(exc)
+                except OSError:
+                    return self._error(500, "Could not save the room name")
+                room = self.server.room.snapshot(participant_id)
+                room["can_rename"] = True
+                return self._send(200, {"ok": True, "room": room})
+            finally:
+                self.server._room_rename_lock.release()
         if handler_name == "host_receivers":
             return portal_host_receivers.respond(self, body)
         if handler_name == "room_access":
@@ -2191,6 +2261,8 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._send(queue_reply.status, {
                             "ok": True, "message": queue_reply.message,
                             "queue_command_id": queue_reply.queue_command_id,
+                            **({"duplicate": queue_reply.duplicate}
+                               if queue_reply.duplicate else {}),
                         })
                     if action in {"next", "previous", "queue_play"}:
                         try:
@@ -2676,7 +2748,7 @@ __SC_ROOM_NAV__
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <div id="quickCastCard" role="group" aria-labelledby="quickCastHeading">
 <h3 id="quickCastHeading">Cast &amp; add</h3>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen" title="Open Screens to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID External Stream &amp; Download Automatically</button></div>
+<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<a href="#screensPanel" id="homeChooseScreen" title="Open Screens to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID External Stream &amp; Download Automatically</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
@@ -2686,6 +2758,7 @@ __SC_ROOM_NAV__
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
 </div>
+__SC_OPEN_LOCAL__
 <div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small>Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small>Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small>End / length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
@@ -2730,7 +2803,7 @@ __SC_ROOM_GLANCE__
 <section id="queuePanel" aria-labelledby="queueHeading"><div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry" title="Choose audio or video stored on this device to upload to the room."><strong>Add To Queue</strong></a><a href="#uploadCard" id="queueAddNext" title="Review files and add them to the shared waiting queue without interrupting playback."><strong>Add To Up Next</strong></a><a href="#linkAcquisition" id="openLinkAcquisition" title="Open the supported link form to resolve and download authorised media into Up Next."><strong>Paste A Link</strong></a><a href="#findPanel" id="openFindEntry" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
-<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple title="Choose media stored on this device">
+<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" multiple title="Choose media stored on this device">
 <p id="uploadSelectionHint" class="field-hint">Choose files or drop them anywhere in Queue. Filenames and transfer progress are visible to the room.</p>
 <p id="uploadSelectionSummary" class="field-hint" aria-live="polite">No files selected. Choose a video or audio file to begin.</p>
 <label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video. Audio always goes into Up Next."><span><strong>Add to Up Next</strong><span class="field-hint"> · untick for Play now (video only)</span></span></label>
@@ -2869,6 +2942,8 @@ _HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
          .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
+         .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
+         .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
          .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
          .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
          .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())

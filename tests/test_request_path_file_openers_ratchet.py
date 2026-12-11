@@ -35,8 +35,14 @@ ALLOWED = {
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
     ("portal_upload_mp4.py", "open"): 1,  # incremental index scan of generated upload partial
-    ("portal_uploads.py", "fdopen"): 1,  # sampled fingerprint; O_NOFOLLOW, O_BINARY, regular fstat
-    ("portal_uploads.py", "open"): 8,
+    # Sampled fingerprint moved here unchanged from portal_uploads (#5543): O_NOFOLLOW,
+    # O_BINARY, regular fstat; the path is the upload manager's own stored file.
+    ("portal_upload_identity.py", "fdopen"): 1,
+    ("portal_upload_identity.py", "open"): 1,
+    # Digest of the rendition cache's own entry or a host-fetched output being adopted;
+    # the hardened opener, never a path from request or peer data (peers send digests only).
+    ("portal_local_rendition_cache.py", "open_regular"): 1,
+    ("portal_uploads.py", "open"): 7,
     ("portal_uploads.py", "read_text"): 1,
 }
 

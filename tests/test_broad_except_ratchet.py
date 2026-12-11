@@ -43,3 +43,15 @@ def test_no_untagged_broad_except():
     assert not found, (
         "untagged broad except: catch a typed error, or tag it "
         f"'# noqa: BLE001 - reason' on the same line: {found}")
+
+
+def test_ratchet_flags_untagged_reraising_handlers_and_accepts_tagged_ones(tmp_path, monkeypatch):
+    # Negative control: a handler that re-raises is still broad and must carry the tag,
+    # so the scanner cannot be satisfied by anything but the justification on that line.
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "bad.py").write_text("try:\n    pass\nexcept Exception:\n    raise\n", encoding="utf-8")
+    (src / "good.py").write_text(
+        "try:\n    pass\nexcept Exception:  # noqa: BLE001 - re-raised\n    raise\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    assert counts() == {"bad.py": [3]}

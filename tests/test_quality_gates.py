@@ -159,7 +159,7 @@ class NativeOsPortableTests(unittest.TestCase):
         workflow = read(".github/workflows/verify.yml")
         job = workflow.split("  portable-tests-native:", 1)[1].split("\n  media-integration:", 1)[0]
         for needle in ("os: [macos-15, windows-2025]", "python -m pytest -q tests",
-                       "pytest-xdist>=3,<4", "-n auto", "psutil"):
+                       "pytest-xdist>=3,<4", "-n logical", "psutil"):
             self.assertIn(needle, job)
         self.assertNotIn("continue-on-error", job)             # it gates; gaps go in platform_gaps.py
         self.assertNotIn("test_gui_isolated", job)             # never a GUI

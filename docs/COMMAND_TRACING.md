@@ -18,7 +18,11 @@ A successful Google Cast command or UPnP/DLNA SOAP mutation records
 trace waits for a later status observation of the **same receiver**, with
 the expected state within 20 seconds. Only that matching observation records
 `receiver_confirmed`. A mismatching explicit state records `unconfirmed`
-without precluding a later match. Foreign receivers, stale observations,
+without precluding a later match. A first status read that arrives after the
+20 second window and does not contradict the command records `unobserved`:
+status is only read passively, so this means the poll was late, not that the
+command failed. `unobserved` is local-only and is never exported in developer
+telemetry. Foreign receivers, stale observations,
 unknown states, and missing status do not create false confirmations.
 Other operations (seeks, volume, metadata or toggles without a known desired
 state) remain ACK-only until their semantics can be verified.

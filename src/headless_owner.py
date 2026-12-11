@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from typing import Protocol
 
+import error_log
 import headless_external
 from headless_owner_status import ReceiverStatusMixin
 from room_service import RoomService
 import task_runtime
 
 OWNER_ID = "core"
+# Longest a transport command waits for a pending LOAD when its caller sets no budget.
+LOAD_WAIT = 60.0
 EXTERNAL_COMMANDS = frozenset({"pause", "resume", "stop", "seek", "volume", "mute"})
 
 
@@ -85,6 +89,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._detaching = False
         self._closing = False
         self._load_dispatched = False
+        # Told, off the owner lock, when the receiver refused a LOAD that was still ours (#5510).
+        self.on_load_failed: Callable[[str], None] | None = None
         self._init_status(status, settings)  # receiver status watch (#3369)
         # Another app's cast on the bound receiver (#3920): fed by the hosted room's
         # ``headless_external.ExternalWatch``; transport commands act on it when we own nothing.
@@ -267,7 +273,11 @@ class HeadlessOwner(ReceiverStatusMixin):
                 "muted": muted if type(muted) is bool else None}
 
     # -- commands -----------------------------------------------------------
-    def handle(self, command: str, args: dict) -> dict:
+    def handle(self, command: str, args: dict, *, load_wait: float = LOAD_WAIT) -> dict:
+        """Run one command. A transport command waits at most ``load_wait`` seconds in
+        total for a pending LOAD to settle, then is refused as ``loading`` and never runs
+        late. Callers on the room owner thread pass a wait shorter than their own
+        request budget, so a slow LOAD cannot freeze every other room operation (#5502)."""
         if self._closing:
             return _refuse("closing", command)
         if command == "queue.add":
@@ -275,11 +285,13 @@ class HeadlessOwner(ReceiverStatusMixin):
                 return _refuse("closing", command) if self._closing else self._queue_add(args["media"])
         observed = self._port
         generation = self._load_generation
-        if command != "play" and not self._load_idle.wait(60):
+        deadline = time.monotonic() + max(0.0, load_wait)
+        if command != "play" and not self._load_idle.wait(max(0.0, load_wait)):
             return _refuse("loading", command)
         wait_loaded = getattr(observed, "wait_loaded", None) if command != "play" else None
-        # Wait outside the owner lock, and never execute after an expired wait.
-        if wait_loaded is not None and not wait_loaded():
+        # Wait outside the owner lock, and never execute after an expired wait. Both
+        # waits share one budget: the second gets only what the first left.
+        if wait_loaded is not None and not wait_loaded(max(0.0, deadline - time.monotonic())):
             return _refuse("loading", command)
         with self._lock:
             if self._closing:
@@ -523,3 +535,8 @@ class HeadlessOwner(ReceiverStatusMixin):
             self.last_error = "The receiver did not accept the media."
             self._send("release")
             self._offer_recovery(port, media, start)
+        if self.on_load_failed is not None and not self._closing:
+            try:
+                self.on_load_failed(media)
+            except Exception:  # noqa: BLE001 - a listener must never cost the load worker
+                error_log.log("Refused-load listener failed", exc_info=True)

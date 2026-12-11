@@ -92,7 +92,7 @@ def test_step_add_three_media_to_queue(service):
 
 def test_step_play(service):
     first = service.client.queue_ids()[0]
-    service.client.action("queue_play", id=first)
+    service.client.play_queue_item(first)
     assert service.client.state()["active"] is True
 
 
@@ -139,6 +139,17 @@ def test_driver_is_correct_against_in_process_room(tmp_path):
     from browser_journeys import Room
     media = [e2e.tiny_wav(tmp_path / f"c{i}.wav") for i in range(3)]
     room = Room([])
+    # The journey host models no receiver identity, so give it the one the real
+    # owner publishes (#5291): the same 64-hex id on the target route and in the gate.
+    confirmed = "ab" * 32
+    room.app._portal_upload_target = lambda: {"receiver": room.app.receiver, "target_id": confirmed,
+                                              "active": False}
+    served = room.server.dispatch
+
+    def dispatch(action, payload):
+        return room.app._portal_upload_target() if action == "upload_target" else served(action, payload)
+
+    room.server.dispatch = dispatch
     probe = mock.Mock(has_video=False, audio_streams=[mock.Mock()], is_audio_only=True,
                       duration=0.2)
     try:
@@ -149,7 +160,13 @@ def test_driver_is_correct_against_in_process_room(tmp_path):
                 client.upload(path)
         ids = client.queue_ids()
         assert len(ids) == 3
-        client.action("queue_play", id=ids[0])
+        assert client.device_target() == confirmed
+        status, refused, _ = client.request(
+            "POST", "/api/action", {"action": "queue_play", "id": ids[0], "cast_target": "0" * 64})
+        assert status == 409 and "Confirm Play to Device" in refused["error"], (
+            "a play for a device the person never confirmed must stay refused (#5291)")
+        assert client.state()["active"] is not True
+        client.play_queue_item(ids[0])
         assert client.state()["active"] is True
         client.queue_edit("queue_move", id=ids[-1], position=0)
         assert client.queue_ids()[0] == ids[-1]

@@ -23,6 +23,7 @@ from typing import Any
 import castctl
 import config_defaults
 import error_log
+import headless_pace
 import headless_position
 import streamer
 from pychromecast_backend import PyChromecastBackend
@@ -36,8 +37,29 @@ TRANSPORT_TIMEOUT = 3.0
 ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external observation
 
 
+# In-stream seeks stay this far inside the retained HLS window: FFmpeg may delete the
+# oldest segments while the receiver fetches them, and the receiver needs whole
+# segments ahead of the target to resume without buffering.
+SEEK_WINDOW_MARGIN = 2 * streamer.HLS_SEGMENT_SECONDS
+
+
+def hls_window_contains(encoded: float, stream: float, *, finished: bool = False) -> bool:
+    """Whether stream second ``stream`` is safely inside the retained window that ends at
+    ``encoded`` stream seconds (FFmpeg's ``out_time``). A finished encode deletes nothing
+    more and its tail is complete, so only the segments already deleted are out of reach."""
+    retained = streamer.HLS_SEGMENT_SECONDS * streamer.HLS_PLAYLIST_SEGMENTS
+    oldest = max(0.0, encoded - retained)
+    if finished:
+        return oldest <= stream <= encoded
+    low = oldest + SEEK_WINDOW_MARGIN if oldest > 0 else 0.0
+    return low <= stream <= encoded - SEEK_WINDOW_MARGIN
+
+
 class CastReceiverPort:
     EXTERNAL_READ_IS_CACHED = True  # castctl.info on the pychromecast backend reads its push cache
+    # Every LOAD is a streamer transcode, and the streamer follows an upload that is still
+    # arriving, so a guest's film can start before its last byte lands (#5510).
+    GROWING_INPUTS = True
 
     def __init__(self, address: str, *, cfg: dict | None = None,
                  backend_factory: Callable[[Callable], Any] | None = None,
@@ -65,6 +87,7 @@ class CastReceiverPort:
         self._load_cancel = threading.Event()
         self._cancelled_load_stopped = False
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
+        self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
 
     # -- connection -------------------------------------------------------
     def _attach(self) -> str:
@@ -176,8 +199,9 @@ class CastReceiverPort:
         try:
             session = self._session_factory()
             cfg = self._cfg
+            quality = self.pace.quality(media, cfg["quality"])  # lighter once stepped down
             session.start_transcode(
-                info, start, device=device, quality=cfg["quality"], audio_profile=cfg["audio"],
+                info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 subs_file=None, burn_subs=False,
                 title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, **cancel_kw)
@@ -201,6 +225,7 @@ class CastReceiverPort:
             self.clock.start(offset if isinstance(offset, (int, float)) else start,
                              duration if isinstance(duration, (int, float)) else 0.0,
                              speed if isinstance(speed, (int, float)) else 1.0)
+        self.pace.start(session, media, info, quality)
         return True
 
     def _command(self, *args: str) -> bool:
@@ -231,8 +256,27 @@ class CastReceiverPort:
         return ok
 
     def reload_at_seek(self, position: float) -> bool:
-        """The current HLS stream cannot seek before its source offset."""
-        return self.clock.stream_time(position) is None
+        """True when the receiver cannot reach ``position`` inside the current stream.
+
+        A transcode is a sliding live HLS window: FFmpeg keeps the newest
+        ``HLS_PLAYLIST_SEGMENTS`` segments and deletes the rest, and it has only
+        encoded up to its own progress. A target before the stream's offset, behind
+        the retained window or ahead of the encoder is not in the playlist, so the
+        transcode restarts there, as the desktop always did. Unknown progress
+        restarts too: a guessed window would strand the receiver."""
+        stream = self.clock.stream_time(position)
+        if stream is None:
+            return True
+        with self._lock:
+            session = self._session
+        if getattr(getattr(session, "state", None), "mode", None) != "transcode":
+            return False  # a direct cast is one seekable file
+        try:
+            progress = session.progress()
+            encoded, finished = float(progress.out_time), bool(progress.done)
+        except Exception:  # noqa: BLE001 - unreadable progress is unknown, never "seekable"
+            return True
+        return not hls_window_contains(encoded, stream, finished=finished)
 
     def observe(self, info: dict | None, active: bool) -> None:
         """A status sample of the current stream (from ``receiver_watch``)."""
@@ -251,6 +295,17 @@ class CastReceiverPort:
                     or state.file != str(pathlib.Path(media))):
                 return None
             return self.clock.display()
+
+    def pace_view(self, media: str) -> dict | None:
+        """The loaded stream's encode pace for the room status (cached; no I/O)."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        return self.pace.view(session, media)
+
+    def starving(self) -> bool:
+        """The receiver never started, is buffering or has nearly played all that is encoded."""
+        progress = getattr(self._session, "progress", None)
+        return self.clock.starving(getattr(progress(), "out_time", None) if callable(progress) else None)
 
     def duration(self) -> float | None:
         """Source runtime of the current stream, or None."""
@@ -333,6 +388,7 @@ class CastReceiverPort:
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
+        self.pace.stop(session)
         try:
             return bool(session.stop(self._device, send_stop=send_stop))
         except Exception:  # noqa: BLE001 - cleanup must not mask the operation result

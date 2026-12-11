@@ -161,13 +161,11 @@ class AvController:
             return path if path.is_file() and path.suffix.lower() in streamer.SUBTITLE_EXTS else None
         if mode != "auto":
             return None
-        found = streamer.find_subtitles(
-            video, cfg.get("preferred_subtitle_languages") or ())
+        preferred = cfg.get("preferred_subtitle_languages") or ()
+        found = streamer.find_subtitles(video, preferred)
         if found is None:
             found = subtitle_search.find_subtitle(
-                video, cfg.get("subtitle_search_folders"),
-                preferred=cfg.get("preferred_subtitle_languages") or (),
-            )
+                video, cfg.get("subtitle_search_folders"), preferred=preferred)
         return found
 
 

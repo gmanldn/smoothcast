@@ -143,3 +143,17 @@ def test_live_tab_renews_lease_and_later_launch_requests_refresh(tmp_path):
     clock.now += browser_open.OPEN_TTL_S + 1
     assert guard(URL) is True and len(opened) == 2
     assert heartbeat(token, marker=marker, clock=clock) is None
+
+
+def test_owner_loopback_replaces_old_lan_tab_lease(tmp_path):
+    from browser_single_open import heartbeat
+    clock = Clock()
+    guard, opened = _guard(tmp_path, clock=clock)
+    marker = tmp_path / "state" / "m.json"
+    guard(URL)
+    old_token = opened[0].split("#sc-launch=")[1]
+    local = "http://127.0.0.1:8080/"
+    assert guard(local)
+    assert len(opened) == 2 and opened[1].startswith(local + "#sc-launch=")
+    assert heartbeat(old_token, marker=marker, clock=clock) is None
+    assert guard(local) and len(opened) == 2

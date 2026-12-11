@@ -239,3 +239,120 @@ def test_atomic_write_failure_keeps_old_config_and_leaves_no_temp(tmp_path):
         config_control._atomic_write(target, {"bad": float("nan")})
     assert json.loads(target.read_text(encoding="utf-8")) == {"keep": True}
     assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_atomic_write_skips_fsyncs_when_file_already_holds_the_bytes(tmp_path, monkeypatch):
+    target = tmp_path / "config.json"
+    config_control._atomic_write(target, {"name": "café", "n": 1})
+    before = target.stat()
+    calls = []
+    monkeypatch.setattr(config_control, "_fsync_directory", lambda p: calls.append("dir"))
+    monkeypatch.setattr(config_control.store, "replace_bytes", lambda *a, **k: calls.append("file"))
+    config_control._atomic_write(target, {"name": "café", "n": 1})
+    assert calls == []                       # identical content: no rewrite, no fsync
+    assert target.stat().st_ino == before.st_ino
+    config_control._atomic_write(target, {"name": "café", "n": 2})
+    assert calls == ["file", "dir"]          # any change still takes the durable path
+
+
+def test_atomic_write_rewrites_identical_content_with_loose_mode(tmp_path):
+    if config_control.os.name == "nt":
+        return
+    target = tmp_path / "config.json"
+    config_control._atomic_write(target, {"n": 1})
+    target.chmod(0o644)
+    config_control._atomic_write(target, {"n": 1})
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_atomic_write_never_skips_through_a_symlink(tmp_path):
+    if config_control.os.name == "nt":
+        return
+    real = tmp_path / "real.json"
+    config_control._atomic_write(real, {"n": 1})
+    link = tmp_path / "config.json"
+    link.symlink_to(real)
+    config_control._atomic_write(link, {"n": 1})
+    assert not link.is_symlink()             # same replacement as before the skip existed
+
+
+def test_skipped_save_keeps_a_newer_value_written_by_another_process_view(tmp_path):
+    path = tmp_path / "config.json"
+    defaults = {"a": 1, "b": 1}
+    mine = config_control.load_file(path, defaults)
+    config_control.save_file(path, mine)
+    external = json.loads(path.read_text(encoding="utf-8"))
+    external["b"] = 2                                  # another process saved a newer value
+    path.write_text(json.dumps(external), encoding="utf-8")
+    assert config_control.save_file(path, mine)      # unchanged here: nothing of ours to write
+    assert json.loads(path.read_text(encoding="utf-8"))["b"] == 2
+    assert mine["b"] == 2
+
+
+
+def test_idle_writer_retires_and_restarts_without_losing_config(monkeypatch):
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.05)
+    writes = []
+    writer = config_control.DebouncedWriter(lambda cfg: writes.append(cfg) or True, delay=0)
+    writer.submit({"v": 1})
+    assert writer.flush()
+    thread = writer._thread
+    if thread is not None:
+        thread.join(2)
+        assert not thread.is_alive()
+    assert writer._thread is None and writer._scope is None
+    writer.submit({"v": 2})
+    assert writer.flush()
+    assert writes == [{"v": 1}, {"v": 2}]
+
+
+def test_idle_writer_does_not_wake_periodically(monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.05)
+    waits = []
+
+    class Counting(threading.Condition):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    writer = config_control.DebouncedWriter(lambda cfg: True, delay=0)
+    writer._condition = Counting()
+    writer.submit({"v": 1})
+    assert writer.flush()
+    thread = writer._thread
+    if thread is not None:
+        thread.join(2)
+        assert not thread.is_alive()
+    settled = len(waits)
+    time.sleep(0.3)
+    assert len(waits) == settled
+    assert writer._thread is None
+
+
+def test_writer_submissions_survive_idle_retirement_race(monkeypatch):
+    import time
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.001)
+    writes = []
+    writer = config_control.DebouncedWriter(lambda cfg: writes.append(cfg["v"]) or True, delay=0)
+    for value in range(60):
+        writer.submit({"v": value})
+        assert writer.flush()
+        time.sleep(0.001)
+    assert writes == list(range(60))
+
+
+def test_room_name_confirmation_checks_durable_exact_value(tmp_path, monkeypatch):
+    import config_persistence as persistence
+    import json
+    path = tmp_path / "config.json"
+    monkeypatch.setattr(persistence, "_path", path)
+    monkeypatch.setattr(persistence, "flush_config", lambda: True)
+    assert not persistence.confirm_room_name("Widget")
+    path.write_text(json.dumps({"room_name": "Other"}))
+    assert not persistence.confirm_room_name("Widget")
+    path.write_text(json.dumps({"room_name": "Widget", "schema_version": 1}))
+    assert persistence.confirm_room_name("Widget")
+    monkeypatch.setattr(persistence, "flush_config", lambda: False)
+    assert not persistence.confirm_room_name("Widget")

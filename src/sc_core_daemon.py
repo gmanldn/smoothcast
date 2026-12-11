@@ -84,9 +84,15 @@ def run(path: Path | None = None, stop: threading.Event | None = None,
         boot_telemetry.note_boot(timer, receiver_state)
         sc_core_steps.wait_for_stop(stop, hosted, owner, owner_fd is not None, os.environ)
     finally:
-        sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
-        daemon_telemetry.stop()
-        owner_arbitration.release(owner_fd)
+        # Each later step must still run when an earlier one raises: the counted start
+        # needs its stop, and the per-user ownership lock must not outlive the exit.
+        try:
+            sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
+        finally:
+            try:
+                daemon_telemetry.stop()
+            finally:
+                owner_arbitration.release(owner_fd)
     return 0
 
 

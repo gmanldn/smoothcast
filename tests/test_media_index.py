@@ -5,6 +5,10 @@ import json
 import os
 import sys
 from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -130,3 +134,61 @@ def test_default_probe_uses_leaf_runner_and_preserves_shared_errors(monkeypatch)
     assert calls == [("/x/example.mkv", cancel)]
     assert streamer.StreamError is media_probe_runner.StreamError
     assert streamer.StreamPreparationError is media_probe_runner.StreamPreparationError
+
+
+def test_duration_fallback_ignores_cover_art_subtitles_and_data():
+    data = {"format": {"duration": "N/A"}, "streams": [
+        {"index": 0, "codec_type": "video", "disposition": {"attached_pic": 1},
+         "duration": "0.04"},
+        {"index": 1, "codec_type": "subtitle", "duration": "0.5"},
+        {"index": 2, "codec_type": "data", "duration": "100"},
+        {"index": 3, "codec_type": "audio", "duration": "42.5"},
+    ]}
+    summary = parse_probe(data)
+    assert summary.duration == 42.5 and summary.video_stream is None
+    # Nonplayable tracks alone do not establish a finite media timeline.
+    data["streams"].pop()
+    assert parse_probe(data) is None
+
+
+def test_duration_ticks_respect_container_and_selected_video_priority():
+    data = probe(duration="N/A")
+    data["streams"][0].update(duration_ts=90001, time_base="1/90000")
+    data["streams"][1].update(duration="2")
+    assert parse_probe(data).duration == 90001 / 90000
+    data["streams"][0]["tags"] = {"DURATION": "00:00:03.500"}
+    assert parse_probe(data).duration == 3.5
+    data["streams"][0]["duration"] = "4"
+    assert parse_probe(data).duration == 4
+    data["format"]["duration"] = "5"
+    assert parse_probe(data).duration == 5
+
+
+@pytest.mark.parametrize("ticks,base", [
+    (True, "1/48000"), (-1, "1/48000"), (0, "1/48000"),
+    (48000, "1/0"), (48000, "-1/48000"), (48000, "1/4800000000000000"),
+    (48000, None), (2**63, "1/48000"),
+])
+def test_invalid_duration_clock_remains_unknown(ticks, base):
+    data = {"streams": [{"index": 0, "codec_type": "audio",
+                         "duration_ts": ticks, "time_base": base}]}
+    assert parse_probe(data) is None
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+def test_real_audio_duration_clock_recovers_missing_decimal_duration(tmp_path):
+    path = tmp_path / "sample.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=48000", "-t", "1.25",
+                    "-c:a", "pcm_s16le", str(path)], check=True, timeout=15)
+    data = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_format", "-show_streams",
+        "-of", "json", str(path),
+    ], timeout=15))
+    measured = float(data["format"].pop("duration"))
+    data["streams"][0].pop("duration", None)
+    summary = parse_probe(data)
+    assert measured == summary.duration == 1.25
+    assert summary.video_stream is None
+    assert summary.end == summary.start + summary.duration
