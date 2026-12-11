@@ -22,7 +22,7 @@ from http_listener import ThreadingHTTPServer
 import mesh_model
 from mesh_rpc import MAX_RPC_BYTES, RETRYABLE_BUSY
 from mesh_rpc_timing import HandlerTimes
-from mesh_udp import MeshLoop
+from mesh_udp import MAX_COMPLETION_PENDING, MeshLoop
 import task_runtime
 
 PATH = "/mesh/v1/rpc"
@@ -38,6 +38,8 @@ CLIENT_WORKERS = 4
 MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 PROBE_WORKERS = 2
 MAX_PROBE_PENDING = 2 * PROBE_WORKERS
+# The single transport may borrow only spare completion capacity for notices.
+MAX_NOTICE_OVERFLOW = max(0, MAX_COMPLETION_PENDING - MAX_CLIENT_PENDING - MAX_PROBE_PENDING)
 _PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
 BUSY_RETRY_AFTER_S = 1
 _BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\n"
@@ -149,6 +151,7 @@ class HttpRpc:
         self._peer_pending: dict[tuple[bool, str], int] = {}
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
+        self._notice_slots = threading.BoundedSemaphore(MAX_NOTICE_OVERFLOW)
         self._client_lock = threading.Lock()
         self._client_scopes: dict[Future, task_runtime.Scope] = {}
         self._pending_client_scopes: set[task_runtime.Scope] = set()
@@ -321,11 +324,17 @@ class HttpRpc:
             # must not queue behind thousands of unrelated due timers.
             if retire is not None and self._loop.call_soon_completion(deliver):
                 return
-            # Preserve the ordinary fallback for a refused completion slot
-            # and uncharged notices; do not spend reserved slots on notices.
+            # Preserve ordinary admission for notices and refused charged receipts.
             if self._loop.call_soon_threadsafe(deliver) is not False:
                 return
-            # Closed generation or unadmitted overload reply. Never call
+            # Only undispatched failures may borrow the spare completion slots.
+            # Charge until delivery, preserving capacity for every accepted RPC.
+            if (retire is None and reply is None and error in {RETRYABLE_BUSY, "unreachable"}
+                    and self._notice_slots.acquire(blocking=False)):
+                retire = self._notice_slots.release
+                if self._loop.call_soon_completion(deliver):
+                    return
+            # Closed generation or exhausted bounded capacity. Never call
             # mesh state from a network worker, or report retryable busy
             # for an operation that may already have reached the peer.
             release()
