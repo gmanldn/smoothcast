@@ -5,6 +5,7 @@ import pathlib
 import threading
 
 import playback_state
+import queue_successor
 import queue_metadata
 import streamer
 from ui_async import Async
@@ -36,6 +37,7 @@ class QueuePrewarmController:
             repeat_current=bool(w.cfg.get("loop")),
             auto_next=bool(w.cfg.get("autonext")),
             repeat_all=bool(w.cfg.get("loop_all")),
+            successor=queue_successor.removed_successor(w, current),
         )
         return following if following and following != current else None
 

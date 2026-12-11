@@ -46,6 +46,7 @@ def next_media(
     current: str | None, queue: list[str], *,
     repeat_current: bool, auto_next: bool,
     repeat_all: bool = False, order: list[str] | None = None,
+    successor: str | None = None,
 ) -> str | None:
     """Choose the successor after playback.
 
@@ -64,7 +65,9 @@ def next_media(
     try:
         index = sequence.index(current)
     except ValueError:
-        return None
+        # The finished item was removed from Up Next while playing (#5990):
+        # continue with the item that followed it, if it is still queued.
+        return successor if successor in sequence else None
     if index + 1 < len(sequence):
         return sequence[index + 1]
     return sequence[0] if repeat_all and sequence else None

@@ -44,13 +44,14 @@ class WatchEvent:
     generation: int | None = None
 
 
-def next_item(item: str, queue: Sequence[str], cfg: dict) -> str | None:
+def next_item(item: str, queue: Sequence[str], cfg: dict,
+              successor: str | None = None) -> str | None:
     """The desktop's finish plan for a headless queue: autonext, loop, loop_all."""
     loops = settings.PlaybackSettings.from_config(cfg)
     return playback_state.next_media(
         item, list(queue), repeat_current=loops.loop,
         auto_next=loops.auto_next,
-        repeat_all=loops.loop_all)
+        repeat_all=loops.loop_all, successor=successor)
 
 
 class ReceiverWatch:
