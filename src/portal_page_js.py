@@ -907,19 +907,22 @@ function exactExternalMeshMatch(query,result){
   const episode=/^(.+) S(\d{2,3})E(\d{2,3})$/.exec(query||"");
   if(!film&&!episode)return null;
   const norm=v=>typeof v==="string"?v.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu," ").trim():"";
-  const keys=new Set();
+  const keys=new Set(),online=new Set(),contradictory=new Set();
   for(const group of result.groups){
     if(!group||!Array.isArray(group.items))return null;
     for(const row of group.items){
       if(!row||typeof row.id!=="string"||!row.id||row.id.length>256)continue;
       const matches=film?group.type==="films"&&norm(row.title)===norm(film[1])&&row.year===Number(film[2])&&!row.show&&row.season==null&&row.episode==null:
-        norm(row.show)===norm(episode[1])&&row.season===Number(episode[2])&&row.episode===Number(episode[3]);
-      if(matches)keys.add(row.id);
+        group.type==="episodes"&&norm(row.show)===norm(episode[1])&&row.season===Number(episode[2])&&row.episode===Number(episode[3]);
+      if(matches){
+        keys.add(row.id);
+        if(Array.isArray(row.copies)&&row.copies.some(copy=>copy?.online===true))online.add(row.id);
+      }else contradictory.add(row.id);
     }
   }
   if(keys.size!==1)return null;
   const key=[...keys][0];
-  return result.groups.some(group=>group.items.some(row=>row?.id===key&&Array.isArray(row.copies)&&row.copies.some(copy=>copy?.online===true)))?key:null;
+  return online.has(key)&&!contradictory.has(key)?key:null;
 }
 function syncExternalAcquire(state){
   const next=externalAcquireIdentity(state);
