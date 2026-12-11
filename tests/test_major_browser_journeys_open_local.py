@@ -409,20 +409,26 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
             for scheme in ("dark", "light"):
                 page.emulate_media(color_scheme=scheme, forced_colors="none", reduced_motion="reduce")
                 result = page.evaluate("""() => {
-                  const ids = ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle'];
+                  const ids = ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle','identifyExternal'];
+                  const identify = document.getElementById('identifyExternal');
+                  const wasDisabled = identify.disabled;
+                  const disabled = getComputedStyle(identify);
+                  const disabledAppearance = [disabled.boxShadow, disabled.opacity];
+                  identify.disabled = false;
                   const styles = ids.map(id => {
                     const node = document.getElementById(id), s = getComputedStyle(node);
                     return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
                             s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
                   });
-                  return {styles, heights: ids.map(id => document.getElementById(id).getBoundingClientRect().height),
-                    other: getComputedStyle(document.getElementById('identifyExternal')).backgroundImage};
+                  const heights = ids.map(id => document.getElementById(id).getBoundingClientRect().height);
+                  identify.disabled = wasDisabled;
+                  return {styles, heights, wasDisabled, disabledAppearance};
                 }""")
                 first = result["styles"][0]
                 assert all(style == first for style in result["styles"]), result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
-                assert result["other"] != first[0]
+                assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "0.55"]
             page.emulate_media(forced_colors="active")
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
             page.emulate_media(forced_colors="none")
