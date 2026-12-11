@@ -324,6 +324,10 @@ def test_post_play_queues_completed_upload(tmp_path, ledger):
     portal_pool.post(h, {"action": "play", "id": sl.entry_id("u1")})     # not complete
     portal_pool.post(h, {"action": "play", "id": "missing"})
     assert [e[0] for e in h.errors] == [404, 404]
+    # A completed ledger entry is not evidence that the bytes still exist.
+    portal_pool.post(h, {"action": "play", "id": sl.entry_id("u2")})
+    assert h.errors[-1][0] == 404 and server.dispatched == []
+    (tmp_path / "u2.flac").write_bytes(b"x")
     portal_pool.post(h, {"action": "play", "id": sl.entry_id("u2")})
     assert server.dispatched == [("queue_add", {"path": "u2.flac", "name": "Song.flac",
                                                 "_portal_auth_key": "key-p1"})]
@@ -338,6 +342,7 @@ def test_post_play_reports_dispatch_errors(tmp_path, ledger, exc):
     server = Server(tmp_path, share_ledger=ledger)
     ledger.note_started("u2", "Song.flac", 1, "Jo", "p1")
     ledger.note_complete("u2")
+    (tmp_path / "u2.flac").write_bytes(b"x")
     server.dispatch = lambda a, p: (_ for _ in ()).throw(exc)
     h = Handler(server)
     portal_pool.post(h, {"action": "play", "id": sl.entry_id("u2")})
