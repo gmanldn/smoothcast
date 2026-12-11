@@ -847,11 +847,17 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
     return None
 
 
+def _read_only_isolated(provider) -> bool:
+    """True only for a provider that can verify the read-only launcher; any other provider is not isolated."""
+    verify = getattr(provider, "_read_only_verified", None)
+    return bool(callable(verify) and verify("curl", getattr(provider, "archive_curl", None)))
+
+
 def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float | None:
     """Read-only title catalogue: qualified launcher or fixed-origin HTTPS."""
     if not CommandProvider._platform_supported() or cancelled():
         return None
-    isolated = provider is not None and provider._read_only_verified("curl", provider.archive_curl)
+    isolated = _read_only_isolated(provider)
     if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return None  # respect an explicitly selected launcher policy
     if not _TITLE_DURATION_SLOT.acquire(blocking=False):
@@ -891,7 +897,7 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
     """Resolve one exact rich title record through the existing fixed-origin budget."""
     if not CommandProvider._platform_supported() or cancelled():
         return None
-    isolated = provider is not None and provider._read_only_verified("curl", provider.archive_curl)
+    isolated = _read_only_isolated(provider)
     if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return None
     if not _TITLE_DURATION_SLOT.acquire(blocking=False):
