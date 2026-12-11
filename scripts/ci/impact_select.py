@@ -26,7 +26,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("src", "scripts", "setup", "tests", "fakecast")
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv", "build", "dist"}
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 FULL_TRIGGERS = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini")
 _STR_OK = re.compile(r"^\S{1,200}$")
 
@@ -132,13 +132,14 @@ def _call_name(node: ast.Call) -> str:
 
 
 def _parse(path: Path) -> dict | None:
-    """Imports and path-like string constants of one file, or None if unparsable."""
+    """Imports, path-like strings and unresolved dynamic imports for one file."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     except (SyntaxError, ValueError):
         return None
     names: set[str] = set()
     strings: set[str] = set()
+    unknown_dynamic_import = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
@@ -147,13 +148,20 @@ def _parse(path: Path) -> dict | None:
             if node.module:
                 names.update((node.module.split(".")[0], node.module.split(".")[-1]))
             names.update(a.name for a in node.names if a.name != "*")
-        elif isinstance(node, ast.Call) and _call_name(node) in _DYNAMIC_IMPORTS and node.args:
-            arg = node.args[0]
+        elif isinstance(node, ast.Call) and _call_name(node) in _DYNAMIC_IMPORTS:
+            arg = node.args[0] if node.args else next(
+                (kw.value for kw in node.keywords if kw.arg in ("name", "module")), None)
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 names.update((arg.value.split(".")[0], arg.value.split(".")[-1]))
+            else:
+                # A computed module name can load any project module. Preserve
+                # selection safety by conservatively linking this file to the
+                # possible import universe below.
+                unknown_dynamic_import = True
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _STR_OK.match(node.value):
             strings.add(node.value)
-    return {"names": sorted(names), "strings": sorted(strings)}
+    return {"names": sorted(names), "strings": sorted(strings),
+            "unknown_dynamic_import": unknown_dynamic_import}
 
 
 def _walk(root: Path):
@@ -196,6 +204,15 @@ class Index:
                     deps.add(s)
                 if s.endswith(".py"):  # "src/x.py" or Path(...) / "x.py"
                     deps |= names.get(s.rsplit("/", 1)[-1], set())
+            if rec.get("unknown_dynamic_import"):
+                # A dynamic import in production code can resolve to any
+                # indexed production module. Keep this edge local to tests
+                # that reach the importing module; do not make every test a
+                # dependent of every production module. A dynamic import in
+                # a test may load another test module, so that case includes
+                # the full indexed set.
+                deps.update(candidate for candidate in records
+                            if rel.startswith("tests/") or not _is_test(candidate))
             deps -= {r for r in deps if Path(r).name == "conftest.py"}  # implicit: FULL_TRIGGERS
             deps.discard(rel)
             self._deps[rel] = deps

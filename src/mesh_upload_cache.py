@@ -18,8 +18,10 @@ from typing import Callable
 
 import cache_policy
 import cache_privacy
+import error_log
 import fingerprint
 import room_checkpoint
+from store import promote_file
 
 _LOG = logging.getLogger(__name__)
 COPY_CHUNK = 1024 * 1024
@@ -72,7 +74,7 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
             part.unlink(missing_ok=True)
             return "unavailable"
-        os.replace(part, dest)
+        promote_file(part, dest)
         return "cached"
     except (OSError, house_fetch.FetchError):
         return "unavailable"
@@ -95,7 +97,8 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
             if outcome in {"full", "unavailable"}:
                 _LOG.info("Upload not added to the mesh cache: %s", outcome)
         except Exception:  # noqa: BLE001 - caching is a convenience beside the cast
-            _LOG.warning("Mesh cache copy of an upload failed", exc_info=True)
+            error_log.log_throttled("mesh.upload_cache", "Upload could not be copied into the mesh cache",
+                                    code="network.mesh_cleanup_failed")
         finally:
             _waiting.release()
 

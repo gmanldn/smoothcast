@@ -698,20 +698,50 @@ def _verify_stage(work: Path, tip: str, run) -> None:
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
     """One persistent bare repo of develop: first run clones, later runs fetch only the new commits."""
     cache = Path(stage_root) / ".cache.git"
-    if cache.is_symlink():
-        raise StageError("download cache must not be a symlink")
+    previous = cache.with_name(".cache-previous.git")
+    for path in (cache, previous):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise StageError("download cache must be a real directory")
+    # Recover a process interrupted between the two same-filesystem renames.
+    # If both directories exist, publication completed; retain the previous
+    # directory until a successful fetch confirms the published cache is usable.
+    if previous.exists() and not cache.exists():
+        os.replace(previous, cache)
     if (cache / "HEAD").is_file():
         try:
             _git("fetch", "--quiet", "--no-tags", origin, "+refs/heads/develop:refs/heads/develop",
                  cwd=cache, timeout=120.0, run=run)
+            if previous.exists():
+                shutil.rmtree(previous, ignore_errors=True)
             return cache
         except FileNotFoundError:
             raise                          # missing Git does not invalidate the cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
-    shutil.rmtree(cache, ignore_errors=True)
-    _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
-         str(cache.absolute()), timeout=600.0, run=run)
+    if previous.exists():
+        # Two existing caches with failed validation are ambiguous. Never
+        # overwrite the only remaining recovery copy.
+        raise StageError("download cache recovery pending; previous cache retained")
+    # Rebuild beside the old cache: a failed clone (the network that broke the fetch
+    # is usually still down) must not also destroy the cache we already have.
+    fresh = Path(tempfile.mkdtemp(prefix=".cache-rebuild-", dir=stage_root))
+    try:
+        _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
+             str((fresh / "repo").absolute()), timeout=600.0, run=run)
+        if cache.exists():
+            os.replace(cache, previous)
+        try:
+            os.replace(fresh / "repo", cache)
+        except OSError:
+            # If the rollback also fails, leave the recovery copy outside
+            # scratch cleanup; the next sync restores it before any fetch.
+            if previous.exists() and not cache.exists():
+                os.replace(previous, cache)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
     return cache
 
 
@@ -2472,22 +2502,53 @@ def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_chec
         return False
 
 
+SLOW_START_CAP_FACTOR = 5          # hard cap = 5 x timeout = 300 s, the ack-lease length (derived, not measured)
+SLOW_START_STALL_S = 60.0          # an extension ends after this long without CPU progress
+
+
+def _process_progress(pid: int, proc: Path = Path("/proc")):
+    """A token that changes while ``pid`` is doing work (utime+stime ticks), or None where unreadable."""
+    try:
+        fields = (Path(proc) / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+        rest = fields[fields.rindex(")") + 2:].split()
+        return int(rest[11]) + int(rest[12])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
-                     sleep=time.sleep, log=print) -> bool:
-    """Require a matching first-paint receipt, not just a successful Popen."""
+                     sleep=time.sleep, log=print, clock=time.monotonic, progress=_process_progress) -> bool:
+    """Require a matching first-paint receipt, not just a successful Popen.
+
+    A slow but healthy start is not rolled back (#5571): after ``timeout`` the wait continues
+    only while the one selected primary is alive AND still making progress (its CPU time
+    advanced within SLOW_START_STALL_S; where that is unreadable, alive is enough), up to
+    SLOW_START_CAP_FACTOR x ``timeout``. No primary, a different set of primaries, or a stalled
+    one ends the wait at the base deadline or the stall, as before.
+    """
     import launch
     import paths
     import version
-    deadline = time.monotonic() + timeout
+    started = clock()
+    deadline = started + timeout
+    cap = started + timeout * SLOW_START_CAP_FACTOR
+    last_token, last_moved = None, started
     # Re-resolve each poll: the launcher may still be settling the switch.
     while True:
         pids = launch.gui_instances(all_installations=True)
         selected = installation_primaries(installed)
+        now = clock()
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
                 return True
-        if time.monotonic() >= deadline:
+            token = progress(pids[0])
+            if token is None or token != last_token:
+                last_token, last_moved = token, now
+            if now >= deadline and now < cap and now - last_moved < SLOW_START_STALL_S:
+                sleep(0.5)
+                continue
+        if now >= deadline:
             log(f"SmoothCast update: build {tip[:12]} installed but live activation is unverified.")
             return False
         sleep(0.5)

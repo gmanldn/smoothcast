@@ -285,3 +285,218 @@ def test_replica_row_cap_does_not_drop_existing_change_updates(tmp_path, monkeyp
     assert rows == [("k1", "Updated")]
     assert store.origin("o1")["seq"] == 2
     store.close()
+
+
+def test_locked_replica_database_is_never_replaced(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "replicas.sqlite3"
+    store = rs.ReplicaStore(path)
+    store.touch_origin("peer", "Remembered peer", 1000.0)
+    store.close()
+    before = path.read_bytes()
+    connect = sqlite3.connect
+
+    def connect_nowait(*args, **kwargs):
+        kwargs["timeout"] = 0
+        return connect(*args, **kwargs)
+
+    with closing(connect(path)) as blocker:
+        blocker.execute("BEGIN EXCLUSIVE")
+        with monkeypatch.context() as patch:
+            patch.setattr(rs.sqlite3, "connect", connect_nowait)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                rs.ReplicaStore(path)
+        blocker.rollback()
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("replicas.sqlite3.corrupt-*"))
+    reopened = rs.ReplicaStore(path)
+    try:
+        assert not reopened.recovered
+        assert reopened.origin("peer")["name"] == "Remembered peer"
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("message", [
+    "database or disk is full", "attempt to write a readonly database",
+    "disk I/O error", "no such module: fts5", "unknown error",
+])
+def test_noncorruption_replica_open_failure_preserves_existing_file(tmp_path, monkeypatch, message):
+    import sqlite3
+
+    path = tmp_path / "replicas.sqlite3"
+    rs.ReplicaStore(path).close()
+    before = path.read_bytes()
+
+    def fail(self):
+        raise sqlite3.OperationalError(message)
+
+    monkeypatch.setattr(rs.ReplicaStore, "_connect", fail)
+    with pytest.raises(sqlite3.OperationalError):
+        rs.ReplicaStore(path)
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("replicas.sqlite3.corrupt-*"))
+
+
+def test_replica_page_counts_once_and_preserves_cap_and_search(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 2)
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    store.touch_origin("o", "Peer", 1.0)
+    counts = []
+    original = store._count
+
+    def counted(origin):
+        counts.append(origin)
+        return original(origin)
+
+    def entry(key, title):
+        return {"content_key": key, "kind": "video", "title": title, "sort_title": title.lower()}
+
+    monkeypatch.setattr(store, "_count", counted)
+    try:
+        store.apply_snapshot_page("o", "e", [entry("a", "Old"), entry("a", "Updated"),
+                                           entry("b", "Second"), entry("c", "Rejected")],
+                                  None, 4, 2.0)
+        assert counts == ["o"]
+        assert store.keys("o") == {"a", "b"}
+        assert store.origin("o")["entry_count"] == 2
+        counts.clear()
+        store.apply_changes("o", "e", [
+            {"op": "delete", "content_key": "absent"},
+            {"op": "upsert", "entry": entry("c", "Rejected")},
+            {"op": "delete", "content_key": "a"},
+            {"op": "delete", "content_key": "a"},
+            {"op": "upsert", "entry": entry("c", "New")},
+            {"op": "upsert", "entry": entry("d", "Rejected")},
+        ], 10, 3.0)
+        assert counts == ["o"]
+        assert store.keys("o") == {"b", "c"}
+        assert store.origin("o")["entry_count"] == 2
+        assert store.origin("o")["seq"] == 10
+        assert store.conn.execute("SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'new'").fetchall() == [("New",)]
+        assert not store.conn.execute("SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'updated'").fetchall()
+    finally:
+        store.close()
+
+
+def test_failed_page_cannot_be_committed_by_concurrent_peer_touch(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+    import sqlite3
+
+    path = tmp_path / "r.sqlite3"
+    store = rs.ReplicaStore(path)
+    store.touch_origin("o", "Before", 1.0)
+    page_entered, touch_started, release = Event(), Event(), Event()
+    original = store._put
+
+    def fail_after_insert(origin, entry):
+        original(origin, entry)
+        page_entered.set()
+        assert release.wait(5)
+        raise sqlite3.OperationalError("injected page failure")
+
+    def touch():
+        touch_started.set()
+        store.touch_origin("o", "After", 3.0)
+
+    monkeypatch.setattr(store, "_put", fail_after_insert)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            page = executor.submit(store.apply_snapshot_page, "o", "e",
+                                   [{"content_key": "a", "kind": "video", "title": "Uncommitted"}],
+                                   None, 1, 2.0)
+            try:
+                assert page_entered.wait(5)
+                peer = executor.submit(touch)
+                assert touch_started.wait(5)
+                with pytest.raises(TimeoutError):
+                    peer.result(timeout=0.1)
+            finally:
+                release.set()
+            with pytest.raises(sqlite3.OperationalError, match="injected page failure"):
+                page.result(timeout=5)
+            peer.result(timeout=5)
+        assert store.keys("o") == set()
+        assert store.origin("o")["name"] == "After"
+        assert store.origin("o")["seq"] == 0
+        assert not store.conn.execute("SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'uncommitted'").fetchall()
+    finally:
+        store.close()
+    reopened = rs.ReplicaStore(path)
+    try:
+        assert reopened.keys("o") == set()
+        assert reopened.origin("o")["name"] == "After"
+    finally:
+        reopened.close()
+
+
+def test_snapshot_epoch_replacement_counts_remaining_rows_not_old_cursor(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "MAX_ENTRIES_PER_ORIGIN", 1)
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    try:
+        store.touch_origin("o", "Peer", 1.0)
+        store.apply_snapshot_page("o", "old", [{"content_key": "a"}], "next", 1, 2.0)
+        store.apply_snapshot_page("o", "new", [{"content_key": "b"}], None, 2, 3.0)
+        assert store.keys("o") == {"b"}
+        assert store.origin("o")["entry_count"] == 1
+        assert store.origin("o")["epoch"] == "new"
+    finally:
+        store.close()
+
+
+def test_identical_replica_replay_only_writes_sequence_receipt(tmp_path):
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    try:
+        store.touch_origin("peer", "Peer", 1.0)
+        entry = {"content_key": "a", "kind": "video", "title": "Original",
+                 "sort_title": "original", "duration": 600, "rel_path": "old.mp4"}
+        store.apply_snapshot_page("peer", "e", [entry], None, 1, 2.0)
+        before = store.conn.total_changes
+        store.apply_changes("peer", "e", [
+            {"op": "upsert", "entry": dict(entry)},
+            {"op": "upsert", "entry": {**entry, "duration": 600.0}},
+        ], 3, 3.0)
+        assert store.conn.total_changes - before == 1  # only the origin receipt
+        assert store.origin("peer")["seq"] == 3
+        assert store.origin("peer")["entry_count"] == 1
+        assert store.conn.execute(
+            "SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'original'").fetchall() == [("Original",)]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("change", [
+    {"rel_path": "new.mp4"},
+    {"duration": None},
+    {"title": "Replacement", "sort_title": "replacement"},
+    {"artist": "New artist"},
+])
+def test_replica_replay_comparison_preserves_real_changes(tmp_path, change):
+    store = rs.ReplicaStore(tmp_path / "r.sqlite3")
+    try:
+        store.touch_origin("peer", "Peer", 1.0)
+        entry = {"content_key": "a", "kind": "video", "title": "Original",
+                 "sort_title": "original", "duration": 600, "rel_path": "old.mp4"}
+        store.apply_snapshot_page("peer", "e", [entry], None, 1, 2.0)
+        updated = {**entry, **change}
+        store.apply_changes("peer", "e", [{"op": "upsert", "entry": updated}], 2, 3.0)
+        cur = store.conn.execute("SELECT * FROM rentries")
+        record = dict(zip((column[0] for column in cur.description), cur.fetchone()))
+        assert all(record[field] == value for field, value in updated.items())
+        assert store.origin("peer")["entry_count"] == 1
+        token = updated["title"].lower()
+        assert store.conn.execute(
+            "SELECT title FROM rentries_fts WHERE rentries_fts MATCH ?", (token,)).fetchall() == [(updated["title"],)]
+        assert store.conn.execute(
+            "SELECT sort_title FROM rentries_tri WHERE rentries_tri MATCH ?",
+            (token[:4],)).fetchall() == [(updated["sort_title"],)]
+        if "title" in change:
+            assert not store.conn.execute(
+                "SELECT title FROM rentries_fts WHERE rentries_fts MATCH 'original'").fetchall()
+            assert not store.conn.execute(
+                "SELECT sort_title FROM rentries_tri WHERE rentries_tri MATCH 'orig'").fetchall()
+    finally:
+        store.close()

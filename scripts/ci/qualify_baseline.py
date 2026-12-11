@@ -65,7 +65,6 @@ STRICT_RELEASE_JOBS = (*REQUIRED_JOBS, *AGGREGATE_JOBS, *PACKAGE_JOBS,
                        "Browser journeys (release evidence)", *BROWSER_SHARD_JOBS,
                        "Verify / Fake Cast reliability benchmark",
                        "Verify / Portable regressions (Python 3.10)",
-                       "Verify / Portable regressions (Python 3.13)",
                        *(f"Verify / Setup contract ({os})" for os in
                          ("ubuntu-24.04", "macos-15", "windows-2025")),
                        *(f"Verify / Installed wheel contract ({os})" for os in

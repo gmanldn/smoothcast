@@ -635,6 +635,10 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
                 "PYTEST_XDIST_WORKER_COUNT", "PYTEST_XDIST_TESTRUNUID"):
         env.pop(key, None)
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    # conftest isolates HOME, which hides a user-site pytest from the child interpreter.
+    import site
+    if site.ENABLE_USER_SITE and site.USER_BASE:
+        env.setdefault("PYTHONUSERBASE", site.USER_BASE)
     config = tmp_path / "pytest.ini"
     config.write_text("[pytest]\n", encoding="utf-8")
     tests = tmp_path / "tests"
@@ -923,3 +927,257 @@ def test_pointer_sees_ledger_entries_keyed_by_the_pr_commits_a_merge_brought_in(
     ok = bc.pointer_decision({side: {"verdict": "certified"}}, history, H[0], owned)
     assert ok.target == H[2]
     assert bc.pointer_decision({side: {"verdict": "deferred"}}, history, H[0]).target == H[2]  # map is required
+
+
+# ---------------------------------------------------------------- superseded deferrals (#5685)
+
+def _put_sup(ledger, entries):
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+
+
+def _entries():
+    return {"a" * 40: {"verdict": "deferred", "ts": 1, "tests": ["tests/test_a.py"], "files": ["src/a.py"]},
+            "b" * 40: {"verdict": "deferred", "ts": 2, "tests": ["tests/test_b.py"]},
+            "c" * 40: {"verdict": "deferred", "ts": 3, "tests": ["tests/test_c.py"]},
+            "d" * 40: {"verdict": "deferred", "ts": 4, "tests": ["tests/test_d.py"]},
+            "e" * 40: {"verdict": "certified", "ts": 5, "tests": 1}}
+
+
+def test_supersede_reclassifies_only_abandoned_non_develop_commits(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, _entries())
+    state = {"a" * 40: "merged", "b" * 40: "open", "c" * 40: None, "d" * 40: "closed"}
+    on_develop = {"d" * 40}  # an ancestor of develop is never superseded, whatever its PR says
+    out = bc.supersede_orphans(ledger, is_on_develop=lambda s: s in on_develop,
+                               pr_state=lambda s: state[s], branch_gone=lambda s: False, now=99)
+    data = json.loads(ledger.read_text())
+    assert set(out) == {"a" * 40}
+    a = data["a" * 40]
+    assert a["verdict"] == "superseded" and a["was"] == "deferred" and a["superseded_ts"] == 99
+    assert a["tests"] == ["tests/test_a.py"] and a["files"] == ["src/a.py"] and a["ts"] == 1
+    for k in "bcd":
+        assert data[k * 40]["verdict"] == "deferred"
+    assert data["e" * 40]["verdict"] == "certified"
+
+
+def test_supersede_accepts_a_gone_branch_but_not_when_the_pr_state_is_unknown_and_branch_lives(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, _entries())
+    out = bc.supersede_orphans(ledger, is_on_develop=lambda s: False, pr_state=lambda s: None,
+                               branch_gone=lambda s: s == "b" * 40, now=9)
+    assert set(out) == {"b" * 40}
+
+
+def test_supersede_never_overrides_an_open_pr_even_if_branch_is_gone(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, _entries())
+    assert bc.supersede_orphans(ledger, is_on_develop=lambda s: False, pr_state=lambda s: "open",
+                                branch_gone=lambda s: True, now=9) == {}
+
+
+def test_board_counts_superseded_separately_and_not_as_pending(tmp_path):
+    ledger = tmp_path / "l.json"
+    data = _entries()
+    data["a" * 40] = {**data["a" * 40], "verdict": "superseded", "was": "deferred"}
+    _put_sup(ledger, data)
+    text = "\n".join(bc.board_lines(ledger, now=100))
+    assert "3 pending deferral(s)" in text and "1 superseded" in text
+
+
+def test_pointer_ignores_superseded_entries_off_the_develop_line():
+    ledger = {"s" * 40: {"verdict": "superseded"}}
+    hist = ["h0", "h1", "h2"]
+    dec = bc.pointer_decision(ledger, hist, "h0", {"h1": [], "h2": []})
+    assert dec.target == "h2" and dec.advance
+
+
+# ---------------------------------------------------------------- MAJOR-gate-only files (F4a)
+
+_MAJOR_SRC = "import pytest\npytestmark = [pytest.mark.e2e, pytest.mark.major_browser,\n    pytest.mark.skipif(not OPT_IN, reason='x')]\n"
+
+
+def test_major_only_membership_comes_from_the_marker_not_a_list():
+    assert bc.is_major_only(_MAJOR_SRC)
+    assert bc.is_major_only("@pytest.mark.major_browser\ndef test_x(): pass\n")
+    assert not bc.is_major_only("import pytest\n# major_browser mentioned in a comment only\n")
+    assert not bc.is_major_only("pytest.mark.skipif(os.environ.get('SMOOTHCAST_BROWSER_SMOKE'))\n")
+    assert not bc.is_major_only(None)
+
+
+def _major_ledger(tmp_path, tests):
+    ledger = tmp_path / "l.json"
+    ledger.write_text(json.dumps({"a" * 40: {"verdict": "deferred", "ts": 7, "issue": 3, "files": ["src/a.py"],
+                                              "tests": tests}}), encoding="utf-8")
+    return ledger
+
+
+def _major_run():
+    return _hosted(5, "t" * 40, [("tests.test_ok", "x", "passed")])
+
+
+def test_deferral_owing_only_major_browser_files_is_waived_with_an_explicit_reason(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_major_a.py", "tests/test_major_b.py"])
+    out = bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda s, p: True, is_major=lambda p: "major" in p, waiver_tip="d" * 40)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert out["a" * 40] == entry
+    assert entry["verdict"] == "certified" and entry["source"] == "major-gate-waiver"
+    assert "MAJOR" in entry["waiver"] and entry["waived"] == ["tests/test_major_a.py", "tests/test_major_b.py"]
+    assert entry["tip"] == "d" * 40 and entry["issue"] == 3 and entry["files"] == ["src/a.py"]
+
+
+def test_deferral_owing_any_other_file_stays_pending_even_with_major_files(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_major_a.py", "tests/test_pwa_playwright.py"])
+    bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda s, p: True, is_major=lambda p: "major" in p)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "deferred" and entry["tests"] == ["tests/test_major_a.py", "tests/test_pwa_playwright.py"]
+
+
+def test_hosted_pass_plus_only_major_remainder_is_waived(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_ok.py", "tests/test_major_a.py"])
+    bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                        exists=lambda s, p: True, is_major=lambda p: "major" in p, waiver_tip="d" * 40)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert entry["verdict"] == "certified" and entry["waived"] == ["tests/test_major_a.py"]
+
+
+def test_no_waiver_without_the_marker_predicate(tmp_path):
+    ledger = _major_ledger(tmp_path, ["tests/test_major_a.py"])
+    out = bc.reconcile_hosted(ledger, [_major_run()], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                              exists=lambda s, p: True)
+    assert out == {} and json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"
+
+
+def _hist(n):
+    return [f"{i:040x}" for i in range(n)]
+
+
+def test_pointer_no_entry_commit_after_cutoff_is_owed():
+    h = _hist(5)
+    ledger = {h[1]: {"verdict": "certified"}, h[3]: {"verdict": "certified"}}   # h[2] has no entry
+    old = bc.pointer_decision(ledger, h, h[0])
+    assert old.target == h[4]   # unchanged without a cutoff: no entry owes nothing
+    new = bc.pointer_decision(ledger, h, h[0], owed_from=h[2])
+    assert new.target == h[1] and new.blocked_by == h[2] and "no certification record" in new.reason
+
+
+def test_pointer_no_entry_commit_before_cutoff_owes_nothing():
+    h = _hist(5)
+    ledger = {h[3]: {"verdict": "certified"}, h[4]: {"verdict": "certified"}}
+    d = bc.pointer_decision(ledger, h, h[0], owed_from=h[3])
+    assert d.target == h[4] and d.blocked_by is None and d.unrecorded == 2   # h[1], h[2] predate the cutoff
+
+
+def test_pointer_cutoff_not_in_history_is_ignored_safely():
+    h = _hist(3)
+    assert bc.pointer_decision({}, h, h[0], owed_from="f" * 40).target == h[2]
+
+
+def test_owed_cutoff_is_derived_from_history_not_hand_listed(monkeypatch):
+    h = _hist(4)
+    monkeypatch.setattr(bc, "_git", lambda *a: f"{h[2]}\n{h[3]}\n")
+    assert bc.owed_cutoff("origin/develop", h) == h[2]
+    monkeypatch.setattr(bc, "_git", lambda *a: "")
+    assert bc.owed_cutoff("origin/develop", h) is None   # change not on develop yet: nothing is newly owed
+
+
+def test_owed_cutoff_real_git_merge_with_marker_on_a_side_branch(tmp_path, monkeypatch):
+    import subprocess as sp
+
+    def git(*a):
+        return sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=tmp_path,
+                      capture_output=True, text=True, check=True).stdout.strip()
+    git("init", "-q", "-b", "develop")
+    f = tmp_path / "scripts" / "ci" / "batch_certify.py"
+    f.parent.mkdir(parents=True)
+    f.write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("checkout", "-qb", "side")
+    f.write_text(f'x = 1\nOWED_FROM_MARKER = "{bc.OWED_FROM_MARKER}"\n')
+    git("commit", "-qam", "side adds marker")
+    git("checkout", "-q", "develop")
+    (tmp_path / "other.txt").write_text("o\n")
+    git("add", ".")
+    git("commit", "-qm", "develop moves on")
+    git("merge", "-q", "--no-ff", "side", "-m", "merge side")
+    merge = git("rev-parse", "HEAD")
+    (tmp_path / "later.txt").write_text("l\n")
+    git("add", ".")
+    git("commit", "-qm", "later")
+    history = git("rev-list", "--first-parent", "--reverse", "develop").split()
+    monkeypatch.setattr(bc, "ROOT", tmp_path)
+    assert bc.owed_cutoff("develop", history) == merge   # the first-parent commit that brought it in
+    assert bc.owed_cutoff("develop", history[:1]) is None
+
+# ---------------------------------------------------------------- suspect / unverified drain (#5639)
+
+def _put(ledger, entries):
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+
+
+def _reconcile(ledger, run, **kw):
+    return bc.reconcile_hosted(ledger, [run], is_ancestor=_ancestry({("a" * 40, "t" * 40)}),
+                               exists=lambda s, p: True, **kw)
+
+
+def test_incomplete_consume_keeps_the_owed_deferral(tmp_path):
+    repo = _repo(tmp_path)
+    ledger = tmp_path / "l.json"
+    bc.record_deferral("c1", ["tests/test_a.py", "tests/test_b.py"], ledger, files=["src/a.py"],
+                       unverified=["tests/test_b.py"])
+
+    def runner(tests):
+        raise bc.Incomplete("timeout")
+    out = bc.certify(["c1"], {"c1": ["src/a.py"]}, tip="t", repo=repo, ledger=ledger,
+                     cache=rc.ResultCache(None), runner=runner)
+    entry = json.loads(ledger.read_text())["c1"]
+    assert entry["verdict"] == "deferred" and out["c1"]["verdict"] == "deferred"
+    assert entry["tests"] == ["tests/test_a.py", "tests/test_b.py"] and entry["files"] == ["src/a.py"]
+    assert entry["unverified"] == ["tests/test_b.py"] and "timeout" in entry["incomplete"]["reason"]
+
+
+def test_suspect_drains_only_when_every_owed_file_is_green_at_a_descendant(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put(ledger, {"a" * 40: {"verdict": "suspect", "ts": 5, "tip": "x",
+                             "tests": ["tests/test_a.py::test_one", "tests/test_a.py::test_two", "tests/test_b.py::t"]}})
+    run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed"), ("tests.test_b", "y", "passed")])
+    out = _reconcile(ledger, run)
+    entry = json.loads(ledger.read_text())["a" * 40]
+    assert out["a" * 40] == entry
+    assert entry["verdict"] == "certified" and entry["source"] == "hosted" and entry["was"] == "suspect"
+    assert entry["tip"] == "t" * 40 and entry["runs"] == ["https://ci/5"]
+
+
+def test_suspect_stays_when_any_owed_file_is_red_or_uncovered(tmp_path):
+    for second in ("failed", "skipped"):
+        ledger = tmp_path / f"{second}.json"
+        before = {"a" * 40: {"verdict": "suspect", "ts": 5, "tests": ["tests/test_a.py::t", "tests/test_b.py::t"]}}
+        _put(ledger, before)
+        run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed"), ("tests.test_b", "y", second)])
+        assert _reconcile(ledger, run) == {}
+        assert json.loads(ledger.read_text()) == before
+
+
+def test_suspect_ignores_runs_that_do_not_descend_from_it(tmp_path):
+    ledger = tmp_path / "l.json"
+    before = {"b" * 40: {"verdict": "suspect", "ts": 5, "tests": ["tests/test_a.py::t"]}}
+    _put(ledger, before)
+    run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed")])
+    assert _reconcile(ledger, run) == {} and json.loads(ledger.read_text()) == before
+
+
+def test_unverified_entry_without_owed_list_is_reopened_not_left_permanent(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put(ledger, {"a" * 40: {"verdict": "unverified", "ts": 5, "tip": "x", "reason": "timeout: ..."},
+                  "c" * 40: {"verdict": "certified", "ts": 6, "tests": 3}})
+    run = _hosted(5, "t" * 40, [("tests.test_a", "x", "passed")])
+    _reconcile(ledger, run)
+    data = json.loads(ledger.read_text())
+    assert data["a" * 40]["verdict"] == "deferred" and data["a" * 40]["tests"] == []
+    assert data["a" * 40]["reopened_from"] == "unverified" and data["a" * 40]["ts"] == 5
+    assert data["c" * 40]["verdict"] == "certified"
+    # an empty owed list never self-certifies: a second pass leaves it deferred
+    assert _reconcile(ledger, run) == {}
+    assert json.loads(ledger.read_text())["a" * 40]["verdict"] == "deferred"

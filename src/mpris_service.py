@@ -13,7 +13,6 @@ published status snapshot. Nothing here imports ``gi`` or GLib.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import os
 import pathlib
@@ -21,12 +20,15 @@ import platform
 import queue
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Protocol
 
 import error_log
 import state_labels
 import task_runtime
 from smoothcast_assets import APP_ID, APP_NAME
+
+if TYPE_CHECKING:
+    import asyncio
 
 BUS_NAME = "org.mpris.MediaPlayer2.smoothcast"
 OBJECT_PATH = "/org/mpris/MediaPlayer2"
@@ -631,6 +633,7 @@ class DbusFastBus:
         self._thread = None
 
     def _run(self, service: MprisService) -> None:
+        import asyncio  # loaded on the bus thread, not at daemon import (#5590)
         try:
             asyncio.run(self._main(service))
         except Exception:  # noqa: BLE001 - never let the bus thread raise
@@ -647,6 +650,7 @@ class DbusFastBus:
         return await MessageBus(bus_type=BusType.SESSION).connect()
 
     async def _main(self, service: MprisService) -> None:
+        import asyncio
         import dbus_fast  # ImportError is handled by the caller as unavailable
         self._loop = asyncio.get_running_loop()
         self._stop = asyncio.Event()

@@ -20,7 +20,7 @@ _PANEL = STYLE + r"""
 <p class="section-desc">Shared libraries and upload history across your mesh. <a id="mediaBrowseFolders" href="#libraries" title="Open the shared library folder browser in Find.">Browse by folder</a></p>
 <div id="smartUploadBox" role="region" aria-labelledby="smartUploadHeading"><h3 id="smartUploadHeading">Smart Upload</h3>
 <p class="field-hint">Select or drop video and audio files. Verify and store on this SmoothCast computer without changing the queue or TV.</p>
-<div class="smart-upload-actions"><input id="smartUploadFiles" type="file" multiple accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" aria-label="Choose media files for Smart Upload" title="Choose files for verified storage without playback.">
+<div class="smart-upload-actions"><input id="smartUploadFiles" type="file" multiple accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" aria-label="Choose media files for Smart Upload" title="Choose files for verified storage without playback.">
 <button type="button" id="smartUploadStart" disabled title="Identify, transfer and verify the selected media without queueing or casting.">Smart Upload</button>
 <button type="button" id="smartUploadPause" class="secondary" hidden title="Pause this transfer; resume from the saved position on the SmoothCast computer.">Pause</button>
 <button type="button" id="smartUploadForget" class="secondary" hidden title="Forget this selection; unfinished files on the SmoothCast computer may be kept temporarily.">Forget selection</button></div>

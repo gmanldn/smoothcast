@@ -363,6 +363,19 @@ class FakeCastReceiver:
         for other in others:
             self._send(other, notice, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [dict(status)]})
 
+    def emit_media_status(self, status: dict[str, Any]) -> None:
+        """Inject one unsolicited media event into every connected sender."""
+        if not isinstance(status, dict):
+            raise ValueError("media status must be an object")
+        with self._lock:
+            clients = list(self._clients)
+        notice = CastMessage()
+        notice.source_id = "*"
+        notice.destination_id = "fake-transport-1"
+        event = {"type": "MEDIA_STATUS", "status": [dict(status)]}
+        for client in clients:
+            self._send(client, notice, NS_MEDIA, dict(event))
+
     def _send_receiver_status(self, client: ssl.SSLSocket, request: CastMessage) -> None:
         with self._lock:
             app_id = self._app_id

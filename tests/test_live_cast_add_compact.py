@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover - optional browser dependency
 
 QUICK = "#dashboard #homePanel #playback #quickCastCard"
 OFFER = "#dashboard #homePanel #companionOffer"
-ACTIONS = ("uploadCastNow", "homeChooseScreen", "homeAddToggle", "identifyExternal")
+ACTIONS = ("uploadCastNow", "openLocalNow", "homeChooseScreen", "homeAddToggle", "identifyExternal")
 
 
 def _player() -> str:
@@ -65,12 +65,12 @@ def test_add_options_open_directly_under_the_row_that_toggles_them():
     assert re.search(r'<div class="home-actions" id="homeActions"[^>]* hidden>', player)
 
 
-def test_compact_row_puts_the_label_beside_four_equal_actions():
+def test_compact_row_puts_the_label_beside_five_equal_actions():
     card = _rule(QUICK)
     assert "display:grid" in card and "grid-template-columns:max-content minmax(0,1fr)" in card
     assert "align-items:center" in card and "border-bottom:var(--hair)" in card and "border-top" not in card
     assert "margin:0 0 var(--sc-space-sm)" in card and "padding:0 0 var(--sc-space-sm)" in card
-    assert "grid-template-columns:repeat(4,minmax(0,1fr))" in _rule(QUICK + " .actions")
+    assert "grid-template-columns:repeat(5,minmax(0,1fr))" in _rule(QUICK + " .actions")  # #5586 added Open & Play Locally
     assert "margin:0" in _rule("#dashboard #homePanel #playback #quickCastHeading")
     assert "grid-column:1/-1" in _rule(QUICK + ">p")
 
@@ -182,7 +182,7 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     card, actions = m["card"], m["actions"]
     assert card["top"] < m["title"]["top"] < m["transport"]["top"]
     assert card["top"] - m["player"]["top"] < 70  # directly under the Now Playing heading
-    assert len(actions) == 4 and len({round(a["top"]) for a in actions}) == 1  # one row
+    assert len(actions) == 5 and len({round(a["top"]) for a in actions}) == 1  # one row
     assert m["heading"]["right"] <= actions[0]["left"] + 1  # label sits beside, not above
     assert abs(m["heading"]["top"] + m["heading"]["h"] / 2 - (actions[0]["top"] + actions[0]["h"] / 2)) < 4
     assert all(a["h"] >= 44 for a in actions) and max(a["w"] for a in actions) - min(a["w"] for a in actions) < 2

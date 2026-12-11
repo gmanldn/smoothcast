@@ -77,8 +77,44 @@ def test_a_failure_seen_while_waiting_ends_the_wait(monkeypatch):
 def test_the_wait_is_bounded_and_then_reports_pending(monkeypatch):
     seen, clock = verdicts(monkeypatch, "pending"), Clock()
     assert q.await_identity(CANDIDATE, 10, clock=clock, sleep=clock.sleep) == "pending"
-    assert sum(clock.slept) == pytest.approx(10) and max(clock.slept) <= q.IDENTITY_POLL
-    assert len(seen) <= 2 + 10 / q.IDENTITY_POLL + 1
+    assert sum(clock.slept) == pytest.approx(10) and max(clock.slept) <= max(q.IDENTITY_POLL_STEPS)
+    assert len(seen) <= 2 + len(clock.slept)
+
+
+def _calls_until(monkeypatch, steps, ready_at, steps_cfg):
+    """Hosted-state reads used until a verdict that appears *ready_at* seconds in."""
+    clock = Clock()
+    reads = []
+
+    def state(candidate):
+        reads.append(clock())
+        return "pass" if clock() >= ready_at else "pending"
+
+    monkeypatch.setattr(q, "hosted_identity_state", state)
+    monkeypatch.setattr(q, "IDENTITY_POLL_STEPS", steps_cfg)
+    verdict = q.await_identity(CANDIDATE, 90, clock=clock, sleep=clock.sleep)
+    return verdict, len(reads), clock.now
+
+
+def test_backoff_cuts_calls_per_integrated_pr_for_a_small_added_delay(monkeypatch):
+    fixed = (3.0,)  # the previous fixed 3 s cadence
+    steps = q.IDENTITY_POLL_STEPS
+    for ready in (10, 30, 60, 85):
+        v0, calls_old, t_old = _calls_until(monkeypatch, None, ready, fixed)
+        v1, calls_new, t_new = _calls_until(monkeypatch, None, ready, steps)
+        assert v0 == v1 == "pass"
+        assert calls_new <= calls_old
+        assert t_new - ready <= max(steps) + 1e-9, "added delay bounded by the last step"
+    _, old60, _ = _calls_until(monkeypatch, None, 60, fixed)
+    _, new60, _ = _calls_until(monkeypatch, None, 60, steps)
+    assert new60 <= old60 * 0.7, (old60, new60)
+
+
+def test_backoff_never_changes_what_counts_as_a_pass(monkeypatch):
+    verdicts(monkeypatch, "pending", "pending", "pending", "pending", "pending", "fail")
+    clock = Clock()
+    assert q.await_identity(CANDIDATE, 90, clock=clock, sleep=clock.sleep) == "fail"
+    assert clock.slept == list(q.IDENTITY_POLL_STEPS[:4])
 
 
 def test_slow_or_broken_advisory_work_cannot_decide_or_extend_the_wait(monkeypatch):
@@ -106,6 +142,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(q, "refresh", lambda: MERGED)
     monkeypatch.setattr(q, "exact_merge_readback", lambda b, c, d: (b, c, d) == (BASE, CANDIDATE, MERGED))
     monkeypatch.setattr(q.review_handoff, "report", lambda *args: None)  # advisory audit; spawns a process
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: None)
     monkeypatch.setattr(q.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
     return calls
 
@@ -120,6 +157,110 @@ def test_service_mode_merges_in_the_same_pass_once_the_check_passes(monkeypatch,
     # The base and lease fences run after the wait and before the exact-head merge.
     assert lane[merge - 2:merge] == ["base", "lease"]
     assert ("sleep", q.IDENTITY_POLL) in lane[:merge]
+
+
+def test_review_audit_overlaps_identity_wait_after_publication(monkeypatch, lane):
+    events = []
+    candidate = "d" * 40
+    published = {"head": CANDIDATE}
+
+    def inspect(_number):
+        events.append(("inspect", published["head"]))
+        return {"headRefName": "sc/issue-7-x", "headRefOid": published["head"], "body": "impact"}
+
+    monkeypatch.setattr(q, "inspect", inspect)
+    monkeypatch.setattr(q, "prepare", lambda *args: candidate)
+    monkeypatch.setattr(q, "exact_merge_readback",
+                        lambda base, head, current: (base, head, current) == (BASE, candidate, MERGED))
+
+    def git(*args):
+        assert args[0] == "push"
+        events.append(("publish", candidate))
+        published["head"] = candidate
+
+    monkeypatch.setattr(q, "git", git)
+
+    states = iter(["pending", "pass"])
+
+    def identity(sha):
+        assert sha == candidate
+        events.append("identity")
+        return next(states)
+
+    monkeypatch.setattr(q, "hosted_identity_state", identity)
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: events.append("audit"))
+    monkeypatch.setattr(q.review_handoff, "report_test_impact",
+                        lambda number, head, body: events.append(("impact", number, head, body)))
+    monkeypatch.setattr(q, "gh", lambda *args: events.append("merge"))
+
+    assert q.integrate(7, True, "holder", wait=90,
+                       while_waiting=lambda: events.append("lookahead")) is True
+
+    publish_at = events.index(("publish", candidate))
+    impact_event = ("impact", 7, CANDIDATE, "impact")
+    impact_at = events.index(impact_event)
+    audit_at = events.index("audit")
+    check_at = [i for i, event in enumerate(events) if event == "identity"]
+    assert events.count("audit") == 1
+    assert events.count(impact_event) == 1
+    assert publish_at < events.index("lookahead") < impact_at < audit_at < check_at[1]
+    assert check_at[0] < events.index("lookahead") < impact_at < audit_at < check_at[1] < events.index("merge")
+
+
+@pytest.mark.parametrize("verdict", ["pass", "fail"])
+def test_review_audit_still_runs_for_an_immediate_identity_verdict(monkeypatch, lane, verdict):
+    events = []
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: events.append("audit"))
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: events.append("impact"))
+    monkeypatch.setattr(q, "hosted_identity_state", lambda _sha: events.append("identity") or verdict)
+    monkeypatch.setattr(q, "gh", lambda *args: events.append("merge"))
+
+    if verdict == "pass":
+        assert q.integrate(7, True, "holder", wait=90) is True
+        assert events == ["identity", "impact", "audit", "merge"]
+    else:
+        with pytest.raises(q.Refused, match="hosted identity"):
+            q.integrate(7, True, "holder", wait=90)
+        assert events == ["identity", "impact", "audit"]
+
+
+def test_review_audit_runs_for_a_zero_budget_pending_identity(monkeypatch, lane):
+    events = []
+    verdicts(monkeypatch, "pending")
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: events.append("audit"))
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: events.append("impact"))
+
+    assert q.integrate(7, True, "holder", wait=0,
+                       while_waiting=lambda: pytest.fail("no wait work without a budget")) is False
+    assert events == ["impact", "audit"]
+
+
+def test_review_audit_error_is_reported_without_becoming_a_gate(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+
+    def broken_audit(*_args):
+        raise RuntimeError("scanner failed")
+
+    monkeypatch.setattr(q.review_handoff, "report", broken_audit)
+    monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
+
+    assert q.integrate(7, True, "holder", wait=90) is True
+    assert "Granite review" in capsys.readouterr().out
+    assert any(call[:2] == ("pr", "merge") for call in lane if isinstance(call, tuple))
+
+
+def test_test_impact_audit_error_is_reported_without_becoming_a_gate(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+
+    def broken_audit(*_args):
+        raise RuntimeError("validator failed")
+
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", broken_audit)
+    monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
+
+    assert q.integrate(7, True, "holder", wait=90) is True
+    assert "test-impact audit" in capsys.readouterr().out
+    assert any(call[:2] == ("pr", "merge") for call in lane if isinstance(call, tuple))
 
 
 def test_one_shot_callers_still_hand_a_pending_head_to_the_next_sweep(monkeypatch, lane):

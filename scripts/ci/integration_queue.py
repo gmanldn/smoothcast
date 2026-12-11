@@ -20,14 +20,14 @@ from check_pr_identity import validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
-from ship_patch import MARKER, VERSION_PATH, shipment_source
+from ship_patch import MARKER, VERSION_PATH, PatchAllocationError, shipment_source
 
 REPO = "gmanldn/smoothcast"
 LABEL = "sc-integration-ready"
 SUBJECT = f"chore(version): advance shipment PATCH {MARKER}"
 SHA = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+")
-FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,labels,autoMergeRequest"
+FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,labels,autoMergeRequest,body"
 
 
 LEASE_REF = "refs/sc-integration/lease"
@@ -60,7 +60,10 @@ BUSY_POLL, IDLE_POLL_MAX = 5, 60
 # of 47 s between a passed check and the merge (#5536). The service instead waits
 # here, bounded, and merges in the same pass. Every fence still runs after the wait.
 IDENTITY_WAIT = 90.0   # longest in-place wait for the exact-head verdict; then pending as before
-IDENTITY_POLL = 3.0
+IDENTITY_POLL = 2.0   # first (fastest) re-check interval
+# Poll fast while the verdict may be near, then widen: fewer REST calls per integrated PR
+# for a small added latency (never more than the last step). The final step repeats.
+IDENTITY_POLL_STEPS = (IDENTITY_POLL, IDENTITY_POLL, 3.0, 4.0, 5.0, 6.0)
 MERGE_SETTLE_TRIES = 3  # GitHub computes mergeability shortly after the check passes
 MERGE_SETTLE_POLL = 2.0
 # The PR API often still shows the old head for a few seconds after the push. Handing
@@ -565,15 +568,26 @@ def await_identity(candidate, wait, while_waiting=None, *, clock=None, sleep=Non
             while_waiting()
         except Exception:  # noqa: BLE001 - advisory work never decides an integration
             pass
+    step = 0
     while True:
         verdict = hosted_identity_state(candidate)
         remaining = deadline - clock()
         if verdict != "pending" or remaining <= 0:
             return verdict
-        sleep(min(IDENTITY_POLL, remaining))
+        sleep(min(IDENTITY_POLL_STEPS[min(step, len(IDENTITY_POLL_STEPS) - 1)], remaining))
+        step += 1
+
+
+def _stage_elapsed(number, candidate, stage, started, outcome):
+    """Emit a bounded, exact-candidate duration without another remote query."""
+    now = time.monotonic()
+    print(f"integration-stage pr={number} candidate={candidate} stage={stage} "
+          f"elapsed_ms={round((now - started) * 1000)} outcome={outcome}", flush=True)
+    return now
 
 
 def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
+    started = time.monotonic()
     if apply:
         require_lease(holder)
     try:
@@ -584,23 +598,28 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
     if remembered_conflict(number, head):
+        review_handoff.report_test_impact(number, head, row.get("body"))
         if apply:
             retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
+    # Dry runs and known source conflicts have no identity wait to reuse.
+    # For a successful applied candidate, defer this bounded advisory audit
+    # until the published exact head is waiting on its required identity check.
+    if not apply:
+        review_handoff.report_test_impact(number, head, row.get("body"))
     if apply and os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
     except Conflict as exc:
+        review_handoff.report_test_impact(number, head, row.get("body"))
         remember_conflict(number, branch, head, base, exc.paths, apply)
         raise
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
-    # Trusted, advisory audit of the actual candidate, before publication.
-    # The existing lease, source and hosted-identity fences remain authoritative.
-    review_handoff.report(number, base, candidate)
+    started = _stage_elapsed(number, candidate, "prepare", started, "prepared")
     if candidate != head:
         if inspect(number)["headRefOid"] != head:
             raise Refused("PR head changed before publication; preserve branch")
@@ -622,11 +641,46 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if candidate != head and visible_head == head:
         # The push succeeded, but the PR API still shows the old head. Keep
         # this allocation at the front, just as when required checks are pending.
+        _stage_elapsed(number, candidate, "publication", started, "pending")
         print(f"PR #{number}: waiting for publication readback; retained {candidate[:12]}", flush=True)
         return False
     if visible_head != candidate:
         raise Refused("PR head changed before merge; preserve branch")
-    verdict = await_identity(candidate, wait, while_waiting)
+    started = _stage_elapsed(number, candidate, "publication", started, "visible")
+
+    reviews_attempted = False
+
+    def run_advisory_reviews():
+        """Run bounded source and candidate audits once, without gates."""
+        nonlocal reviews_attempted
+        if reviews_attempted:
+            return
+        reviews_attempted = True
+        try:
+            review_handoff.report_test_impact(number, head, row.get("body"))
+        except Exception as exc:  # noqa: BLE001 - the declaration audit is advisory
+            print(f"PR #{number}: test-impact audit {head[:12]} "
+                  f"INCOMPLETE ({type(exc).__name__})", flush=True)
+        try:
+            review_handoff.report(number, base, candidate)
+        except Exception as exc:  # noqa: BLE001 - review findings and failures are advisory
+            print(f"PR #{number}: Granite review {base[:12]}..{candidate[:12]} "
+                  f"INCOMPLETE ({type(exc).__name__})", flush=True)
+
+    def waiting_work():
+        try:
+            if while_waiting is not None:
+                while_waiting()
+        finally:
+            # Use the existing hosted-check wait for these independent
+            # advisory scans; its deadline starts before any waiting work.
+            run_advisory_reviews()
+
+    verdict = await_identity(candidate, wait, waiting_work)
+    # Terminal or zero-budget observations skip the wait callback. Keep the
+    # audits before any merge/refusal while preserving once-per-attempt runs.
+    run_advisory_reviews()
+    started = _stage_elapsed(number, candidate, "identity", started, verdict)
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")
     if verdict != "pass":
@@ -649,6 +703,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         time.sleep(MERGE_SETTLE_POLL)
         require_lease(holder)
     if outcome is not None:
+        _stage_elapsed(number, candidate, "merge", started, "confirmed" if outcome else "pending")
         if outcome is False:
             print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return outcome
@@ -660,6 +715,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
     if not integrated:
         raise MutationUncertain("merge outcome not yet confirmed; reobserve next sweep")
+    _stage_elapsed(number, candidate, "merge", started, "confirmed")
     print(f"PR #{number}: integrated {candidate[:12]}", flush=True)
     return True
 
@@ -940,6 +996,40 @@ def preflight_waiting(numbers):
             print(f"PR #{number}: lookahead {base[:12]}/{head[:12]}: {result}; advisory only", flush=True)
 
 
+def preview_chain(numbers):
+    """Estimate a source-tree chain behind the pending head; never publish it."""
+    try:
+        depth = int(os.environ.get("SC_INTEGRATION_SPECULATIVE_DEPTH", "0"))
+    except ValueError:
+        return
+    if depth < 2 or len(numbers) < 2 or pressure():
+        return
+    depth = min(depth, LOOKAHEAD_LIMIT + 1)
+    try:
+        row = inspect(numbers[0])
+        base = refresh_ticket(row["headRefName"], row["headRefOid"])
+        validate(base, row["headRefOid"], row["headRefName"])
+        if remote_base() != base:
+            return
+        chain = row["headRefOid"]
+        count = 0
+        for number in numbers[1:depth]:
+            row = inspect(number)
+            head = row["headRefOid"]
+            if refresh_ticket(row["headRefName"], head) != base:
+                break
+            try:
+                tree = merge_tree(chain, head)
+            except Conflict:
+                break
+            chain = commit_tree(tree, [chain, head], "chore(integration): local chain preview")
+            count += 1
+        print(f"PR #{numbers[0]}: would chain {count} younger PR(s); advisory only", flush=True)
+    except (Refused, PatchAllocationError, VersionHistoryError, ValueError, OSError,
+            subprocess.SubprocessError):
+        return  # A preview is never an admission or publication decision.
+
+
 def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
     rows = queued_numbers() if rows is None else rows
     memo = conflicts_load()
@@ -985,6 +1075,7 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
             if pending:
                 if apply:
                     preflight_waiting(rows[index + 1:])
+                    preview_chain(rows[index:])
                 break  # keep the allocated head stable until readback and checks complete
     return attempted > 0
 

@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import urlsplit
 
 import core_process
 import daemon_spawn
@@ -43,8 +44,18 @@ def endpoint_path(env: Mapping[str, str] | None = None) -> Path:
     return owner_arbitration.socket_path(env).with_name(ENDPOINT_NAME)
 
 
+def _valid_owner_url(url: str, owner_url: object) -> bool:
+    """Only an exact same-port IPv4 loopback URL from the private daemon record."""
+    try:
+        port = urlsplit(url).port
+        return bool(port and owner_url == f"http://127.0.0.1:{port}/")
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def write_endpoint(url: str, pin: str | None, *, path: Path | None = None,
-                   pid: int | None = None, build: str | None = None) -> Path:
+                   pid: int | None = None, build: str | None = None,
+                   owner_url: str | None = None) -> Path:
     """Atomically publish the daemon's URL (private file, owner-only)."""
     target = path or endpoint_path()
     payload = {"pid": os.getpid() if pid is None else pid, "url": url}
@@ -52,6 +63,10 @@ def write_endpoint(url: str, pin: str | None, *, path: Path | None = None,
         payload["pin"] = pin
     if build:
         payload["build"] = build
+    if owner_url is not None:
+        if not _valid_owner_url(url, owner_url):
+            raise ValueError("invalid local owner endpoint")
+        payload["owner_url"] = owner_url
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     store.replace_bytes(target, json.dumps(payload).encode("utf-8"), mode=0o600)
     return target
@@ -80,6 +95,8 @@ def read_endpoint(path: Path | None = None) -> dict | None:
         return None
     build = data.get("build")
     if build is not None and (not isinstance(build, str) or not build or len(build) > 128):
+        return None
+    if "owner_url" in data and not _valid_owner_url(url, data["owner_url"]):
         return None
     return data if _pid_alive(pid) else None
 
@@ -219,7 +236,11 @@ def announce(endpoint: Mapping[str, object], *, out: TextIO | None = None,
         print(f"SmoothCast room PIN: {endpoint['pin']}", file=stream, flush=True)
     if interactive:
         build = endpoint.get("build")
-        if isinstance(build, str) and build and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
+        local = endpoint.get("owner_url")
+        if isinstance(local, str) and _valid_owner_url(url, local):
+            print(f"SmoothCast node access: {url}", file=stream, flush=True)
+            url = local
+        elif isinstance(build, str) and build and os.environ.get("SMOOTHCAST_TEST_CONTEXT") != "1":
             entry, reason = verified_entry_url(url, build)
             print(f"SmoothCast node access: {url}", file=stream, flush=True)
             if entry:

@@ -7,6 +7,11 @@ from __future__ import annotations
 from portal_errors import PortalRequestError
 
 NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
+# These commands run on the room owner thread and the page gives up after 4 s. Waiting
+# longer than that for a film that is still starting only freezes the room for everyone
+# else, so the command is refused in words while there is still time to say so (#5502).
+OWNER_LOAD_WAIT = 2.5
+STILL_STARTING = "The TV or speaker is still starting this. Try again in a moment."
 
 
 class HeadlessTransportMixin:
@@ -45,9 +50,11 @@ class HeadlessTransportMixin:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise PortalRequestError(400, "Seek position must be a number")
             command, args = "seek", {"position": float(value)}
-        reply = self.owner.handle(command, args)
+        reply = self.owner.handle(command, args, load_wait=OWNER_LOAD_WAIT)
         self._publish_portal_status()
         if not reply.get("accepted"):
+            if reply.get("reason") == "loading":
+                raise PortalRequestError(409, STILL_STARTING, code="cast.still_starting")
             if reply.get("reason") == "no_volume_control":
                 raise PortalRequestError(409, f"Receiver {command} is unavailable")
             if reply.get("reason") == "not_seekable":

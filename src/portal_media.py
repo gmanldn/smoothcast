@@ -23,6 +23,7 @@ import subprocess
 import threading
 from typing import BinaryIO, Callable
 
+import media_activity
 import process_priority
 import media_tools
 
@@ -169,15 +170,17 @@ def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
             return
         file.seek(first)
         remaining = length
-        while remaining > 0:
-            chunk = file.read(min(CHUNK, remaining))
-            if not chunk:
-                break
-            try:
-                handler.wfile.write(chunk)
-            except OSError:
-                return
-            remaining -= len(chunk)
+        with media_activity.shared.serving() as sent:
+            while remaining > 0:
+                chunk = file.read(min(CHUNK, remaining))
+                if not chunk:
+                    break
+                try:
+                    handler.wfile.write(chunk)
+                except OSError:
+                    return
+                sent.add(len(chunk))
+                remaining -= len(chunk)
 
 
 def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]:
@@ -221,7 +224,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
     if head:
         write_headers(200, {"Content-Type": mime})
         return
-    with transcode_slot():
+    with transcode_slot(), media_activity.shared.serving() as sent:
         proc = popen(
             ffmpeg_command(ffmpeg, str(path), kind, start),
             # FileIO reads available bytes rather than waiting to fill a
@@ -242,6 +245,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     handler.wfile.write(chunk)
                 except OSError:
                     return
+                sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
         finally:
             _reap(proc)

@@ -11,7 +11,9 @@ class PortableMatrixTests(unittest.TestCase):
         portable = workflow.split("  portable-tests:", 1)[1].split(
             "  media-integration:", 1
         )[0]
-        self.assertIn("python-version: ['3.10', '3.13']", portable)
+        self.assertIn(
+            "python-version: ${{ fromJSON(inputs.skip_native_suite && '[\"3.10\"]' || "
+            "'[\"3.10\", \"3.13\"]') }}", portable)
         self.assertIn("python-version: ${{ matrix.python-version }}", portable)
         self.assertIn("run: python -m pytest -q tests", portable)
         self.assertIn("run: python -m compileall -q src scripts setup tests", portable)

@@ -347,3 +347,73 @@ def test_manifest_write_failure_never_blocks_serving(tmp_path, monkeypatch):
             assert hit and hit[0].read_bytes() == b"original"
     finally:
         cache.close()
+
+
+def _adoption_args(tmp_path, payload=b"received"):
+    args = source(tmp_path, "adopt.avi", b"original")
+    received = _unique_output(tmp_path, payload)
+    return args, received, (len(payload), hashlib.sha256(payload).hexdigest())
+
+
+def test_adoption_publishes_through_the_shared_move_and_keeps_bytes(tmp_path):
+    args, received, (size, digest) = _adoption_args(tmp_path)
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda *a, **kw: pytest.fail("unexpected preparation"))
+    try:
+        assert cache.adopt_verified(args[0], args[1], args[2], args[3], received, size, digest)
+        assert not received.exists()
+        with cache.lease(*args) as hit:
+            assert hit and hit[0].read_bytes() == b"received"
+    finally:
+        cache.close()
+
+
+def test_crash_between_verification_and_rename_publishes_nothing(tmp_path, monkeypatch):
+    """A crash at the rename leaves the received file untouched and no cache hit,
+    including after a restart (#701: the move goes through store, not os.replace)."""
+    import store
+    args, received, (size, digest) = _adoption_args(tmp_path)
+
+    def crash(src, dst):
+        raise KeyboardInterrupt("simulated crash at the rename")
+
+    monkeypatch.setattr(store, "move_file", crash)
+    cache = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                           prepare=lambda *a, **kw: pytest.fail("unexpected preparation"))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            cache.adopt_verified(args[0], args[1], args[2], args[3], received, size, digest)
+        assert received.read_bytes() == b"received"
+        with cache.lease(*args) as hit:
+            assert not hit
+    finally:
+        cache.close()
+    monkeypatch.undo()
+    restarted = RenditionCache(tmp_path / "cache", budget=LIMIT, job_bytes=LIMIT,
+                               prepare=lambda *a, **kw: None)
+    try:
+        with restarted.lease(*args) as hit:
+            assert not hit
+        assert not list((tmp_path / "cache").glob("local-rendition-*"))
+    finally:
+        restarted.close()
+
+
+def test_move_file_keeps_the_source_when_the_rename_fails(tmp_path, monkeypatch):
+    import store
+    src = tmp_path / "a" / "media.mp4"
+    src.parent.mkdir()
+    src.write_bytes(b"x")
+    dst_dir = tmp_path / "b"
+    dst_dir.mkdir()
+
+    def boom(a, b):
+        raise OSError("cross-device")
+
+    monkeypatch.setattr(store, "_replace", boom)
+    with pytest.raises(OSError):
+        store.move_file(src, dst_dir / "media.mp4")
+    assert src.read_bytes() == b"x" and not (dst_dir / "media.mp4").exists()
+    monkeypatch.undo()
+    assert store.move_file(src, dst_dir / "media.mp4").read_bytes() == b"x"
+    assert not src.exists()

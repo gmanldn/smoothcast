@@ -27,7 +27,7 @@ _ALLOWED_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
 _STAGE_NAMES = frozenset({
     "received", "fenced", "dispatched", "worker_queued", "receiver_call",
     "receiver_ack", "receiver_failed", "receiver_confirmed", "unconfirmed",
-    "rejected", "completed", "replayed", "status_observed",
+    "unobserved", "rejected", "completed", "replayed", "status_observed",
     "preflight_started", "subtitle_scanned", "media_probed", "encoder_ready",
 })
 _LOCK = threading.RLock()
@@ -172,8 +172,14 @@ def observe_receiver(target: str, state: str) -> None:
         if time.monotonic() - expected[2] > 20:
             record._expected = None
             _RECEIVER_EXPECTATIONS.pop(fingerprint, None)
-            if not record._unconfirmed:
+            # Status is read passively, so a first read after the window only
+            # shows the poll was late. Only an explicit contradiction is a
+            # negative result; anything else was simply not observed in time.
+            if (state not in {expected[1], "BUFFERING", "UNKNOWN", "OFFLINE"}
+                    and not record._unconfirmed):
                 record.mark("unconfirmed")
+            elif not record._unconfirmed:
+                record.mark("unobserved")
         elif state == expected[1]:
             record._expected = None
             _RECEIVER_EXPECTATIONS.pop(fingerprint, None)
@@ -243,7 +249,7 @@ def propagate(callback: Callable | None) -> Callable | None:
 # Failures first; a late matching status read supersedes an earlier mismatch.
 _OUTCOMES = (("rejected", "rejected"), ("receiver_failed", "failed"),
              ("receiver_confirmed", "confirmed"), ("unconfirmed", "unconfirmed"),
-             ("completed", "completed"))
+             ("unobserved", "unobserved"), ("completed", "completed"))
 
 
 def _outcome(stages: list[dict]) -> str:
