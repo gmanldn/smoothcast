@@ -927,3 +927,65 @@ def test_pointer_sees_ledger_entries_keyed_by_the_pr_commits_a_merge_brought_in(
     ok = bc.pointer_decision({side: {"verdict": "certified"}}, history, H[0], owned)
     assert ok.target == H[2]
     assert bc.pointer_decision({side: {"verdict": "deferred"}}, history, H[0]).target == H[2]  # map is required
+
+
+# ---------------------------------------------------------------- superseded deferrals (#5685)
+
+def _put_sup(ledger, entries):
+    ledger.write_text(json.dumps(entries), encoding="utf-8")
+
+
+def _entries():
+    return {"a" * 40: {"verdict": "deferred", "ts": 1, "tests": ["tests/test_a.py"], "files": ["src/a.py"]},
+            "b" * 40: {"verdict": "deferred", "ts": 2, "tests": ["tests/test_b.py"]},
+            "c" * 40: {"verdict": "deferred", "ts": 3, "tests": ["tests/test_c.py"]},
+            "d" * 40: {"verdict": "deferred", "ts": 4, "tests": ["tests/test_d.py"]},
+            "e" * 40: {"verdict": "certified", "ts": 5, "tests": 1}}
+
+
+def test_supersede_reclassifies_only_abandoned_non_develop_commits(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, _entries())
+    state = {"a" * 40: "merged", "b" * 40: "open", "c" * 40: None, "d" * 40: "closed"}
+    on_develop = {"d" * 40}  # an ancestor of develop is never superseded, whatever its PR says
+    out = bc.supersede_orphans(ledger, is_on_develop=lambda s: s in on_develop,
+                               pr_state=lambda s: state[s], branch_gone=lambda s: False, now=99)
+    data = json.loads(ledger.read_text())
+    assert set(out) == {"a" * 40}
+    a = data["a" * 40]
+    assert a["verdict"] == "superseded" and a["was"] == "deferred" and a["superseded_ts"] == 99
+    assert a["tests"] == ["tests/test_a.py"] and a["files"] == ["src/a.py"] and a["ts"] == 1
+    for k in "bcd":
+        assert data[k * 40]["verdict"] == "deferred"
+    assert data["e" * 40]["verdict"] == "certified"
+
+
+def test_supersede_accepts_a_gone_branch_but_not_when_the_pr_state_is_unknown_and_branch_lives(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, _entries())
+    out = bc.supersede_orphans(ledger, is_on_develop=lambda s: False, pr_state=lambda s: None,
+                               branch_gone=lambda s: s == "b" * 40, now=9)
+    assert set(out) == {"b" * 40}
+
+
+def test_supersede_never_overrides_an_open_pr_even_if_branch_is_gone(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, _entries())
+    assert bc.supersede_orphans(ledger, is_on_develop=lambda s: False, pr_state=lambda s: "open",
+                                branch_gone=lambda s: True, now=9) == {}
+
+
+def test_board_counts_superseded_separately_and_not_as_pending(tmp_path):
+    ledger = tmp_path / "l.json"
+    data = _entries()
+    data["a" * 40] = {**data["a" * 40], "verdict": "superseded", "was": "deferred"}
+    _put_sup(ledger, data)
+    text = "\n".join(bc.board_lines(ledger, now=100))
+    assert "3 pending deferral(s)" in text and "1 superseded" in text
+
+
+def test_pointer_ignores_superseded_entries_off_the_develop_line():
+    ledger = {"s" * 40: {"verdict": "superseded"}}
+    hist = ["h0", "h1", "h2"]
+    dec = bc.pointer_decision(ledger, hist, "h0", {"h1": [], "h2": []})
+    assert dec.target == "h2" and dec.advance
