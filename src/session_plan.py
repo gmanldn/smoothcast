@@ -57,10 +57,11 @@ class FinishPlan:
 
 
 def finish_plan(item: str | None, queue: Sequence[str], *, repeat_current: bool,
-                auto_next: bool, repeat_all: bool) -> FinishPlan:
+                auto_next: bool, repeat_all: bool,
+                successor: str | None = None) -> FinishPlan:
     following = playback_state.next_media(
         item, list(queue), repeat_current=repeat_current,
-        auto_next=auto_next, repeat_all=repeat_all)
+        auto_next=auto_next, repeat_all=repeat_all, successor=successor)
     if not following:
         return FinishPlan()
     next_path = pathlib.Path(following)

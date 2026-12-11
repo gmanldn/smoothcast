@@ -523,6 +523,7 @@ py-modules = [
     "queue_prewarm_ui",
     "queue_row_accessibility",
     "queue_splice",
+    "queue_successor",
     "queue_undo",
     "queue_visibility",
     "queue_votes",

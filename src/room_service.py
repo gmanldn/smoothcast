@@ -13,6 +13,7 @@ import types
 from collections.abc import Callable
 from typing import Protocol
 
+from queue_successor import SuccessorMemory
 from room_events import QueuePort
 import room_playback as rp
 import room_store as rs
@@ -60,6 +61,7 @@ class RoomService:
         self._queue_backend = queue_store
         self.queue = queue_store if queue_store is not None else rs.RoomStore()
         self.playback = rp.PlaybackStore()
+        self.successors = SuccessorMemory()  # who followed a removed item (#5990)
         self._poller_receiver: str | None = None
         self._poller_unsubscribe: Callable[[], None] | None = None
         self._poller_token: str | None = None
@@ -228,10 +230,12 @@ class RoomService:
             return self._reject("bad_payload")
         with self._lock:
             if kind in QUEUE_KINDS:
+                before = self._queue_paths()
                 if self._queue_backend is not None:
                     result = self._live_queue_command(self._queue_backend, kind, key, item, index, base)
                 else:
                     result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
+                self.successors.note(before, self._queue_paths())
                 revision = (self._queue_backend.revision if self._queue_backend is not None
                             else self.queue.revision)
             elif kind in PLAYBACK_KINDS:
@@ -245,13 +249,22 @@ class RoomService:
                      expected_revision: int | None = None) -> tuple:
         """Submit a queue edit through the authoritative room backend."""
         with self._lock:
+            before = self._queue_paths()
             if self._queue_backend is None:
                 if kind not in {"remove_many", "move_many"}:
                     raise RuntimeError("RoomService has no live desktop queue backend")
-                return self.queue.submit_batch(
+                events = self.queue.submit_batch(
                     command_id, kind, *args, expected_revision=expected_revision)
-            return self._queue_backend.submit(
-                command_id, kind, *args, expected_revision=expected_revision)
+            else:
+                events = self._queue_backend.submit(
+                    command_id, kind, *args, expected_revision=expected_revision)
+            self.successors.note(before, self._queue_paths())
+            return events
+
+    def _queue_paths(self) -> list[str]:
+        if self._queue_backend is not None:
+            return list(self._queue_backend.snapshot().items)
+        return [item for item, _title in self.queue.queue]
 
     def _live_queue_command(self, queue: QueuePort, kind: str, key: str, item: str,
                             index: int, base: int | None):
