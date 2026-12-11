@@ -698,25 +698,48 @@ def _verify_stage(work: Path, tip: str, run) -> None:
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
     """One persistent bare repo of develop: first run clones, later runs fetch only the new commits."""
     cache = Path(stage_root) / ".cache.git"
-    if cache.is_symlink():
-        raise StageError("download cache must not be a symlink")
+    previous = cache.with_name(".cache-previous.git")
+    for path in (cache, previous):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise StageError("download cache must be a real directory")
+    # Recover a process interrupted between the two same-filesystem renames.
+    # If both directories exist, publication completed; retain the previous
+    # directory until a successful fetch confirms the published cache is usable.
+    if previous.exists() and not cache.exists():
+        os.replace(previous, cache)
     if (cache / "HEAD").is_file():
         try:
             _git("fetch", "--quiet", "--no-tags", origin, "+refs/heads/develop:refs/heads/develop",
                  cwd=cache, timeout=120.0, run=run)
+            if previous.exists():
+                shutil.rmtree(previous, ignore_errors=True)
             return cache
         except FileNotFoundError:
             raise                          # missing Git does not invalidate the cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
+    if previous.exists():
+        # Two existing caches with failed validation are ambiguous. Never
+        # overwrite the only remaining recovery copy.
+        raise StageError("download cache recovery pending; previous cache retained")
     # Rebuild beside the old cache: a failed clone (the network that broke the fetch
     # is usually still down) must not also destroy the cache we already have.
     fresh = Path(tempfile.mkdtemp(prefix=".cache-rebuild-", dir=stage_root))
     try:
         _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
              str((fresh / "repo").absolute()), timeout=600.0, run=run)
-        shutil.rmtree(cache, ignore_errors=True)
-        os.replace(fresh / "repo", cache)
+        if cache.exists():
+            os.replace(cache, previous)
+        try:
+            os.replace(fresh / "repo", cache)
+        except OSError:
+            # If the rollback also fails, leave the recovery copy outside
+            # scratch cleanup; the next sync restores it before any fetch.
+            if previous.exists() and not cache.exists():
+                os.replace(previous, cache)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
     return cache
