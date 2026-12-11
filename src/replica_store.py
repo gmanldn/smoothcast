@@ -23,6 +23,16 @@ FIELDS = ("content_key", "kind", "title", "sort_title", "year", "show", "season"
           "width", "height", "langs", "size", "folder_label", "rel_path")
 DEFAULT_DB = paths.legacy_cache_dir() / "replicas.sqlite3"
 
+# Avoid REPLACE's delete/insert and two FTS index updates on identical replay.
+# Compare every stored field (including non-searchable location facts) with
+# NULL-safe SQLite equality; the existing primary key bounds the comparison.
+_PUT_SQL = (
+    f"INSERT OR REPLACE INTO rentries(origin_id,{','.join(FIELDS)}) "
+    f"SELECT {','.join('?' * (len(FIELDS) + 1))} "
+    "WHERE NOT EXISTS (SELECT 1 FROM rentries WHERE origin_id=? AND content_key=? AND "
+    + " AND ".join(f"{field} IS ?" for field in FIELDS[1:]) + ")"
+)
+
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS origins (
     origin_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', epoch TEXT, seq INTEGER NOT NULL DEFAULT 0,
@@ -179,10 +189,8 @@ class ReplicaStore:
             "SELECT COUNT(*) FROM rentries WHERE origin_id=?", (origin_id,)).fetchone()[0])
 
     def _put(self, origin_id: str, entry: dict) -> None:
-        values = [_text(entry.get(f)) for f in FIELDS]
-        self.conn.execute(
-            f"INSERT OR REPLACE INTO rentries(origin_id,{','.join(FIELDS)}) "
-            f"VALUES(?,{','.join('?' * len(FIELDS))})", [origin_id, *values])
+        values = [origin_id, *(_text(entry.get(f)) for f in FIELDS)]
+        self.conn.execute(_PUT_SQL, values + values)
 
     def _put_if_room(self, origin_id: str, entry: dict, count: int) -> int:
         """Return the new transaction-local count; existing entries can update at capacity."""
