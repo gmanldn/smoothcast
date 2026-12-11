@@ -353,6 +353,7 @@ class AudioOnlyMediaTests(unittest.TestCase):
         namespace = {
             "pathlib": pathlib,
             "playback_state": __import__("playback_state"),
+            "queue_successor": __import__("queue_successor"),
             "session_plan": __import__("session_plan"),
             "settings": __import__("settings"),
             "reliability_metrics": reliability_metrics,
@@ -409,6 +410,7 @@ class AudioOnlyMediaTests(unittest.TestCase):
         namespace = {
             "pathlib": pathlib,
             "playback_state": __import__("playback_state"),
+            "queue_successor": __import__("queue_successor"),
             "session_plan": __import__("session_plan"),
             "settings": __import__("settings"),
             "reliability_metrics": reliability_metrics,
