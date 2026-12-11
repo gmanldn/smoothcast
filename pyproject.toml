@@ -303,6 +303,7 @@ py-modules = [
     "mdns_names",
     "media_activity",
     "media_catalogue",
+    "media_identity",
     "media_index",
     "media_knowledge",
     "media_names",
