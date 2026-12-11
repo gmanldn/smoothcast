@@ -73,6 +73,8 @@ def _next(state: str, snap: dict, *, can_start: bool) -> str:
                     "Nothing playing is interrupted.")
         return "Installs and restarts by itself when it is safe. This page reconnects afterwards."
     if state == "available":
+        if snap.get("discovery_failed") is True:
+            return "The downloaded update is kept. SmoothCast checks again before installing."
         if snap.get("restart_scope") == "none":
             return "Applies by itself in the background. Nothing restarts."
         if not can_start:
@@ -100,6 +102,9 @@ def details(snapshot: object, *, identity: object = None, can_start: bool = Fals
         return None
     incoming = _incoming(snap)
     status = _clean(snap.get("message")) or _HEADLINE[state]
+    retained = state == "available" and snap.get("discovery_failed") is True
+    if retained:
+        status = "The latest update check did not finish; the downloaded build is kept."
     following = _next(state, snap, can_start=can_start)
     rows = [["Installed", _installed(identity)], ["New version", incoming],
             ["Status", status], ["Next", following]]
@@ -112,5 +117,5 @@ def details(snapshot: object, *, identity: object = None, can_start: bool = Fals
     # The page remembers a dismissal per key: a new candidate or state shows again.
     key = f"{state}|{incoming}"
     return {"key": key, "state": state, "tone": "warn" if checking else _TONE[state],
-            "headline": "Could not check for updates" if checking else _HEADLINE[state],
+            "headline": "Could not check for updates" if checking or retained else _HEADLINE[state],
             "summary": following, "rows": rows}

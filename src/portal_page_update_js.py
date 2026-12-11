@@ -57,9 +57,10 @@ JS = r"""(function(){
     // #1976: a candidate whose scope is determined "none" needs no restart, so
     // the host applies it quietly in the background. The page then shows the
     // headline only - no control at all. "core" and unknown keep the button.
+    const retained=d.state==="available"&&d.discovery_failed===true;
     const silentScope=d.state==="available"&&h&&h.restarts===false&&h.action===null;
-    if(!d.can_start&&!silentScope&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
-    if(d.state==="available"&&d.can_start&&d.can_update!==false&&!silentScope){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
+    if(!d.can_start&&!silentScope&&!retained&&line&&d.state==="available")line.textContent+=" — Open the browser on the SmoothCast computer to install.";
+    if(d.state==="available"&&d.can_start&&d.can_update!==false&&!silentScope&&!retained){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="ready";name(h&&h.restarts?"Update and restart page":"Update","Update ready")}
     // The installed supervisor already retries at idle. A host may request
     // a fresh check, but cannot bypass the playback/transfer fence here.
     else if(d.state==="deferred"&&(d.auto_restart===true||(d.needs_restart===true&&d.restart_armed===true))){
@@ -122,7 +123,7 @@ JS = r"""(function(){
         settlement_pending:"Finishing update",bounce_error:"Retrying restart"};
       btn.dataset.statusDetail=d.state==="deferred"?(manualChecking?"Checking…":
         (Object.hasOwn(blockers,d.bounce_blocked)?blockers[d.bounce_blocked]:d.casting===true?"Waiting for room":d.target_version||"Ready")):
-        d.target_version||"Ready";
+        retained?(manualChecking?"Checking…":"Check again"):d.target_version||"Ready";
       btn.dataset.statusTone="warn";
     }else if(d.state==="checking"||d.state==="updating"||d.state==="restarting"){
       btn.dataset.statusDetail="In progress";

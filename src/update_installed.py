@@ -316,7 +316,7 @@ class InstalledRunner:
         if self._last_attempt and self.state in ("available", "waiting", "current", "failed", "blocked"):
             message += " " + self._last_attempt
         return {"state": self.state, "message": message, "behind": self.behind,
-                "channel": self.channel, "can_update": self.state == "available",
+                "channel": self.channel, "can_update": self.state == "available" and not self._discovery_failed,
                 "target_version": self.target_version, "candidate_label": self.candidate_label,
                 "running_revision": self.running_revision, "latest_revision": self.latest_revision,
                 "restart_scope": self._scope if self.state == "available" else None,
@@ -372,10 +372,11 @@ class InstalledRunner:
     def _hold(self) -> None:
         """With the lock held: keep the settled answer on screen while it is rechecked."""
         self._held = self._resume = self._held_tip = None
-        self._discovery_failed = False
         if self.state not in ("available", "waiting", "current"):
+            self._discovery_failed = False
             return
         self._held = {**self._snap(), "can_update": False, "rechecking": True}
+        self._discovery_failed = False
         if self.state != "current" and self.tip:
             self._held_tip = self.tip
             self._resume = (self.state, self.message, self.behind, self.tip, self.target_version,
@@ -515,6 +516,9 @@ class InstalledRunner:
                 if self.state == "waiting":
                     return {"ok": False, "message": "The update is waiting for its safety check."}
                 return {"ok": False, "message": "No update is ready. Check for updates first."}
+            if self._discovery_failed:
+                return {"ok": False, "restarted": False,
+                        "message": "Check for updates again before installing the downloaded build."}
             tip = self.tip
             self.state, self.message = "updating", "Verifying the update…"
         playback = self._playback_safety()
