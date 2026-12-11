@@ -64,6 +64,10 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
         headline = f"Update {label} is ready"
     if state == "failed" and snap.get("failed_step") == "check":
         headline = CHECK_FAILED  # nothing was being installed (#5677)
+    retained = state == "available" and snap.get("discovery_failed") is True
+    if retained:
+        headline, tone, action = "Update downloaded; check again", "warn", "check"
+        restarts = False
     if action == "update":
         action_label = "Install update and restart controls" if restarts else "Install update"
     else:
@@ -71,10 +75,11 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
     # #1976: a candidate whose scope is determined "none" needs no restart, so the
     # host applies it quietly and the page offers no control at all. Only an
     # explicit "none" is silent; "core" and unknown keep today's action (#1973).
-    silent = state == "available" and snap.get("restart_scope") == "none"
+    silent = state == "available" and not retained and snap.get("restart_scope") == "none"
     if silent or not can_start:
         action, action_label = None, ""
-    detail = _clean(snap.get("message"))
+    detail = ("The downloaded update is kept. A successful check is needed before installation."
+              if retained else _clean(snap.get("message")))
     if _same_words(detail, headline):
         detail = ""  # never say the same thing twice in one line
     if silent and not detail:
@@ -97,6 +102,10 @@ def reconcile_install_status(install: dict, snapshot: dict) -> dict:
     if state == "current" and install.get("restart_needed"):
         return {**install, "state": "current", "restart_needed": False, "tone": "ok",
                 "headline": "No pending update", "detail": "The live updater reports no pending update."}
+    if state == "available" and snapshot.get("discovery_failed") is True and install.get("restart_needed"):
+        return {**install, "state": "fault", "restart_needed": False, "tone": "warn",
+                "headline": "Update downloaded; check again",
+                "detail": "The downloaded update is kept until a successful check."}
     if not install.get("restart_needed") or state not in ("blocked", "failed", "unavailable", "waiting", "paused", "deferred"):
         return install
     if state in ("paused", "deferred"):
@@ -139,6 +148,8 @@ def request_check(runner, snapshot: dict, *, manual: bool = False,
             return "in_progress" if state == "checking" else "ineligible"
         if previous is not None:
             interval = 10 if state == "deferred" and snapshot.get("casting") is False else _CHECK_INTERVAL.get(state, 60)
+            if state == "available" and snapshot.get("discovery_failed") is True:
+                interval = 60
             if not manual and now - started < interval:
                 return "backoff"
         # Keep potentially slow staging/preflight out of the shared network lane.
