@@ -380,7 +380,7 @@ _PANEL = r"""
     const current=()=>es===source&&meshSession===session&&csrf===session&&dash&&!dash.hidden;
     markMesh("Connecting live feed");
     source.onopen=()=>{if(current()){openedAt=Date.now();markMesh("Synchronising live feed")}};
-    source.addEventListener("mesh",e=>{if(!current())return;try{apply(JSON.parse(e.data));conn("");markMesh("Live feed connected");if(!openedAt)openedAt=Date.now()}catch(_){markMesh("Invalid update · last known state");close();schedule()}});
+    source.addEventListener("mesh",e=>{if(!current())return;try{const message=JSON.parse(e.data);apply(message);if(typeof window.scRenderMeshEvents==="function")window.scRenderMeshEvents(message,e.lastEventId||"");conn("");markMesh("Live feed connected");if(!openedAt)openedAt=Date.now()}catch(_){markMesh("Invalid update · last known state");close();schedule()}});
     source.onerror=()=>{if(!current())return;if(openedAt&&Date.now()-openedAt>=30000)backoff=3000;markMesh("Mesh feed interrupted · last known state");conn("Refreshing network status…");close();schedule()};
   }
   function close(){if(es){const source=es;es=null;source.close()}}

@@ -2124,6 +2124,127 @@ def test_existing_cache_fetch_uses_official_url(tmp_path):
     assert "+refs/heads/develop:refs/heads/develop" in cmd
 
 
+def test_failed_cache_rebuild_keeps_the_existing_cache(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    (cache / "objects-marker").write_text("kept")
+    offline = subprocess.CalledProcessError(128, ["git"], stderr="unable to access")
+    run = _fake(lambda _cmd: offline)
+    with pytest.raises(subprocess.CalledProcessError):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "objects-marker").read_text() == "kept"
+    assert [p.name for p in tmp_path.iterdir()] == [".cache.git"]
+
+
+def test_successful_cache_rebuild_replaces_a_damaged_cache(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    (cache / "damaged").write_text("x")
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("ref: refs/heads/develop\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    assert A._sync_cache(tmp_path, A.ORIGIN, run) == cache
+    assert (cache / "HEAD").is_file() and not (cache / "damaged").exists()
+    assert [p.name for p in tmp_path.iterdir()] == [".cache.git"]
+
+
+def test_failed_cache_publication_restores_previous(tmp_path, monkeypatch):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("old")
+    (cache / "objects-marker").write_bytes(b"original objects")
+    real_replace = A.os.replace
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("new")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def fail_publish(src, dst):
+        if Path(src).name == "repo" and Path(dst) == cache:
+            raise OSError("publication refused")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(A.os, "replace", fail_publish)
+    with pytest.raises(OSError):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "objects-marker").read_bytes() == b"original objects"
+    assert (cache / "HEAD").read_text() == "old"
+    assert list(tmp_path.iterdir()) == [cache]
+
+
+def test_interrupted_cache_swap_recovers_before_fetch(tmp_path):
+    cache = tmp_path / ".cache.git"
+    previous = tmp_path / ".cache-previous.git"
+    previous.mkdir()
+    (previous / "HEAD").write_text("old")
+    (previous / "objects-marker").write_text("original")
+    run = _fake(lambda _cmd: "")
+    assert A._sync_cache(tmp_path, A.ORIGIN, run) == cache
+    assert (cache / "objects-marker").read_text() == "original"
+    assert len(run.calls) == 1 and "fetch" in run.calls[0]
+    assert not previous.exists()
+
+
+def test_failed_publish_and_restore_preserve_recovery_copy(tmp_path, monkeypatch):
+    cache = tmp_path / ".cache.git"
+    previous = tmp_path / ".cache-previous.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("old")
+    real_replace = A.os.replace
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("new")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def fail_both(src, dst):
+        if Path(dst) == cache:
+            raise OSError("replacement refused")
+        return real_replace(src, dst)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(A.os, "replace", fail_both)
+        with pytest.raises(OSError):
+            A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert not cache.exists()
+    assert (previous / "HEAD").read_text() == "old"
+    assert list(tmp_path.iterdir()) == [previous]
+    assert A._sync_cache(tmp_path, A.ORIGIN, _fake(lambda _cmd: "")) == cache
+    assert (cache / "HEAD").read_text() == "old"
+
+
+def test_completed_cache_swap_keeps_backup_until_fetch_succeeds(tmp_path):
+    cache = tmp_path / ".cache.git"
+    previous = tmp_path / ".cache-previous.git"
+    for path, marker in ((cache, "new"), (previous, "old")):
+        path.mkdir()
+        (path / "HEAD").write_text(marker)
+    offline = subprocess.CalledProcessError(128, ["git"], stderr="offline")
+    run = _fake(lambda _cmd: offline)
+    with pytest.raises(A.StageError, match="previous cache retained"):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "HEAD").read_text() == "new"
+    assert (previous / "HEAD").read_text() == "old"
+    assert len(run.calls) == 1
+    assert A._sync_cache(tmp_path, A.ORIGIN, _fake(lambda _cmd: "")) == cache
+    assert not previous.exists()
+
+
 def test_develop_update_policy_ignores_release_candidate_ci(tmp_path, monkeypatch):
     installed = tmp_path / "install"
     stage = tmp_path / "stage"

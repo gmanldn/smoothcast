@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import paths
+from sqlite_observe import metrics as db_metrics
 from store import is_sqlite_corruption
 
 MAX_ORIGINS = 16
@@ -206,7 +207,7 @@ class ReplicaStore:
     def apply_snapshot_page(self, origin_id: str, epoch: str, entries: list[dict],
                             cursor: str | None, at_seq: int, now: float) -> None:
         """Apply one snapshot page atomically; ``cursor`` None marks the end."""
-        with self.lock:
+        with db_metrics.operation("replica_snapshot", self.lock):
             try:
                 self.conn.execute("BEGIN IMMEDIATE")
                 row = self.origin(origin_id) or {}
@@ -232,7 +233,7 @@ class ReplicaStore:
 
     def apply_changes(self, origin_id: str, epoch: str, changes: list[dict], to_seq: int,
                       now: float) -> None:
-        with self.lock:
+        with db_metrics.operation("replica_changes", self.lock):
             try:
                 self.conn.execute("BEGIN IMMEDIATE")
                 count = self._count(origin_id)

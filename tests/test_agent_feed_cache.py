@@ -212,3 +212,44 @@ def test_an_unlockable_cache_directory_falls_back_to_a_full_read(tmp_path, monke
     fake = serve(monkeypatch, [make(1, 60)])
     assert ids(agent.recent_comments()) == [1] and ids(agent.recent_comments()) == [1]
     assert len(fake.calls) == 2
+
+
+# --- stale temp files from an interrupted write (#5805) -------------------------------------------------
+
+def _dead_pid():
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def _tmp(cache, pid, age_s):
+    import os
+    import time
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / f"sc-feed-cache.json.{pid}.tmp"
+    path.write_text("{")
+    old = time.time() - age_s
+    os.utime(path, (old, old))
+    return path
+
+
+def test_a_scan_sweeps_old_temp_files_of_dead_writers_only(cache, monkeypatch):
+    import os
+    serve(monkeypatch, [make(1, 30)])
+    stale = _tmp(cache, _dead_pid(), 3600)
+    recent_dead = _tmp(cache, _dead_pid() + 1, 5)          # a writer may have just died: leave it a few minutes
+    alive_old = _tmp(cache, os.getppid(), 3600)            # the pid is alive: never touch it
+    junk = cache / "sc-feed-cache.json.notapid.tmp"
+    junk.write_text("x")
+    assert ids(agent.recent_comments()) == [1]
+    assert not stale.exists()
+    assert recent_dead.exists() and alive_old.exists() and junk.exists()
+    assert (cache / "sc-feed-cache.json").exists()           # the cache itself is untouched by the sweep
+
+
+def test_a_failing_sweep_never_changes_the_scan_result(cache, monkeypatch):
+    serve(monkeypatch, [make(1, 30)])
+    _tmp(cache, _dead_pid(), 3600)
+    monkeypatch.setattr(agent.Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError("no")))
+    assert ids(agent.recent_comments()) == [1]

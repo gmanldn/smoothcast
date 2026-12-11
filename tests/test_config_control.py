@@ -287,3 +287,72 @@ def test_skipped_save_keeps_a_newer_value_written_by_another_process_view(tmp_pa
     assert config_control.save_file(path, mine)      # unchanged here: nothing of ours to write
     assert json.loads(path.read_text(encoding="utf-8"))["b"] == 2
     assert mine["b"] == 2
+
+
+
+def test_idle_writer_retires_and_restarts_without_losing_config(monkeypatch):
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.05)
+    writes = []
+    writer = config_control.DebouncedWriter(lambda cfg: writes.append(cfg) or True, delay=0)
+    writer.submit({"v": 1})
+    assert writer.flush()
+    thread = writer._thread
+    if thread is not None:
+        thread.join(2)
+        assert not thread.is_alive()
+    assert writer._thread is None and writer._scope is None
+    writer.submit({"v": 2})
+    assert writer.flush()
+    assert writes == [{"v": 1}, {"v": 2}]
+
+
+def test_idle_writer_does_not_wake_periodically(monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.05)
+    waits = []
+
+    class Counting(threading.Condition):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    writer = config_control.DebouncedWriter(lambda cfg: True, delay=0)
+    writer._condition = Counting()
+    writer.submit({"v": 1})
+    assert writer.flush()
+    thread = writer._thread
+    if thread is not None:
+        thread.join(2)
+        assert not thread.is_alive()
+    settled = len(waits)
+    time.sleep(0.3)
+    assert len(waits) == settled
+    assert writer._thread is None
+
+
+def test_writer_submissions_survive_idle_retirement_race(monkeypatch):
+    import time
+    monkeypatch.setattr(config_control, "WRITER_IDLE_EXIT_S", 0.001)
+    writes = []
+    writer = config_control.DebouncedWriter(lambda cfg: writes.append(cfg["v"]) or True, delay=0)
+    for value in range(60):
+        writer.submit({"v": value})
+        assert writer.flush()
+        time.sleep(0.001)
+    assert writes == list(range(60))
+
+
+def test_room_name_confirmation_checks_durable_exact_value(tmp_path, monkeypatch):
+    import config_persistence as persistence
+    import json
+    path = tmp_path / "config.json"
+    monkeypatch.setattr(persistence, "_path", path)
+    monkeypatch.setattr(persistence, "flush_config", lambda: True)
+    assert not persistence.confirm_room_name("Widget")
+    path.write_text(json.dumps({"room_name": "Other"}))
+    assert not persistence.confirm_room_name("Widget")
+    path.write_text(json.dumps({"room_name": "Widget", "schema_version": 1}))
+    assert persistence.confirm_room_name("Widget")
+    monkeypatch.setattr(persistence, "flush_config", lambda: False)
+    assert not persistence.confirm_room_name("Widget")

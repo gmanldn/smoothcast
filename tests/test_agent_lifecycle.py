@@ -2573,18 +2573,20 @@ def _ship_rig(monkeypatch, tmp_path, guards):
     monkeypatch.delenv("SC_SHIP_LOCAL_TESTS", raising=False)   # the central default, not this file's opt-in
     remote, _first, worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", worker)
+    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
+    for guard in guards:
+        commit(worker, guard, "def test_guard():\n    assert True\n")
+    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
+    run(worker, "push", "-q", "origin", "develop")
+    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop")
     task = ticket(worker)
+    assert run(worker, "diff", "--name-only", "origin/develop...HEAD") == ""
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
     monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
     integrate = github_pr(monkeypatch, worker, remote)
-    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
-    for guard in guards:
-        commit(worker, guard, "def test_guard():\n    assert True\n")
-    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
-    run(worker, "push", "-q", "origin", "develop")
     deferred, ran = [], []
     monkeypatch.setattr(agent.ship_impact, "defer_unverified",
                         lambda files, changed, issue=None: deferred.append((list(files), issue)) or "0123456789ab")
@@ -2618,6 +2620,25 @@ def test_ship_runs_guards_only_and_reports_the_suites_as_owed(monkeypatch, tmp_p
     assert sorted(set(tested)) == guards, "only the static guards ran locally"
     verification = task["pending_pr"]["verification"]
     assert "pytest (1 files) (UNVERIFIED; central certification, ledger id 0123456789ab)" in verification
+
+
+def test_ship_runs_author_edited_test_and_defers_other_impact(monkeypatch, tmp_path):
+    guards = ["tests/test_guard_a.py"]
+    worker, task, _integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    monkeypatch.setattr(agent, "tests_for",
+                        lambda changed, tests: ["tests/test_feature.py", "tests/test_author.py"])
+    commit(worker, "tests/test_author.py", "def test_author():\n    assert True\n")
+    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "none"])) == 7
+    assert deferred == [(["tests/test_feature.py"], task["issue"])]
+    tested = {arg for cmd in ran if "pytest" in cmd for arg in cmd if arg.startswith("tests/")}
+    assert tested == set(guards) | {"tests/test_author.py"}
+
+
+def test_central_split_keeps_author_tests_even_without_static_guards(tmp_path):
+    own = ("tests/test_author.py",)
+    selected = ["tests/test_author.py", "tests/test_importer.py"]
+    assert agent.central_split(selected, local=False, root=tmp_path, own=own) == (
+        list(own), ["tests/test_importer.py"])
 
 
 def test_a_newly_red_guard_still_blocks_the_ship(monkeypatch, tmp_path):

@@ -24,7 +24,7 @@ _PANEL = r"""
 #netPanel .net-live{display:inline-flex;align-items:center;gap:7px;font-size:.76rem;font-weight:650;color:var(--muted)}
 #netPanel .net-live i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
 #netMap{display:block;width:100%;height:auto;max-height:440px;margin-top:8px;border-radius:var(--r-md);background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--boot-glow-from) 30%,transparent),transparent 70%),var(--bg)}
-#netMapScroll{overflow-x:auto}
+#netMapScroll{overflow-x:auto}#netMapScroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media(max-width:640px){#netMap{min-width:620px}#netMap text{font-size:14px}#netMap .sub{font-size:12px}}
 #netMap text{font-family:var(--font);fill:var(--text);font-size:12px}
 #netMap .sub{fill:var(--muted);font-size:10.5px}
@@ -75,6 +75,12 @@ _PANEL = r"""
 #netPanel #netNodeFacts div{padding:7px 9px;border:var(--hair);border-radius:var(--sc-radius-sm);min-width:0}
 #netPanel #netNodeFacts dt{font-size:.66rem;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
 #netPanel #netNodeFacts dd{margin:3px 0 0;font-size:.82rem;overflow-wrap:anywhere}
+#netPanel .net-inspector-events{margin-top:10px;padding-top:9px;border-top:var(--hair)}
+#netPanel .net-inspector-events h5{margin:0 0 5px;font-size:.82rem}
+#netPanel .net-event-list{display:grid;gap:4px;margin:6px 0 0;padding:0;list-style:none}
+#netPanel .net-event-list li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 8px;padding:5px 0;border-top:var(--hair);font-size:.78rem;overflow-wrap:anywhere}
+#netPanel .net-event-list time{color:var(--dim);font-variant-numeric:tabular-nums}
+#netPanel .net-event-source{color:var(--muted)}
 @media(min-width:640px){#netPanel .net-inspector-controls{grid-template-columns:repeat(2,minmax(0,1fr))}#netPanel #netNodeFacts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #netFacts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 0}
 #netFacts div{padding:10px 12px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
@@ -90,17 +96,22 @@ _PANEL = r"""
 </style>
 <div id="netPanel">
 <section class="net-card" aria-labelledby="netMapHeading"><div class="net-head"><h3 id="netMapHeading">Live map</h3><span class="net-live" id="netLive" role="status"><i aria-hidden="true"></i><span id="netLiveText">Waiting for the room…</span></span></div>
-<div id="netMapScroll"><svg id="netMap" viewBox="0 0 720 400" role="img" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
+<div id="netMapScroll" tabindex="0" role="region" aria-label="Scrollable live network map"><svg id="netMap" viewBox="0 0 720 400" role="img" aria-labelledby="netMapSummary"><title id="netMapSummary">Map of this room's network</title></svg></div>
 <div id="netLegend" aria-hidden="true"><span><i class="k-self"></i>This computer</span><span><i></i>In the mesh</span><span><i class="k-out"></i>Found, not joined</span><span><i class="k-recv"></i>TV, speaker or screen</span><span><i class="k-people"></i>People here</span></div></section>
 <div class="net-two">
 <section class="net-card" aria-labelledby="netMachinesHeading"><div class="net-head"><h3 id="netMachinesHeading">Machines on your network</h3><span id="netMachineCount" class="net-live"></span></div>
-<p class="field-hint">SmoothCast computers found on this Wi-Fi appear here even before they join the mesh, with the TVs, speakers and screens this room can see.</p>
+<p class="field-hint">SmoothCast computers found on your network appear here even before they join the mesh. Joined computers show a target count; select one below to inspect its reported targets.</p>
 <ul id="netMachines" aria-label="Machines on your network"><li><span class="nm-d idle" aria-hidden="true"></span><span class="nm-n">Looking…</span></li></ul>
 <section class="net-inspector" aria-labelledby="netInspectorHeading"><div><h4 id="netInspectorHeading">Inspect a mesh computer</h4>
 <div class="net-inspector-controls"><div><label for="netNodeSearch">Search mesh computers</label><input id="netNodeSearch" type="search" maxlength="120" autocomplete="off" placeholder="Name, role, platform or capability" aria-describedby="netNodeSearchHint"></div>
-<div><label for="netNodeSelect">Select a mesh computer</label><select id="netNodeSelect" aria-controls="netNodeDetail" disabled><option value="">Waiting for mesh details…</option></select></div></div>
-<p id="netNodeSearchHint" class="field-hint">Search uses the profile facts shared with this room. Selecting a computer only opens its reported details.</p><p id="netNodeCount" class="field-hint" role="status" aria-live="polite"></p></div>
-<section id="netNodeDetail" class="net-inspector-detail" role="region" aria-live="polite" aria-labelledby="netNodeName"><h4 id="netNodeName">No mesh details yet</h4><p id="netNodeSummary">Waiting for a mesh profile.</p><dl id="netNodeFacts"></dl></section></section></section>
+<div><label for="netNodeSelect">Select a mesh computer</label><select id="netNodeSelect" aria-controls="netNodeDetail" disabled><option value="">Waiting for mesh details…</option></select></div>
+<div><label for="netNodeState">Filter by mesh state</label><select id="netNodeState" aria-describedby="netNodeSearchHint"><option value="">All states</option><option value="joined">Joined</option><option value="leaving">Leaving</option></select></div>
+<div><label for="netNodeRole">Filter by role</label><select id="netNodeRole" aria-describedby="netNodeSearchHint"><option value="">All roles</option></select></div>
+<div><label for="netNodePlatform">Filter by platform</label><select id="netNodePlatform" aria-describedby="netNodeSearchHint"><option value="">All platforms</option></select></div>
+<div><label for="netNodeCapability">Filter by capability</label><select id="netNodeCapability" aria-describedby="netNodeSearchHint"><option value="">All capabilities</option></select></div></div>
+<p id="netNodeSearchHint" class="field-hint">Search and filters use reported profile facts shared with this room. Selecting a computer only opens its reported details.</p><p id="netNodeCount" class="field-hint" role="status" aria-live="polite"></p></div>
+<section id="netNodeDetail" class="net-inspector-detail" role="region" aria-labelledby="netNodeName"><h4 id="netNodeName">No mesh details yet</h4><p id="netNodeSummary">Waiting for a mesh profile.</p><dl id="netNodeFacts"></dl>
+<section class="net-inspector-events" aria-labelledby="netNodeEventsHeading"><h5 id="netNodeEventsHeading">Recent network events</h5><p class="field-hint">Observed from the existing mesh and room feeds. Names and file titles are omitted; a transfer leaving the feed does not establish its outcome.</p><p id="netNodeEventStatus" role="status" aria-live="polite">Waiting for reportable events.</p><ol id="netNodeEvents" class="net-event-list" role="log" aria-live="polite" aria-relevant="additions" aria-label="Recent network events"></ol></section></section></section></section>
 <section class="net-card" aria-labelledby="netLinkHeading"><div class="net-head"><h3 id="netLinkHeading">Network right now</h3><span id="netLinkAge" class="net-live"></span></div>
 <dl id="netFacts">
 <div><dt>Connection</dt><dd id="netKind">—</dd></div>
@@ -124,13 +135,168 @@ _PANEL = r"""
   if(!map||!dash||!map.namespaceURI)return;
   const NS=map.namespaceURI,$=id=>document.getElementById(id);
   const put=(id,text)=>{const n=$(id);if(n&&n.textContent!==String(text))n.textContent=String(text)};
-  let room=null,profiles=null,profileSession=null,selectedNodeId="",inspectorDrawn="",net=null,netAt=null,netSession=null,timer=null,request=null,drawn="";
+  let room=null,roomSession=null,profiles=null,profileSession=null,profileAt=null,selectedNodeId="",inspectorDrawn="",net=null,netAt=null,netSession=null,timer=null,request=null,drawn="";
+  // Three missed 10-second profile refreshes make the current sample last known.
+  const MAX_TIMELINE=24,PROFILE_LAST_KNOWN_MS=30000,timeline=[],timelineKeys=new Set(),meshPresence=new Map();
+  let timelineSession=null,transferStates=null,acquisitionStates=null,linkStates=null,eventCounter=0;
   const visible=()=>!dash.hidden&&dash.getAttribute("data-room-blade")==="meshPanel";
   const svg=(tag,attrs,text)=>{const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!==undefined)n.textContent=text;return n};
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
   const short=(text,max)=>{text=String(text||"");return text.length>max?text.slice(0,max-1)+"…":text};
   const rate=bps=>!Number.isFinite(bps)?"—":bps>=1e9?(bps/1e9).toFixed(2)+" Gb/s":bps>=1e6?(bps/1e6).toFixed(1)+" Mb/s":bps>=1e3?Math.round(bps/1e3)+" kb/s":Math.round(bps)+" b/s";
   const plural=(n,word)=>n+" "+word+(n===1?"":"s");
+  function clearTelemetry(){
+    timeline.splice(0);timelineKeys.clear();meshPresence.clear();transferStates=null;acquisitionStates=null;linkStates=null;eventCounter=0;
+    const list=$("netNodeEvents");if(list)list.replaceChildren();
+    put("netNodeEventStatus","No network events reported yet.");
+  }
+  function ensureTimelineSession(session){
+    if(timelineSession===session)return;
+    timelineSession=session;clearTelemetry();
+  }
+  function syncPortalSession(session){
+    ensureTimelineSession(session);
+    let changed=false;
+    if(roomSession!==null&&roomSession!==session){room=null;drawn="";changed=true}
+    roomSession=session;
+    if(profileSession!==session){
+      if(profileSession!==null)changed=true;
+      profileSession=session;profiles=null;profileAt=null;selectedNodeId="";inspectorDrawn="";
+      const search=$("netNodeSearch");if(search)search.value="";
+      for(const id of ["netNodeState","netNodeRole","netNodePlatform","netNodeCapability"]){const filter=$(id);if(filter)filter.value=""}
+    }
+    return changed;
+  }
+  function addTimeline(key,source,text){
+    if(typeof key!=="string"||timelineKeys.has(key))return;
+    const item={key,source,text,at:Date.now()},list=$("netNodeEvents");
+    if(timeline.length>=MAX_TIMELINE){const removed=timeline.shift();timelineKeys.delete(removed.key);if(list&&list.firstElementChild)list.removeChild(list.firstElementChild)}
+    timeline.push(item);timelineKeys.add(key);
+    if(list){
+      const row=el("li"),time=el("time","",new Date(item.at).toLocaleTimeString());
+      time.dateTime=new Date(item.at).toISOString();
+      row.append(time,el("span","net-event-source",source+" · "+text));list.append(row);
+    }
+    put("netNodeEventStatus",plural(timeline.length,"recent network event"));
+  }
+  const STAGE_LABELS=Object.freeze({receiving:"Receiving",buffering:"Buffering",verifying:"Verifying",submitting:"Handing off",awaiting_acceptance:"Awaiting host",receipt_pending:"Receipt pending",pending:"Pending",resolving:"Resolving",downloading:"Downloading",queueing:"Queueing"});
+  function stageLabel(stage){return Object.prototype.hasOwnProperty.call(STAGE_LABELS,stage)?STAGE_LABELS[stage]:"Status reported"}
+  function observeRoomTransfers(state){
+    if(!state||!Array.isArray(state.room_transfers))return;
+    const current=new Map();
+    for(const row of state.room_transfers.slice(0,24)){
+      if(!row||typeof row.id!=="string"||!row.id)continue;
+      const stage=typeof row.stage==="string"?row.stage:"reported";current.set(row.id,stage);
+      if(transferStates){
+        const before=transferStates.get(row.id);
+        if(before===undefined)addTimeline("room-transfer:"+(++eventCounter),"Room transfer",stage==="reported"?"A transfer was reported":"A transfer became active");
+        else if(before!==stage)addTimeline("room-transfer:"+(++eventCounter),"Room transfer","Status changed · "+stageLabel(stage));
+      }
+    }
+    if(transferStates)for(const id of transferStates.keys())if(!current.has(id))addTimeline("room-transfer:"+(++eventCounter),"Room transfer","No longer reported; outcome unknown");
+    transferStates=current;
+  }
+  function observeAcquisitions(state){
+    const feed=state&&state.mesh_link_activity;
+    if(!feed||feed.available!==true||!Array.isArray(feed.nodes))return;
+    const current=new Map(acquisitionStates||[]),liveNodes=new Set();
+    for(const row of feed.nodes.slice(0,32)){
+      if(!row||typeof row.node!=="string"||row.freshness!=="live")continue;
+      const node=row.node;liveNodes.add(node);
+      for(const key of [...current.keys()])if(key.startsWith(node+"\u0000"))current.delete(key);
+      for(const job of Array.isArray(row.jobs)?row.jobs.slice(0,24):[]){
+        if(!job||typeof job.id!=="string"||typeof job.stage!=="string")continue;
+        const key=node+"\u0000"+job.id,prior=acquisitionStates&&acquisitionStates.get(key);
+        current.set(key,job.stage);
+        if(acquisitionStates&&prior===undefined)addTimeline("mesh-job:"+(++eventCounter),"Mesh acquisition","A mesh job was reported");
+        else if(acquisitionStates&&prior!==undefined&&prior!==job.stage)addTimeline("mesh-job:"+(++eventCounter),"Mesh acquisition","Job status changed · "+stageLabel(job.stage));
+      }
+    }
+    if(acquisitionStates)for(const key of acquisitionStates.keys()){
+      const node=key.split("\u0000",1)[0];
+      if(liveNodes.has(node)&&!current.has(key))addTimeline("mesh-job:"+(++eventCounter),"Mesh acquisition","Job no longer reported; outcome unknown");
+    }
+    acquisitionStates=current;
+  }
+  function observeLinkHealth(nodes){
+    const local=(Array.isArray(nodes)?nodes:[]).find(node=>node&&node.role==="This device"&&typeof node.node_id==="string");
+    if(!local||!Array.isArray(local.links))return;
+    const current=new Map();
+    for(const link of local.links){
+      if(!link||typeof link.peer!=="string"||typeof link.peer_kind!=="string"||typeof link.healthy!=="boolean")continue;
+      const key=link.peer_kind+"\u0000"+link.peer;current.set(key,link.healthy);
+      if(linkStates&&linkStates.has(key)&&linkStates.get(key)!==link.healthy){
+        addTimeline("local-link:"+(++eventCounter),"This computer's link",link.healthy?"Measured link recovered":"Measured link degraded");
+      }
+    }
+    linkStates=current;
+  }
+  function observeMeshEvents(msg,cursor){
+    if(!msg||typeof msg!=="object")return;
+    if(msg.type==="snapshot"){
+      meshPresence.clear();
+      for(const node of Array.isArray(msg.nodes)?msg.nodes.slice(0,256):[])if(node&&typeof node.node_id==="string")meshPresence.set(node.node_id,true);
+      return;
+    }
+    if(msg.type!=="delta")return;
+    const changes=Array.isArray(msg.changes)?msg.changes.slice(0,64):[],eventCursor=String(cursor||Date.now()).slice(0,80);
+    changes.forEach((change,index)=>{
+      if(!change||typeof change.node_id!=="string")return;
+      const wasPresent=meshPresence.get(change.node_id),key="mesh-feed:"+eventCursor+":"+index;
+      if(change.kind==="removed"){
+        if(wasPresent===true)addTimeline(key,"Mesh feed","A mesh computer left");
+        rememberMeshPresence(change.node_id,false);
+      }else if(change.node&&typeof change.node==="object"){
+        if(change.kind==="added")addTimeline(key,"Mesh feed",wasPresent===false?"A mesh computer rejoined":"A mesh computer joined");
+        else if(change.kind==="updated"&&wasPresent===true)addTimeline(key,"Mesh feed","A mesh computer's reported status changed");
+        rememberMeshPresence(change.node_id,true);
+      }
+    });
+  }
+  function rememberMeshPresence(id,present){
+    meshPresence.set(id,present);
+    while(meshPresence.size>256)meshPresence.delete(meshPresence.keys().next().value);
+  }
+  function fillFilter(id,values,allText){
+    const select=$(id);if(!select)return "";
+    const selected=select.value||"",items=[...new Set(values.filter(value=>typeof value==="string"&&value.trim()).map(value=>value.trim()))]
+      .sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));
+    const signature=JSON.stringify(items);
+    if(select.dataset.signature!==signature){
+      const options=[el("option","",allText),...items.map(value=>el("option","",value))];
+      options[0].value="";for(let index=1;index<options.length;index++)options[index].value=items[index-1];
+      select.replaceChildren(...options);select.dataset.signature=signature;
+    }
+    select.value=items.includes(selected)?selected:"";
+    return select.value;
+  }
+  function elapsedAge(at){
+    const elapsed=Date.now()-at;if(!Number.isFinite(at)||!Number.isFinite(elapsed)||elapsed<0)return "Unknown · local clock changed";
+    const seconds=Math.floor(elapsed/1000),received="Received by this browser "+(seconds<60?seconds+" s ago":Math.floor(seconds/60)+" min ago");return elapsed>=PROFILE_LAST_KNOWN_MS?"Last known · "+received:received;
+  }
+  function roomTransferSummary(state){
+    if(!state||!Array.isArray(state.room_transfers))return "Not reported";
+    const counts=new Map();
+    for(const transfer of state.room_transfers.slice(0,24)){
+      if(!transfer||typeof transfer.stage!=="string")continue;
+      counts.set(stageLabel(transfer.stage),(counts.get(stageLabel(transfer.stage))||0)+1);
+    }
+    const total=[...counts.values()].reduce((sum,count)=>sum+count,0);
+    return total?plural(total,"room transfer")+" · "+[...counts].map(([stage,count])=>stage+" "+count).join(", "):"No active room transfers reported";
+  }
+  function acquisitionSummary(nodeId,state){
+    const feed=state&&state.mesh_link_activity;
+    if(!feed||feed.available!==true||!Array.isArray(feed.nodes))return "Unavailable";
+    const row=feed.nodes.slice(0,32).find(item=>item&&item.node===nodeId);
+    if(!row)return "Not reported";
+    const jobs=Array.isArray(row.jobs)?row.jobs.slice(0,24):[];
+    if(row.freshness!=="live")return (row.freshness==="stale"?"Last known":"Not current")+" · "+plural(jobs.length,"job");
+    if(!jobs.length)return "No active jobs reported";
+    const counts=new Map();for(const job of jobs)if(job&&typeof job.stage==="string"){
+      const stage=stageLabel(job.stage);counts.set(stage,(counts.get(stage)||0)+1);
+    }
+    return plural(jobs.length,"active job")+(counts.size?" · "+[...counts].map(([stage,count])=>stage+" "+count).join(", "):"");
+  }
   // "Lounge TV (cast, ready)" -> name, kind, state. Profiles give receivers as one phrase.
   function target(text){const m=/^(.*) \(([^,()]*), ([^()]*)\)$/.exec(String(text));return m?{name:m[1],kind:m[2],state:m[3]}:{name:String(text),kind:"",state:""}}
   function model(){
@@ -214,13 +380,13 @@ _PANEL = r"""
     const rows=[],link=net&&net.link;
     rows.push(machineRow("",m.roomName,"This computer",m.casting?"Casting":"Online",
       [m.mine&&m.mine.headline,link&&link.interface?(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+" "+link.interface:"",link&&link.address].filter(Boolean).join(" · ")));
+    // Keep per-target detail in the inspector; summarize one row per computer.
     for(const n of m.others){
       if(n.joined)rows.push(machineRow("",n.name,n.role==="Primary"?"Mesh · coordinating":"In the mesh",n.link&&n.link.text?n.link.text:"Online",
-        [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · ")));
+        [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", "),Array.isArray(n.targets)&&n.targets.length?plural(n.targets.length,"reported target"):""].filter(Boolean).join(" · ")));
       else rows.push(machineRow("out",n.name,"Found · not joined",n.compatible?"Can join":"Needs an update",
         [n.version?"v"+n.version:"",n.compatible?"Compatible with this room":"Its version cannot join this mesh yet",(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · "),
         /^http:\/\/[0-9.]+:\d+\/$/.test(n.url||"")?{text:"Open its room",href:n.url}:null));
-      for(const t of n.targets||[])rows.push(machineRow(t.state==="ready"||t.state==="busy"?"":"idle",t.name,t.kind||"Receiver",t.state||"Seen","Reached through "+n.name));
     }
     for(const r of m.receivers)rows.push(machineRow(r.playing||r.selected?"":"idle",r.name,r.kind||"Receiver",r.playing?"Playing":r.selected?"Selected":r.state||"Seen",
       r.playing?short(r.playing,80):r.selected?"This room's selected TV or speaker":""));
@@ -233,11 +399,19 @@ _PANEL = r"""
     if(!search||!select||!name||!summary||!facts)return;
     const all=(Array.isArray(profiles)?profiles:[]).filter(n=>n&&typeof n.node_id==="string");
     const query=String(search.value||"").trim().toLocaleLowerCase();
+    const stateFilter=$("netNodeState")?.value||"";
+    const roleFilter=fillFilter("netNodeRole",all.map(n=>n.role),"All roles");
+    const platformFilter=fillFilter("netNodePlatform",all.map(n=>n.platform),"All platforms");
+    const capabilityFilter=fillFilter("netNodeCapability",all.flatMap(n=>Array.isArray(n.capabilities)?n.capabilities:[]),"All capabilities");
     const nodes=all.filter(n=>[
       n.name,n.role,n.platform,n.version,n.headline,n.uptime,
       ...(Array.isArray(n.capabilities)?n.capabilities:[]),
       ...(Array.isArray(n.targets)?n.targets:[]),
-    ].filter(value=>typeof value==="string").join(" ").toLocaleLowerCase().includes(query));
+    ].filter(value=>typeof value==="string").join(" ").toLocaleLowerCase().includes(query))
+      .filter(n=>!stateFilter||(stateFilter==="leaving"?n.role==="Leaving":n.role!=="Leaving"))
+      .filter(n=>!roleFilter||n.role===roleFilter)
+      .filter(n=>!platformFilter||n.platform===platformFilter)
+      .filter(n=>!capabilityFilter||(Array.isArray(n.capabilities)&&n.capabilities.includes(capabilityFilter)));
     nodes.sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),undefined,{sensitivity:"base"})||a.node_id.localeCompare(b.node_id));
     const optionSignature=JSON.stringify(nodes.map(n=>[n.node_id,n.name,n.role,n.platform,n.version,n.headline,n.uptime,n.capabilities,n.targets]));
     if(select.dataset.signature!==optionSignature){
@@ -249,41 +423,47 @@ _PANEL = r"""
       select.dataset.signature=optionSignature;
     }
     const chosen=nodes.find(n=>n.node_id===selectedNodeId)||nodes.find(n=>n.role==="This device")||nodes[0]||null;
-    const selection=chosen?chosen.node_id:"";
-    const renderKey=JSON.stringify([profileSession,query,selection,chosen]);
+    const selection=chosen?chosen.node_id:"",profileAge=elapsedAge(profileAt);
+    const renderKey=JSON.stringify([profileSession,profileAt,profileAge,query,stateFilter,roleFilter,platformFilter,capabilityFilter,selection,chosen,
+      roomTransferSummary(room),chosen&&acquisitionSummary(chosen.node_id,room)]);
     if(renderKey===inspectorDrawn)return;
     inspectorDrawn=renderKey;
     select.disabled=!chosen;
     if(!chosen){
       selectedNodeId="";select.value="";
-      const placeholder=el("option","",query?"No computers match":"Waiting for mesh details…");
+      const placeholder=el("option","",all.length?"No computers match":"Waiting for mesh details…");
       placeholder.value="";select.replaceChildren(placeholder);select.dataset.signature=optionSignature;
-      name.textContent=query?"No computers match":"No mesh details yet";
-      summary.textContent=all.length?"Try another search to see a mesh computer.":"Mesh profiles are not available yet.";
+      name.textContent=all.length?"No computers match":"No mesh details yet";
+      summary.textContent=all.length?"Adjust the search or filters to see a mesh computer.":"Mesh profiles are not available yet.";
       facts.replaceChildren();
-      put("netNodeCount",query?"No computers match":"No mesh computers reported");
+      put("netNodeCount",all.length?"No computers match the current search and filters":"No mesh computers reported");
       return;
     }
     selectedNodeId=selection;select.value=selection;
-    put("netNodeCount",query?plural(nodes.length,"computer")+" match":"Inspecting "+plural(all.length,"mesh computer"));
     name.textContent=String(chosen.name||"SmoothCast computer");
-    summary.textContent=[chosen.role,chosen.headline].filter(value=>typeof value==="string"&&value).join(" · ")||"Node status not reported";
+    put("netNodeCount",plural(nodes.length,"mesh computer")+" match current filters · "+plural(all.length,"mesh computer")+" in feed · selected: "+name.textContent);
+    const membership=chosen.role==="Leaving"?"Leaving mesh":"Joined mesh";
+    summary.textContent=[membership,chosen.headline].filter(value=>typeof value==="string"&&value).join(" · ")||"Node status not reported";
     const values=(key)=>Array.isArray(chosen[key])?chosen[key].filter(value=>typeof value==="string"&&value):[];
     const links=Array.isArray(chosen.links)?chosen.links.filter(link=>link&&typeof link==="object"):[];
     const privateDetail="Private to each computer";
     const items=[
+      ["Mesh membership",membership],
+      ["Profile age",profileAge],
       ["Platform",chosen.platform||"Not reported"],
       ["Version / build",chosen.version||"Not reported"],
       ["Reported uptime",chosen.uptime||"Not reported"],
       ["Capabilities",values("capabilities").join(", ")||"Not reported"],
       ["Network addresses",values("addresses").join(", ")||privateDetail],
       ["Mesh and room ports",chosen.ports||"Not reported"],
-      ["Discovery source / age","Not reported"],
+      ["Discovery source / discovery age","Not reported by the mesh profile"],
       ["Receivers",values("targets").join(", ")||"None reported"],
       ["Room clients",values("clients").join(", ")||"None reported"],
       ["Shared media sources",values("sources").join(", ")||privateDetail],
       ["Measured links / latency",links.map(link=>[link.peer_kind,link.text].filter(value=>typeof value==="string"&&value).join(": ")).filter(Boolean).join(", ")||privateDetail],
-      ["Active data route","Not reported"],
+      ["Current mesh jobs",acquisitionSummary(chosen.node_id,room)],
+      ["Room transfers (not attributed to a mesh node)",roomTransferSummary(room)],
+      ["Active data route","Unknown · no complete hop evidence"],
     ];
     facts.replaceChildren(...items.map(([label,value])=>{
       const row=el("div"),term=el("dt","",label),description=el("dd","",String(value));
@@ -323,11 +503,9 @@ _PANEL = r"""
   function draw(){
     if(!visible())return;
     const session=typeof csrf==="undefined"?"":csrf;
-    if(profileSession!==null&&profileSession!==session){
-      profiles=null;profileSession=session;selectedNodeId="";inspectorDrawn="";
-      const search=$("netNodeSearch");if(search)search.value="";
-    }
+    syncPortalSession(session);
     if(netSession!==null&&(typeof csrf==="undefined"||netSession!==csrf)){net=null;netAt=null;netSession=null}
+    observeRoomTransfers(room);observeAcquisitions(room);observeLinkHealth(profiles);
     const m=model(),signature=JSON.stringify([m.roomName,m.people,m.receivers,m.others,m.casting,m.mine&&m.mine.headline,net&&net.link&&[net.link.interface,net.link.address,net.link.kind]]);
     if(signature!==drawn){drawn=signature;drawMap(m);drawMachines(m)}
     drawNodeInspector();
@@ -354,15 +532,19 @@ _PANEL = r"""
     }catch(error){if(expired||(error&&error.name!=="AbortError"))failed()/* retain last known facts */}
     finally{clearTimeout(deadline);if(request===controller)request=null}
   }
-  window.scRenderNetwork=function(state){if(state&&typeof state==="object"){room=state;draw()}};
+  window.scRenderNetwork=function(state){if(state&&typeof state==="object"){syncPortalSession(typeof csrf==="undefined"?"":csrf);room=state;draw()}};
   window.scRenderMeshProfiles=function(nodes){
     const session=typeof csrf==="undefined"?"":csrf;
-    if(profileSession!==null&&profileSession!==session){selectedNodeId="";inspectorDrawn="";const search=$("netNodeSearch");if(search)search.value=""}
-    profileSession=session;profiles=Array.isArray(nodes)?nodes:null;draw()
+    syncPortalSession(session);profiles=Array.isArray(nodes)?nodes:null;profileAt=Date.now();draw()
+  };
+  window.scRenderMeshEvents=function(message,cursor){
+    const session=typeof csrf==="undefined"?"":csrf;
+    const changed=syncPortalSession(session);if(changed)draw();observeMeshEvents(message,cursor);
   };
   const nodeSearch=$("netNodeSearch"),nodeSelect=$("netNodeSelect");
-  if(nodeSearch)nodeSearch.addEventListener("input",()=>{selectedNodeId="";draw()});
+  if(nodeSearch)nodeSearch.addEventListener("input",draw);
   if(nodeSelect)nodeSelect.addEventListener("change",()=>{selectedNodeId=nodeSelect.value;draw()});
+  for(const id of ["netNodeState","netNodeRole","netNodePlatform","netNodeCapability"]){const filter=$(id);if(filter)filter.addEventListener("change",draw)}
   function sync(){
     clearInterval(timer);timer=null;
     if(!visible()){if(request)request.abort();return}

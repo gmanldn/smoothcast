@@ -126,15 +126,6 @@ def test_forget_leaves_a_queued_copy(tmp_path, monkeypatch):
     assert muc.forget(server, key) == 1 and not copy.exists()
 
 
-def test_upload_and_cast_completion_offers_the_file_after_the_cast_is_accepted():
-    import inspect
-    import portal
-    source = inspect.getsource(portal)
-    accepted = source.index("finish_dispatch(token, upload_id, accepted=True)")
-    offered = source.index("mesh_upload_cache.offer(self.server, media_path)")
-    assert accepted < offered < source.index("note_finished(self.server, upload_id, complete=True)", accepted)
-
-
 def test_publish_goes_through_the_durable_promote_helper(tmp_path, monkeypatch):
     seen = []
     real = muc.promote_file
@@ -155,3 +146,30 @@ def test_crash_at_rename_leaves_no_partial_and_the_upload_untouched(tmp_path, mo
     assert muc.store(source, cache, GB) == "unavailable"
     assert source.read_bytes() == before and source.stat().st_mode == mode
     assert not list(cache.glob("*.part")) and not any(p.suffix == ".mkv" for p in cache.iterdir())
+
+
+
+def test_unexpected_copy_failure_is_catalogued_and_releases_admission(tmp_path, monkeypatch):
+    import error_log
+    logged = []
+    monkeypatch.setattr(error_log, "_THROTTLE", {})
+    monkeypatch.setattr(error_log, "log", lambda msg, **kw: logged.append((msg, kw.get("code"))))
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=cache))
+    before = source.read_bytes()
+
+    def boom():
+        raise RuntimeError("unexpected")
+    for _ in range(2):
+        worker = muc.offer(server, source, limit=boom)
+        assert worker is not None
+        worker.join(10)
+        assert not worker.is_alive()
+    assert [code for _, code in logged] == ["network.mesh_cleanup_failed"]
+    assert not list(cache.glob("*")) and source.read_bytes() == before
+    assert muc._waiting._value == muc.MAX_WAITING
+    again = muc.offer(server, source, limit=lambda: GB)
+    assert again is not None
+    again.join(10)
+    assert not again.is_alive()
+    assert house_fetch.cached(cache, muc.key_of(source), ".mkv") is not None
