@@ -2089,18 +2089,23 @@ def _snapshot_intact(path: Path, previous: str) -> bool:
     return bool(recorded) and recorded == _snapshot_digest(path)
 
 
-def _prune_snapshots(root: Path, *, keep: int = 2, now: float | None = None) -> None:
+def _prune_snapshots(root: Path, *, keep: int = 2, now: float | None = None,
+                     protect: Path | None = None) -> None:
     """Keep the ``keep`` newest real snapshots. ``.snapshot-*`` temp dirs (a crashed copy)
-    are never ranked as snapshots, so they cannot evict one; stale ones are removed."""
+    are never ranked as snapshots, so they cannot evict one; stale ones are removed.
+    ``protect`` (the copy just made for the running revision) always survives, whatever the
+    clock stamped on older copies; a temp dir stale by absolute age goes even if stamped ahead."""
     now = time.time() if now is None else now
     try:
         found = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
         real = sorted((p for p in found if not p.name.startswith(".snapshot-")),
                       key=lambda p: p.stat().st_mtime, reverse=True)
         leaked = [p for p in found if p.name.startswith(".snapshot-")
-                  and now - p.stat().st_mtime > STALE_SNAPSHOT_TEMP_S]
+                  and abs(now - p.stat().st_mtime) > STALE_SNAPSHOT_TEMP_S]
     except OSError:
         return
+    if protect is not None and protect in real:
+        real = [protect] + [p for p in real if p != protect]
     for stale in real[keep:] + leaked:
         shutil.rmtree(stale, ignore_errors=True)
 
@@ -2153,11 +2158,11 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
             except OSError:
                 aside.rename(destination)
                 raise
-            _prune_snapshots(root)
+            _prune_snapshots(root, protect=destination)
             shutil.rmtree(aside, ignore_errors=True)
             return destination
         temporary.rename(destination)
-        _prune_snapshots(root)
+        _prune_snapshots(root, protect=destination)
         return destination
     except (OSError, shutil.Error) as exc:
         shutil.rmtree(temporary, ignore_errors=True)

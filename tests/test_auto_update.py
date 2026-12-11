@@ -281,6 +281,23 @@ def test_leaked_snapshot_temp_dir_never_evicts_a_real_snapshot(tmp_path):
     assert not leaked.exists() and (root / ("a" * 40)).is_dir()
 
 
+def test_future_stamped_snapshots_never_evict_the_fresh_rollback_copy(tmp_path):
+    root = tmp_path / "rollback"
+    for index, name in enumerate(("a" * 40, "b" * 40, "c" * 40)):
+        (root / name).mkdir(parents=True)
+        os.utime(root / name, (9000 + index, 9000 + index))   # made while the clock ran ahead
+    fresh = root / ("d" * 40)
+    fresh.mkdir()
+    os.utime(fresh, (1000, 1000))
+    leaked = root / ".snapshot-future"
+    leaked.mkdir()
+    os.utime(leaked, (90000, 90000))
+    A._prune_snapshots(root, now=1001, protect=fresh)
+    assert fresh.is_dir() and len([p for p in root.iterdir() if not p.name.startswith(".")]) == 2
+    A._prune_snapshots(root, now=90000 - A.STALE_SNAPSHOT_TEMP_S - 1, protect=fresh)
+    assert not leaked.exists() and fresh.is_dir()
+
+
 def test_prune_stays_bounded(tmp_path):
     root = tmp_path / "rollback"
     for index in range(6):
