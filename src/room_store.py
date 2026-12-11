@@ -106,6 +106,7 @@ class RoomStore:
     _seen: dict = field(default_factory=dict)
     journal: object | None = None       # optional durable committed-event log (#1231)
     recovery_notice: str | None = None  # user-visible note when a bad journal tail was quarantined (#2817)
+    _folded: tuple | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def revision(self) -> int:
@@ -113,7 +114,25 @@ class RoomStore:
 
     @property
     def queue(self) -> list[tuple[str, str]]:
-        return replay(self.events)
+        """Replay result, folding only the events added since the last read (#5970).
+
+        The cache is reused only while it is the same list, still holds the event it
+        last folded at the same position, and has only grown; anything else replays.
+        """
+        events, total = self.events, len(self.events)
+        cached = self._folded
+        if (cached is not None and cached[0] is events and 0 < cached[1] <= total
+                and events[cached[1] - 1] is cached[2]):
+            queue, start = cached[3], cached[1]
+        else:
+            queue, start = [], 0
+        for index in range(start, total):
+            queue = apply(queue, events[index])
+        if total:
+            self._folded = (events, total, events[total - 1], queue)
+        else:
+            self._folded = None
+        return list(queue)
 
     def snapshot(self) -> Snapshot:
         """Publish one detached view without exposing mutable replay state."""
