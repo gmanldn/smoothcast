@@ -65,6 +65,18 @@ def receivers(client) -> list[dict]:
     return data["receivers"]
 
 
+def fetch_diagnosis(sandbox, receiver, proc) -> str:
+    """What the receiver was told to fetch and what the daemon logged (CI-only failures, #6145)."""
+    loads = [payload for _, payload in receiver.calls if payload.get("type") == "LOAD"]
+    urls = [(load.get("media") or {}).get("contentId") for load in loads]
+    try:
+        log = proc.err_path.read_text("utf-8", "replace")[-2500:]
+    except OSError:
+        log = "<service.err unreadable>"
+    return (f"receiver fetch errors={receiver.media_fetch_errors}; advertised media urls={urls}; "
+            f"portal port={sandbox.portal_port}; daemon stderr tail:\n{log}")
+
+
 def wait_for(fn, timeout=20.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -106,7 +118,7 @@ def test_discover_select_play_and_reconnect_after_restart():
         wait_for(lambda: any(p.get("type") == "LOAD" for _, p in receiver.calls), timeout=120)
 
         wait_for(lambda: receiver.media_fetch_results or receiver.media_fetch_errors, timeout=30)
-        assert not receiver.media_fetch_errors
+        assert not receiver.media_fetch_errors, fetch_diagnosis(sandbox, receiver, procs[0])
         assert any(result.bytes_received > 0 for result in receiver.media_fetch_results)
 
         # The tiny clip may already have finished. Stop the daemon directly so
