@@ -589,6 +589,7 @@ py-modules = [
     "slider_accessibility",
     "slo_gate",
     "speaker_presets",
+    "sqlite_backup",
     "sqlite_observe",
     "stall_capture_analysis",
     "stall_diagnostics",
