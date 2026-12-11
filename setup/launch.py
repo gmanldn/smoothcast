@@ -191,6 +191,11 @@ _PYTHON_NO_VALUE_SWITCHES = frozenset({
 })
 
 
+# Single-letter switches that take no value may be combined (``-Bu``); -c, -m and any
+# unknown letter are absent so they still fail closed.
+_COMBINED_NO_VALUE_SWITCHES = re.compile(r"-[BEIOPsSuqvdbRx]+")
+
+
 def is_gui_python_command(argv: list[str], target: str) -> bool:
     """True only if Python executes target as its actual script argument.
 
@@ -204,7 +209,7 @@ def is_gui_python_command(argv: list[str], target: str) -> bool:
     index = 1
     while index < len(argv):
         option = argv[index]
-        if option in _PYTHON_NO_VALUE_SWITCHES:
+        if option in _PYTHON_NO_VALUE_SWITCHES or _COMBINED_NO_VALUE_SWITCHES.fullmatch(option):
             index += 1
         elif option in ("-W", "-X"):
             # Python consumes exactly one value after these switches.
