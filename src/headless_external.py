@@ -557,6 +557,8 @@ class ExternalPlayback:
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
             rich = dict(self._rich_metadata) if isinstance(self._rich_metadata, dict) else None
+            media_metadata = info.get("media_metadata")
+            media_metadata = media_metadata if isinstance(media_metadata, dict) else {}
             detail_parts = [playback_state.external_details(info, length_label=self._label)]
             if rich:
                 first_detail = detail_parts[0]
@@ -572,6 +574,16 @@ class ExternalPlayback:
                 description = rich.get("description")
                 if isinstance(description, str) and description:
                     detail_parts.append(description[:240])
+            if not isinstance(rich, dict) or not rich.get("genres"):
+                receiver_genres = media_metadata.get("genre")
+                genre_values = receiver_genres if isinstance(receiver_genres, list) else [receiver_genres]
+                clean_genres = []
+                for value in genre_values[:3]:
+                    clean = playback_state._external_detail_text(value)
+                    if clean and clean not in clean_genres:
+                        clean_genres.append(clean)
+                if clean_genres:
+                    detail_parts.append("Genres: " + ", ".join(clean_genres))
             details = " · ".join(part for part in detail_parts if part)[:480]
             industry_links = []
             if rich:
@@ -590,8 +602,6 @@ class ExternalPlayback:
                         industry_links.append({"label": "Apple Music", "href":
                                                f"https://music.apple.com/us/album/id{rich['collection_id']}?i={provider_id}"})
             receiver_year = None
-            media_metadata = info.get("media_metadata")
-            media_metadata = media_metadata if isinstance(media_metadata, dict) else {}
             release = media_metadata.get("releaseDate")
             if (type(media_metadata.get("metadataType")) is int
                     and media_metadata["metadataType"] in {1, 2, 3, 4}
