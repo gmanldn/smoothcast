@@ -152,7 +152,8 @@ def _get(fetch, url):
 def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
     wanted, found = _normal(name), {}
     params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
-    for country in (None, "GB"):
+    # An exact work can be absent from the default storefront; a bare title never uses a regional retry.
+    for country in ((None, "GB") if year is not None else (None,)):
         if cancelled():
             break
         if country:
