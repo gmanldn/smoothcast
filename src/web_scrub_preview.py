@@ -212,7 +212,7 @@ class ScrubPreview:
             image = self._decoder(source, target)
         except Exception:  # noqa: BLE001 - a preview decode failure must never affect casting
             import error_log
-            error_log.log_throttled("scrub-decode", "Scrub still decode failed",
+            error_log.log_throttled("scrub-decode", error_log.site_tag("scrub_preview") + "Scrub still decode failed",
                                     code="runtime.background_job_failed")
         finally:
             with self._lock:

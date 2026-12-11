@@ -1404,3 +1404,88 @@ def test_unexpected_initial_status_failure_is_still_recorded(monkeypatch):
         assert str(cast.uuid) in backend._casts
     finally:
         backend.close()
+
+def _stop_backend(session_id, stop_error=None):
+    from pychromecast.error import RequestFailed
+    cast = FakeCast()
+    cast.media_controller.status.media_session_id = session_id
+
+    def stop(timeout=10.0):
+        cast.media_controller.calls.append(("stop", timeout))
+        if stop_error is not None:
+            raise stop_error
+        if session_id is None:
+            raise RequestFailed("stop")  # PyChromecast: no session is active
+    cast.media_controller.stop = stop
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    return backend, cast
+
+
+def _codes():
+    import errors
+    return [entry["code"] for entry in errors.recent()]
+
+
+@pytest.mark.parametrize("status_gone", [False, True])
+def test_stop_without_active_media_session_is_success_and_not_a_failure(status_gone):
+    import errors
+    errors.reset_recent()
+    backend, cast = _stop_backend(None)
+    if status_gone:
+        cast.media_controller.status = None
+    with mock.patch("error_log.log") as log:
+        assert backend.command("Living Room", "stop") == (True, "")
+    log.assert_not_called()
+    assert "cast.command_failed" not in _codes()
+    backend.close()
+
+
+def test_stop_failure_with_active_session_still_reports_failure():
+    import errors
+    from pychromecast.error import RequestFailed
+    errors.reset_recent()
+    backend, _cast = _stop_backend(7, RequestFailed("stop"))
+    with mock.patch("error_log.log") as log:
+        accepted, _message = backend.command("Living Room", "stop")
+    assert accepted is False
+    log.assert_called_once()
+    assert "cast.command_failed" in _codes()
+    backend.close()
+
+
+@pytest.mark.parametrize("action", ["play", "pause"])
+def test_other_commands_without_session_still_fail(action):
+    from pychromecast.error import RequestFailed
+    backend, cast = _stop_backend(None)
+
+    def refuse(timeout=10.0):
+        raise RequestFailed(action)
+    setattr(cast.media_controller, action, refuse)
+    with mock.patch("error_log.log"):
+        assert backend.command("Living Room", action)[0] is False
+    backend.close()
+
+
+@pytest.mark.parametrize("status,verdict", [
+    (None, True), (SimpleNamespace(media_session_id=None), True), (SimpleNamespace(media_session_id=7), False)])
+def test_stop_rejection_verdict_depends_only_on_session_state(status, verdict):
+    from cast_stop_verdict import stop_rejection_is_success
+    from pychromecast.error import RequestFailed
+    assert stop_rejection_is_success(RequestFailed("stop"), status) is verdict
+
+
+def test_stop_rejection_verdict_ignores_other_errors_even_without_session():
+    from cast_stop_verdict import stop_rejection_is_success
+    from pychromecast.error import RequestTimeout
+    for exc in (RequestTimeout("stop", 1.0), RuntimeError("boom")):
+        assert stop_rejection_is_success(exc, None) is False
+
+
+def test_stop_media_runs_call_once_and_reraises_real_failures():
+    from cast_stop_verdict import stop_media
+    calls = []
+    stop_media(lambda: calls.append(1), lambda: pytest.fail("status read without a failure"))
+    assert calls == [1]
+    with pytest.raises(RuntimeError):
+        stop_media(mock.Mock(side_effect=RuntimeError("x")), lambda: None)

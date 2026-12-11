@@ -22,7 +22,7 @@ import errors
 import error_log
 from cast_contract import (
     CastError, COMMAND_TIMEOUT_MESSAGE, Device, NO_DEVICE_MESSAGE,
-    log_backend_failure, validate_manual_target,
+    log_backend_failure, stop_media, validate_manual_target,
 )
 from progress_model import ReceiverInfo
 
@@ -570,7 +570,7 @@ class PyChromecastBackend:
                     # Never guess a toggle direction from an unknown state.
                     return _fail("cast.status_unavailable")
             elif action == "stop":
-                _media_call(media.stop, timeout=timeout)
+                stop_media(lambda: _media_call(media.stop, timeout=timeout), lambda: media.status)
             elif action == "seek" and len(args) > 1:
                 _media_call(media.seek, float(args[1]), timeout=timeout)
             elif action == "volume" and len(args) > 1:

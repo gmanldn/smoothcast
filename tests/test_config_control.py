@@ -239,3 +239,51 @@ def test_atomic_write_failure_keeps_old_config_and_leaves_no_temp(tmp_path):
         config_control._atomic_write(target, {"bad": float("nan")})
     assert json.loads(target.read_text(encoding="utf-8")) == {"keep": True}
     assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_atomic_write_skips_fsyncs_when_file_already_holds_the_bytes(tmp_path, monkeypatch):
+    target = tmp_path / "config.json"
+    config_control._atomic_write(target, {"name": "café", "n": 1})
+    before = target.stat()
+    calls = []
+    monkeypatch.setattr(config_control, "_fsync_directory", lambda p: calls.append("dir"))
+    monkeypatch.setattr(config_control.store, "replace_bytes", lambda *a, **k: calls.append("file"))
+    config_control._atomic_write(target, {"name": "café", "n": 1})
+    assert calls == []                       # identical content: no rewrite, no fsync
+    assert target.stat().st_ino == before.st_ino
+    config_control._atomic_write(target, {"name": "café", "n": 2})
+    assert calls == ["file", "dir"]          # any change still takes the durable path
+
+
+def test_atomic_write_rewrites_identical_content_with_loose_mode(tmp_path):
+    if config_control.os.name == "nt":
+        return
+    target = tmp_path / "config.json"
+    config_control._atomic_write(target, {"n": 1})
+    target.chmod(0o644)
+    config_control._atomic_write(target, {"n": 1})
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_atomic_write_never_skips_through_a_symlink(tmp_path):
+    if config_control.os.name == "nt":
+        return
+    real = tmp_path / "real.json"
+    config_control._atomic_write(real, {"n": 1})
+    link = tmp_path / "config.json"
+    link.symlink_to(real)
+    config_control._atomic_write(link, {"n": 1})
+    assert not link.is_symlink()             # same replacement as before the skip existed
+
+
+def test_skipped_save_keeps_a_newer_value_written_by_another_process_view(tmp_path):
+    path = tmp_path / "config.json"
+    defaults = {"a": 1, "b": 1}
+    mine = config_control.load_file(path, defaults)
+    config_control.save_file(path, mine)
+    external = json.loads(path.read_text(encoding="utf-8"))
+    external["b"] = 2                                  # another process saved a newer value
+    path.write_text(json.dumps(external), encoding="utf-8")
+    assert config_control.save_file(path, mine)      # unchanged here: nothing of ours to write
+    assert json.loads(path.read_text(encoding="utf-8"))["b"] == 2
+    assert mine["b"] == 2

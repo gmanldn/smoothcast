@@ -8,6 +8,9 @@ import time
 import playback_state
 
 
+STARVE_LEAD = 6.0  # encoded seconds ahead of playback below which the receiver is running dry
+
+
 class StreamClock:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -94,6 +97,17 @@ class StreamClock:
         """Projected source position, speed and state; no receiver I/O."""
         with self._lock:
             return self._project(time.monotonic()), self._speed, self._display_state
+
+    def starving(self, encoded: object) -> bool:
+        """Is the receiver short of media (#5549)? It never played past the start, it is
+        buffering, or under ``STARVE_LEAD`` of the ``encoded`` stream seconds remain ahead."""
+        with self._lock:
+            if (self._position is None or isinstance(encoded, bool)
+                    or not isinstance(encoded, (int, float))):
+                return True
+            played = (self._project(time.monotonic()) - self._offset) / self._speed
+            return (self._position <= self._offset + 1 or self._display_state == "BUFFERING"
+                    or encoded - played < STARVE_LEAD)
 
     def value(self) -> float | None:
         with self._lock:
