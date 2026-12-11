@@ -464,6 +464,32 @@ def test_a_click_on_a_kept_update_during_a_film_only_arms_it():
     assert "quit" not in world.events and not [e for e in world.events if e[0] == "claim"]
 
 
+@pytest.mark.parametrize("failure", FAILED_DISCOVERY)
+@pytest.mark.parametrize("busy", [True, False])
+def test_retained_candidate_click_cannot_advance_until_discovery_recovers(failure, busy):
+    world = World(prepared=False, busy=busy)
+    runner = service(world)
+    assert runner.check()["state"] == "deferred"
+    world.prepared = True
+    world.__dict__.update(failure)
+    assert runner.check()["discovery_failed"] is True
+    world.events.clear()
+
+    # Even a confirmed manual request cannot settle or prepare the stale tip.
+    for confirmed in (False, True):
+        result = runner.apply(confirmed=confirmed)
+        assert result["ok"] is True and result["restarted"] is False
+        assert world.events == []
+        snap = runner.snapshot()
+        assert snap["state"] == "deferred" and snap["discovery_failed"] is True
+        assert snap["latest_revision"] == TIP
+
+    world.latest, world.transaction_error, world.busy = TIP, None, False
+    assert runner.check()["state"] == "restarting"
+    assert world.events.count(("claim", TIP)) == 1
+    assert world.events.count("quit") == 1
+
+
 # ---- every waiting reason reads in plain words ------------------------------
 
 REASONS = sorted({*words.FIRST, *words.WAITING})
