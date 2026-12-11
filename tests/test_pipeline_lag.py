@@ -190,4 +190,7 @@ def test_bounded_partial_queue_reuses_existing_cache(tmp_path, monkeypatch):
     assert pl.gather(tmp_path, now=NOW)["queue"] == facts["queue"]
     assert path.exists()
     monkeypatch.setattr(pl, "gh_facts", lambda _run: (_ for _ in ()).throw(AssertionError("refetched")))
-    assert pl.gather(tmp_path, now=NOW + 5)["unavailable"] == ["queue pagination bound"]
+    cached = pl.gather(tmp_path, now=NOW + 5)
+    assert cached["unavailable"] == ["queue pagination bound", "git origin/test"]
+    assert cached["queue"] == facts["queue"]
+    assert cached["test_ts"] is None and cached["ahead"] is None
