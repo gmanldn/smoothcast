@@ -277,6 +277,15 @@ def _no_real_cast_status_connection():
 
 
 @pytest.fixture(autouse=True)
+def _forget_media_stream_linger():
+    """A film streamed by one test must not read as "somebody is watching" in the next (#5600)."""
+    yield
+    module = sys.modules.get("media_activity")
+    if module is not None:
+        module.shared.reset()
+
+
+@pytest.fixture(autouse=True)
 def _release_loopback_ingress():
     """Stop the process-wide growing/range loopback server after every test.
 
