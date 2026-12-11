@@ -417,7 +417,7 @@ CSS += r"""
 CSS += r"""
 #dashboard #homePanel>.room-heading{margin:2px 0 0;align-items:center;gap:var(--sc-space-sm)}
 #dashboard #roomIdentityBox{
-  position:relative;display:flex;flex:0 0 auto;align-items:baseline;flex-wrap:nowrap;
+  position:relative;display:flex;flex:0 0 auto;align-items:center;flex-wrap:nowrap;
   gap:var(--sc-space-sm);box-sizing:border-box;max-width:100%;min-width:0;min-height:44px;
   padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--nav-outline);
   border-radius:var(--sc-radius-sm);background:var(--nav);
