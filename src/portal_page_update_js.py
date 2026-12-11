@@ -45,8 +45,8 @@ JS = r"""(function(){
     delete btn.dataset.statusDetail;delete btn.dataset.statusTone;
     if(line&&h){line.hidden=false;line.dataset.tone=h.tone||"";line.textContent=h.headline+(h.detail?" — "+h.detail:"")}
     const inst=d.install;
-    if(line&&inst&&inst.available&&inst.restart_needed&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
-    else if(line&&inst&&inst.available&&(inst.tone==="warn")&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
+    if(line&&inst&&inst.available&&inst.restart_needed&&d.state!=="current"&&(!h||["idle","current"].includes(h.state))){line.hidden=false;line.dataset.tone=inst.tone||"";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
+    else if(line&&inst&&inst.available&&(inst.tone==="warn")&&!(d.state==="current"&&inst.restart_needed)&&(!h||h.state==="idle"||h.state==="current")){line.hidden=false;line.dataset.tone="warn";line.textContent=inst.headline+(inst.detail?" — "+inst.detail:"")}
     // Old code still loaded outranks a remote candidate, as on the desktop (#3394).
     const rt=d.runtime,runtimeStale=rt?.stale===true&&(!h||["idle","current"].includes(h.state));
     if(line&&runtimeStale){line.hidden=false;line.dataset.tone="warn";line.textContent=(typeof rt.headline==="string"&&rt.headline?rt.headline:"Running build needs a restart")+(typeof rt.detail==="string"&&rt.detail?" — "+rt.detail:"")}
@@ -92,17 +92,27 @@ JS = r"""(function(){
     }
     else btn.hidden=true;
     // Move routine state and full diagnostic copy into the header control.
-    const detail=line?.textContent||d.message||"";
+    let detail=line?.textContent||d.message||"";
     const tone=line?.dataset.tone||h?.tone||"";
     if(btn.hidden){
       btn.hidden=false;btn.disabled=true;
       name(d.state==="unavailable"?"Updates unavailable":d.state==="current"&&runtimeStale?"Restart needed":h?.headline||(d.state==="current"?"Up to date":"Update status"),detail);
     }
     if(d.state==="current"){
-      const restart=runtimeStale||inst?.available&&inst.restart_needed;
-      const pending=!restart&&manualChecking;
-      btn.dataset.statusDetail=restart?"Restart needed":pending?"Checking…":tone==="warn"?"See details":"Up to date";
-      btn.dataset.statusTone=restart||tone==="warn"?"warn":"ok";
+      // One live state, one compact label. An offline stage is not a
+      // restart instruction when the runner reports current.
+      const warning=runtimeStale||tone==="warn";
+      const pending=manualChecking&&d.can_start&&h?.action==="check";
+      btn.hidden=false;btn.disabled=busy||!d.can_start||h?.action!=="check"||pending;
+      if(d.can_start&&h?.action==="check")btn.dataset.updateAction="check";
+      else delete btn.dataset.updateAction;
+      const label=pending?"Checking updates…":runtimeStale?"Restart needed":warning?"Update status":"Up to date";
+      detail=warning?detail:"Up to date";
+      // A current runner message must not contradict a real runtime warning.
+      btn.title=detail;
+      name(label,detail);
+      if(d.can_start&&h?.action==="check"&&!pending)btn.dataset.updateHint="Press to check for updates";
+      btn.dataset.statusTone=warning?"warn":"ok";
     }
     else if(d.state==="available"||d.state==="deferred"){
       const blockers={restart_unproven:"Checking update",not_wired:"Restart unavailable",
