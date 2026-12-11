@@ -314,6 +314,9 @@ class HostedPortal:
         if self.loopback_notice:
             print(f"SmoothCast: {self.loopback_notice}", file=sys.stderr, flush=True)
             error_log.log(self.loopback_notice)
+        if host._save is save_config:
+            from config_persistence import confirm_room_name
+            self.server.confirm_room_name = confirm_room_name
         self.server.status_peek = host._portal_status.peek
         self.server.status_wait = host._portal_status.wait_newer
         self.server.survey_receivers = host.receivers.discovered  # passive catalogue (#710)
