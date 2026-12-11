@@ -1,0 +1,244 @@
+"""In-place wait for the required check (#5536). No network, git or real sleeping.
+
+The coordinator used to check the exact-head identity once, immediately after
+publishing, and hand the head to the next sweep. These cases pin the bounded
+wait that replaces it, and that every fence still runs after the wait.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import integration_queue as q
+
+BASE, CANDIDATE, MERGED = "a" * 40, "b" * 40, "c" * 40
+
+
+class Clock:
+    def __init__(self):
+        self.now, self.slept = 0.0, []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        assert seconds > 0
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def verdicts(monkeypatch, *sequence):
+    seen = []
+
+    def state(sha):
+        assert sha == CANDIDATE
+        seen.append(sha)
+        return sequence[min(len(seen), len(sequence)) - 1]
+
+    monkeypatch.setattr(q, "hosted_identity_state", state)
+    return seen
+
+
+# -- await_identity ----------------------------------------------------------------------
+@pytest.mark.parametrize("verdict", ["pass", "fail"])
+def test_a_terminal_verdict_returns_at_once_without_sleeping_or_side_work(monkeypatch, verdict):
+    seen, clock = verdicts(monkeypatch, verdict), Clock()
+    side = []
+    assert q.await_identity(CANDIDATE, 90, lambda: side.append(1), clock=clock, sleep=clock.sleep) == verdict
+    assert len(seen) == 1 and clock.slept == [] and side == []
+
+
+def test_without_a_budget_the_single_observation_is_unchanged(monkeypatch):
+    seen, clock = verdicts(monkeypatch, "pending", "pass"), Clock()
+    assert q.await_identity(CANDIDATE, 0, lambda: pytest.fail("no side work"),
+                            clock=clock, sleep=clock.sleep) == "pending"
+    assert len(seen) == 1 and clock.slept == []
+
+
+def test_pending_is_polled_until_the_check_passes(monkeypatch):
+    seen, clock = verdicts(monkeypatch, "pending", "pending", "pending", "pass"), Clock()
+    side = []
+    assert q.await_identity(CANDIDATE, 90, lambda: side.append(1), clock=clock, sleep=clock.sleep) == "pass"
+    assert side == [1], "advisory work runs once, in the dead time"
+    assert clock.slept == [q.IDENTITY_POLL, q.IDENTITY_POLL]
+    assert len(seen) == 4
+
+
+def test_a_failure_seen_while_waiting_ends_the_wait(monkeypatch):
+    verdicts(monkeypatch, "pending", "pending", "fail")
+    clock = Clock()
+    assert q.await_identity(CANDIDATE, 90, clock=clock, sleep=clock.sleep) == "fail"
+    assert clock.slept == [q.IDENTITY_POLL]
+
+
+def test_the_wait_is_bounded_and_then_reports_pending(monkeypatch):
+    seen, clock = verdicts(monkeypatch, "pending"), Clock()
+    assert q.await_identity(CANDIDATE, 10, clock=clock, sleep=clock.sleep) == "pending"
+    assert sum(clock.slept) == pytest.approx(10) and max(clock.slept) <= q.IDENTITY_POLL
+    assert len(seen) <= 2 + 10 / q.IDENTITY_POLL + 1
+
+
+def test_slow_or_broken_advisory_work_cannot_decide_or_extend_the_wait(monkeypatch):
+    verdicts(monkeypatch, "pending", "pending")
+    clock = Clock()
+
+    def slow():
+        clock.now += 500
+        raise RuntimeError("lookahead exploded")
+
+    assert q.await_identity(CANDIDATE, 90, slow, clock=clock, sleep=clock.sleep) == "pending"
+    assert clock.slept == [], "the budget started before the side work"
+
+
+# -- integrate ---------------------------------------------------------------------------
+@pytest.fixture
+def lane(monkeypatch):
+    calls = []
+    monkeypatch.setattr(q, "require_lease", lambda holder: calls.append("lease"))
+    monkeypatch.setattr(q, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-7-x", "headRefOid": CANDIDATE})
+    monkeypatch.setattr(q, "refresh_ticket", lambda *args: BASE)
+    monkeypatch.setattr(q, "remote_base", lambda: calls.append("base") or BASE)
+    monkeypatch.setattr(q, "prepare", lambda *args: CANDIDATE)
+    monkeypatch.setattr(q, "refresh", lambda: MERGED)
+    monkeypatch.setattr(q, "exact_merge_readback", lambda b, c, d: (b, c, d) == (BASE, CANDIDATE, MERGED))
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: None)  # advisory audit; spawns a process
+    monkeypatch.setattr(q.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
+    return calls
+
+
+def test_service_mode_merges_in_the_same_pass_once_the_check_passes(monkeypatch, lane):
+    verdicts(monkeypatch, "pending", "pending", "pass")
+    monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
+    side = []
+    assert q.integrate(7, True, "holder", wait=90, while_waiting=lambda: side.append(1)) is True
+    assert side == [1]
+    merge = lane.index(("pr", "merge", "--match-head-commit", CANDIDATE))
+    # The base and lease fences run after the wait and before the exact-head merge.
+    assert lane[merge - 2:merge] == ["base", "lease"]
+    assert ("sleep", q.IDENTITY_POLL) in lane[:merge]
+
+
+def test_one_shot_callers_still_hand_a_pending_head_to_the_next_sweep(monkeypatch, lane):
+    verdicts(monkeypatch, "pending", "pass")
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
+    assert q.integrate(7, True, "holder") is False
+    assert not [c for c in lane if isinstance(c, tuple) and c[0] == "sleep"]
+
+
+def test_a_failed_identity_seen_while_waiting_never_merges(monkeypatch, lane):
+    verdicts(monkeypatch, "pending", "pending", "fail")
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
+    with pytest.raises(q.Refused, match="hosted identity"):
+        q.integrate(7, True, "holder", wait=90)
+
+
+def test_develop_advancing_during_the_wait_is_still_a_stale_base(monkeypatch, lane):
+    verdicts(monkeypatch, "pending", "pass")
+    monkeypatch.setattr(q, "remote_base", lambda: MERGED)
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
+    with pytest.raises(q.StaleBase):
+        q.integrate(7, True, "holder", wait=90)
+
+
+def test_a_lease_lost_during_the_wait_stops_before_the_merge(monkeypatch, lane):
+    verdicts(monkeypatch, "pending", "pending", "pass")
+    state = {"waited": False}
+
+    def lease(holder):
+        if state["waited"]:
+            raise q.LeaseLost("another machine holds the lease")
+
+    monkeypatch.setattr(q, "require_lease", lease)
+    monkeypatch.setattr(q.time, "sleep", lambda seconds: state.update(waited=True))
+    monkeypatch.setattr(q, "gh", lambda *args: pytest.fail("unexpected merge attempt"))
+    with pytest.raises(q.LeaseLost):
+        q.integrate(7, True, "holder", wait=90)
+
+
+def _refusing(monkeypatch, lane, refusals):
+    attempts = []
+
+    def gh(*args):
+        attempts.append(args)
+        if len(attempts) <= refusals:
+            raise q.Refused("gh pr failed (1): not mergeable yet")
+
+    monkeypatch.setattr(q, "gh", gh)
+    monkeypatch.setattr(q, "refresh", lambda: BASE if len(attempts) <= refusals else MERGED)
+    monkeypatch.setattr(q, "required_check_failures", lambda *args: [])
+    return attempts
+
+
+def test_a_merge_refused_while_github_settles_is_asked_again_in_place(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+    attempts = _refusing(monkeypatch, lane, refusals=2)
+    assert q.integrate(7, True, "holder", wait=90) is True
+    assert len(attempts) == 3 and all(a[-2:] == ("--match-head-commit", CANDIDATE) for a in attempts)
+    assert lane.count(("sleep", q.MERGE_SETTLE_POLL)) == 2
+    assert lane.count("lease") >= 4, "the lease is re-read before every repeated merge request"
+    assert "waiting for merge eligibility" not in capsys.readouterr().out
+
+
+def test_settling_is_bounded_and_then_retains_the_head_as_before(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+    attempts = _refusing(monkeypatch, lane, refusals=99)
+    assert q.integrate(7, True, "holder", wait=90) is False
+    assert len(attempts) == 1 + q.MERGE_SETTLE_TRIES
+    assert "waiting for merge eligibility; retained " + CANDIDATE[:12] in capsys.readouterr().out
+
+
+def test_one_shot_callers_ask_for_the_merge_exactly_once(monkeypatch, lane):
+    verdicts(monkeypatch, "pass")
+    attempts = _refusing(monkeypatch, lane, refusals=99)
+    assert q.integrate(7, True, "holder") is False
+    assert len(attempts) == 1 and ("sleep", q.MERGE_SETTLE_POLL) not in lane
+
+
+def test_a_failed_required_check_is_never_retried(monkeypatch, lane):
+    verdicts(monkeypatch, "pass")
+    attempts = _refusing(monkeypatch, lane, refusals=99)
+    monkeypatch.setattr(q, "required_check_failures", lambda *args: ["Fresh develop and release identity"])
+    with pytest.raises(q.Refused, match="terminal required checks failed"):
+        q.integrate(7, True, "holder", wait=90)
+    assert len(attempts) == 1
+
+
+# -- sweep and service wiring ------------------------------------------------------------
+def test_sweep_passes_the_wait_and_the_younger_rows_to_the_lookahead(monkeypatch):
+    seen = []
+
+    def integrate(number, apply, holder=None, **extra):
+        seen.append((number, extra.get("wait")))
+        extra["while_waiting"]()
+        return True
+
+    looked = []
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "integrate", integrate)
+    monkeypatch.setattr(q, "preflight_waiting", lambda rows: looked.append(list(rows)))
+    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    assert q.sweep(True, 20, "holder", rows=[1, 2, 3], wait=90)
+    assert seen == [(1, 90), (2, 90), (3, 90)]
+    assert looked == [[2, 3], [3], []]
+
+
+def test_sweep_without_a_wait_calls_integrate_exactly_as_before(monkeypatch):
+    seen = []
+    monkeypatch.setattr(q, "pressure", lambda: "")
+    monkeypatch.setattr(q, "integrate", lambda *args, **extra: seen.append((args, extra)) or True)
+    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    assert q.sweep(True, 20, "holder", rows=[1])
+    assert q.sweep(False, 20, None, rows=[1], wait=90)
+    assert seen == [((1, True, "holder"), {}), ((1, False, None), {})]
+
+
+def test_only_the_watching_service_waits():
+    source = Path(q.__file__).read_text(encoding="utf-8")
+    assert "wait=IDENTITY_WAIT if args.watch else 0.0" in source
+    assert 0 < q.IDENTITY_POLL <= 5 and 30 <= q.IDENTITY_WAIT <= 100
+    # The in-place wait stays inside one lease lifetime; the lease is re-read afterwards anyway.
+    assert q.IDENTITY_WAIT < q.LEASE_TTL
