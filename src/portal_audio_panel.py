@@ -147,7 +147,7 @@ STYLE = r"""<style>
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
 # catalogue adds later and no card names still appears, under "More sound settings".
 CARDS = (
-    ("audioToneHeading", "Channel EQ", "Master tone — three fixed gain bands, not a measured frequency response. Full parametric EQ is not available yet.",
+    ("audioToneHeading", "Channel EQ", "Master tone — select Manual to apply these fixed gain bands to the next Cast encode. Not a measured frequency response.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim")),
     ("audioVoiceHeading", "Dialog Compressor", "Dialogue processing presets, dialogue boost and loudness. Detailed dynamics controls are not available yet.",
      ("audio", "audio_gain", "audio_loudness", "music_autogain")),
