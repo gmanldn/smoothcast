@@ -76,7 +76,7 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
             if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
                 part.unlink(missing_ok=True)
                 return "unavailable"
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
             part.unlink(missing_ok=True)  # eviction skips .part files: never orphan one (#5935)
             raise
         promote_file(part, dest)
