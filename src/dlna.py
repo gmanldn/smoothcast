@@ -765,15 +765,23 @@ class ProgressiveFileServer:
                                      "DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000")
                     self.end_headers()
                     if body:
-                        with source.open("rb") as media:
+                        media = source.open("rb")
+                        try:
                             media.seek(start)
                             remaining = end - start + 1
                             while remaining:
                                 data = media.read(min(CHUNK, remaining))
                                 if not data:
                                     break
-                                self.wfile.write(data)
                                 remaining -= len(data)
+                                if not remaining:
+                                    # Release the file before the last bytes leave: a client
+                                    # holding the whole body may delete or replace the file,
+                                    # which Windows refuses while it is open (#6137 pattern).
+                                    media.close()
+                                self.wfile.write(data)
+                        finally:
+                            media.close()
                 except (OSError, BrokenPipeError, ConnectionResetError):
                     return
 
