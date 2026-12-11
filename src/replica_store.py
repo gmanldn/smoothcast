@@ -122,8 +122,9 @@ class ReplicaStore:
             except OSError:
                 pass
         try:
-            conn.executescript(SCHEMA)
-            conn.commit()
+            # executescript does not wrap DDL in a transaction by itself.
+            # Close on failure rolls back the entire schema change, not just its tail.
+            conn.executescript("BEGIN;\n" + SCHEMA + "\nCOMMIT;")
         except BaseException:  # noqa: BLE001 - close the local handle before quarantine, then re-raise
             conn.close()
             raise
