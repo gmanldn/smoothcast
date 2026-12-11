@@ -1319,8 +1319,16 @@ class _Handler(BaseHTTPRequestHandler):
         # moving playhead is ignored like the room's own.
         screen_rows = tuple(tuple((k, v) for k, v in row.items() if k != "position")
                             for row in screens.snapshot()) if screens is not None else ()
+        # PeerDirectory snapshots are part of /api/status and /api/events too.
+        # Include their bounded public records so joins, endpoint/capability
+        # changes and departures wake SSE without waiting for the resend timer.
+        directory = getattr(self.server, "peer_directory", None)
+        peer_rows = tuple(tuple(sorted(row.items())) for row in
+                          (directory.snapshot() if directory is not None else ())
+                          if isinstance(row, dict))
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
-                activity.revision() if activity is not None else 0, transfers, screen_rows)
+                activity.revision() if activity is not None else 0, transfers, screen_rows,
+                directory is not None, peer_rows)
 
     def _events(self) -> None:
         """GET /api/events: server-sent room state, one event per change (#316 slice 1)."""
