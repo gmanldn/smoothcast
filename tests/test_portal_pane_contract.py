@@ -73,7 +73,7 @@ REQUIRED = {
                    "pauseUpload", "cancelUpload", "linkAcquisition", "linkInput",
                    "linkSubmit", "queueTransferSummary", "libraryCopiesPanel"),
     "findPanel": ("findForm", "findInput", "findSubmit", "findResults",
-                  "youtubeSearch", "youtubeResultsPanel", "magnetSearch", "magnetAuto",
+                  "youtubeSearch", "youtubeResultsPanel", "magnetSearch", "smartFindHint",
                   "magnetResultsPanel", "libraries", "libBody"),
     "mediaPanel": ("smartUploadBox", "smartUploadFiles", "smartUploadStart", "smartUploadProgress", "smartUploadStatus",
                    "smartUploadPause", "smartUploadForget", "mediaNodes", "mediaTabVideo", "mediaTabMusic", "mediaTabPictures",

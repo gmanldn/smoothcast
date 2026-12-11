@@ -398,7 +398,6 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
             ann = Guest(browser, room, "Ann", viewport)
             page = ann.page
             page.emulate_media(color_scheme=scheme)
-            page.evaluate("localStorage.setItem('sc_magnet_fallback','0')")
             _start(room, ann)
             _lib(page)
             for panel in PANELS:

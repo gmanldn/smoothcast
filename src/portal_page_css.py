@@ -93,10 +93,10 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-intro{display:flex;justify-content:space-between;gap:var(--sc-space-md);align-items:baseline;flex-wrap:wrap}
 #findPanel .find-intro h2{margin:0}
 #findPanel .find-search{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:clamp(var(--sc-space-md),2.5vw,var(--sc-space-xl));margin:14px 0 18px;min-width:0}
-#findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:var(--sc-space-sm);align-items:center}
+#findPanel .find-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);align-items:center}
 #findPanel #findInput{min-width:0;margin:0;font-size:1.05rem;min-height:48px;background:var(--card)}
 #findPanel #findClear,#findPanel #findSubmit{min-height:48px;padding-inline:var(--sc-space-md)}
-#findPanel .find-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:var(--sc-space-sm);margin-top:var(--sc-space-md)}
+#findPanel .find-sources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sc-space-sm);margin-top:var(--sc-space-sm);align-items:start}
 #findPanel .find-source{padding:var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);min-width:0}
 #findPanel .find-source button{width:100%;min-height:44px}
 #findPanel .find-source p{margin:6px 0 0}
@@ -126,7 +126,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
 #findPanel #findEmpty{padding:18px;text-align:left}
 #findPanel #findEmpty p{margin:5px 0}
-@media(max-width:360px){#findPanel .find-field{grid-template-columns:minmax(0,1fr)}#findPanel #findClear{width:100%}}
+@media(max-width:360px){#findPanel .find-field{grid-template-columns:minmax(0,1fr) auto}#findPanel #findClear{padding-inline:var(--sc-space-sm)}}
 #findChips button[aria-pressed="true"]{outline:2px solid var(--focus);outline-offset:1px}
 #queuePanel{border-top:3px solid var(--accent)}
 #queuePanel .contribute{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border-bottom:var(--hair);min-width:0}
