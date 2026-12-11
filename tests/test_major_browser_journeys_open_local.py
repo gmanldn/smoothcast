@@ -428,7 +428,10 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
             page.emulate_media(forced_colors="none")
             assert page.locator("#openLocalNow").evaluate(
                 "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}") == "none"
-            page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false;el.focus()}")
+            page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false}")
+            page.locator("#uploadCastNow").focus()
+            page.keyboard.press("Tab")
+            assert page.locator("#openLocalNow").evaluate("(el) => document.activeElement === el")
             assert page.locator("#openLocalNow").evaluate(
                 "(el) => getComputedStyle(el).outlineStyle") == "solid"
         finally:
