@@ -27,7 +27,7 @@ LABEL = "sc-integration-ready"
 SUBJECT = f"chore(version): advance shipment PATCH {MARKER}"
 SHA = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+")
-FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,labels,autoMergeRequest"
+FIELDS = "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,labels,autoMergeRequest,body"
 
 
 LEASE_REF = "refs/sc-integration/lease"
@@ -593,10 +593,14 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
     if remembered_conflict(number, head):
+        review_handoff.report_test_impact(number, head, row.get("body"))
         if apply:
             retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
+    # Audit the exact fetched source head and PR declaration. This is a
+    # bounded report only; it never executes candidate code or changes admission.
+    review_handoff.report_test_impact(number, head, row.get("body"))
     if apply and os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
         require_current_runtime(base)
     try:
