@@ -35,7 +35,7 @@ class Observation:
         key = self._key
         if key is None or key[1] != identity or generation != self.generation:
             return None
-        _receiver, _identity, _session, query, youtube_id, network, finite_hint = key
+        _receiver, _identity, _session, query, youtube_id, network, finite_hint, _app_session = key
         cancelled = lambda: generation != self.generation  # noqa: E731
         from media_knowledge import identity_key
         cache = self.knowledge
@@ -82,7 +82,9 @@ class Observation:
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
         finite_hint = bool(youtube_id and isinstance(info, dict) and info.get("stream_type") == "BUFFERED")
-        key = (receiver, identity, media_session, query, youtube_id, bool(title_enabled), finite_hint) if identity else None
+        app_session = info.get("receiver_session_id") if isinstance(info, dict) else None
+        key = ((receiver, identity, media_session, query, youtube_id, bool(title_enabled), finite_hint, app_session)
+               if identity else None)
         if key != self._key:
             self._key = key
             self.generation += 1
