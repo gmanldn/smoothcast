@@ -111,7 +111,7 @@ def test_cancel_passed_to_encoder_and_uncertain_stop_never_sends_blind_command(m
     monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", lambda path, **kw: object())
     sent = []
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
-                        lambda *a: (sent.append(a) or True, ""))
+                        lambda *a, **_kw: (sent.append(a) or True, ""))
 
     class Cancelled(Session):
         def start_transcode(self, *args, **kwargs):
