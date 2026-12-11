@@ -1,0 +1,203 @@
+"""Open & Play Locally (#5586): page contract and the pure helpers. No browser, no receiver.
+
+The real-browser journey is ``test_major_browser_journeys_open_local.py``.
+"""
+import json
+import re
+import shutil
+import subprocess
+
+import pytest
+
+import portal_open_local as local
+from test_portal import PortalRig
+
+
+@pytest.fixture(scope="module")
+def page():
+    room = PortalRig()
+    try:
+        status, body, headers = room.request("GET", "/")
+        assert status == 200
+        yield (body.decode() if isinstance(body, bytes) else body), headers
+    finally:
+        room.close()
+
+
+def test_button_is_a_prominent_sibling_of_the_cast_button_on_the_live_pane(page):
+    html, _headers = page
+    card = html.split('id="quickCastCard"', 1)[1].split('id="homeActions"', 1)[0]
+    actions = card.split('<div class="actions">', 1)[1].split("</div>", 1)[0]
+    buttons = re.findall(r'<(?:button|a)\b[^>]*\bid="([^"]+)"', actions)
+    assert buttons[:2] == ["uploadCastNow", "openLocalNow"], buttons
+    tag = re.search(r'<button id="openLocalNow"[^>]*>([^<]*)</button>', actions)
+    assert tag.group(1) == "Open &amp; Play Locally"
+    assert 'class="primary-action"' in tag.group(0) and 'type="button"' in tag.group(0)
+    assert 'aria-controls="openLocal"' in tag.group(0) and "disabled" not in tag.group(0)
+    assert "Nothing is uploaded" in tag.group(0)
+
+
+def test_player_sits_in_the_live_card_between_the_buttons_and_now_playing(page):
+    html, _headers = page
+    playback = html.split('<section id="playback"', 1)[1]
+    assert playback.index('id="quickCastCard"') < playback.index('id="homeActions"') \
+        < playback.index('<div id="openLocal"') < playback.index('class="np-overview"')
+    assert html.count('id="openLocalVideo"') == 1 and "__SC_OPEN_LOCAL" not in html
+
+
+def test_policy_allows_object_url_media_and_nothing_else_new(page):
+    _html, headers = page
+    directives = {part.strip().split()[0]: part.strip().split()[1:]
+                  for part in headers["Content-Security-Policy"].split(";") if part.strip()}
+    assert directives["media-src"] == ["'self'", "blob:"]
+    assert directives["default-src"] == ["'self'"] and directives["connect-src"] == ["'self'"]
+    assert "blob:" not in directives["script-src"]
+
+
+def test_the_file_never_leaves_the_device():
+    script = local.HELPERS + local.SCRIPT
+    for banned in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "/api/",
+                   "FormData", "data-action", "act("):
+        assert banned not in script, banned
+    assert "URL.createObjectURL" in local.SCRIPT and "URL.revokeObjectURL" in local.SCRIPT
+
+
+def test_every_control_is_labelled_and_the_player_starts_hidden():
+    assert re.search(r'<div id="openLocal" role="region" hidden aria-labelledby="openLocalTitle">', local.HTML)
+    video = re.search(r'<video id="openLocalVideo"[^>]*>', local.HTML).group(0)
+    assert "playsinline" in video and "disableremoteplayback" in video and "autoplay" not in video
+    assert "not the television" in video
+    for ident in ("openLocalToggle", "openLocalBack", "openLocalForward", "openLocalSubs", "openLocalSubAdd",
+                  "openLocalFullscreen", "openLocalMute", "openLocalAnother", "openLocalClose"):
+        tag = re.search(r'<button id="%s"[^>]*>' % ident, local.HTML).group(0)
+        assert 'type="button"' in tag and 'title="' in tag, tag
+    seek = re.search(r'<input id="openLocalSeek"[^>]*>', local.HTML).group(0)
+    assert 'type="range"' in seek and "disabled" in seek and 'aria-label="Position in this file"' in seek
+    assert 'id="openLocalStatus" class="field-hint" role="status" aria-live="polite"' in local.HTML
+    for ident in ("openLocalFile", "openLocalSubFile"):
+        tag = re.search(r'<input id="%s"[^>]*>' % ident, local.HTML).group(0)
+        assert "hidden" in tag and 'tabindex="-1"' in tag and "multiple" in tag
+    assert ".srt" in local.MEDIA_ACCEPT and "video/*" in local.MEDIA_ACCEPT and "audio/*" in local.MEDIA_ACCEPT
+
+
+def test_keyboard_shortcuts_cover_play_scrub_fullscreen_mute_and_subtitles():
+    keys = local.SCRIPT.split('root.addEventListener("keydown"', 1)[1].split("window.addEventListener", 1)[0]
+    for token in ('key===" "||key==="k"', '"ArrowLeft"', '"ArrowRight"', 'key==="f"', 'key==="m"', 'key==="c"',
+                  "/^[0-9]$/"):
+        assert token in keys, token
+    # Typing in a select or dragging the volume never triggers a shortcut.
+    assert 'tag==="SELECT"||tag==="INPUT"&&target!==seek' in keys
+
+
+def _node(expression: str):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = local.HELPERS + "\nconst H=OpenLocalHelpers;\nconsole.log(JSON.stringify(" + expression + "));\n"
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_srt_becomes_valid_webvtt():
+    srt = "﻿1\r\n00:00:01,000 --> 00:00:03,500\r\nHello <i>there</i>\r\nsecond line\r\n\r\n2\r\n00:01:02,5 --> 01:00:04,000 X1:10 Y1:20\r\n{\\an8}Top\r\n"
+    assert _node("H.toVtt(%s)" % json.dumps(srt)) == (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:03.500\nHello <i>there</i>\nsecond line\n\n"
+        "00:01:02.500 --> 01:00:04.000\nTop\n")
+
+
+def test_webvtt_is_kept_with_its_cue_settings_and_without_its_header_blocks():
+    vtt = "WEBVTT - film\nKind: captions\n\nNOTE made by hand\n\nSTYLE\n::cue{color:red}\n\nintro\n00:01.000 --> 00:02.000 line:10% align:start\nHi\n"
+    assert _node("H.toVtt(%s)" % json.dumps(vtt)) == (
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000 line:10% align:start\nHi\n")
+
+
+@pytest.mark.parametrize("text", ["", "just words\nno timings\n", "1\n00:00:01 -> 00:00:02\nbad arrow\n",
+                                  "<html><body>not subtitles</body></html>"])
+def test_a_file_without_cue_timings_is_refused_not_guessed(text):
+    assert _node("H.toVtt(%s)" % json.dumps(text)) is None
+
+
+def test_a_cue_cannot_smuggle_a_second_timing_line():
+    out = _node("H.toVtt(%s)" % json.dumps("1\n00:00:01,000 --> 00:00:02,000\nA --> B\n"))
+    assert out.count("-->") == 1 and "A → B" in out
+
+
+def test_subtitle_text_is_decoded_from_utf8_utf16_or_legacy_bytes():
+    assert _node("[H.decode(new Uint8Array([0x63,0x61,0x66,0xC3,0xA9]).buffer),"
+                 "H.decode(new Uint8Array([0x63,0x61,0x66,0xE9]).buffer),"
+                 "H.decode(new Uint8Array([0xFF,0xFE,0x68,0x00,0x69,0x00]).buffer).replace(/^\\uFEFF/,'')]") == [
+        "café", "café", "hi"]
+
+
+def test_one_selection_is_sorted_into_the_film_and_its_subtitles():
+    files = [{"name": "Other.fr.srt", "type": ""}, {"name": "notes.txt", "type": "text/plain"},
+             {"name": "Film (2020).mkv", "type": ""}, {"name": "Film (2020).en.srt", "type": "application/x-subrip"},
+             {"name": "second.mp4", "type": "video/mp4"}]
+    result = _node("(()=>{const r=H.sortFiles(%s);return {media:r.media&&r.media.name,"
+                   "subs:r.subtitles.map(f=>f.name),ignored:r.ignored,tooMany:r.tooMany}})()" % json.dumps(files))
+    assert result == {"media": "Film (2020).mkv", "subs": ["Film (2020).en.srt", "Other.fr.srt"],
+                      "ignored": 2, "tooMany": False}
+
+
+def test_subtitle_only_and_unplayable_selections_have_no_media():
+    assert _node("H.sortFiles([{name:'a.srt',type:''}]).media") is None
+    assert _node("H.sortFiles([{name:'a.pdf',type:'application/pdf'}]).media") is None
+    many = [{"name": f"s{i}.srt", "type": ""} for i in range(12)]
+    assert _node("(()=>{const r=H.sortFiles(%s);return [r.subtitles.length,r.tooMany]})()" % json.dumps(many)) == [8, True]
+
+
+def test_media_kind_follows_the_type_then_the_extension():
+    assert _node("[H.kindOf({name:'a.bin',type:'audio/mpeg'}),H.kindOf({name:'a.flac',type:''}),"
+                 "H.kindOf({name:'a.mkv',type:''}),H.kindOf({name:'a.ogg',type:'video/ogg'}),"
+                 "H.isMedia({name:'a.mkv',type:''}),H.isMedia({name:'a.srt',type:'video/x'}),H.isMedia(null)]") == [
+        "audio", "audio", "video", "video", True, False, False]
+
+
+def test_subtitle_labels_name_the_language_when_the_file_name_gives_one():
+    names = "(code=>({en:'English',fr:'French',pt:'Portuguese'})[code]||code)"
+    assert _node(f"[H.subtitleLabel('Film.en.srt','Film.mkv',0,{names}),"
+                 f"H.subtitleLabel('Film.fr.forced.srt','Film.mkv',1,{names}),"
+                 f"H.subtitleLabel('Film.en.sdh.vtt','Film.mkv',2,{names}),"
+                 f"H.subtitleLabel('Film.srt','Film.mkv',0,{names}),"
+                 f"H.subtitleLabel('Film.zz.srt','Film.mkv',3,{names}),"
+                 f"H.subtitleLabel('Film.en.srt','Film.mkv',0,()=>{{throw new Error('x')}})]") == [
+        "English", "French (forced)", "English (SDH)", "Subtitles 1", "Subtitles 4", "Subtitles 1"]
+
+
+def test_the_subtitle_button_cycles_off_then_each_track_then_off():
+    assert _node("[H.nextSubtitle(-1,0),H.nextSubtitle(-1,1),H.nextSubtitle(0,1),"
+                 "H.nextSubtitle(-1,3),H.nextSubtitle(0,3),H.nextSubtitle(1,3),H.nextSubtitle(2,3),"
+                 "H.nextSubtitle(7,3)]") == [-1, 0, -1, 0, 1, 2, -1, -1]
+
+
+def test_clock_and_spoken_times_never_show_nonsense():
+    assert _node("[H.clock(0),H.clock(65.9),H.clock(3725),H.clock(NaN),H.clock(-4),H.clock(Infinity),"
+                 "H.spoken(0),H.spoken(61),H.spoken(3723)]") == [
+        "0:00", "1:05", "1:02:05", "0:00", "0:00", "0:00", "0 seconds", "1 minute 1 second",
+        "1 hour 2 minutes 3 seconds"]
+
+
+def test_resume_only_where_it_helps_and_without_storing_the_file_name():
+    assert _node("[H.resumeAt(300,3600),H.resumeAt(5,3600),H.resumeAt(3590,3600),H.resumeAt(20,45),"
+                 "H.resumeAt(NaN,3600),H.resumeAt(300,Infinity)]") == [300, 0, 0, 0, 0, 0]
+    key = _node("H.resumeKey({name:'Private Family Video.mkv',size:123456,lastModified:1700000000000})")
+    assert re.fullmatch(r"[0-9a-z]+-[0-9a-z]+", key) and "private" not in key.lower()
+    assert key != _node("H.resumeKey({name:'Private Family Video.mkv',size:123457,lastModified:1700000000000})")
+    assert "sc-open-local-resume" in local.SCRIPT and "RESUME_MAX=24" in local.SCRIPT
+
+
+def test_room_shortcut_handlers_ignore_keys_typed_inside_a_local_player():
+    """K, S, J, L and the digits are room commands on the page; inside a local player they
+    must never reach the TV. Both page-wide handlers bail out before mapping the key."""
+    import portal_host_maintenance
+    import portal_page_js
+
+    guard = 'event.target.closest("#openLocal,#localPreview"))return;'
+    host = portal_host_maintenance.SCRIPT if hasattr(portal_host_maintenance, "SCRIPT") else \
+        open(portal_host_maintenance.__file__, encoding="utf-8").read()
+    handler = host.split('window.addEventListener("keydown"', 1)[1].split("},true);", 1)[0]
+    assert guard in handler and handler.index(guard) < handler.index('key==="k"')
+    page_js = open(portal_page_js.__file__, encoding="utf-8").read()
+    handler = page_js.split('window.addEventListener("keydown"', 1)[1].split("shortcutMap.get(key)", 1)[0]
+    assert guard in handler

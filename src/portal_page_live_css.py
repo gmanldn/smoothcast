@@ -199,10 +199,10 @@ LIVE_CSS += r"""
 #playback .np-control-deck{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:var(--sc-space-md);align-items:center}
 #playback .np-control-deck .np-audio{margin:0;padding:0;border:0}
 #playback .np-control-deck .np-transport{margin:0}
-/* #5490: Cast & add leads the Live pane as one compact row: label, then the four actions. */
+/* #5490, #5586: Cast & add leads the Live pane as one compact row: label, then the five actions. */
 #dashboard #homePanel #playback #quickCastCard{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;column-gap:var(--sc-space-sm);margin:0 0 var(--sc-space-sm);padding:0 0 var(--sc-space-sm);border:0;border-bottom:var(--hair);border-radius:0;background:transparent;box-shadow:none}
 #dashboard #homePanel #playback #quickCastHeading{font-size:.85rem;font-weight:650;color:var(--muted);margin:0}
-#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-xs);margin:0}
+#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sc-space-xs);margin:0}
 #dashboard #homePanel #playback #quickCastCard>p{grid-column:1/-1;font-size:.76rem}
 /* Phones keep play/pause on the first screen: there the row follows the transport, as it did before. */
 @media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback>#npFine,#dashboard #homePanel #playback>#nowMore{order:2}#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr);margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-bottom:0;border-top:var(--hair)}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr))}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
