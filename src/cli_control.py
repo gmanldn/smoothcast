@@ -23,12 +23,14 @@ With ``--json`` exactly one JSON object is printed to stdout::
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import time
+from typing import TYPE_CHECKING
 
 import castctl
 import diagnose_bundle
@@ -38,7 +40,19 @@ import playback_state
 import command_trace
 import latency_stats
 import state_labels
-import streamer
+
+
+class _LazyStreamer:
+    """Load the encoder stack on first attribute use: pause/resume/status never need it (#5981)."""
+
+    def __getattr__(self, name: str):
+        return getattr(importlib.import_module("streamer"), name)
+
+
+if TYPE_CHECKING:
+    import streamer
+else:
+    streamer = _LazyStreamer()
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_UNREACHABLE, EXIT_MEDIA = 0, 1, 2, 3, 4
 COMMANDS = ("cast", "pause", "resume", "stop", "seek", "status", "diagnose", "clear-history")
