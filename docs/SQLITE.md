@@ -1,0 +1,38 @@
+# SQLite engineering contract (#5758, parent #5757)
+
+Inventory of every runtime `sqlite3.connect` owner in `src/`, with its current
+busy budget. This is the baseline for shared connection helpers; it changes
+no behaviour. `tests/test_sqlite_inventory.py` fails when a module opens a
+connection without being listed here.
+
+Rules for new or changed connections:
+
+- Every connection has an explicit, bounded busy budget (connect `timeout=` or
+  `PRAGMA busy_timeout`). No unbounded waits, no blanket PRAGMA rewrite.
+- UI/event-loop callers use short budgets and run off-thread; long budgets
+  belong to background workers only.
+- Read-only inspection uses `mode=ro` URIs and never creates or repairs files.
+- Corruption quarantine needs positive corruption evidence, not busy/locked.
+- Migrations are additive and atomic; no destructive migration without an
+  owner-approved backup (`src/sqlite_backup.py`).
+- Contention is measured via `src/sqlite_observe.py` (wait/held/busy buckets).
+
+## Inventory
+
+| Module | Role | Busy budget | Notes |
+|---|---|---|---|
+| `src/install_store.py` | per-install state | 0 ms probe, 1500 ms ops | WAL, synchronous=NORMAL |
+| `src/media_catalogue.py` | media catalogue | 5 s | synchronous=FULL |
+| `src/media_knowledge.py` | persistent media knowledge | 0.15 s rw, ro reads | observed |
+| `src/external_metadata_cache.py` | external metadata cache | 0.15 s rw, ro reads | |
+| `src/mesh_cache.py` | mesh cache | 5 s | WAL, synchronous=NORMAL, observed |
+| `src/mesh_roles.py` | mesh roles | default | synchronous=EXTRA; budget to classify |
+| `src/replica_store.py` | mesh replica | 5 s | observed |
+| `src/library_index.py` | library index v1 | 5 s | busy_timeout=5000 |
+| `src/library_index_v2.py` | library index v2 | 5 s | busy_timeout=5000 |
+| `src/importers.py` | foreign DB import | default | read-only |
+| `src/diagnostics.py` | diagnostics probe | default | read-only / :memory: |
+| `src/sqlite_backup.py` | backup/verify | 5 s | read-only source |
+
+Follow-up slices: classify `mesh_roles`, `importers`, `diagnostics` budgets;
+shared connect helper adopted by one owner at a time with contention tests.
