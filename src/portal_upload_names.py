@@ -9,9 +9,11 @@ import unicodedata
 
 VIDEO_SUFFIXES = frozenset({
     ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".mpeg", ".mpg", ".wmv",
+    ".m2ts", ".mts", ".vob", ".flv", ".ogv", ".3gp", ".3g2",
 })
 AUDIO_SUFFIXES = frozenset({
     ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif",
+    ".wma", ".oga", ".mka",
 })
 
 
