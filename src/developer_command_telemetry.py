@@ -32,7 +32,7 @@ STAGES = frozenset({
 # enforce, so they are projected out before export. Extending the wire is a
 # coordinated producer/publisher/report change, never a side effect.
 LOCAL_ONLY_STAGES = frozenset({"preflight_started", "subtitle_scanned", "media_probed",
-                               "encoder_ready"})
+                               "encoder_ready", "unobserved"})
 SOURCES = frozenset({"cli", "control_api", "desktop", "portal", "other"})
 CLI_ACTIONS = frozenset({"cast", "pause", "resume", "stop", "status", "seek",
                          "diagnose", "clear_history"})

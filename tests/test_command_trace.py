@@ -148,6 +148,9 @@ def test_outcome_reports_failures_confirmation_and_only_the_latest_attempt(empty
     with command_trace.scope("cli", "pause") as unconfirmed:
         command_trace.stage("unconfirmed")
     assert _row(unconfirmed)["outcome"] == "unconfirmed"
+    with command_trace.scope("cli", "stop") as unobserved:
+        command_trace.stage("unobserved")
+    assert _row(unobserved)["outcome"] == "unobserved"
     with command_trace.scope("cli", "pause") as running:
         assert _row(running)["outcome"] == "pending"
 
