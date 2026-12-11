@@ -30,7 +30,31 @@ def make(tmp_path, count=9, current=None, previous=None, journal=None):
 def test_keeps_current_previous_newest_and_newer_than_current(tmp_path):
     root = make(tmp_path, current=C[3], previous=C[2])
     # newer than current (C[4..8]) are staged-but-unactivated: all kept
-    assert mr.retirement_candidates(root, live=set(), keep=0) == [C[0], C[1]]
+    assert mr.retirement_candidates(root, live=set(), keep=0, now=1008) == [C[0], C[1]]
+
+
+def test_stale_staged_generations_above_current_are_retired(tmp_path):
+    """A stalled activation must not let every staged tip pile up forever (#5878)."""
+    root = make(tmp_path, count=9, current=C[1], previous=C[0])
+    old = mr.STAGED_GRACE_S + 5000
+    assert mr.retirement_candidates(root, live=set(), keep=2, now=1008 + old) == C[2:7]
+    fresh = mr.retirement_candidates(root, live=set(), keep=2, now=1008 + mr.STAGED_GRACE_S - 3)
+    assert fresh == C[2:5]  # a staged build inside the grace window is kept
+
+
+def test_stalled_install_with_hundreds_of_staged_generations_is_bounded(tmp_path):
+    root = tmp_path / "install"
+    names = [f"{i:040x}" for i in range(1, 331)]
+    for index, name in enumerate(names):
+        d = root / "releases" / name
+        d.mkdir(parents=True)
+        os.utime(d, (1000 + index, 1000 + index))
+    (root / "active.json").write_text(json.dumps({
+        "current": names[0], "previous": None, "seq": 1, "runtime": None}))
+    gone = mr.retire_generations(root, keep=5, live=set(), clock=lambda: 1330 + 2 * mr.STAGED_GRACE_S)
+    left = sorted(p.name for p in (root / "releases").iterdir())
+    assert names[0] in left and set(names[-5:]) <= set(left)
+    assert len(left) == 6 and len(gone) == 324
 
 
 def test_keep_count_protects_recent_even_below_current(tmp_path):
