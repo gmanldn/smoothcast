@@ -181,3 +181,26 @@ def test_owner_counts_cast_start_stop_and_failures_like_gtk(enrolled):
     activity = _activity(enrolled)
     assert activity["cast_start"] == 3 and activity["cast_failed"] == 2
     assert install_store.activity_summary(path=enrolled)["by_type"]["cast_stop"] == 1
+
+
+def test_stop_is_recorded_and_lock_released_when_ordered_shutdown_raises(
+        enrolled, short_ipc_path, monkeypatch):
+    # A raising shutdown step must not strand a counted start without its stop,
+    # nor keep the per-user ownership lock until process exit.
+    import owner_arbitration
+    import sc_core_steps
+    released = []
+    real_release = owner_arbitration.release
+    monkeypatch.setattr(owner_arbitration, "release", lambda fd: (released.append(fd), real_release(fd)))
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("shutdown step failed")
+
+    monkeypatch.setattr(sc_core_steps, "shutdown", boom)
+    path = short_ipc_path / "d" / "core.sock"
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(RuntimeError, match="shutdown step failed"):
+        sc_core_daemon.run(path, stop)
+    assert _activity(enrolled) == {"application_start": 1, "application_stop": 1}
+    assert len(released) == 1
