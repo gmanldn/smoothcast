@@ -53,13 +53,23 @@ header.app-bar::after{display:none}
 #dashboard nav a:hover{background:var(--nav-hover);color:var(--on-nav);border-color:var(--nav-active)}
 #dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),inset 0 0 14px color-mix(in srgb,var(--nav-active) 26%,transparent),0 0 5px var(--nav-active),0 0 15px color-mix(in srgb,var(--nav-active) 72%,transparent)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
-#dashboard>section:not(#homePanel){background:var(--card);border-color:var(--line)}
-#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--text)}
-#dashboard #homePanel #playback .room-heading h2{font-size:1rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;color:var(--text)}
+/* #5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
+:root{--pane-edge:color-mix(in srgb,var(--nav-outline) 58%,var(--line));--pane-rule:color-mix(in srgb,var(--info) 22%,var(--line));--pane-tint:color-mix(in srgb,var(--info) 6%,var(--card))}
+#dashboard>section:not(#homePanel){background:linear-gradient(180deg,var(--pane-tint),var(--card) 9rem);border-color:var(--pane-edge);box-shadow:inset 0 2px var(--nav-outline)}
+#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--info)}
+#dashboard #homePanel #playback .room-heading h2{font-size:1rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;color:var(--info)}
 #dashboard #homePanel #playback #quickCastHeading,#dashboard section h3{font-size:1.05rem;font-weight:750;color:var(--text)}
 #dashboard>section section,#dashboard .room-card,#dashboard .home-action,#dashboard .glance-tile,#dashboard .queue-item{box-shadow:none}
 #dashboard details.help>summary,#dashboard details.tech-details>summary{font-weight:750}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{background-image:none;box-shadow:none}
+#dashboard>section>.row>h2{color:var(--info)}
+#dashboard #homePanel #playback{border-color:var(--pane-edge);border-top:2px solid var(--nav-outline)}
+#dashboard>section:not(#homePanel) section,#queuePanel .contribute,#queuePanel #uploadCard,#queuePanel #linkAcquisition,#findPanel .find-source,#findPanel #findEmpty,.transfer-journey,.preference-map,#advancedPanel .settings-scope-list,#queuePanel .queue-transfer-summary{border-color:var(--pane-rule)}
+#dashboard>section:not(#homePanel) section>h3:first-child{padding-left:var(--sc-space-sm);border-left:3px solid var(--nav-outline)}
+#dashboard #homePanel #glance,#dashboard #homePanel .invite,#dashboard #homePanel #companionOffer,#dashboard #homePanel .home-grid>details,#dashboard #homePanel details.help:not(.np-fine,.np-more){border-color:var(--pane-rule)}
+#dashboard #homePanel #glance .glance-tile{border-color:var(--pane-rule)}
+#dashboard .empty{border-color:color-mix(in srgb,var(--nav-outline) 45%,var(--border));background:color-mix(in srgb,var(--info) 4%,transparent)}
+#dashboard details.help>summary:hover,#dashboard details.tech-details>summary:hover{color:var(--info)}
 #dashboard #homePanel #playback{border-radius:min(8px,var(--sc-radius-sm))}
 #dashboard #homePanel #playback #title.big{font-weight:780;letter-spacing:-.035em}
 #dashboard #homePanel #playback .np-overview{grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,32%,440px))}
@@ -85,6 +95,8 @@ header.app-bar::after{display:none}
 @media(prefers-contrast:more),(forced-colors:active){
  #appBar>.sc-cityscape,#scBoot::before,#livePoster[data-idle="true"] .lp-card::before{display:none}
  #dashboard nav a{border-color:var(--text);box-shadow:none}
+ #dashboard>section:not(#homePanel),#dashboard #homePanel #playback{background:var(--card);border-color:var(--text);box-shadow:none}
+ #dashboard>section:not(#homePanel) section>h3:first-child{border-left-color:var(--text)}
  #dashboard nav a[aria-current="page"]{border:2px solid var(--nav-active);color:var(--text);box-shadow:none}
  #scBoot .sc-boot-track i{background:var(--scene-accent)}
 }
