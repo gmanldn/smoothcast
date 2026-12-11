@@ -27,6 +27,9 @@ import batch_certify as bc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 QUEUE_STALL_MINUTES = 15  # same threshold as scripts/queue_health.py
+QUEUE_LIMIT = 100
+INVESTIGATE_MINUTES = 10
+ESCALATE_MINUTES = 30
 CACHE_TTL = 60
 CACHE_NAME = "sc-pipeline-lag-cache.json"
 WORKFLOW = "qualify-test.yml"
@@ -48,6 +51,18 @@ def _ts(value: Any) -> float | None:
 
 def _minutes(now: float, then: float | None) -> float | None:
     return None if then is None else max(0.0, (now - then) / 60)
+
+
+def _queue_age(row: dict, now: float) -> float | None:
+    """Unknown or future creation dates are not evidence of a fresh PR."""
+    try:
+        made = datetime.fromisoformat(str(row.get("createdAt")).replace("Z", "+00:00"))
+        if made.utcoffset() is None:
+            return None
+        stamp = made.timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return (now - stamp) / 60 if stamp <= now else None
 
 
 def unactionable(row: dict) -> str | None:
@@ -101,19 +116,40 @@ def build_report(data: dict, now: float) -> dict:
         m = _CHANGES.search(str(p.get("body") or ""))
         out["promotions"].append({"pr": p.get("number"), "merged_age_min": _minutes(now, _ts(p.get("mergedAt"))),
                                   "changes": int(m.group(1)) if m else None})
-    rows = [r for r in data.get("queue") or [] if isinstance(r, dict)]
+    raw_queue = data.get("queue")
+    rows = [r for r in raw_queue if isinstance(r, dict)] if isinstance(raw_queue, list) else []
     skipped: dict[str, int] = {}
-    live = []
-    for r in rows:
-        why = unactionable(r)
+    oldest_by_reason: dict[str, float | None] = {}
+    live_count = 0
+    live_ages, blocked_ages, all_ages = [], [], []
+    for row in rows:
+        age = _queue_age(row, now)
+        why = unactionable(row)
+        if age is not None:
+            all_ages.append(age)
         if why:
             skipped[why] = skipped.get(why, 0) + 1
+            prior = oldest_by_reason.setdefault(why, None)
+            if age is not None:
+                blocked_ages.append(age)
+                oldest_by_reason[why] = age if prior is None else max(age, prior)
         else:
-            live.append(r)
-    ages = [a for a in (_minutes(now, _ts(r.get("createdAt"))) for r in live) if a is not None]
-    oldest = max(ages) if ages else None
-    out["queue"] = {"ready": len(live), "oldest_min": oldest, "skipped": skipped,
-                    "stalled": oldest is not None and oldest > QUEUE_STALL_MINUTES}
+            live_count += 1
+            if age is not None:
+                live_ages.append(age)
+    oldest = max(live_ages, default=None)
+    complete = (isinstance(raw_queue, list) and len(rows) == len(raw_queue) < QUEUE_LIMIT
+                and not any(str(key).startswith("queue") for key in out["unavailable"]))
+    out["queue"] = {
+        "ready": live_count, "oldest_min": oldest, "skipped": skipped,
+        "stalled": oldest is not None and oldest > QUEUE_STALL_MINUTES,
+        "total": len(rows), "oldest_all_min": max(all_ages, default=None),
+        "oldest_skipped_min": max(blocked_ages, default=None),
+        "oldest_by_reason_min": oldest_by_reason,
+        "investigate": sum(a >= INVESTIGATE_MINUTES for a in all_ages),
+        "escalate": sum(a >= ESCALATE_MINUTES for a in all_ages),
+        "unknown_age": len(rows) - len(all_ages), "complete": complete,
+    }
     pend = [v for v in (data.get("deferrals") or {}).values() if isinstance(v, dict)]
     out["deferrals"] = {
         "pending": len(pend), "unverified": sum(1 for v in pend if v.get("unverified")),
@@ -127,6 +163,13 @@ def _fmt(minutes: float | None) -> str:
     return f"{minutes:.0f}m" if minutes < 120 else f"{minutes / 60:.1f}h"
 
 
+def _queue_age_line(q: dict) -> str:
+    partial = " (partial)" if not q["complete"] else ""
+    return (f"observed {q['total']} PRs{partial}, oldest {_fmt(q['oldest_all_min'])}; "
+            f"{q['investigate']} >={INVESTIGATE_MINUTES}m, "
+            f"{q['escalate']} >={ESCALATE_MINUTES}m; {q['unknown_age']} unknown age")
+
+
 def summary_line(r: dict) -> str:
     """One board line: where delivery is waiting."""
     q, d, lq = r["queue"], r["deferrals"], r["last_qualify"]
@@ -136,7 +179,7 @@ def summary_line(r: dict) -> str:
     flag = " STALLED" if q["stalled"] else ""
     return (f"pipeline lag: test {_fmt(r['test_age_min'])} old, develop +{ahead}; qualify {qual}; "
             f"queue {q['ready']} oldest {_fmt(q['oldest_min'])}{flag}; "
-            f"deferrals {d['pending']} ({d['unverified']} UNVERIFIED)")
+            f"{_queue_age_line(q)}; deferrals {d['pending']} ({d['unverified']} UNVERIFIED)")
 
 
 def render(r: dict) -> list[str]:
@@ -162,6 +205,12 @@ def render(r: dict) -> list[str]:
                  + (f"; skipped {sum(skipped.values())} not actionable ("
                     + ", ".join(f"{n} {why}" for why, n in sorted(skipped.items())) + ")" if skipped else "")
                  + (f"; over {QUEUE_STALL_MINUTES} min: coordinator may be stalled" if q["stalled"] else ""))
+    lines.append(_queue_age_line(q))
+    if skipped:
+        reasons = ", ".join(f"{why}: {_fmt(age)}"
+                            for why, age in sorted(q["oldest_by_reason_min"].items()))
+        lines.append(f"oldest skipped: {_fmt(q['oldest_skipped_min'])}; "
+                     f"advisory oldest by reason: {reasons}")
     oldest_h = "?" if d["oldest_h"] is None else "%.1fh" % d["oldest_h"]
     lines.append(f"certification deferrals: {d['pending']} pending, {d['unverified']} ship-UNVERIFIED, "
                  f"oldest {oldest_h}")
@@ -225,7 +274,8 @@ def gh_facts(run: Callable[[list[str]], str | None] = _run) -> dict:
                 "status,conclusion,databaseId,createdAt,startedAt,updatedAt"],
         "promotions": ["gh", "pr", "list", "--state", "merged", "--search", "head:promote/test-",
                        "--limit", str(CYCLES), "--json", "number,body,mergedAt"],
-        "queue": ["gh", "pr", "list", "--state", "open", "--label", "sc-integration-ready", "--limit", "100",
+        "queue": ["gh", "pr", "list", "--state", "open", "--base", "develop",
+                  "--label", "sc-integration-ready", "--limit", str(QUEUE_LIMIT),
                   "--json", "number,createdAt,headRefName,mergeStateStatus,mergeable,statusCheckRollup"],
     }
     facts: dict = {"unavailable": []}
@@ -249,6 +299,13 @@ def gh_facts(run: Callable[[list[str]], str | None] = _run) -> dict:
                     return None
 
             val = real_run(rows, jobs_for) if rows else None
+        if key == "queue":
+            if not isinstance(val, list):
+                if key not in facts["unavailable"]:
+                    facts["unavailable"].append(key)
+                val = []
+            elif len(val) >= QUEUE_LIMIT:
+                facts["unavailable"].append("queue pagination bound")
         facts[key] = val
     return facts
 
