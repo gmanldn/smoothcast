@@ -1195,7 +1195,15 @@ def resumable_worktree(number: int, remote: str, *, expected_branch: str | None 
     except OSError:
         return None
     best: tuple[bool, float, Path, str] | None = None
+    matching = 0
     for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        if expected_branch is not None:
+            entries = block.splitlines()
+            if f"branch refs/heads/{expected_branch}" not in entries:
+                continue
+            matching += 1
+            if matching > 1 or any(x.startswith(("locked", "prunable")) for x in entries):
+                return None  # ambiguous or locked original checkout
         line = next((entry for entry in block.splitlines() if entry.startswith("worktree ")), "")
         if not line:
             continue
