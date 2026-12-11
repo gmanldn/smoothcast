@@ -153,7 +153,7 @@ def select_args(route, kind):
     args = []
     for index in (video, audio):
         if index is not None:
-            args += ["-map", f"0:{index}" + ("?" if index == audio else "")]
+            args += ["-map", f"0:{index}"]
     return args
 
 
