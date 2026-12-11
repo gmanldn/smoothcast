@@ -271,7 +271,9 @@ def test_the_sweep_asks_the_query_only_liveness_probe_never_a_signal(cache, monk
 
 
 def test_the_cache_lock_works_through_msvcrt_when_fcntl_is_missing(cache, monkeypatch):
-    import fcntl
+    # The test backs the fake msvcrt with the real fcntl, so it can only run where fcntl exists;
+    # on Windows the real msvcrt path is what every other test in this file already drives.
+    fcntl = pytest.importorskip("fcntl", reason="emulates the Windows lock on POSIX via fcntl.flock")
     import types
     calls = []
 
