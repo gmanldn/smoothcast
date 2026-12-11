@@ -2004,6 +2004,35 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
+# Owner direction 2026-12-11 (#5669): agents do not run test suites. Tests run centrally
+# (batch certification and the qualify-and-promote workflow). Twenty agents each running
+# hundreds of test files kept the shared host above the coordinator's load gate for hours.
+# ship therefore runs compile, ruff, mypy and these static guards only: each scans
+# source text for a class of drift that had gone red on develop within a day, and all of
+# them together take a few seconds. Every other selected test file is recorded for
+# central certification and reported UNVERIFIED. SC_SHIP_LOCAL_TESTS=1 restores local runs.
+STATIC_GUARDS = tuple("tests/" + name for name in (
+    "test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
+    "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
+    "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
+    "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
+    "test_no_silent_swallow.py", "test_complexity_budget.py"))
+
+
+def ship_local_tests(environ=os.environ) -> bool:
+    """True only when the caller explicitly asks for local test suites."""
+    return environ.get("SC_SHIP_LOCAL_TESTS", "").strip() == "1"
+
+
+def central_split(selected: list[str], *, local: bool, root: Path | None = None) -> tuple[list[str], list[str]]:
+    """(guards to run here, test files owed to central certification)."""
+    if local:
+        return [], []
+    base = ROOT if root is None else root
+    guards = [g for g in STATIC_GUARDS if (base / g).is_file()]
+    return guards, [t for t in selected if t not in guards]
+
+
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
                 skip: list[str] = ()) -> list[tuple[str, list[str]]]:
     """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
@@ -3231,12 +3260,23 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  {note}")
             selected = tests_for(changed, tests)
             selected += [t for t in near if t not in selected]
+            guards, central = central_split(selected, local=ship_local_tests())
+            if guards:
+                owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
+                        if central else None)
+                if central:
+                    where = f"ledger id {owed}" if owed else "no ledger id recorded"
+                    print(f"  tests: {len(central)} file(s) left to central certification ({where}); "
+                          "not run here (SC_SHIP_LOCAL_TESTS=1 to run)")
+                    unverified_checks.append(f"pytest ({len(central)} files) (UNVERIFIED; central certification"
+                                             + (f", ledger id {owed})" if owed else ")"))
+                near, selected = list(guards), list(guards)
             proven, to_run, reuse_note = ship_impact.reuse(selected)
             if reuse_note:
                 print(f"  {reuse_note}")
             if proven and not to_run:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
-            for label, cmd in plan_checks(changed, tests, near, skip=proven):
+            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd)
                 if res is None:

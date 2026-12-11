@@ -50,6 +50,13 @@ def _clones_act_as_private_worktrees(request, monkeypatch):
         monkeypatch.setattr(agent, "primary_checkout_refusal", lambda: "")
 
 
+@pytest.fixture(autouse=True)
+def local_ship_tests(monkeypatch):
+    """This file exercises ship's local test-run path (selection, attribution, deferral on a
+    permit wait). Since #5669 that path is opt-in; the central default has its own file."""
+    monkeypatch.setenv("SC_SHIP_LOCAL_TESTS", "1")
+
+
 def run(cwd: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", str(cwd), *args], text=True).strip()
 
@@ -2537,3 +2544,79 @@ def test_snapshot_closure_does_not_close_after_attempt_changes(monkeypatch, caps
     assert ("claim", 584) in calls and ("release", 584) in calls
     assert not any(c[0] in ("record", "close") for c in calls)
     assert "closure evidence changed" in capsys.readouterr().out
+
+
+# -- #5669: by default ship leaves suites to central certification --------------------------
+def _ship_rig(monkeypatch, tmp_path, guards):
+    monkeypatch.delenv("SC_SHIP_LOCAL_TESTS", raising=False)   # the central default, not this file's opt-in
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    integrate = github_pr(monkeypatch, worker, remote)
+    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
+    for guard in guards:
+        commit(worker, guard, "def test_guard():\n    assert True\n")
+    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
+    run(worker, "push", "-q", "origin", "develop")
+    deferred, ran = [], []
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified",
+                        lambda files, changed, issue=None: deferred.append((list(files), issue)) or "0123456789ab")
+    monkeypatch.setattr(agent.ship_impact, "extra_tests", lambda changed, chosen: ([], ""))
+    monkeypatch.setattr(agent.ship_impact, "reuse", lambda selected: ([], list(selected), ""))
+    monkeypatch.setattr(agent.ship_impact, "record_passes", lambda files: 0)
+    monkeypatch.setattr(agent, "tests_for", lambda changed, tests: ["tests/test_feature.py"])
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())   # the fixture repository has no pyproject.toml
+    outcome = {"code": 0, "out": ""}
+
+    def check(cmd, timeout=180):
+        ran.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, outcome["code"], stdout=outcome["out"], stderr=""), ""
+
+    monkeypatch.setattr(agent, "run_headless_check", check)
+    queue_pr(monkeypatch, remote, task)
+    return worker, task, integrate, deferred, ran, outcome
+
+
+def test_ship_runs_guards_only_and_reports_the_suites_as_owed(monkeypatch, tmp_path, capsys):
+    guards = ["tests/test_guard_a.py", "tests/test_guard_b.py"]
+    worker, task, integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 1\n")
+    assert agent.cmd_ship(args) == 7      # queued for the coordinator, as every shipment is
+    out = capsys.readouterr().out
+    assert deferred == [(["tests/test_feature.py"], task["issue"])]
+    assert "1 file(s) left to central certification (ledger id 0123456789ab); not run here" in out
+    suites = [cmd for cmd in ran if "pytest" in cmd]      # compile and ruff also name changed files
+    tested = [arg for cmd in suites for arg in cmd if arg.startswith("tests/")]
+    assert sorted(set(tested)) == guards, "only the static guards ran locally"
+    verification = task["pending_pr"]["verification"]
+    assert "pytest (1 files) (UNVERIFIED; central certification, ledger id 0123456789ab)" in verification
+
+
+def test_a_newly_red_guard_still_blocks_the_ship(monkeypatch, tmp_path):
+    guards = ["tests/test_guard_a.py"]
+    worker, _task, _integrate, _deferred, _ran, outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    outcome.update(code=1, out="FAILED tests/test_guard_a.py::test_guard\n")
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 2\n")
+    assert agent.cmd_ship(args) == 1
+
+
+def test_opting_in_runs_the_selected_suites_locally_as_before(monkeypatch, tmp_path, capsys):
+    guards = ["tests/test_guard_a.py"]
+    worker, task, _integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    monkeypatch.setenv("SC_SHIP_LOCAL_TESTS", "1")
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 3\n")
+    assert agent.cmd_ship(args) == 7
+    assert deferred == []
+    assert any("pytest" in cmd and "tests/test_feature.py" in cmd for cmd in ran)
+    assert "central certification" not in capsys.readouterr().out
+    assert "central certification" not in task["pending_pr"]["verification"]
