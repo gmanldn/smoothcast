@@ -29,6 +29,28 @@ def workflow(name: str) -> str:
 def test_newest_unpromoted_head_is_qualified():
     assert pt.plan("d", "d", "b", ancestor) == (True, "newest develop head, not yet promoted")
 
+def test_superseded_push_is_skipped_but_scheduled_snapshot_can_pin():
+    assert pt.plan("c", "d", "b", ancestor, latest_push=True) == (
+        False, "superseded push snapshot; newest develop head will be queued")
+    assert pt.plan("c", "d", "b", ancestor) == (
+        True, "pinned develop snapshot, newer changes wait for next cycle")
+
+
+def test_queued_stale_push_skips_before_consuming_qualification_budget(monkeypatch, capsys):
+    stale, develop, test = "d" * 40, "e" * 40, "b" * 40
+    order = {test: 0, stale: 1, develop: 2}
+    monkeypatch.setattr(pt, "remote_tip", lambda branch: develop if branch == pt.DEVELOP else test)
+    monkeypatch.setattr(pt, "is_ancestor",
+                        lambda old, new: order.get(old, -1) <= order.get(new, -1))
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setattr(pt, "qualification_due",
+                        lambda *args, **kwargs: pytest.fail("stale push must not consume a qualification attempt"))
+    assert pt.main(["plan", "--sha", stale, "--cadence"]) == 0
+    output = capsys.readouterr().out
+    assert "qualify=false" in output
+    assert "superseded push snapshot" in output
+
 
 def test_promoted_heads_are_skipped_but_pinned_ancestors_are_testable():
     assert pt.plan("b", "d", "b", ancestor)[0] is False
@@ -123,7 +145,8 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "  push:\n    branches: [develop]\n" in events
     assert "pull_request" not in events and "paths" not in events and "tags" not in events
     assert '--cadence' in text
-    assert "  group: smoothcast-qualify-test\n  cancel-in-progress: false\n" in text
+    assert ("  group: smoothcast-qualify-test\n  cancel-in-progress: false\n"
+            "  queue: max\n") in text
     assert "recovery-dispatch:" not in text
     assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]" in text
     assert "-f continuation=true" in text
