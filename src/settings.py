@@ -124,6 +124,8 @@ def _deadline(cfg: dict, key: str) -> float:
     return value if math.isfinite(value) and value > 0 else 0.0
 
 
+STRIP_MODES = ("autogain", "manual")   # Live master strip mode (#5044)
+STRIP_DB = 12.0                        # dB bound; mirrors tone_knobs.MAX_DB (tested)
 LOUDNESS_MODES = ("off", "programme", "album")
 
 
@@ -149,13 +151,24 @@ class AudioSettings:
     gain: float = 6.0              # dB of make-up gain
     loudness: str = "off"          # EBU R128 mode (#139)
     music_autogain: bool = False
+    strip_mode: str = "autogain"   # Live master strip: autogain | manual (#5044)
+    strip_bass: float = 0.0        # dB, -12..+12, 0 is neutral
+    strip_mid: float = 0.0
+    strip_top: float = 0.0
+    strip_trim: float = 0.0
 
     @classmethod
     def from_config(cls, cfg: dict) -> "AudioSettings":
         mode = cfg.get("audio_loudness", "off")
+        strip_mode = cfg.get("strip_mode", "autogain")
         return cls(gain=_number(cfg, "audio_gain", 6.0, 0.0, 24.0),
                    loudness=mode if mode in LOUDNESS_MODES else "off",
-                   music_autogain=_flag(cfg, "music_autogain", False))
+                   music_autogain=_flag(cfg, "music_autogain", False),
+                   strip_mode=strip_mode if strip_mode in STRIP_MODES else "autogain",
+                   strip_bass=_number(cfg, "strip_bass", 0.0, -STRIP_DB, STRIP_DB),
+                   strip_mid=_number(cfg, "strip_mid", 0.0, -STRIP_DB, STRIP_DB),
+                   strip_top=_number(cfg, "strip_top", 0.0, -STRIP_DB, STRIP_DB),
+                   strip_trim=_number(cfg, "strip_trim", 0.0, -STRIP_DB, STRIP_DB))
 
 
 @dataclass(frozen=True)

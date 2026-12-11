@@ -16,6 +16,13 @@ DEFAULTS: dict = {
     "audio_gain": 6.0,
     "audio_loudness": "off",  # EBU R128 programme/album (#139)
     "music_autogain": False,
+    # Live master strip (#5044): Top/Mid/Bass tone plus Trim, dB, 0 is neutral.
+    # Autogain is the default; the first manual change switches the strip to manual.
+    "strip_mode": "autogain",
+    "strip_bass": 0.0,
+    "strip_mid": 0.0,
+    "strip_top": 0.0,
+    "strip_trim": 0.0,
     "subs": "auto",
     "subs_path": "",
     "subtitle_track_by_file": {},
