@@ -34,6 +34,11 @@ integrates; exact-SHA qualification governs acceptance.
    Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
 2. Stage a small change's **named files** and ship via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
+   **Tests run centrally (owner, 2026-12-11, #5669)**: `ship` runs compile, ruff,
+   mypy where gated and a short list of static guards (seconds). It runs no test
+   suites; the files it selected are recorded for central certification and
+   reported UNVERIFIED. Do not run broad pytest locally to compensate.
+   `SC_SHIP_LOCAL_TESTS=1` restores local suites for one invocation.
    **Lazy, risk-weighted CI**: skip optional checks that delay a coherent slice
    and report them UNVERIFIED; correctness, safety and mandatory integrity
    checks stay required. A reproduced baseline failure is recorded (with its
