@@ -819,3 +819,26 @@ def test_owner_external_film_length_appears_without_manual_refresh(external_page
     assert page.locator("#seek").is_hidden()
     assert page.evaluate("window.ownerRuntimeDocument === document.querySelector('#playback')")
     assert not room.actions
+
+
+def test_external_preview_without_artwork_shows_the_logo_not_a_repeated_title(external_page):
+    """#5498: the title is already beside the preview; the window shows the SmoothCast logo."""
+    page = external_page.page
+    page.wait_for_function("() => document.getElementById('livePoster').dataset.kind === 'placeholder'")
+    poster = page.locator("#livePoster")
+    assert poster.get_attribute("data-external") == "true" and poster.get_attribute("data-pending") == "false"
+    seen = page.evaluate("""() => { const box = s => document.querySelector('#livePoster ' + s).getBoundingClientRect();
+      const fig = box('.lp-card'), mark = box('.lp-brand-mark'), title = box('.lp-card strong'), note = box('.lp-card span');
+      return {share: mark.width / fig.width, opacity: getComputedStyle(document.querySelector('#livePoster .lp-brand-mark')).opacity,
+        centred: Math.abs((mark.left + mark.width / 2) - (fig.left + fig.width / 2)) < 2
+          && Math.abs((mark.top + mark.height / 2) - (fig.top + fig.height / 2)) < 6,
+        title: title.width * title.height, note: note.width * note.height}; }""")
+    assert 0.2 <= seen["share"] <= 0.4 and seen["opacity"] == "1" and seen["centred"], seen
+    assert seen["title"] <= 1 and seen["note"] <= 1, seen  # no second copy of the title on screen
+    # Still announced, and the title text stays available to assistive technology.
+    assert poster.get_attribute("aria-label") == "SmoothCast title card for Big Buck Bunny"
+    assert page.locator("#livePoster .lp-card strong").text_content() == "Big Buck Bunny"
+    # While a lookup runs, its note is shown under the logo.
+    page.evaluate("document.getElementById('livePoster').dataset.pending = 'true'")
+    note = page.locator("#livePoster .lp-card span").bounding_box()
+    assert note["width"] > 20 and note["height"] > 8, note
