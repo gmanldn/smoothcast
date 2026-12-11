@@ -4,12 +4,15 @@ from __future__ import annotations
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
+import json
 import math
 import shutil
 import stat
 import subprocess
+import time
 import uuid
 
+import art_source
 import aspect_override
 import picture_adjustments
 import media_tools
@@ -218,22 +221,39 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         raise CaptureError(f"Source is missing: {source.name}") from exc
     if not stat.S_ISREG(info.st_mode):
         raise CaptureError(f"Source is not a regular file: {source.name}")
-    command = [
-        media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
-        "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease",
-        "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-    ]
+    deadline = time.monotonic() + timeout
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout,
-                                check=False)
+        probe = subprocess.run([
+            media_tools.resolve_media_tool("ffprobe"), "-v", "error",
+            "-protocol_whitelist", "file", "-select_streams", "v",
+            "-show_entries", "stream=index,codec_type:stream_disposition=attached_pic",
+            "-of", "json", "-i", str(source),
+        ], capture_output=True, timeout=timeout, check=False)
+        if probe.returncode or len(probe.stdout) > 128 * 1024:
+            raise CaptureError("No embedded cover art")
+        index = art_source.embedded_art_index(json.loads(probe.stdout))
+        if type(index) is not int or not 0 <= index <= 65535:
+            raise CaptureError("No embedded cover art")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CaptureError("Cover art extraction timed out")
+        command = [
+            media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-protocol_whitelist", "file", "-threads", "1", "-filter_threads", "1",
+            "-i", str(source), "-map", f"0:{index}", "-an", "-sn", "-dn",
+            "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease",
+            "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=remaining, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Cover art extraction timed out") from exc
-    except OSError as exc:
-        raise CaptureError(f"Cannot start FFmpeg: {exc}") from exc
-    if result.returncode or not result.stdout.startswith(b"\xff\xd8"):
+    except (OSError, ValueError, RecursionError) as exc:
+        raise CaptureError("Embedded cover art unavailable") from exc
+    data = result.stdout
+    if result.returncode or not (4 <= len(data) <= 256 * 1024
+                                 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
         raise CaptureError("No embedded cover art")
-    return result.stdout
+    return data
 
 
 def _niced(command: list[str], level: int) -> list[str]:
