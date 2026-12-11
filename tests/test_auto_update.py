@@ -657,6 +657,73 @@ def test_failed_install_still_relaunches_previous_build(monkeypatch, tmp_path):
     assert not ok and st["events"] == ["launch"]
 
 
+@pytest.mark.parametrize("step", ["install", "restore", "launch"])
+def test_unexpected_failure_after_quit_still_relaunches_previous_build(monkeypatch, tmp_path, step):
+    """After the old primary exited, a non-OSError at any step must not leave the node down (#5559)."""
+    import types
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda _root: "b" * 40))
+    snap = tmp_path / "snap"
+    monkeypatch.setattr(A, "snapshot_install", lambda *a, **k: snap)
+    monkeypatch.setattr(A, "prepare_generation", lambda *a, **k: True)
+    monkeypatch.setattr(A, "target_name", lambda: None)
+
+    def restore(*a, **k):
+        st["events"].append("restore")
+        if step == "restore":
+            raise RuntimeError("boom")
+        return True
+
+    monkeypatch.setattr(A, "restore_install", restore)
+
+    def install(*a):
+        st["events"].append("install")
+        if step in ("install", "restore"):
+            if step == "restore":
+                return False
+            raise RuntimeError("boom")
+        return True
+
+    def launch(_root):
+        st["events"].append("launch")
+        if step == "launch":
+            raise RuntimeError("boom")
+
+    def quit_app():
+        st["pids"].clear()
+        return True
+
+    ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=quit_app, sleep=lambda s: None,
+                               install=install, launch_app=launch, log=lambda m: None)
+    assert not ok
+    assert "install" in st["events"]
+    if step == "install":
+        assert st["events"] == ["install", "restore", "launch"]
+    if step == "restore":
+        assert st["events"] == ["install", "restore"]   # contained; no launch over unproven sources
+
+
+@pytest.mark.parametrize("step", ["snapshot", "prepare", "quit"])
+def test_unexpected_failure_before_exit_leaves_running_node_untouched(monkeypatch, tmp_path, step):
+    import types
+    st = _fake_world(monkeypatch, tmp_path, [111])
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda _root: "b" * 40))
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(A, "snapshot_install", boom if step == "snapshot" else (lambda *a, **k: tmp_path))
+    monkeypatch.setattr(A, "prepare_generation", boom if step == "prepare" else (lambda *a, **k: True))
+    ok = A.handoff_and_install(tmp_path, tmp_path / "s", TIP, quit_app=boom if step == "quit" else (lambda: True),
+                               timeout=0.0, sleep=lambda s: None,
+                               install=lambda *a: st["events"].append("install") or True,
+                               launch_app=lambda i: st["events"].append("launch"), log=lambda m: None)
+    assert not ok and st["events"] == []
+    assert not st["intent"] or st["intent"][-1] == ("clear",)
+
+
 # ---- installed-node apply helper ----------------------------------------------------------
 
 def _stage_dir(tmp_path):
