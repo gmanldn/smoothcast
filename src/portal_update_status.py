@@ -28,6 +28,7 @@ _STATES = {
     "deferred": ("Update prepared", "info", "check"),
 }
 _ACTION_LABELS = {"check": "Check for updates"}
+CHECK_FAILED = "Could not check for updates"
 # No updater attached (the headless daemon, #3412): say so plainly, neutral tone, no action.
 # Never "up to date": nothing was checked.
 UNAVAILABLE = "Updating from this page isn't available yet in this version."
@@ -61,6 +62,8 @@ def home_status(snapshot: object, *, can_start: bool) -> dict:
         headline = f"Update {label} prepared"
     if state == "available" and label:
         headline = f"Update {label} is ready"
+    if state == "failed" and snap.get("failed_step") == "check":
+        headline = CHECK_FAILED  # nothing was being installed (#5677)
     if action == "update":
         action_label = "Install update and restart controls" if restarts else "Install update"
     else:

@@ -81,7 +81,10 @@ def test_check_current_offline_and_stage_failure():
     assert make(latest=None)[0].check()["state"] == "failed"
     r, _ = make(stage_error=RuntimeError("disk full"))
     snap = r.check()
-    assert snap["state"] == "failed" and not snap["can_update"] and "disk full" in snap["message"]
+    assert snap["state"] == "failed" and not snap["can_update"]
+    # #5677: the exception's own text never reaches the page; only its type is kept.
+    assert "disk full" not in snap["message"] and snap["failure_reason"] == "RuntimeError"
+    assert snap["failed_step"] == "prepare"
 
 
 def test_check_stages_but_waits_for_green_verdict():
@@ -686,7 +689,7 @@ def test_check_requires_local_preflight_before_advertising_ready():
     r._preflight = lambda tip: checked.append(tip) or False
     snap = r.check()
     assert snap["state"] == "failed" and not snap["can_update"]
-    assert "local verification" in snap["message"]
+    assert snap["message"] == U.NOT_VERIFIED and snap["failed_step"] == "verify"
     assert checked == [TIP]
     assert not r.apply()["ok"]
     assert ev == [("stage", TIP)]
@@ -708,16 +711,18 @@ def test_specific_preflight_refusal_is_retryable_and_never_quits(reason, tmp_pat
     r._preflight = refuse
     snap = r.check()
     assert snap["state"] == "failed" and not snap["can_update"]
-    assert U.PreflightRefused.MESSAGES[reason] in snap["message"]
+    # #5677: plain words on the page; the exact refusal is kept for the details panel.
+    assert snap["message"] == U.NOT_VERIFIED
+    assert snap["failure_reason"] == U.PreflightRefused.MESSAGES[reason]
     assert "Last manual update" not in snap["message"]
-    assert "g" + TIP[:12] in snap["message"]
+    assert snap["latest_revision"] == TIP and TIP[:12] not in snap["message"]
     assert not r.apply()["ok"]
     r._preflight = lambda _: True
     assert r.check()["can_update"]
     r._preflight = refuse
     result = r.apply()
-    assert not result["ok"]
-    assert U.PreflightRefused.MESSAGES[reason] in result["message"]
+    assert not result["ok"] and result["message"] == U.NOT_VERIFIED
+    assert r.snapshot()["failure_reason"] == U.PreflightRefused.MESSAGES[reason]
     assert ev == [("stage", TIP), ("stage", TIP)]
 
 
@@ -1021,7 +1026,7 @@ def test_failed_stage_preserves_freshness_evidence_without_enabling_apply():
     assert snap["state"] == "failed" and snap["behind"] == 1
     assert snap["running_revision"] == "b" * 40
     assert snap["latest_revision"] == TIP
-    assert f"g{TIP[:12]}" in snap["message"]
+    assert TIP[:12] not in snap["message"]  # #5677: revisions stay in their own fields
     assert not snap["can_update"] and not runner.apply()["ok"] and not events
     runner._latest = lambda: None
     snap = runner.check()
