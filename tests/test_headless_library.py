@@ -13,6 +13,12 @@ import headless_portal as hp
 import portal_uploads
 
 
+@pytest.fixture(autouse=True)
+def reset_indexer_notice(monkeypatch):
+    import portal_host_folders
+    monkeypatch.setattr(portal_host_folders, "_INDEXER_FAILED", False)
+
+
 def tiny_wav(path, frames=800):
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
@@ -123,3 +129,26 @@ def test_daemon_room_without_folders_or_with_indexing_off_starts_no_indexer(tmp_
             assert getattr(served.server, "library_browser", None) is None
         finally:
             served.close()
+
+
+def test_start_failure_is_told_to_the_folders_panel_and_clears_on_recovery(monkeypatch):
+    """#5579: a failed indexer start leaves a fixed, path-free notice in the folder state."""
+    import portal_host_folders as hf
+    monkeypatch.setattr(error_log, "log", lambda *a, **k: None)
+    monkeypatch.setattr(hf, "_INDEXER_FAILED", False)
+    outcomes = [OSError("/home/alice/Music index database locked"), None]
+
+    def ensure(_host, _folders):
+        failure = outcomes.pop(0)
+        if failure:
+            raise failure
+
+    host = type("Host", (), {})()
+    library = headless_library.DaemonLibrary(host, ensure=ensure, stop=lambda _h: None)
+    assert hf.state({})["indexer"] == {"failed": False, "message": ""}
+    library.attach()  # raises nothing: the daemon keeps running
+    notice = hf.state({})["indexer"]
+    assert notice["failed"] is True and "restart" in notice["message"].lower()
+    assert "alice" not in notice["message"] and "locked" not in notice["message"]
+    library.folders_changed(["fixed"])
+    assert hf.state({})["indexer"] == {"failed": False, "message": ""}

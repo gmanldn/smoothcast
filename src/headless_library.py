@@ -41,9 +41,12 @@ class DaemonLibrary:
         self.folders_changed(None)
 
     def folders_changed(self, folders) -> None:
+        import portal_host_folders
         try:
             self._ensure(self.host, folders)
+            portal_host_folders.report_indexer(False)
         except Exception:  # noqa: BLE001 - the room serves without a library
+            portal_host_folders.report_indexer(True)  # the Folders panel says why (#5579)
             error_log.log("Library indexer could not start for the web room", exc_info=True,
                           code="runtime.background_job_failed")
 

@@ -56,6 +56,12 @@ def test_browse_refuses_outside_roots_files_and_links(home, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def reset_indexer_notice(monkeypatch):
+    import portal_host_folders
+    monkeypatch.setattr(portal_host_folders, "_INDEXER_FAILED", False)
+
+
+@pytest.fixture(autouse=True)
 def inline_repoint(monkeypatch):
     """Run the off-reply-path indexer re-point inline so tests stay deterministic."""
     monkeypatch.setattr(hf._Repoint, "_spawn", staticmethod(lambda target: target()))
@@ -293,6 +299,22 @@ def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home
     _call(w, op="library_add", path=str(home / "Films"))
     _call(w, op="library_add", path=str(home / "Music"))
     assert calls == [1, 2] and logged == ["runtime.background_job_failed"]
+    assert hf.state({})["indexer"]["failed"] is False  # the later re-point recovered (#5579)
+
+
+def test_library_repoint_failure_is_reported_in_folder_state(home, monkeypatch):
+    import config_persistence
+    monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
+    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: None)
+    monkeypatch.setattr(hf, "_INDEXER_FAILED", False)
+
+    def broken(folders):
+        raise RuntimeError("boom")
+
+    w, _, _ = _window(home)
+    w.on_library_folders_changed = broken
+    state = _call(w, op="library_add", path=str(home / "Films"))
+    assert state["indexer"]["failed"] is True and "restart" in state["indexer"]["message"].lower()
 
 
 def test_library_add_retry_of_applied_folder_is_success(home, monkeypatch):

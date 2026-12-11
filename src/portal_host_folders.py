@@ -156,6 +156,19 @@ def _app_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+# #5579: the shared-library indexer's start/re-point outcome, shown in the Folders panel so a
+# room with no library says why. A fixed message only: no exception text or paths.
+_INDEXER_FAILED = False
+INDEXER_MESSAGE = ("The shared library could not be indexed, so search is empty. "
+                   "Check the folders, then restart SmoothCast to try again.")
+
+
+def report_indexer(failed: bool) -> None:
+    """Record whether the last indexer start or re-point failed (latest outcome wins)."""
+    global _INDEXER_FAILED
+    _INDEXER_FAILED = bool(failed)
+
+
 def state(cfg: dict) -> dict:
     """Current folder settings for the host UI."""
     import storage_folder
@@ -167,6 +180,7 @@ def state(cfg: dict) -> dict:
         "library": [{"id": f.id, "label": f.label, "kind": f.kind, "shared": f.shared, "path": f.path}
                     for f in library_folders.load(cfg)],
         "library_kinds": list(library_folders.KINDS),
+        "indexer": {"failed": _INDEXER_FAILED, "message": INDEXER_MESSAGE if _INDEXER_FAILED else ""},
         "subtitle": subtitle_search.clean_folders(_value(cfg, "subtitle_search_folders")),
         "subtitle_file": (_value(cfg, "subs_path") or "") if _value(cfg, "subs") == "pick" else "",
         "screenshot": {"custom": bool(screenshot), "path": str(screenshot_path)},
@@ -208,6 +222,7 @@ class _Repoint:
     def _abandon(self, error: BaseException) -> None:
         with self._lock:
             self._pending, self._running = None, False
+        report_indexer(True)
         error_log.log(f"Library indexer re-point did not run: {error}", code="runtime.background_job_failed")
 
     def _drain(self) -> None:
@@ -219,7 +234,9 @@ class _Repoint:
                     return
             try:
                 job[0](job[1])
+                report_indexer(False)
             except Exception:  # noqa: BLE001 - re-point failure is logged; the saved folders stay
+                report_indexer(True)
                 error_log.log("Library indexer re-point failed after a folder change",
                               exc_info=True, code="runtime.background_job_failed")
 
