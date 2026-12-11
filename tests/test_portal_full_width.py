@@ -26,7 +26,7 @@ except ImportError:  # the release runner fails closed on skips
 
 # The pane ids in the room's own nav order (ui_tokens.web_room_nav_html).
 PANES = ("homePanel", "queuePanel", "mediaPanel", "peoplePanel",
-         "findPanel", "meshPanel", "screensPanel", "advancedPanel")
+         "findPanel", "meshPanel", "advancedPanel")
 # The centred cap the owner asked us to remove: at a wide window a pane narrower
 # than this means the capped column came back.
 RETIRED_CAP = 1120

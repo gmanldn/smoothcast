@@ -557,7 +557,7 @@ def test_screen_panel_is_reachable_and_uses_guest_safe_explanations():
     page = room_html()
     assert "screensPanel" in page.ids
     assert "screensPanel" in page.anchors
-    assert '#dashboard>#screensPanel' in portal._HTML
+    assert '#dashboard>#screensPanel' not in portal._HTML
     assert '#dashboard>#meshPanel' in portal._HTML
     assert '#dashboard>#castEntry' in portal._HTML
 
@@ -788,7 +788,7 @@ def test_optional_panels_are_dashboard_children_and_not_login_siblings():
 
     document = Parents()
     document.feed(portal._page().decode("utf-8"))
-    assert document.parents["screensPanel"] == "dashboard"
+    assert document.parents["screensPanel"] == "meshPanel"
     assert document.parents["meshPanel"] == "dashboard"
     assert document.parents["meshDetails"] == "meshPanel"
     assert document.parents["localLivePanel"] == "meshPanel"
@@ -804,7 +804,7 @@ def test_optional_panels_are_dashboard_children_and_not_login_siblings():
     assert document.parents["transferJourney"] == "queueTransferDiagnostics"
     assert document.parents["linkForm"] == "linkAcquisition"
     assert document.parents["login"] is None  # main has no id; login is outside dashboard
-    assert '#dashboard>#screensPanel' in portal._HTML
+    assert '#dashboard>#screensPanel' not in portal._HTML
     assert '#dashboard>#meshPanel' in portal._HTML
 
 

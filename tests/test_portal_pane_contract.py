@@ -12,7 +12,7 @@ import portal
 import portal_page_css
 
 PANES = ("homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "meshPanel",
-         "screensPanel", "peoplePanel", "advancedPanel")
+         "peoplePanel", "advancedPanel")
 TRACKED = {"div", "section", "details", "dialog", "nav", "main", "figure", "ul", "ol", "form", "dl", "select"}
 
 
@@ -82,8 +82,8 @@ REQUIRED = {
                    "audioShaping", "audioShapingGuest", "audioShapingStatus"),
     "meshPanel": ("meshAvailability", "localLivePanel", "activity", "peers",
                   "networkActivity", "netMap", "netMachines", "meshDetails",
-                  "meshTargets", "meshNodes", "meshAcquisitions"),
-    "screensPanel": ("screensPanelHeading", "screensCount", "screensList", "screensMsg"),
+                  "meshTargets", "meshNodes", "meshAcquisitions", "screensPanel",
+                  "screensPanelHeading", "screensCount", "screensList", "screensMsg"),
     "peoplePanel": ("people", "peopleEmpty", "roomRecentBox", "roomRecent", "roomSurvey"),
     "advancedPanel": ("nameForm", "displayName", "roomNameForm", "musicAutogain",
                       "hostStorageReadout", "hostReceiversPanel", "hostReceiverForm"),
@@ -155,7 +155,7 @@ def test_nav_has_one_link_per_pane_in_owner_order():
     expected = [
         ("homePanel", "Live"), ("queuePanel", "Queue"), ("mediaPanel", "Media"),
         ("audioPanel", "Audio"), ("peoplePanel", "Room"), ("findPanel", "Find"), ("meshPanel", "Mesh"),
-        ("screensPanel", "Screens"), ("advancedPanel", "Settings"),
+        ("advancedPanel", "Settings"),
     ]
     assert {target for target, _ in expected} == set(PANES)
     assert [(attrs.get("href"), label) for attrs, label, _ in links] == [
