@@ -268,7 +268,7 @@ JS = r"""(function(){
     const t=event.target;
     // Navigation is not a pending write; a link draft is tracked by its actual value.
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
-        !["settingsFilter","settingsGroupSelect","linkInput"].includes(t.id))window.scMarkDraft(t);
+        !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
   window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim();
   window.scSaveDrafts=()=>{
