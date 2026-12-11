@@ -91,3 +91,19 @@ def test_cli_refuses_to_overwrite_reviewed_images(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         g.main(["--capture", "--out", str(baseline)])
     assert exc.value.code == 2
+
+
+def test_frozen_upload_fixture_serves_real_portal_without_a_sweep_worker():
+    from test_portal import PortalRig
+
+    row = {"id": "visual-upload", "title": "Incoming clip", "stage": "receiving",
+           "received": 5, "committed": 4, "size": 10,
+           "media_kind": "video", "intent": "queue"}
+    uploads = g._StaticUploads(row)
+    rig = PortalRig(uploads=uploads)
+    try:
+        status, body, _ = rig.request("GET", "/")
+        assert status == 200 and b"<!doctype html>" in body.lower()
+        assert uploads.room_transfers() == [row]
+    finally:
+        rig.close()
