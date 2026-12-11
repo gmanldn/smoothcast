@@ -238,6 +238,13 @@ class Room(PortalRig):
         shutil.rmtree(self.scratch, ignore_errors=True)
 
 
+_LIVE_PAGES: list = []  # every Guest page of the running browser, so waits can service them
+
+
+def _default_pump():
+    return next((page for page in reversed(_LIVE_PAGES) if not page.is_closed()), None)
+
+
 def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0, pump=None) -> None:
     """Poll host-side state; never sleep a fixed time and hope.
 
@@ -248,7 +255,11 @@ def wait_until(predicate: Callable[[], bool], what: str, timeout: float = 8.0, p
     while time.monotonic() < deadline:
         if predicate():
             return
-        pump.wait_for_timeout(50) if pump is not None else time.sleep(0.05)
+        # A bare sleep never services page events: a confirm dialog raised after the click
+        # returned stayed unanswered and the command was never sent (#6099). Any Playwright
+        # call dispatches events for every page of the connection.
+        target = pump if pump is not None else _default_pump()
+        target.wait_for_timeout(50) if target is not None else time.sleep(0.05)
     raise AssertionError(f"timed out after {timeout}s waiting for {what}")
 
 
@@ -266,6 +277,7 @@ class Guest:
         self.context = browser.new_context(
             viewport={"width": viewport[0], "height": viewport[1]}, service_workers="block")
         self.page = page = self.context.new_page()
+        _LIVE_PAGES.append(page)
         page.on("pageerror", lambda error: self.errors.append(f"pageerror: {error}"))
         page.on("response", self._record_failure)
         page.on("dialog", self._handle_dialog)
@@ -325,4 +337,5 @@ def chromium() -> Iterator[object]:
         try:
             yield browser
         finally:
+            _LIVE_PAGES.clear()
             browser.close()
