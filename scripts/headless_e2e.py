@@ -409,8 +409,12 @@ class PortalClient:
         assert data["receiver"] and len(data["target_id"]) == 64, data
         return data["target_id"]
 
-    def play_queue_item(self, item_id: str, *, target: str | None = None, wait: float = 0.0) -> dict:
-        """Play an Up Next row the way the page does: confirm the device, then play on it."""
+    def play_queue_item(self, item_id: str, *, target: str | None = None, wait: float = 30.0) -> dict:
+        """Play an Up Next row the way the page does: confirm the device, then play on it.
+
+        The device route answers 409 until the first receiver poll lands, which a slow
+        host can take seconds to do, so the default waits for it (#6158).
+        """
         return self.action("queue_play", id=item_id,
                            cast_target=self.device_target(wait=wait) if target is None else target)
 
