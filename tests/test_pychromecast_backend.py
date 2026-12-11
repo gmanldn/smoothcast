@@ -1405,6 +1405,23 @@ def test_unexpected_initial_status_failure_is_still_recorded(monkeypatch):
     finally:
         backend.close()
 
+@pytest.fixture
+def modern_cast_errors(monkeypatch):
+    """Model the v14 error API on v13; use the real classes on v14."""
+    import pychromecast.error as cast_errors
+
+    class RequestFailed(cast_errors.PyChromecastError):
+        pass
+
+    class RequestTimeout(cast_errors.PyChromecastError):
+        pass
+
+    if not hasattr(cast_errors, "RequestFailed"):
+        monkeypatch.setattr(cast_errors, "RequestFailed", RequestFailed, raising=False)
+    if not hasattr(cast_errors, "RequestTimeout"):
+        monkeypatch.setattr(cast_errors, "RequestTimeout", RequestTimeout, raising=False)
+
+
 def _stop_backend(session_id, stop_error=None):
     from pychromecast.error import RequestFailed
     cast = FakeCast()
@@ -1428,7 +1445,7 @@ def _codes():
 
 
 @pytest.mark.parametrize("status_gone", [False, True])
-def test_stop_without_active_media_session_is_success_and_not_a_failure(status_gone):
+def test_stop_without_active_media_session_is_success_and_not_a_failure(status_gone, modern_cast_errors):
     import errors
     errors.reset_recent()
     backend, cast = _stop_backend(None)
@@ -1441,7 +1458,7 @@ def test_stop_without_active_media_session_is_success_and_not_a_failure(status_g
     backend.close()
 
 
-def test_stop_failure_with_active_session_still_reports_failure():
+def test_stop_failure_with_active_session_still_reports_failure(modern_cast_errors):
     import errors
     from pychromecast.error import RequestFailed
     errors.reset_recent()
@@ -1455,7 +1472,7 @@ def test_stop_failure_with_active_session_still_reports_failure():
 
 
 @pytest.mark.parametrize("action", ["play", "pause"])
-def test_other_commands_without_session_still_fail(action):
+def test_other_commands_without_session_still_fail(action, modern_cast_errors):
     from pychromecast.error import RequestFailed
     backend, cast = _stop_backend(None)
 
@@ -1469,13 +1486,13 @@ def test_other_commands_without_session_still_fail(action):
 
 @pytest.mark.parametrize("status,verdict", [
     (None, True), (SimpleNamespace(media_session_id=None), True), (SimpleNamespace(media_session_id=7), False)])
-def test_stop_rejection_verdict_depends_only_on_session_state(status, verdict):
+def test_stop_rejection_verdict_depends_only_on_session_state(status, verdict, modern_cast_errors):
     from cast_stop_verdict import stop_rejection_is_success
     from pychromecast.error import RequestFailed
     assert stop_rejection_is_success(RequestFailed("stop"), status) is verdict
 
 
-def test_stop_rejection_verdict_ignores_other_errors_even_without_session():
+def test_stop_rejection_verdict_ignores_other_errors_even_without_session(modern_cast_errors):
     from cast_stop_verdict import stop_rejection_is_success
     from pychromecast.error import RequestTimeout
     for exc in (RequestTimeout("stop", 1.0), RuntimeError("boom")):
@@ -1501,3 +1518,19 @@ def test_cast_contract_exposes_stop_media_lazily_so_cli_paths_stay_light():
             "assert 'cast_stop_verdict' not in sys.modules")
     src = str(Path(__file__).resolve().parents[1] / "src")
     assert subprocess.run([sys.executable, "-c", code % src]).returncode == 0
+
+
+def test_legacy_stop_no_session_returns_normally_without_hiding_other_errors(monkeypatch):
+    import pychromecast.error as cast_errors
+    from cast_stop_verdict import stop_media, stop_rejection_is_success
+
+    # v13.1.0 returns normally when its media controller has no session.
+    monkeypatch.delattr(cast_errors, "RequestFailed", raising=False)
+    monkeypatch.delattr(cast_errors, "RequestTimeout", raising=False)
+    calls = []
+    stop_media(lambda: calls.append("stop"), lambda: pytest.fail("unneeded status read"))
+    assert calls == ["stop"]
+    failure = cast_errors.NotConnected("disconnected")
+    assert not stop_rejection_is_success(failure, None)
+    with pytest.raises(cast_errors.NotConnected):
+        stop_media(mock.Mock(side_effect=failure), lambda: None)
