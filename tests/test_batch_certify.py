@@ -635,6 +635,10 @@ def test_real_positive_receipt_launcher_does_not_cache_skipped_or_red_files(tmp_
                 "PYTEST_XDIST_WORKER_COUNT", "PYTEST_XDIST_TESTRUNUID"):
         env.pop(key, None)
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    # conftest isolates HOME, which hides a user-site pytest from the child interpreter.
+    import site
+    if site.ENABLE_USER_SITE and site.USER_BASE:
+        env.setdefault("PYTHONUSERBASE", site.USER_BASE)
     config = tmp_path / "pytest.ini"
     config.write_text("[pytest]\n", encoding="utf-8")
     tests = tmp_path / "tests"
