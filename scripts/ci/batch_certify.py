@@ -455,13 +455,26 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
     def change(data: dict) -> dict:
         out = {}
         for sha, entry in data.items():
-            if isinstance(entry, dict) and entry.get("verdict") == "deferred":
+            if not isinstance(entry, dict):
+                continue
+            verdict = entry.get("verdict")
+            if verdict == "deferred":
                 new = drain_entry(sha, entry, runs, is_ancestor=is_ancestor, exists=exists, now=now)
                 if is_major is not None and (new is None or new["verdict"] == "deferred"):
                     new = waive_major_only({**entry, **(new or {}), "verdict": "deferred"}, is_major,
                                            waiver_tip, now) or new
-                if new is not None:
-                    out[sha] = new
+            elif verdict == "suspect" and isinstance(entry.get("tests"), list) and entry["tests"]:
+                owed = sorted({str(t).split("::")[0] for t in entry["tests"]})
+                new = drain_entry(sha, {**entry, "tests": owed}, runs, is_ancestor=is_ancestor,
+                                  exists=exists, now=now)
+                new = {**new, "was": "suspect"} if new and new["verdict"] == "certified" else None
+            elif verdict in ("suspect", "unverified") and not entry.get("tests"):
+                new = {**{k: entry[k] for k in ("issue", "files", "ts") if k in entry},
+                       "verdict": "deferred", "tests": [], "reopened_from": verdict}
+            else:
+                new = None
+            if new is not None:
+                out[sha] = new
         return out
     if dry_run:
         return change(_load(ledger))
@@ -760,8 +773,9 @@ def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str) ->
 
 def _reconcile_hosted_cli(args) -> int:
     ledger = ledger_path()
-    if not pending_deferrals(ledger):
-        print("no pending deferrals")
+    if not any(isinstance(v, dict) and v.get("verdict") in ("deferred", "suspect", "unverified")
+               for v in _load(ledger).values()):
+        print("no pending deferrals or unverified entries")
         return 0
     subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
     cache = ledger.with_name("sc-hosted-evidence") if ledger else Path(tempfile.mkdtemp(prefix="sc-hosted-"))
@@ -851,9 +865,19 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     try:
         failing = runner(todo) if todo else []
     except Incomplete as exc:
-        out = {s: {**base, "verdict": "unverified", "reason": str(exc)[:200]} for s in commits}
-        _store(ledger, out)
-        return out
+        reason = str(exc)[:200]
+        def preserve(prior):
+            out = {}
+            for sha in commits:
+                old = prior.get(sha)
+                if isinstance(old, dict) and old.get("verdict") == "deferred":
+                    out[sha] = {**old, "incomplete": {"tip": tip, "ts": now, "reason": reason}}
+                elif isinstance(old, dict) and old.get("verdict") in ("suspect", "failed", "certified"):
+                    continue
+                else:
+                    out[sha] = {**base, "verdict": "unverified", "reason": reason}
+            return out
+        return _update(ledger, preserve) if ledger is not None else preserve({})
     bad_files = {f.split("::")[0] for f in failing}
     for t in todo:
         if t in bad_files:

@@ -277,7 +277,7 @@ def new_pin(*, choice=secrets.choice) -> str:
 def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
     return version.__version__ + "-" + hashlib.sha256(
-        (_HTML + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
+        (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
          + portal_audio_panel.panel_html()
          + portal_survey_panel.panel_html() + shortcut_map.browser_json()).encode("utf-8")
@@ -294,7 +294,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     # Keep optional panels inside #dashboard: their grid placement and login
     # visibility must follow the rest of the authenticated room controls.
     dashboard_close = '</div>\n<dialog id="shortcutsHelp"'
-    markup = _HTML.replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
+    markup = _page_template().replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
     markup = markup.replace(dashboard_close, portal_screen_page.panel_html()
                             + portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
@@ -2619,7 +2619,7 @@ li a:hover{border-color:var(--accent)}
 <ul><li><a href="/">__MINE__ (this one)</a></li>__ROWS__</ul></main></body></html>"""
 
 
-_HTML = r"""<!doctype html>
+_HTML_RAW = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark"><meta name="smoothcast-portal" content="1"><title>SmoothCast</title>
 <style>
@@ -2927,28 +2927,46 @@ __SC_PEOPLE_ACCESS__
 __SC_PAGE_JS__
 
 </script><!--SC_REDUCE_MOTION--><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
-_HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
-         # Its own classic script after the page script: same globals, separate source slice.
-         .replace("</script><!--SC_REDUCE_MOTION-->",
-                  "</script><script>" + portal_identify_panel.JS + "</script><!--SC_REDUCE_MOTION-->")
-         .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
-         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS)
-         .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
-         .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
-         .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
-         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
-                  + portal_room_access.panel_html() + portal_host_receivers.panel_html())
-         .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
-         .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
-         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
-         .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
-         .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
-         .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
-         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
-         .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
-         .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
-         .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
-         .replace("__SC_BOOT_SCENE__", portal_brand_scene.city_svg("boot"))
-         .replace("__SC_HEADER_SCENE__", portal_brand_scene.city_svg("header"))
-         .replace("__SC_BOOT_BRAND__", smoothcast_assets.brand_svg("scBoot"))
-         .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
+_HTML_BUILT: str | None = None
+_HTML_LOCK = threading.Lock()
+
+
+def _page_template() -> str:
+    """The assembled page template, built on first use rather than at import (#5675)."""
+    global _HTML_BUILT
+    if _HTML_BUILT is None:
+        with _HTML_LOCK:
+            if _HTML_BUILT is None:
+                template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
+                         # Its own classic script after the page script: same globals, separate source slice.
+                         .replace("</script><!--SC_REDUCE_MOTION-->",
+                                  "</script><script>" + portal_identify_panel.JS + "</script><!--SC_REDUCE_MOTION-->")
+                         .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
+                         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS)
+                         .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
+                         .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                         .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
+                         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
+                                  + portal_room_access.panel_html() + portal_host_receivers.panel_html())
+                         .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
+                         .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
+                         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
+                         .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
+                         .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
+                         .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
+                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
+                         .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
+                         .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
+                         .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
+                         .replace("__SC_BOOT_SCENE__", portal_brand_scene.city_svg("boot"))
+                         .replace("__SC_HEADER_SCENE__", portal_brand_scene.city_svg("header"))
+                         .replace("__SC_BOOT_BRAND__", smoothcast_assets.brand_svg("scBoot"))
+                         .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
+                _HTML_BUILT = template
+    return _HTML_BUILT
+
+
+def __getattr__(name: str):
+    if name == "_HTML":
+        return _page_template()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
