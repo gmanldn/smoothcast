@@ -1152,7 +1152,34 @@ def worktree_pool() -> Path:
     return Path(base).expanduser() / "smoothcast" / "worktrees"
 
 
-def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
+def pending_recovery_candidates(pending: dict[int, list[tuple[int, str]]]) -> list[tuple[int, tuple[int, str]]]:
+    """Advisory local match only; all delivery and lease checks run again at start."""
+    pool = worktree_pool().resolve()
+    matches: dict[tuple[int, str], int] = {}
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        path_line = next((x for x in lines if x.startswith("worktree ")), "")
+        branch_line = next((x for x in lines if x.startswith("branch refs/heads/")), "")
+        if not path_line or not branch_line or any(x.startswith(("locked", "prunable")) for x in lines):
+            continue
+        path = Path(path_line.removeprefix("worktree "))
+        number = _worktree_issue(path)
+        branch = branch_line.removeprefix("branch refs/heads/")
+        if (number not in pending or not (path / ".git").exists()
+                or not re.fullmatch(rf"sc/issue-{number}-[a-zA-Z0-9._-]+", branch)):
+            continue
+        try:
+            path.resolve().relative_to(pool)
+        except (OSError, ValueError):
+            continue
+        key = (number, branch)
+        matches[key] = matches.get(key, 0) + 1
+    candidates = [(number, prs[0]) for number, prs in pending.items()
+                  if len(prs) == 1 and matches.get((number, prs[0][1])) == 1]
+    return sorted(candidates, key=lambda item: (item[1][0], item[0]))
+
+
+def resumable_worktree(number: int, remote: str, *, expected_branch: str | None = None) -> tuple[Path, str] | None:
     """An existing clean, unmerged private worktree for this ticket, if any.
 
     Lets ``start`` genuinely resume a ticket whose lease expired or whose agent
@@ -1193,18 +1220,22 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
             continue  # uncommitted work must never be silently adopted
         branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
-        if not branch.startswith(f"sc/issue-{number}-"):
+        if (not branch.startswith(f"sc/issue-{number}-")
+                or (expected_branch is not None and branch != expected_branch)):
             continue
         admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
                                capture_output=True, text=True).stdout.strip()
         marker = Path(admin) / "sc-agent-task.json" if admin else None
         pending = False
+        if expected_branch is not None and (marker is None or not marker.is_file()):
+            continue  # automatic recovery requires an agent-owned task journal
         if marker is not None and marker.exists():
             try:
                 prior = json.loads(marker.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue  # unreadable journal: never adopt it
-            if not isinstance(prior, dict) or prior.get("issue") != number:
+            if (not isinstance(prior, dict) or prior.get("issue") != number
+                    or (expected_branch is not None and prior.get("branch") != expected_branch)):
                 continue
             receipts = [prior[key] for key in ("pending_push", "pending_pr", "pending_handover")
                         if key in prior]
@@ -1364,8 +1395,23 @@ def create_issue(title: str, labels: str = "P1") -> int:
 
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
+    recovery = getattr(a, "recover_pending", False)
+    if recovery and (a.number is not None or a.files or getattr(a, "new", "")
+                     or getattr(a, "fresh", False) or getattr(a, "lane", "")):
+        raise SystemExit("--recover-pending cannot be combined with explicit issue, --files, --new, --fresh or --lane")
     git("fetch", "-q", "origin", "develop")
     sync_owner_quietly()
+    if recovery:
+        candidates = pending_recovery_candidates(open_ticket_prs())
+        for number, expected in candidates[:WORKER_ATTEMPTS]:
+            a.number, a.recovery_expected = number, expected
+            a.retry_selection = False
+            print(f"recovery-only: issue #{number}, existing PR #{expected[0]}")
+            code = _start_ticket(a, number)
+            if code != 3 or not a.retry_selection:
+                return code
+        print("no recoverable local pending delivery; inspect the original host and coordinator")
+        return 3
     if getattr(a, "new", ""):
         if a.number is not None:
             raise SystemExit("start --new creates its own issue; do not also give a number")
@@ -1462,12 +1508,22 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         claimed = True
         # A losing worker must never scan worktrees or prepare a checkout.
         # Inspect resumable work only while holding the confirmed ticket lease.
-        if not getattr(a, "fresh", False):
+        expected = getattr(a, "recovery_expected", None)
+        if expected is not None:
+            resume = resumable_worktree(number, remote, expected_branch=expected[1])
+        elif not getattr(a, "fresh", False):
             resume = resumable_worktree(number, remote)
         # Recheck under the confirmed lease: a PR can appear after ranking.
         # Only a unique matching managed local worktree may resume it; never
         # adopt another host's branch or fork around pending delivery.
         pending = open_ticket_prs().get(number, [])
+        if expected is not None and (pending != [expected] or resume is None or resume[1] != expected[1]):
+            reason = "recovery-only: pending PR or original worktree changed; no replacement"
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
         if pending and (resume is None or len(pending) != 1 or resume[1] != pending[0][1]):
             reason = pending_pr_reason(pending)
             print(f"DEFER #{number}: {reason}")
@@ -4716,6 +4772,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="create an issue with this title, then claim it (no auto-pickup of another ticket)")
     start.add_argument("--new-label", default="P1", help="comma-separated labels for --new")
     start.add_argument("--ttl", type=int, default=None, help="lease minutes (default 30/45/60 by scope)")
+    start.add_argument("--recover-pending", action="store_true",
+                       help="recover an existing local pending delivery only; never start new coding")
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")
