@@ -87,7 +87,7 @@ def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, widt
         guest: document.getElementById('audioShapingGuest').hidden, later: document.getElementById('audioLaterHeading').offsetHeight > 0};
     }""")
     assert seen["sideways"] <= 0 and not seen["small"] and not seen["outside"], seen
-    assert seen["cards"] == ["This film", "Tone", "Voices and loudness", "Languages"], seen
+    assert seen["cards"] == ["This film", "Channel EQ", "Dialog Compressor", "Audio Settings"], seen
     assert seen["home"] and seen["guest"] and seen["later"], seen
     assert page.locator("#audioShapingStatus").text_content() == "Saved on this computer."
 
@@ -120,12 +120,12 @@ def test_slider_keyboard_typing_and_reset_save_once_through_the_settings_inputs(
 def test_meters_follow_the_live_meter_and_show_nothing_they_were_not_given(tab):
     page = tab()
     assert page.locator("#audioLevels").text_content() in ("No level reading yet", "Metering unavailable")
-    assert page.evaluate("getComputedStyle(document.getElementById('audioMeterL')).width") == "0px"
+    assert page.evaluate("getComputedStyle(document.getElementById('audioMeterL')).height") == "0px"
     page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
     page.wait_for_timeout(200)  # bar width transition
-    seen = page.evaluate("""() => { const w = id => document.getElementById(id).getBoundingClientRect().width;
-      const track = document.querySelector('#audioMeter .audio-meter-track').getBoundingClientRect().width;
+    seen = page.evaluate("""() => { const w = id => document.getElementById(id).getBoundingClientRect().height;
+      const track = document.querySelector('#audioMeter .audio-meter-track').getBoundingClientRect().height;
       return {left: w('audioMeterL') / track, right: w('audioMeterR') / track,
               text: document.getElementById('audioLevels').textContent, clip: document.getElementById('audioClip').hidden}; }""")
     assert abs(seen["left"] - 0.5) < 0.03 and abs(seen["right"] - 0.8) < 0.03, seen  # -30 and -12 dB on a -60 dB floor
@@ -151,3 +151,34 @@ def test_volume_and_mute_drive_the_live_controls_and_nothing_repaints_off_tab(ta
     assert page.evaluate("document.getElementById('audioMeterL').style.getPropertyValue('--level')") != "90%"
     page.locator('nav a[href="#audioPanel"]').click()
     page.wait_for_function("() => document.getElementById('audioMeterL').style.getPropertyValue('--level') === '90%'")
+
+
+def test_desktop_console_matches_approved_module_order_and_meter_geometry(tab):
+    page = tab(1440, 1000, "dark")
+    boxes = page.evaluate("""() => {
+      const box = id => document.getElementById(id).closest('section').getBoundingClientRect().toJSON();
+      return {eq:box('audioToneHeading'), comp:box('audioVoiceHeading'),
+              master:box('audioNowHeading'), settings:box('audioLanguageHeading')};
+    }""")
+    eq, comp, master, settings = (boxes[k] for k in ("eq", "comp", "master", "settings"))
+    assert abs(eq["x"] - comp["x"]) < 2 and abs(eq["y"] - master["y"]) < 2
+    assert eq["right"] <= master["left"] and eq["bottom"] <= comp["top"]
+    assert abs(master["bottom"] - comp["bottom"]) < 2
+    assert settings["top"] >= master["bottom"] and settings["width"] >= eq["width"]
+    assert page.locator("#audioToneGraph").is_visible()
+
+
+def test_graph_drag_previews_then_saves_one_real_setting(tab):
+    page = tab(1440, 1000, "dark")
+    graph = page.locator("#audioToneGraph")
+    bounds = graph.bounding_box()
+    assert bounds is not None
+    x = bounds["x"] + bounds["width"] / 6
+    y = bounds["y"] + bounds["height"] * 0.4
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, bounds["y"] + bounds["height"] * 0.3)
+    assert page.evaluate("window.audioSaved") == []
+    page.mouse.up()
+    assert page.evaluate("window.audioSaved") == [["strip_bass", "6"]]
+    assert page.locator("#audioSetting-strip_bass").input_value() == "6"
