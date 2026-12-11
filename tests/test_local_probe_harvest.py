@@ -282,3 +282,62 @@ def test_failed_richer_save_does_not_mark_evidence_known(tmp_path, monkeypatch):
     work.pop()()
     assert index.get_facts("qh:example")["tags"] == {"genre": "Drama"}
     assert len(hashes) == 1
+
+
+@pytest.mark.parametrize("initial_duration", ["120", "N/A"])
+def test_novel_finite_probe_preserves_established_timeline(tmp_path, initial_duration):
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
+    identity = file_identity(path)
+    first = probe(initial_duration)
+    first["format"]["tags"] = {"title": "Example"}
+    initial_finite = probe("120")
+    initial_finite["format"]["start_time"] = "2"
+    initial_finite["chapters"] = [{"start_time": "2", "end_time": "62", "tags": {"title": "Opening"}}]
+    if initial_duration == "120":
+        first.update(initial_finite)
+        first["format"]["tags"] = {"title": "Example"}
+    harvester.observe(path, identity, first)
+    work.pop()()
+    if initial_duration == "N/A":
+        harvester.observe(path, identity, initial_finite)
+        work.pop()()
+    before = index.get("qh:example")
+    assert before.duration == 120 and before.start == 2
+    conflicting = probe("999")
+    conflicting["format"]["start_time"] = "7"
+    conflicting["format"]["tags"] = {"genre": "Drama"}
+    conflicting["chapters"] = [{"start_time": "7", "end_time": "999", "tags": {"title": "Wrong"}}]
+    harvester.observe(path, identity, conflicting)
+    assert len(work) == 1
+    work.pop()()
+    reopened = MediaIndexStore(index.root)
+    assert reopened.get("qh:example") == before
+    assert reopened.get_facts("qh:example")["tags"] == {"title": "Example", "genre": "Drama"}
+    harvester.observe(path, identity, conflicting)
+    assert not work and len(hashes) == 1
+
+
+def test_novel_finite_probe_recovers_evicted_timeline(tmp_path):
+    path = tmp_path / "film.mkv"
+    path.write_bytes(b"a" * 12)
+    index = MediaIndexStore(tmp_path / "index")
+    work, hashes = [], []
+    harvester = LocalProbeHarvester(index=index, submit=lambda fn: work.append(fn) or True,
+                                   key_of=lambda p: hashes.append(p) or "qh:example")
+    identity = file_identity(path)
+    harvester.observe(path, identity, probe())
+    work.pop()()
+    index.delete("qh:example")
+    later = probe("125")
+    later["format"]["tags"] = {"genre": "Drama"}
+    harvester.observe(path, identity, later)
+    assert len(work) == 1
+    work.pop()()
+    assert index.get("qh:example").duration == 125
+    assert index.get_facts("qh:example")["tags"] == {"genre": "Drama"}
+    assert len(hashes) == 1
