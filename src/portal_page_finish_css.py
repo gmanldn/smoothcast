@@ -388,3 +388,15 @@ CSS += r"""
   }
 }
 """
+
+
+# Compact desktop entry row (#5924): keep the owner-approved invitation style
+# while reducing label wrapping and maintaining 44px interactive targets.
+CSS += r"""
+@media(min-width:761px) and (max-width:1100px){
+ #dashboard #homePanel #playback #quickCastCard .actions > :is([data-entry-action],#identifyExternal){
+   padding:var(--sc-space-xs) var(--sc-space-xs);
+   font-size:.85rem;line-height:1.2;min-height:44px;
+ }
+}
+"""
