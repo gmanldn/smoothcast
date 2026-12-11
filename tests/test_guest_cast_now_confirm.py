@@ -321,7 +321,7 @@ def long_film(room) -> Path:
     return film
 
 
-def _slow_uplink(guest: Guest, bytes_per_second: int = 2_500_000) -> None:
+def _slow_uplink(guest: Guest, bytes_per_second: int = 1_200_000) -> None:
     session = guest.page.context.new_cdp_session(guest.page)
     session.send("Network.enable")
     session.send("Network.emulateNetworkConditions", {
@@ -370,7 +370,9 @@ def test_a_film_starts_on_the_tv_while_it_is_still_uploading_and_plays_to_its_en
 
             assert _until(started, 90), (seen[-3:], room.failure())
             # The TV was asked while bytes were still on their way: not after the whole upload.
-            assert not _completed(guest), "the cast waited for the whole upload"
+            assert not _completed(guest), (
+                f"the cast waited for the whole upload; saw {seen[-3:]}; "
+                f"upload requests {[r for r in guest.requests][-6:]}")
             assert any("Starting on the TV or speaker now" in text for text in seen), seen[-3:]
             assert any("It starts as soon as enough has arrived" in text for text in seen), seen[:3]
             assert _until(lambda: _completed(guest), 90)
