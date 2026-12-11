@@ -11,6 +11,7 @@ import re
 import random
 import socket
 import subprocess
+import sys
 import review_handoff
 import tempfile
 import time
@@ -1122,6 +1123,37 @@ class RuntimeRefresh:
         return False
 
 
+REEXEC_ENV = "SC_INTEGRATION_REEXEC"
+
+
+def restart_in_place(*, healthy, execv=None):
+    """Replace this process with the trusted launcher instead of waiting for systemd.
+
+    Runs only after the lease and lock are released. It performs exactly the
+    start systemd would perform (same launcher, same checks, same start-up
+    pressure gate, lease re-acquired by the new image) minus the fixed delay.
+    Any doubt returns 0, the previous exit path, so systemd's delay applies.
+    """
+    if os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") != "1":
+        return 0
+    if not healthy:
+        print("Coordinator re-exec suppressed: previous in-place start has not "
+              "completed a pass; exiting for the service delay", flush=True)
+        return 0
+    try:
+        root = Path(git("rev-parse", "--show-toplevel")).resolve()
+        launcher = root.parent / "launch.py"
+        if root.name != "repo" or not launcher.is_file():
+            return 0
+        os.environ[REEXEC_ENV] = "1"
+        print("Coordinator helper update: re-executing in place", flush=True)
+        (execv or os.execv)(sys.executable, [sys.executable, "-u", str(launcher), "--run"])
+    except (OSError, Refused, subprocess.SubprocessError) as exc:
+        print(f"Coordinator re-exec failed ({exc}); exiting for the service delay", flush=True)
+    os.environ.pop(REEXEC_ENV, None)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="publish and merge opted-in PRs")
@@ -1144,6 +1176,9 @@ def main():
     # Advertise enrollment once even on an initially empty repository. After
     # that the persistent lease ref remains discoverable without idle renewals.
     advertised = False
+    reexeced = os.environ.pop(REEXEC_ENV, None) is not None
+    completed = not reexeced  # a re-exec'd image must finish one pass before it may re-exec again
+    restart = False
     with exclusive():
         runtime = (RuntimeRefresh() if args.apply and args.watch and
                    os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1" else None)
@@ -1173,7 +1208,8 @@ def main():
                         idle = BUSY_POLL if worked else min(IDLE_POLL_MAX, idle * 2)
                     except RuntimeReload as exc:
                         print(str(exc), flush=True)
-                        return 0  # systemd restarts after the finally block releases the lease
+                        restart = True  # leave the lease/lock first, then re-exec or exit 0
+                        break
                     except LeaseLost:
                         print("standby: integration lease unavailable", flush=True)
                         idle = IDLE_POLL_MAX // 2
@@ -1184,12 +1220,17 @@ def main():
                         idle = min(IDLE_POLL_MAX, idle * 2)
                 if not args.watch:
                     return 0
+                completed = True
                 if runtime is not None and runtime.needed():
-                    return 0  # systemd restarts; finally releases the lease first
+                    restart = True  # finally releases the lease first
+                    break
                 time.sleep(idle + random.uniform(0, 2))  # jitter so machines do not poll in step
         finally:
             if args.apply:
                 lease_release(holder)
+    if restart:
+        return restart_in_place(healthy=completed)
+    return 0
 
 
 if __name__ == "__main__":
