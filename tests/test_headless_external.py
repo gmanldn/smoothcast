@@ -1004,9 +1004,11 @@ def test_passive_swarm_harvests_secondary_receivers_without_switching_live(tmp_p
     try:
         watch.tick()
         assert model.receiver() == keys[0]
-        assert len(jobs) == 2  # foreground persistence and one secondary read
+        # foreground persistence, one secondary read, and the foreground's cached-metadata lookup
+        # (a receiver-reported length is still looked up to enrich metadata since #4173)
+        assert len(jobs) == 3
         watch.tick()
-        assert len(jobs) == 2  # no competing secondary read
+        assert len(jobs) == 3  # no competing secondary read
         drain()
         clock.now += he.ACTIVE_INTERVAL + 0.01
         watch.tick()
