@@ -146,3 +146,57 @@ def test_sampler_without_monitor_or_position_is_a_no_op():
     assert sampler.sample(3.0) is False                  # never started
     assert sampler.sample(True) is False
     sampler.stop()                                       # safe with no monitor
+
+
+def test_peak_hold_survives_quieter_windows_until_it_expires():
+    meter = live_levels.Meter()
+    meter.update(_sample(-30.0, -29.0, peak=-5.0), now=0.0)
+    meter.update(_sample(-32.0, -31.0, peak=-20.0), now=0.5)     # quieter window: tick stays
+    held = meter.payload(now=0.5)
+    assert held["l"] == -32.0 and held["peak_l"] == -5.0 and held["peak_r"] == -5.0
+    meter.update(_sample(-32.0, -31.0, peak=-2.0), now=1.0)      # louder window: tick rises, hold restarts
+    assert meter.payload(now=2.4)["peak_l"] == -2.0
+    meter.update(_sample(-32.0, -31.0, peak=-20.0), now=2.6)     # hold expired: tick follows the new window
+    assert meter.payload(now=2.6)["peak_l"] == -20.0
+
+
+def _paused_host(levels, playing):
+    return SimpleNamespace(_live_levels=levels,
+                           tracker=SimpleNamespace(known=True, playing=playing))
+
+
+def test_pause_rests_at_the_floor_and_resume_meters_again():
+    import cast_host
+
+    owner = next(cls for cls in vars(cast_host).values()
+                 if isinstance(cls, type) and "_start_monitor" in vars(cls))
+    made: list[_FakeMonitor] = []
+
+    def factory():
+        monitor = _FakeMonitor()
+        made.append(monitor)
+        return monitor
+
+    clock = [0.0]
+    levels = live_levels.Levels(monitor_factory=factory, clock=lambda: clock[0])
+    host = _paused_host(levels, True)
+    levels.start("/m/a.mkv", [])
+    made[0].sample = _sample(-2.0, -2.0, peak=-0.5)
+    assert live_levels.status_payload(host, 5.0)["clip"] is True
+    owner._stop_monitor(host, reset=False)                       # the pause hook
+    host.tracker.playing = False
+    clock[0] = 10.0                                              # a long pause never goes stale
+    assert live_levels.status_payload(host, 5.0) == {
+        "l": -60.0, "r": -60.0, "peak_l": -60.0, "peak_r": -60.0, "clip": False, "floor": -60.0}
+    assert made[0].stopped is False and len(made[0].sample_calls) == 1   # kept, not sampled while paused
+    host.tracker.playing = True                                  # resume: the same monitor meters again
+    clock[0] = 20.0
+    made[0].sample = _sample(-14.0, -13.0, peak=-9.0)
+    assert live_levels.status_payload(host, 5.2)["l"] == -14.0
+    assert len(made) == 1
+
+
+def test_pause_never_invents_silence_for_an_unmetered_source():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    levels.start("/m/a.mkv", [])                                 # no window was ever analysed
+    assert live_levels.status_payload(_paused_host(levels, False), 5.0) is None
