@@ -132,9 +132,9 @@ STYLE = r"""<style>
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
 # catalogue adds later and no card names still appears, under "More sound settings".
 CARDS = (
-    ("audioToneHeading", "Channel EQ", "Master tone — three fixed bands. 0 dB is neutral; full parametric EQ is not available yet.",
+    ("audioToneHeading", "Channel EQ", "Master tone — three fixed gain bands, not a measured frequency response. Full parametric EQ is not available yet.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim")),
-    ("audioVoiceHeading", "Dialog Compressor", "Dialogue processing presets, makeup level and loudness. Detailed dynamics controls are not available yet.",
+    ("audioVoiceHeading", "Dialog Compressor", "Dialogue processing presets, dialogue boost and loudness. Detailed dynamics controls are not available yet.",
      ("audio", "audio_gain", "audio_loudness", "music_autogain")),
     ("audioLanguageHeading", "Audio Settings", "Which soundtrack and subtitles SmoothCast picks when a film has several.",
      ("preferred_audio_languages", "language_overrides")),
@@ -377,13 +377,15 @@ SCRIPT = r"""<script>
       const node=get("audioTonePoint"+i),b=toneBox(i);
       const value=toneDrag?.index===i?toneDrag.value:toneValue(i);
       const shownValue=!!b&&!b.disabled&&value!==null&&!shaping.hidden;
-      flag(node,"hidden",!shownValue);
+      node.toggleAttribute("hidden",!shownValue);
       if(shownValue){
         const y=60-Math.max(-12,Math.min(12,value))*4;
-        node.setAttribute("cy",String(y));points.push((100+i*200)+","+y);
+        if(node.getAttribute("cy")!==String(y))node.setAttribute("cy",String(y));
+        points.push((100+i*200)+","+y);
       }
     }
-    get("audioToneCurve").setAttribute("points",points.length===3?points.join(" "):"");
+    const curve=get("audioToneCurve"),value=points.length===3?points.join(" "):"";
+    if(curve.getAttribute("points")!==value)curve.setAttribute("points",value);
   }
   function tonePreview(event){
     if(!toneDrag||event.pointerId!==toneDrag.pointer)return;
@@ -401,16 +403,16 @@ SCRIPT = r"""<script>
       const index=Math.max(0,Math.min(2,Math.floor((event.clientX-rect.left)/rect.width*3)));
       const box=toneBox(index),real=box&&get(box.dataset.audioMirror);
       if(!box||box.disabled||!real||real.disabled||toneValue(index)===null)return;
-      toneDrag={index,pointer:event.pointerId,value:toneValue(index)};
+      toneDrag={index,pointer:event.pointerId,value:toneValue(index),original:real.value};
       graph.setPointerCapture(event.pointerId);tonePreview(event);event.preventDefault();
     });
     graph.addEventListener("pointermove",tonePreview);
     graph.addEventListener("pointerup",event=>{
       if(!toneDrag||event.pointerId!==toneDrag.pointer)return;
       tonePreview(event);
-      const {index,value}=toneDrag;toneDrag=null;
+      const {index,value,original}=toneDrag;toneDrag=null;
       const box=toneBox(index),real=box&&get(box.dataset.audioMirror);
-      if(!shaping.hidden&&box&&!box.disabled&&real&&!real.disabled&&Number(box.value)!==value){
+      if(!shaping.hidden&&box&&!box.disabled&&real&&!real.disabled&&real.value===original&&Number(box.value)!==value){
         box.value=String(value);fire(box,"change");
       }
       syncTone();request();
@@ -423,7 +425,7 @@ SCRIPT = r"""<script>
   const shown=()=>dash.getAttribute("data-room-blade")==="audioPanel";
   function request(){
     if(queued||!shown())return;queued=true;
-    requestAnimationFrame(()=>{queued=false;try{sync()}catch(_){}});
+    requestAnimationFrame(()=>{queued=false;if(shown())try{sync()}catch(_){}});
   }
   window.scAudioTabSync=request;
   volume.addEventListener("input",()=>{const real=get("volume");if(!usable(real))return;real.value=volume.value;fire(real,"input")});
