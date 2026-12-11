@@ -7,7 +7,7 @@ subtitle conversion and file sorting are tested directly; ``SCRIPT`` is the play
 from __future__ import annotations
 
 BUTTON = (
-    '<button id="openLocalNow" class="primary-action" type="button" aria-describedby="quickCastStatus" '
+    '<button id="openLocalNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" '
     'aria-controls="openLocal" title="Choose a video or audio file and play it here, on this device. '
     'Nothing is uploaded and the TV is unchanged.">Open &amp; Play Locally</button>'
 )
@@ -15,8 +15,6 @@ BUTTON = (
 MEDIA_ACCEPT = "video/*,audio/*,.mkv,.mp4,.m4v,.mov,.webm,.avi,.mp3,.m4a,.flac,.ogg,.opus,.wav,.srt,.vtt"
 
 CSS = """
-#dashboard #homePanel #quickCastCard #openLocalNow{background:var(--tint,transparent);color:var(--text);border:2px solid var(--accent);box-shadow:none}
-#dashboard #homePanel #quickCastCard #openLocalNow:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
 #openLocal{display:grid;gap:8px;min-width:0;margin:0 0 var(--sc-space-sm,8px);padding:10px;border:1px solid var(--sc-border,#364454);border-radius:var(--r-md,10px);background:var(--card,transparent)}
 #openLocal[hidden],#openLocal [hidden]{display:none}
 #openLocal .open-local-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
@@ -43,7 +41,7 @@ CSS = """
 #openLocalStatus{margin:0}
 #openLocalStatus[data-tone=error]{color:var(--danger,#ff8a80);font-weight:650}
 @media(max-width:520px){#openLocalControls{gap:6px;padding:6px}#openLocalVideo{max-height:48vh}#openLocal .open-local-gap{display:none}}
-@media(prefers-reduced-motion:no-preference){#openLocalNow{transition:background-color .15s ease}}
+
 """
 
 HTML = f"""

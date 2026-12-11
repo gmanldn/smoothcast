@@ -35,6 +35,7 @@ DARK = {
     "vote_on": "#245A6C",
     "nav": "#202830",
     "nav_outline": "#87BCE8",
+    "entry_outline": "#42A6FF",
     "nav_active": "#B4DAFA",
     "nav_selected": "#24394A",
     "nav_hover": "#303B45",
@@ -77,6 +78,7 @@ LIGHT = {
     "vote_on": "#126397",
     "nav": "#E1E7EB",
     "nav_outline": "#376B99",
+    "entry_outline": "#1469BC",
     "nav_active": "#174B7A",
     "nav_selected": "#DCEBF8",
     "nav_hover": "#D4E0E4",
@@ -119,7 +121,11 @@ _CINEMATIC = {
 # the literals live here so the served stylesheet only references tokens.
 _MASTHEAD = {"brand_mark_from": "#153B65", "brand_mark_to": "#102237",
              "brand_mark_edge": "#387CBA", "brand_mark_glow": "#2764F526"}
+# Inviting entry actions use a fixed brand pair, independent of user accent.
+_ENTRY_ACTION = {"entry_fill": "#CFF9A8", "entry_fill_end": "#A7E991",
+                 "entry_text": "#102128"}
 for _palette in (DARK, LIGHT):
+    _palette.update(_ENTRY_ACTION)
     _palette.update(_CINEMATIC)
     _palette.update(_MASTHEAD)
 SCHEMES = {"dark": DARK, "light": LIGHT}
@@ -161,6 +167,8 @@ FORCED = {
     "scene_link": "LinkText",
     "brand_mark_from": "Canvas", "brand_mark_to": "Canvas",
     "brand_mark_edge": "ButtonBorder", "brand_mark_glow": "Canvas",
+    "entry_fill": "ButtonFace", "entry_fill_end": "ButtonFace",
+    "entry_text": "ButtonText", "entry_outline": "ButtonBorder",
 }
 
 

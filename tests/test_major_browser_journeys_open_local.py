@@ -399,3 +399,40 @@ def test_a_file_the_browser_cannot_play_says_so_and_points_to_casting(media):
             journey.finish()
         finally:
             journey.close()
+
+@VIEWPORTS
+def test_entry_action_style_is_identical_and_accessible(viewport):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            page = journey.page
+            for scheme in ("dark", "light"):
+                page.emulate_media(color_scheme=scheme, forced_colors="none", reduced_motion="reduce")
+                result = page.evaluate("""() => {
+                  const ids = ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle'];
+                  const styles = ids.map(id => {
+                    const node = document.getElementById(id), s = getComputedStyle(node);
+                    return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
+                            s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
+                  });
+                  return {styles, heights: ids.map(id => document.getElementById(id).getBoundingClientRect().height),
+                    other: getComputedStyle(document.getElementById('identifyExternal')).backgroundImage};
+                }""")
+                first = result["styles"][0]
+                assert all(style == first for style in result["styles"]), result
+                assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
+                assert all(height >= 44 for height in result["heights"])
+                assert result["other"] != first[0]
+            page.emulate_media(forced_colors="active")
+            assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
+            page.emulate_media(forced_colors="none")
+            assert page.locator("#openLocalNow").evaluate(
+                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}") == "none"
+            page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false}")
+            page.locator("#uploadCastNow").focus()
+            page.keyboard.press("Tab")
+            assert page.locator("#openLocalNow").evaluate("(el) => document.activeElement === el")
+            assert page.locator("#openLocalNow").evaluate(
+                "(el) => getComputedStyle(el).outlineStyle") == "solid"
+        finally:
+            journey.close()

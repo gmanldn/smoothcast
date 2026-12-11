@@ -201,3 +201,12 @@ def test_room_shortcut_handlers_ignore_keys_typed_inside_a_local_player():
     page_js = open(portal_page_js.__file__, encoding="utf-8").read()
     handler = page_js.split('window.addEventListener("keydown"', 1)[1].split("shortcutMap.get(key)", 1)[0]
     assert guard in handler
+
+def test_only_four_quick_cast_entry_actions_opt_in_to_shared_brand(page):
+    html, _headers = page
+    card = html.split('id="quickCastCard"', 1)[1].split('id="homeActions"', 1)[0]
+    actions = card.split('<div class="actions">', 1)[1].split("</div>", 1)[0]
+    tags = re.findall(r'<(?:button|a)\b[^>]*>', actions)
+    promoted = [re.search(r'\bid="([^"]+)"', tag).group(1)
+                for tag in tags if " data-entry-action" in tag]
+    assert promoted == ["uploadCastNow", "openLocalNow", "homeChooseScreen", "homeAddToggle"]
