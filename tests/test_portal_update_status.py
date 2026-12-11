@@ -334,3 +334,23 @@ def test_retained_failed_discovery_retries_earlier_without_overlap(monkeypatch):
     assert check(False) == "backoff"
     assert check(True) == "scheduled"
     assert len(calls) == 2
+
+
+def test_candidate_discovery_fence_is_consistent_across_standalone_and_supervisor():
+    staged = {"available": True, "state": "ready", "restart_needed": True}
+    for state in ("available", "deferred"):
+        for failed, checking in ((True, False), (False, True), (True, True)):
+            snap = {"state": state, "target_version": "2.8.0", "restart_scope": "none",
+                    "discovery_failed": failed, "rechecking": checking,
+                    "message": "Restart when playback finishes."}
+            for host in (True, False):
+                home = pus.home_status(snap, can_start=host)
+                assert home["action"] == ("check" if host and not checking else None)
+                assert not home["restarts"]
+                assert home["busy"] is checking
+                assert "check" in (home["headline"] + home["detail"]).lower()
+                assert "restart" not in home["detail"].lower()
+            install = pus.reconcile_install_status(staged, snap)
+            assert install["restart_needed"] is False
+            assert "check" in (install["headline"] + install["detail"]).lower()
+            assert staged["restart_needed"] is True
