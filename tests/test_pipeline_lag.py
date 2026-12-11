@@ -126,3 +126,68 @@ def test_last_qualify_skips_never_started_and_plan_only_runs():
     assert f["run"] == real and f["newest_run"] == zero
     r = pl.build_report(data(run=f["run"], newest_run=f["newest_run"]), NOW)
     assert any(line.startswith("newest qualify run: cancelled") for line in pl.render(r))
+
+
+def test_blocked_ages_remain_visible_with_young_actionable_pr():
+    rows = [
+        {"createdAt": iso(193), "headRefName": "sc/issue-1-work", "mergeable": "CONFLICTING"},
+        {"createdAt": iso(75), "headRefName": "sc/issue-2-work",
+         "statusCheckRollup": [{"description": "preserved"}]},
+        {"createdAt": iso(4), "headRefName": "sc/issue-3-work"},
+    ]
+    report = pl.build_report(data(queue=rows), NOW)
+    q = report["queue"]
+    assert q["ready"] == 1 and not q["stalled"]
+    assert q["total"] == 3 and q["oldest_all_min"] == 193
+    assert q["oldest_skipped_min"] == 193
+    assert q["oldest_by_reason_min"] == {"conflicting": 193, "preserved": 75}
+    assert q["investigate"] == 2 and q["escalate"] == 2 and q["complete"]
+    assert "oldest 3.2h" in pl.summary_line(report)
+    assert "2 >=30m" in pl.summary_line(report)
+    assert "conflicting: 3.2h" in "\n".join(pl.render(report))
+
+
+def test_queue_age_boundaries_and_unknown_timestamps():
+    rows = [{"createdAt": iso(m)} for m in (9, 10, 29, 30, -1)]
+    rows += [{"createdAt": "junk"}, {}, {"createdAt": "2027-01-15T00:00:00"}]
+    q = pl.build_report(data(queue=rows), NOW)["queue"]
+    assert q["total"] == 8 and q["oldest_all_min"] == 30
+    assert q["investigate"] == 3 and q["escalate"] == 1
+    assert q["unknown_age"] == 4 and q["complete"]
+
+
+def test_queue_listing_bound_and_base_scope_are_explicit():
+    seen = []
+    def fake(cmd):
+        if "--label" in cmd:
+            seen.append(cmd)
+            return json.dumps([{"createdAt": iso(31)}] * 100)
+        return "[]"
+
+    facts = pl.gh_facts(fake)
+    assert len(seen) == 1 and seen[0][seen[0].index("--base") + 1] == "develop"
+    assert "queue pagination bound" in facts["unavailable"]
+    report = pl.build_report(facts, NOW)
+    assert report["queue"]["total"] == 100 and not report["queue"]["complete"]
+    assert "partial" in pl.summary_line(report)
+    assert "partial" in "\n".join(pl.render(report))
+
+
+def test_unavailable_queue_is_not_a_confirmed_empty_queue():
+    report = pl.build_report(data(queue=[], unavailable=["queue"]), NOW)
+    assert not report["queue"]["complete"]
+    assert "partial" in pl.summary_line(report)
+    assert pl.build_report(data(queue=[]), NOW)["queue"]["complete"]
+
+
+def test_bounded_partial_queue_reuses_existing_cache(tmp_path, monkeypatch):
+    path = tmp_path / "queue.json"
+    monkeypatch.setattr(pl, "_cache_path", lambda _r: path)
+    monkeypatch.setattr(pl, "_run", lambda *a, **k: None)
+    facts = {"run": None, "promotions": [], "queue": [{"createdAt": iso(31)}] * 100,
+             "unavailable": ["queue pagination bound"]}
+    monkeypatch.setattr(pl, "gh_facts", lambda _run: facts)
+    assert pl.gather(tmp_path, now=NOW)["queue"] == facts["queue"]
+    assert path.exists()
+    monkeypatch.setattr(pl, "gh_facts", lambda _run: (_ for _ in ()).throw(AssertionError("refetched")))
+    assert pl.gather(tmp_path, now=NOW + 5)["unavailable"] == ["queue pagination bound"]
