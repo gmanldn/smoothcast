@@ -172,13 +172,22 @@ rules still refuse new/unclassified failures in checked shipments.
 
 Each changed path appears exactly once. For every deleted Python test file,
 `retired_tests` maps its path to `{"reason":"...", "replacements":["tests/test_new.py"]}`.
-A rename is deletion plus addition, not an excuse to lose coverage.
-This first validator checks file-level retirement, regular test-file
-existence and nonempty selector syntax. It does **not** prove that a named
-test node exists, was collected, ran or protects the claimed behaviour;
-it does not yet detect deletion of individual cases, new indirect skips,
-or semantic weakening. Review and the existing invariant ratchets remain
-mandatory. N/A rationale and self-reported counts need review.
+A rename is deletion plus addition, not an excuse to lose coverage. The serial
+audit also reads exact base/head test blobs as syntax trees, without importing
+or executing them. It reports module-level `test_` functions, direct methods
+on `Test*` classes, missing declared selectors, added or removed scopes,
+changed `parametrize` syntax, new skip/xfail signals and reduced assertion
+counts. A removed scope can be described in `retired_test_nodes`, for example
+`{"tests/test_old.py::test_session":{"reason":"...","replacements":["tests/test_new.py::test_session"]}}`.
+That mapping is self-reported and review-only; it does not authorize a test
+contract change or block the current queue. Changes to named ratchet/budget
+tests also produce review signals.
+
+The static inventory does not collect parameterized pytest case IDs or prove
+that a named test ran or protects the claimed behaviour. Per-case IDs remain
+UNVERIFIED, as do dynamic test generation, indirect skips, arbitrary semantic
+weakening and test execution. Human review, mutation and exact-SHA evidence
+remain required. N/A rationale and self-reported counts need review.
 
 ## Use the gate
 
@@ -202,14 +211,14 @@ nonpassing/UNVERIFIED kinds remain visible in output.
 
 1. Preflight validator and documentation (earlier slice). Run on new source declarations;
    legacy PRs and current rolling deployments are not blocked.
-2. Under #5239, use the coordinator's non-gating audit to measure declaration
-   compatibility on the existing queue. Extend receipt production and
+2. Under #5239, use the coordinator's non-gating declaration and node audit to
+   measure compatibility on the existing queue. Extend receipt production and
    revalidation only after the report identifies concrete gaps; retain exact
    source identity, bounded work and per-ticket diagnostics. No extra CI lane.
-3. Add node-level retirement/skip/ratchet checks and reviewed replacement
-   records. Establish compatibility before mandatory admission for new
-   handoffs. Grandfather already queued heads explicitly; no blanket bypass
-   for future changes, and no unverified result promoted to passing.
+3. Complete per-case and ratchet checks, then establish compatibility before
+   mandatory admission for new handoffs. Grandfather already queued heads
+   explicitly; no blanket bypass for future changes, and no unverified result
+   promoted to passing.
 4. Keep exact-SHA qualification and actual acceptance evidence separate.
    Reuse positive dependency-keyed evidence under existing rules, coalesce
    superseded work, and run bounded mutations where the change warrants it.

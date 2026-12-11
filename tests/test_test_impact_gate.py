@@ -150,6 +150,98 @@ def test_actual_git_preflight_never_executes_candidate(tmp_path):
                "--base", base, "--head", head]
     good = subprocess.run(command, input=json.dumps(d), text=True, capture_output=True, timeout=20)
     assert good.returncode == 0 and "UNVERIFIED" in good.stdout
+    assert "REVIEW-TEST-SELECTOR-MISSING" in good.stdout
     d["head"] = HEAD
     bad = subprocess.run(command, input=json.dumps(d), text=True, capture_output=True, timeout=20)
     assert bad.returncode == 1 and "exact base/source SHA" in bad.stderr
+
+
+def test_node_review_reports_removed_scope_replacement_and_parameter_change(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    path = tmp_path / TEST
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "class TestPlayer:\n"
+        " def test_old(self): assert True\n"
+        " @pytest.mark.parametrize('kind', ['cast', 'dlna'])\n"
+        " def test_profile(self, kind): assert kind\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    path.write_text(
+        "class TestPlayer:\n"
+        " @pytest.mark.xfail\n"
+        " def test_new(self): assert True\n"
+        " @pytest.mark.parametrize('kind', ['cast'])\n"
+        " def test_profile(self, kind): assert kind\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "rename and narrow parameter cases")
+    head = git("rev-parse", "HEAD")
+    changes = gate.changed_paths(tmp_path, base, head)
+    files = gate.test_files(tmp_path, head)
+    declaration = {
+        "impact": [{"checks": {"regression": {"tests": [
+            TEST + "::TestPlayer::test_new", TEST + "::TestPlayer::test_profile[cast]"]}}}],
+        "retired_test_nodes": {
+            TEST + "::TestPlayer::test_old": {
+                "reason": "The renamed scope preserves the same protocol contract",
+                "replacements": [TEST + "::TestPlayer::test_new"]}}
+    }
+
+    messages = gate.node_review(tmp_path, base, head, changes, declaration, files)
+
+    assert any("NODE-RETIREMENT-DECLARED" in message and "manual review required" in message
+               for message in messages)
+    assert any("PARAMETER-ID-UNVERIFIED" in message for message in messages)
+    assert any("PARAMETERIZATION-CHANGED" in message for message in messages)
+    assert any("test-disabled" in message for message in messages)
+    assert not any("NODE-REPLACEMENT-MISSING" in message for message in messages)
+
+    declaration["retired_test_nodes"] = {}
+    messages = gate.node_review(tmp_path, base, head, changes, declaration, files)
+    assert any("NODE-REMOVED" in message and "add reason and replacement" in message
+               for message in messages)
+
+
+def test_node_review_reports_missing_selector_and_renamed_replacement(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    path = tmp_path / TEST
+    path.parent.mkdir(parents=True)
+    path.write_text("def test_old(): assert True\n", encoding="utf-8")
+    ratchet = tmp_path / "tests/test_complexity_budget.py"
+    ratchet.write_text("def test_floor(): assert True\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    path.write_text("def test_new(): assert True\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "rename test")
+    head = git("rev-parse", "HEAD")
+    changes = gate.changed_paths(tmp_path, base, head)
+    ratchet.write_text("# Reviewed ratchet edit\ndef test_floor(): assert True\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "touch ratchet")
+    head = git("rev-parse", "HEAD")
+    changes = gate.changed_paths(tmp_path, base, head)
+    files = gate.test_files(tmp_path, head)
+    declaration = {
+        "impact": [{"checks": {"regression": {"tests": [TEST + "::test_missing"]}}}],
+        "retired_test_nodes": {TEST + "::test_old": {
+            "reason": "Renamed", "replacements": [TEST + "::test_absent"]}}
+    }
+
+    messages = gate.node_review(tmp_path, base, head, changes, declaration, files)
+
+    assert any("SELECTOR-MISSING" in message for message in messages)
+    assert any("NODE-REPLACEMENT-MISSING" in message for message in messages)
+    assert any("RATCHET-TOUCHED" in message for message in messages)

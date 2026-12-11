@@ -106,7 +106,8 @@ def test_test_impact_audit_is_source_and_declaration_bound(monkeypatch, tmp_path
         return subprocess.CompletedProcess(
             args, 0,
             "Test-impact declaration VALID; self-reported evidence is not qualification.\n"
-            "UNVERIFIED or nonpassing: mutation\n", "")
+            "UNVERIFIED or nonpassing: mutation\n"
+            "REVIEW-TEST-NODE-REMOVED: tests/test_a.py::test_old\n", "")
 
     monkeypatch.setattr(review.subprocess, "run", run)
     body = impact_body()
@@ -123,6 +124,7 @@ def test_test_impact_audit_is_source_and_declaration_bound(monkeypatch, tmp_path
     output = capsys.readouterr().out
     assert "VALID (declaration only; evidence is self-reported)" in output
     assert "UNVERIFIED or nonpassing: mutation" in output
+    assert "REVIEW-TEST-NODE-REMOVED" in output
 
 
 def test_missing_declaration_is_reported_without_a_gate(monkeypatch, tmp_path, capsys):
@@ -218,3 +220,21 @@ def test_test_impact_audit_retries_after_coordinator_failure(monkeypatch, tmp_pa
     output = capsys.readouterr().out
     assert "INCOMPLETE" in output and "retry next sweep" in output
     assert "VALID (declaration only" in output
+
+
+def test_incomplete_node_inventory_is_not_cached_as_valid(monkeypatch, tmp_path, capsys):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(
+            args, 0,
+            "Test-impact declaration VALID; self-reported evidence is not qualification.\n"
+            "INCOMPLETE-TEST-AUDIT: ValueError\n", "")
+
+    monkeypatch.setattr(review.subprocess, "run", run)
+    body = impact_body()
+    review.report_test_impact(23, HEAD, body, root=tmp_path)
+    review.report_test_impact(23, HEAD, body, root=tmp_path)
+    assert len(calls) == 2
+    assert "INCOMPLETE (test-node audit; retry next sweep)" in capsys.readouterr().out

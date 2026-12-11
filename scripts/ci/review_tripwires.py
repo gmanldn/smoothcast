@@ -81,6 +81,38 @@ def disabled(node):
                           "unittest.skipIf", "unittest.skipUnless", "unittest.expectedFailure"}
 
 
+def parametrization(node):
+    """Return source-stable parametrize decorators; dynamic case IDs stay unverified."""
+    return tuple(ast.dump(decorator, include_attributes=False)
+                 for decorator in node.decorator_list
+                 if isinstance(decorator, ast.Call)
+                 and name(decorator.func).endswith(".parametrize"))
+
+
+def test_inventory(root, sha, paths):
+    """Collect static pytest function/class scopes without importing candidate code."""
+    paths = sorted(set(paths))
+    if len(paths) > MAX_FILES:
+        raise ValueError("too many test files for static node inventory")
+    nodes, params = set(), {}
+    for path in paths:
+        if not path.startswith("tests/") or not path.endswith(".py"):
+            raise ValueError(f"invalid test path in node inventory: {path}")
+        tree = ast.parse(blob(root, sha, path))
+        for item in tree.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
+                selector = f"{path}::{item.name}"
+                nodes.add(selector)
+                params[selector] = parametrization(item)
+            elif isinstance(item, ast.ClassDef) and item.name.startswith("Test"):
+                for method in item.body:
+                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test_"):
+                        selector = f"{path}::{item.name}::{method.name}"
+                        nodes.add(selector)
+                        params[selector] = parametrization(method)
+    return nodes, params
+
+
 def broad(node):
     return node is None or any(name(part) in {"Exception", "BaseException", "builtins.Exception", "builtins.BaseException"}
                                for part in ast.walk(node))
@@ -124,8 +156,11 @@ def compare(path, before, after):
         if tests and scope.rsplit(".", 1)[-1].startswith("test_"):
             if current is None:
                 findings.add(("test-removed", scope))
-            elif sum(map(assertion, walk_scope(current))) < sum(map(assertion, walk_scope(node))):
-                findings.add(("assertion-count-reduced", scope))
+            else:
+                if sum(map(assertion, walk_scope(current))) < sum(map(assertion, walk_scope(node))):
+                    findings.add(("assertion-count-reduced", scope))
+                if parametrization(current) != parametrization(node):
+                    findings.add(("test-parameterization-changed", scope))
         elif (not tests and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
               and isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef))
               and constant_success(current) and not constant_success(node)):
