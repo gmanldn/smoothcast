@@ -16,7 +16,7 @@ def psutil_process_info(pid: int) -> Optional[tuple[bool, list[str]]]:
         proc = psutil.Process(pid)
         argv = proc.cmdline()
         owner = proc.username().replace("\\", "/").rsplit("/", 1)[-1]
-    except Exception:  # NoSuchProcess, AccessDenied, ImportError: identity unproven
+    except Exception:  # noqa: BLE001 - NoSuchProcess, AccessDenied, ImportError: identity unproven
         return None
     return owner.lower() == getpass.getuser().lower(), argv
 
@@ -37,7 +37,7 @@ def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = No
         if not Path(proc_root).is_dir():
             try:
                 info = (process_info or psutil_process_info)(pid)
-            except Exception:
+            except Exception:  # noqa: BLE001 - an injected provider may raise anything; fail closed
                 return False
             if info is None or not info[0]:
                 return False
