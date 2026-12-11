@@ -405,3 +405,22 @@ def test_in_process_bounds_subscriber_ops_and_journal(tmp_path):
         engine.emit("paused", {"session": sid})
     assert (tmp_path / "j").stat().st_size <= 2000
     assert (tmp_path / "j.1").stat().st_size <= 2000
+
+
+def test_journal_rotation_goes_through_store_and_a_failed_rename_loses_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "j"
+    journal = cast_agent.Journal(path, max_bytes=20)
+    journal.append(b"0123456789\n")
+    journal.append(b"abcdefghi\n")
+    rotated_to = []
+
+    def refuse(src, dst):
+        rotated_to.append((Path(src), Path(dst)))
+        raise OSError("rename refused")
+
+    monkeypatch.setattr(cast_agent.store, "move_file", refuse)
+    before = path.read_bytes()
+    journal.append(b"xxxxxxxxxxxxxxxxxxxx\n")           # forces a rotation attempt
+    assert rotated_to == [(path, tmp_path / "j.1")]
+    assert path.read_bytes() == before                    # the live journal is untouched
+    assert journal.errors == 1                            # counted, never fatal

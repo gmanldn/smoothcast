@@ -139,7 +139,7 @@ class Journal:
         try:
             size = self.path.stat().st_size if self.path.exists() else 0
             if size + len(line) > self.max_bytes:
-                os.replace(self.path, self.path.with_name(self.path.name + ".1"))
+                store.move_file(self.path, self.path.with_name(self.path.name + ".1"))
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND
                          | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0), 0o600)
             try:
