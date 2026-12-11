@@ -213,7 +213,7 @@ def test_a_verified_waiting_update_survives_a_failed_check(failure, ready):
     assert kept["state"] == state and kept["discovery_failed"] is True
     assert kept["message"] == first["message"] and kept["latest_revision"] == TIP
     assert kept["target_version"] == first["target_version"] and runner.tip == TIP
-    assert kept["can_update"] is ready and kept["failed_step"] is None
+    assert kept["can_update"] is False and kept["failed_step"] is None
     # The no-restart verdict was not proven again, so it is withdrawn.
     assert kept["restart_scope"] is None
     assert not [event for event in world.events if event != "latest"]
@@ -221,6 +221,36 @@ def test_a_verified_waiting_update_survives_a_failed_check(failure, ready):
     fresh = runner.check()
     assert fresh["state"] == state and fresh["discovery_failed"] is False
     assert fresh["restart_scope"] == ("none" if ready else None)
+
+
+@pytest.mark.parametrize("failure", FAILED_DISCOVERY)
+def test_standalone_retained_candidate_requires_new_discovery(failure):
+    world = World()
+    runner = installed(world)
+    assert runner.check()["can_update"] is True
+    world.__dict__.update(failure)
+    kept = runner.check()
+    assert kept["discovery_failed"] is True and kept["can_update"] is False
+    assert kept["state"] == "available" and runner.tip == TIP
+    world.events.clear()
+    for confirmed in (False, True):
+        result = runner.apply(confirmed=confirmed)
+        assert result["ok"] is False and "check" in result["message"].lower()
+        assert not result.get("restarted") and not result.get("needs_confirmation")
+    assert world.events == []
+    for host in (True, False):
+        home = status.home_status(kept, can_start=host)
+        assert home["action"] == ("check" if host else None)
+        assert not home["restarts"] and home["tone"] == "warn"
+        assert "ready" not in home["headline"].lower()
+        panel = details.details(kept, can_start=host)
+        assert "restart" not in panel["summary"].lower()
+        assert "check" in panel["summary"].lower()
+    world.latest, world.transaction_error = TIP, None
+    assert runner.check()["can_update"] is True
+    assert runner.apply()["restarted"] is True
+    assert world.events.count(("spawn", TIP)) == 1
+    assert world.events.count("quit") == 1
 
 
 def test_a_kept_update_survives_repeated_failed_checks_and_then_a_current_answer():
