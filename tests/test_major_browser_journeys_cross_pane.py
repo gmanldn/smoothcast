@@ -266,3 +266,53 @@ def test_mesh_and_update_detour_during_playback_leaves_the_cast_and_queue_alone(
             ben.assert_clean()
     finally:
         room.close()
+
+
+def test_revoked_guest_on_a_locked_room_is_told_then_rejoins_once_unlocked_without_touching_the_cast():
+    songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
+    room = Room(songs)
+    policy = pathlib.Path(room.scratch) / "room_policy.json"  # never the real profile
+    room.server.guest_policy_path = policy
+    room.app._cast_path(songs[0], 30.0)
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: False  # a lock never refuses the host itself
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ben = Guest(browser, room, "Ben", (1280, 900))
+            ann.open("queuePanel")
+            ben.page.locator("#state").filter(has_text="Playing").wait_for(state="attached", timeout=8000)
+            chip = ann.page.locator("#queue .queue-item").filter(has_text=shown(songs[0])).locator(
+                ".chip", has_text="Playing now")
+            chip.wait_for(timeout=10000)
+            before = list(room.app.actions)
+
+            # Auth/lock: the host removes Ann and locks the room; she is told, not silently re-admitted.
+            token = next(c["value"] for c in ann.context.cookies() if c["name"] == "sc_portal_session")
+            policy.write_text('{"default_role": "viewer", "locked": true}')
+            assert room.server.revoke_participant(room.server.session_participant(token)) == 1
+            ann.page.locator("#error").filter(has_text="Room access expired").wait_for(timeout=15000)
+            assert ann.page.locator("#login").is_visible() and ann.page.locator("#dashboard").is_hidden()
+            ann.page.locator("#name").fill("Ann")
+            ann.page.locator("#loginForm button").click()
+            ann.page.locator("#error").filter(has_text="not accepting new guests").wait_for(timeout=8000)
+            assert ann.page.locator("#dashboard").is_hidden()
+            assert room.app.now_playing == songs[0] and room.app.state == "PLAYING"
+            assert room.app.actions == before, "a removed guest must not move the cast"
+            ben.page.locator("#state").filter(has_text="Playing").wait_for(state="attached")
+
+            # Unlocked, the same guest rejoins and sees what is playing.
+            policy.write_text('{"default_role": "viewer", "locked": false}')
+            ann.page.locator("#loginForm button").click()
+            ann.page.locator("#dashboard").wait_for(state="visible", timeout=8000)
+            ann.open("homePanel")
+            ann.page.locator("#state").filter(has_text="Playing").wait_for(state="attached", timeout=8000)
+            refusals = {"GET /api/status -> 401", "GET /api/events -> 401", "GET /api/update -> 401",
+                        "GET /api/mesh -> 401", "POST /api/login -> 403"}  # which pollers race is timing
+            assert {"GET /api/status -> 401", "POST /api/login -> 403"} <= set(ann.http_errors) <= refusals, ann.http_errors
+            ann.http_errors.clear()
+
+            assert room.app.queue == songs and room.app.actions == before
+            ann.assert_clean()
+            ben.assert_clean()
+    finally:
+        room.close()
