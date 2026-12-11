@@ -12,7 +12,9 @@ import pytest
 
 from fakecast import FakeCastReceiver
 from fakecast.profiles import PROFILES
-from fakecast.receiver import NS_CONNECTION, NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER
+from fakecast.receiver import (
+    MEDIA_SRC_NOT_SUPPORTED, NS_CONNECTION, NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER,
+)
 from pychromecast_backend import PyChromecastBackend
 from test_fakecast_protocol import wait_for
 
@@ -172,6 +174,58 @@ def test_native_cast_observes_external_session_without_taking_control():
             backend.close()
             if external_cast is not None:
                 external_cast.disconnect(timeout=1)
+
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            calls = list(receiver.calls)
+        observed = [(namespace, data.get("type")) for namespace, data in calls]
+        expected_changes = [
+            (NS_RECEIVER, "LAUNCH"),
+            (NS_MEDIA, "LOAD"),
+        ]
+        assert [call for call in observed if call not in READ_ONLY] == expected_changes
+
+
+def test_native_cast_reports_unsupported_profile_load_without_mutating_media():
+    with FakeCastReceiver(profile="chromecast-gen2", advertise=False) as receiver:
+        cast = pychromecast.get_chromecast_from_host(
+            (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "Virtual Cast"),
+            tries=1, retry_wait=.1, timeout=1,
+        )
+
+        def discover(*, callback, **_kwargs):
+            callback(cast)
+            return SimpleNamespace(stop_discovery=lambda: None)
+
+        backend = PyChromecastBackend(discover=discover)
+        updates = []
+        unsubscribe = None
+        try:
+            assert [device.name for device in backend.scan(timeout=0)] == ["Virtual Cast"]
+            cast.wait(timeout=2)
+            unsubscribe = backend.subscribe("Virtual Cast", updates.append)
+            cast.media_controller.play_media(
+                "http://127.0.0.1/unsupported-synthetic.mp4", "video/mp4",
+                title="Unsupported synthetic media",
+                media_info={"customData": {"fakeStream": {
+                    "codec": "h264", "profile": "high", "level": "4.1",
+                    "width": 1920, "height": 1080, "fps": 60,
+                }}},
+            )
+
+            assert wait_for(lambda: any(
+                status.get("error_code") == MEDIA_SRC_NOT_SUPPORTED
+                and status.get("idle_reason") == "ERROR"
+                for status in updates
+            )), updates
+            with receiver._lock:
+                assert receiver._media_state == "IDLE"
+                assert receiver._content_id == "http://127.0.0.1/fake.mp4"
+                assert receiver._current_time == 0.0
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+            backend.close()
 
         assert wait_for(lambda: not receiver._clients), "sender still connected"
         with receiver._lock:
