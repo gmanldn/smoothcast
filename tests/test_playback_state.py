@@ -60,6 +60,25 @@ class PlaybackStateTests(unittest.TestCase):
         self.assertFalse(playback_ended("IDLE", "IDLE", has_session=True, busy=False))
         self.assertFalse(playback_ended("PLAYING", "IDLE", has_session=False, busy=False))
 
+    def test_idle_standby_or_lost_receivers_never_trigger_autonext(self):
+        """#5291/#5285: only a played-then-IDLE device advances; no unsolicited LOAD."""
+        for previous in ("IDLE", "UNKNOWN", "STANDBY", "OFFLINE", "", "LAUNCHING"):
+            for current in ("IDLE", "UNKNOWN", "STANDBY", "OFFLINE", "", "PLAYING"):
+                self.assertFalse(
+                    playback_ended(previous, current, has_session=True, busy=False),
+                    (previous, current))
+        for current in ("UNKNOWN", "STANDBY", "OFFLINE", "", "BUFFERING"):
+            self.assertFalse(
+                playback_ended("PLAYING", current, has_session=True, busy=False), current)
+
+    def test_autonext_off_or_empty_queue_chooses_no_successor(self):
+        self.assertIsNone(playback_state.next_media(
+            "a", ["a", "b"], repeat_current=False, auto_next=False))
+        self.assertIsNone(playback_state.next_media(
+            None, ["a", "b"], repeat_current=False, auto_next=True))
+        self.assertIsNone(playback_state.next_media(
+            "b", ["a", "b"], repeat_current=False, auto_next=True))
+
 
 if __name__ == "__main__":
     unittest.main()
