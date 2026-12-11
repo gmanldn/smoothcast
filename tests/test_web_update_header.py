@@ -269,11 +269,13 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js not installed")
-def test_retained_candidate_header_is_check_only():
+@pytest.mark.parametrize("state", ["available", "deferred"])
+def test_retained_candidate_header_is_check_only(state):
     js = portal_page_js.JS
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
     block = js[start:js.index("\n})();", start) + len("\n})();")]
-    stale = {"state": "available", "discovery_failed": True, "can_update": False,
+    stale = {"state": state, "discovery_failed": True, "can_update": False,
+             "auto_restart": True, "needs_restart": True, "casting": True,
              "target_version": "2.8.0", "message": "Update retained."}
     host = {**stale, "ok": True, "can_start": True,
             "home": portal_update_status.home_status(stale, can_start=True)}
@@ -308,6 +310,14 @@ async function tick(){now+=60001;window.updateTick();await new Promise(setImmedi
   assert.equal(btn.dataset.updateAction,undefined);
   assert.equal(btn.dataset.updateReady,undefined);
   assert.doesNotMatch(btn.title,/restart|reboot|to install/i);
+  await btn.click();
+  assert.equal(sent.length,1);
+  payload={...HOST,rechecking:true,home:{headline:"Checking for updates",detail:"Checking the retained candidate.",action:null,busy:true}};
+  await tick();
+  assert.equal(btn.textContent,"Checking updates…");
+  assert.equal(btn.disabled,true);
+  assert.equal(btn.dataset.updateAction,undefined);
+  assert.equal(btn.dataset.updateReady,undefined);
   await btn.click();
   assert.equal(sent.length,1);
   payload={ok:true,state:"available",can_start:true,can_update:true,
