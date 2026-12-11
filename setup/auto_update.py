@@ -968,6 +968,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if not enabled:
         log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
+    retire_old_releases(Path(installed))   # every cycle, not only after staging: old generations were piling up (9 GB)
     f = facts(Path(installed))
     # A selected idle generation is not yet a running build. Complete the
     # outstanding activation before fetching or stacking another candidate.
@@ -997,7 +998,6 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         log(f"SmoothCast update: {exc}")
         return "none"
     prune(Path(stage_root), installed=Path(installed))   # now that active.json is known (#3002)
-    retire_old_releases(Path(installed))
     if scope_fn is not None:
         try:
             scope_fn(stage, tip)     # advisory restart scope; never affects the cycle
