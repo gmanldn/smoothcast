@@ -51,7 +51,7 @@ CSS = """
 #dashboard #homePanel #playback .np-timeline[hidden]{display:none}
 #dashboard #homePanel #playback #progress{height:6px;margin:var(--sc-space-xs) 0}
 #dashboard #homePanel #playback .np-description{padding:var(--sc-space-sm);gap:2px}
-#dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.65rem);line-height:1.18}
+#dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.5rem);line-height:1.18}
 #dashboard #homePanel #playback .np-description p{margin-block:2px}
 #dashboard #homePanel #playback .np-description #nowFilename{font-size:.7rem}
 @media(min-width:768px){
