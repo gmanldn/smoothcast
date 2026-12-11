@@ -178,6 +178,9 @@ def _acquisition_identity(info):
     return {"youtube_id": video, "query": search}
 
 
+MAX_MANUAL_SECONDS = 7 * 86400.0
+
+
 class ExternalPlayback:
     """Pure-ish model: samples in, contract out. Duration lookups run on ``submit``."""
 
@@ -203,6 +206,7 @@ class ExternalPlayback:
 
     def _reset(self) -> None:
         self._sender.revoke()
+        self._manual: dict | None = None
         self._info: dict | None = None
         self._receiver = ""
         self._receiver_label = ""
@@ -286,6 +290,55 @@ class ExternalPlayback:
         if changed and self.on_change is not None:
             self.on_change()
 
+    # -- an identity the person confirmed for an unrecognised stream (#4241) ----------
+    def _stream_key(self, receiver: str, info: dict | None) -> tuple | None:
+        if not isinstance(info, dict) or not receiver:
+            return None
+        return (receiver, info.get("app_id"), info.get("receiver_session_id"),
+                info.get("media_session_id"), info.get("content_id"))
+
+    def identity_session(self) -> str | None:
+        """Opaque name of the stream a confirmed identity would attach to, else None."""
+        with self._lock:
+            return sender_metadata.fingerprint(self._stream_key(self._receiver, self._info))
+
+    def needs_identity(self) -> bool:
+        """True when nothing the receiver or a paired tab reports identifies the media."""
+        with self._lock:
+            info = self._info
+            return (info is not None and self._manual is None
+                    and self._sender.view(sender_metadata.mirror_key(self._receiver, info)) is None
+                    and playback_state.external_video_identity(info) is None
+                    and playback_state.external_title_query(info) is None)
+
+    def confirm_identity(self, session, title: str, query, runtime, artwork=None, position=None) -> bool:
+        """Attach a person-confirmed title (and catalogue length) to this stream only."""
+        with self._lock:
+            key = self._stream_key(self._receiver, self._info)
+            if key is None or sender_metadata.fingerprint(key) != session:
+                return False
+            elapsed = self._tracker.value() if self._tracker is not None else None
+            # Where the person says the film is now; otherwise count from the cast's start.
+            start = (float(position) if type(position) in (int, float) and runtime
+                     and 0 <= position <= runtime else elapsed or 0.0)
+            self._manual = dict(key=key, title=title, query=query, runtime=runtime, artwork=artwork,
+                                at=start, since=self._clock() if self._state == "PLAYING" else None)
+        if self.on_change is not None:
+            self.on_change()
+        return True
+
+    def _manual_position(self, now: float) -> float:
+        """The confirmed film's estimated second: it runs only while the receiver plays."""
+        manual = self._manual
+        moved = now - manual["since"] if manual["since"] is not None else 0.0
+        return min(max(0.0, manual["at"] + moved), manual["runtime"] or MAX_MANUAL_SECONDS)
+
+    def forget_identity(self) -> None:
+        with self._lock:
+            changed, self._manual = self._manual is not None, None
+        if changed and self.on_change is not None:
+            self.on_change()
+
     def muted(self) -> bool | None:
         with self._lock:
             muted = (self._info or {}).get("volume_muted")
@@ -326,6 +379,11 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            if self._manual is not None and self._manual["key"] != self._stream_key(receiver, info):
+                self._manual = None  # other media: a confirmed title never carries over
+            elif self._manual is not None and (state == "PLAYING") != (self._manual["since"] is not None):
+                # The receiver paused or resumed: hold or restart the estimated clock there.
+                self._manual.update(at=self._manual_position(now), since=now if state == "PLAYING" else None)
             # Retained duration is display evidence, not current transport authority.
             self._duration_current = info.get("duration") is not None
             if receiver == self._receiver:
@@ -464,6 +522,7 @@ class ExternalPlayback:
                 "volume": volume,
                 "receiver": self._receiver_label or None,
                 "details": playback_state.external_details(info, length_label=self._label) or None,
+                "identified": False,
             }
             source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
             if source is not None:
@@ -477,6 +536,20 @@ class ExternalPlayback:
                                             if duration else "Source length unknown"),
                             duration_provenance="sender", paused=source["paused"],
                             buffering=False, rate=source["rate"], can_seek=False)
+            manual = self._manual if source is None else None
+            if manual is not None:
+                view.update(title=manual["title"], catalogue_identity=manual["query"], identified=True)
+                if manual["artwork"]:
+                    view["artwork"] = manual["artwork"]
+                runtime = manual["runtime"]
+                if runtime and not (self._provenance == "receiver" and self._total > 0):
+                    # The receiver's clock (cast elapsed for mirroring) plus the person's
+                    # correction: an estimate that cannot see a pause in the source tab.
+                    view.update(duration=runtime, position=round(self._manual_position(self._clock()), 3),
+                                can_seek=False, duration_provenance="provider", buffering=False,
+                                duration_label=playback_state.external_length_label({"duration": runtime})
+                                + " (estimated)")
+            view["needs_identity"] = self.needs_identity()
             return view
 
 

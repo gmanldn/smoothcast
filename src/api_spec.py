@@ -124,7 +124,7 @@ PATHS: dict[str, dict] = {
         "get": _op("Media known to the room: shared libraries, earlier uploads and unfinished shares",
                    params=[_p("kind", desc="video, music, pictures or other"), _p("q"), _p("cursor")],
                    tag="search"),
-        "post": _op("Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "post": _op("Ask for a file again, note a wanted library item, queue or remove an earlier upload",
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
@@ -176,6 +176,13 @@ PATHS: dict[str, dict] = {
     "/companion/smoothcast-companion.zip": {"get": _op(
         "The SmoothCast Companion browser extension, unpacked", auth=False,
         content="application/zip", tag="companion")},
+    "/api/external/identify": {"post": _op(
+        "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
+        csrf=True, method_body="ExternalIdentify")},
+    "/api/external/confirm": {"post": _op(
+        "Attach one returned candidate (and optionally the current position) to that stream",
+        csrf=True, method_body="ExternalConfirm")},
+    "/api/external/forget": {"post": _op("Remove the confirmed title from the stream", csrf=True)},
     "/api/sender/session": {"get": _op("The session's CSRF token, for the companion extension",
                                        tag="companion")},
     "/api/sender/bind": {"post": _op(
@@ -275,6 +282,9 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/screens/{id}/report", "post"): "room:write",
     ("/api/screens/{id}/command", "post"): "room:write",
     ("/api/update", "post"): "room:write",
+    ("/api/external/identify", "post"): "room:write",
+    ("/api/external/confirm", "post"): "room:write",
+    ("/api/external/forget", "post"): "room:write",
     # Companion extension: session cookie, CSRF token, extension Origin (portal_sender_http).
     ("/api/sender/session", "get"): "room:write",
     ("/api/sender/bind", "post"): "room:write",
@@ -340,6 +350,11 @@ SCHEMAS = {
                     "preview_id": {"type": "string", "minLength": 32, "maxLength": 32},
                     "position": {"type": "number", "minimum": 0, "maximum": 86400},
                     "exact": {"type": "boolean"}}},
+    "ExternalIdentify": {"type": "object", "additionalProperties": False, "required": ["query"],
+                         "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 120}}},
+    "ExternalConfirm": {"type": "object", "additionalProperties": False, "required": ["choice"],
+                        "properties": {"choice": {"type": "integer", "minimum": 0, "maximum": 3},
+                                       "position": {"type": ["number", "null"], "minimum": 0}}},
     "SenderBind": {"type": "object", "additionalProperties": False, "properties": {
         "expect": {"type": "string", "maxLength": 32,
                    "description": "Renew only for this previously paired session"}}},
@@ -400,7 +415,7 @@ SCHEMAS = {
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
-        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
+        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant", "remove"]},
         "id": {"type": "string"}}},
     "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},

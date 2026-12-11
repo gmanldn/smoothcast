@@ -79,6 +79,15 @@ class TransferError(RuntimeError):
     """The file did not arrive intact; nothing was published."""
 
 
+class TransferCancelled(TransferError):
+    """The receiving owner cancelled; no partial file may be published."""
+
+
+def _check_cancelled(cancelled: Callable[[], bool]) -> None:
+    if cancelled():
+        raise TransferCancelled("transfer cancelled")
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -282,7 +291,8 @@ class TransferServer:
 def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
           expect_size: int, expect_sha: str, timeout: float = 10.0,
           deadline: float = 3600.0, attempts: int = 3,
-          clock: Callable[[], float] = time.monotonic) -> Path:
+          clock: Callable[[], float] = time.monotonic,
+          cancelled: Callable[[], bool] = lambda: False) -> Path:
     """Download to *destination* (atomic) only if size and SHA-256 both match."""
     if not mesh_model.is_lan_address(host) or type(port) is not int or not 1 <= port <= 65535:
         raise TransferError("transfer endpoint is not a LAN address")
@@ -296,6 +306,7 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
     last: Exception | None = None
     try:
         for _ in range(max(1, attempts)):
+            _check_cancelled(cancelled)
             have = part.stat().st_size if part.exists() else 0
             if have > expect_size:
                 part.unlink()
@@ -316,7 +327,12 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 fd = os.open(part, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
                              | (os.O_APPEND if mode == "ab" else os.O_TRUNC), 0o600)
                 with os.fdopen(fd, mode) as out:
-                    while chunk := response.read(CHUNK):
+                    while True:
+                        _check_cancelled(cancelled)
+                        chunk = response.read(SEND_CHUNK)
+                        _check_cancelled(cancelled)
+                        if not chunk:
+                            break
                         have += len(chunk)
                         if have > expect_size or clock() > end:
                             raise TransferError("transfer exceeded its size or time bound")
@@ -330,14 +346,17 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 last = exc
             finally:
                 conn.close()
+        _check_cancelled(cancelled)
         if not part.exists() or part.stat().st_size != expect_size:
             raise TransferError(str(last) if last else "incomplete transfer")
         digest = hashlib.sha256()
         with open(part, "rb") as stream:
             while block := stream.read(CHUNK):
+                _check_cancelled(cancelled)
                 digest.update(block)
         if digest.hexdigest() != expect_sha:
             raise TransferError("transferred content does not match its hash")
+        _check_cancelled(cancelled)
         store.promote_file(part, destination)
         return destination
     except TransferError:
@@ -361,8 +380,8 @@ class TransferHost:
         self._collect_lock = threading.Lock()
         self._collecting: set[str] = set()
 
-    def collect(self, job_id: str) -> str:
-        """Returns ``queued``, ``not_ready``, ``unavailable`` or ``failed``."""
+    def collect(self, job_id: str, *, cancelled: Callable[[], bool] | None = None) -> str:
+        """Return queued, not_ready, unavailable, failed or cancelled."""
         # Do not let two collectors publish or delete the same destination.
         # Hold only the admission lock here, never across network I/O.
         with self._collect_lock:
@@ -370,12 +389,14 @@ class TransferHost:
                 return "not_ready"
             self._collecting.add(job_id)
         try:
-            return self._collect(job_id)
+            return self._collect(job_id, cancelled)
         finally:
             with self._collect_lock:
                 self._collecting.discard(job_id)
 
-    def _collect(self, job_id: str) -> str:
+    def _collect(self, job_id: str, cancelled: Callable[[], bool] | None = None) -> str:
+        if cancelled is not None and cancelled():
+            return "cancelled"
         ledger = self.coordinator.ledger
         job = ledger.jobs.get(job_id)
         if (job is None or job.state != "transfer" or job.enqueued or job.ambiguous
@@ -397,12 +418,20 @@ class TransferHost:
                 or type(size) is not int or not 0 < size <= core.MAX_BYTES
                 or ext not in MEDIA_EXTENSIONS):
             return "unavailable"
+        if cancelled is not None and cancelled():
+            return "cancelled"
         try:
+            options = {} if cancelled is None else {"cancelled": cancelled}
             path = self._fetch(host, port, job_id, token,
                                self.directory / f"{job_id}-g{generation}{ext}",
-                               expect_size=size, expect_sha=content_key)
+                               expect_size=size, expect_sha=content_key, **options)
+        except TransferCancelled:
+            return "cancelled"
         except TransferError:
             return "failed"
+        if cancelled is not None and cancelled():
+            path.unlink(missing_ok=True)
+            return "cancelled"
         try:
             first = ledger.enqueue_once(job_id, content_key, assignment=(node, generation))
         except core.LedgerError:

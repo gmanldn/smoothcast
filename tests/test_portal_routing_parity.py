@@ -55,6 +55,7 @@ def test_mutating_routes_always_require_csrf_unless_public():
 # "none"; "debt" ones accept JSON or bytes today but the spec does not describe it yet.
 NO_BODY_DECLARED = {
     "POST /api/update": "none",
+    "POST /api/external/forget": "none",
     "POST /api/uploads/target": "none",
     "PUT /api/uploads/{id}": "none",            # raw chunk bytes, Content-Range header
     "DELETE /api/uploads/{id}": "none",

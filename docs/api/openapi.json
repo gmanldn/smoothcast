@@ -51,6 +51,41 @@
         },
         "type": "object"
       },
+      "ExternalConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "choice": {
+            "maximum": 3,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "position": {
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "choice"
+        ],
+        "type": "object"
+      },
+      "ExternalIdentify": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "maxLength": 120,
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
       "HostReceiver": {
         "properties": {
           "address": {
@@ -260,7 +295,8 @@
               "dismiss",
               "play",
               "want",
-              "unwant"
+              "unwant",
+              "remove"
             ],
             "type": "string"
           },
@@ -884,6 +920,128 @@
         "summary": "Download queue, history, rooms and preferences as plain files (host only, no secrets)",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/external/confirm": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Attach one returned candidate (and optionally the current position) to that stream",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/external/forget": {
+      "post": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Remove the confirmed title from the stream",
+        "tags": [
+          "room"
+        ]
+      }
+    },
+    "/api/external/identify": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalIdentify"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
+        "tags": [
+          "room"
         ]
       }
     },
@@ -1555,7 +1713,7 @@
             "csrf": []
           }
         ],
-        "summary": "Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "summary": "Ask for a file again, note a wanted library item, queue or remove an earlier upload",
         "tags": [
           "search"
         ]

@@ -91,7 +91,12 @@ _PANEL = r"""
 <div><dt>Sending</dt><dd id="netUp">—</dd></div>
 <div><dt>Wi-Fi signal</dt><dd id="netSignal">—</dd><div id="netSignalBar" hidden><i></i></div></div>
 <div><dt>Devices heard lately</dt><dd id="netNeighbours">—</dd></div>
+<div><dt>Background transfers</dt><dd id="netBackgroundActive">—</dd></div>
+<div><dt>Background payload sent</dt><dd id="netBackgroundBytes">—</dd></div>
+<div><dt>Last pacing ceiling</dt><dd id="netBackgroundRate">—</dd></div>
+<div><dt>Total pacing wait</dt><dd id="netBackgroundWait">—</dd></div>
 </dl>
+<p class="field-hint">Local background acquisition only · <span id="netBackgroundState">Unavailable</span>. Totals since the worker started; ceiling is not measured throughput.</p>
 <p id="netVerdict" role="status" aria-live="polite">Measuring this computer's link…</p>
 <p class="field-hint">Read from this computer's own counters every few seconds while this pane is open. Nothing is pinged or scanned, and a dash means the system did not report that reading.</p></section>
 </div></div>
@@ -205,7 +210,17 @@ _PANEL = r"""
     const away=m.others.filter(n=>!n.joined).length;
     put("netMachineCount",plural(rows.length,"machine")+(away?" · "+away+" not joined":""));
   }
+  function drawBackground(){
+    const b=net&&net.background_transfer;
+    const count=b&&b.active_transfers,bytes=b&&b.bytes_sent,ceiling=b&&b.rate_bytes_s,wait=b&&b.pacing_wait_s;
+    put("netBackgroundActive",Number.isFinite(count)&&count>=0?String(count):"—");
+    put("netBackgroundBytes",Number.isFinite(bytes)&&bytes>=0?(bytes/1048576).toFixed(2)+" MiB":"—");
+    put("netBackgroundRate",Number.isFinite(ceiling)&&ceiling>0?rate(ceiling*8):"—");
+    put("netBackgroundWait",Number.isFinite(wait)&&wait>=0?wait.toFixed(2)+" s":"—");
+    put("netBackgroundState",!b?"Unavailable":failures>0||Date.now()-netAt>15000?"Last known":"Current sample");
+  }
   function drawLink(){
+    drawBackground();
     const link=net&&net.link;
     if(!link){
       for(const id of ["netKind","netAddress","netDown","netUp","netSignal","netNeighbours"])put(id,"—");

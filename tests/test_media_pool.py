@@ -200,6 +200,38 @@ def test_pool_lists_history_and_libraries_and_guards_every_action(tmp_path):
         rig.close()
 
 
+def test_room_member_can_delete_another_members_managed_media(tmp_path):
+    import hashlib
+    import media_catalogue
+
+    rig = Rig(tmp_path)
+    try:
+        alice, bob = rig.login("Alice"), rig.login("Bob")
+        upload_id = "a" * 32
+        payload = b"room media"
+        stored = tmp_path / (upload_id + ".mkv")
+        stored.write_bytes(payload)
+        rig.server.uploads._media_catalogue().put(media_catalogue.MediaRecord(
+            upload_id, hashlib.sha256(payload).hexdigest(), len(payload),
+            "Film.mkv", "published", upload_id))
+        ledger = portal_pool.ledger_for(rig.server)
+        ledger.note_started(upload_id, "Film.mkv", len(payload), "Alice", "alice")
+        ledger.note_complete(upload_id)
+        action = {"action": "remove", "id": sl.entry_id(upload_id)}
+        assert rig.call("POST", "/api/pool", action)[0].status in (401, 403)
+        assert rig.call("POST", "/api/pool", action, {"Cookie": bob["Cookie"]})[0].status == 403
+        assert stored.exists()
+        assert rig.call("POST", "/api/pool", action, bob)[0].status == 200
+        assert not stored.exists()
+        for session in (alice, bob):
+            doc = rig.call("GET", "/api/pool?kind=video", headers=session)[1]
+            assert {row["title"] for row in doc["items"]} == {"Alien"}
+            assert doc["counts"]["video"] == 1
+        assert sl.ShareLedger(tmp_path).entries() == []
+    finally:
+        rig.close()
+
+
 def test_panels_are_served_once_without_external_assets():
     page = portal._page().decode("utf-8")
     assert page.count('id="mediaPanel"') == 1 and page.count('id="netMap"') == 1
