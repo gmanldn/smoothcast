@@ -297,11 +297,23 @@ Risks:
 - `KillMode=mixed` or a user logout (no lingering) still kills the agent; only lingering
   or a session-independent manager avoids that.
 
-Open questions (top three first):
-- **Q1 SIGTERM semantics.** Today SIGTERM to the daemon stops the live cast by ruling
-  (`headless_lifecycle.shutdown(reason='signal')`, scenario 8). With the agent, should
-  daemon SIGTERM/stop leave the cast running (agent keeps it) and only an explicit
-  "Quit SmoothCast" stop it? Proposed: yes.
+Owner ruling, 2026-12-11 (required for 2.8.0): casting is a small headless service
+that persists across rolling restarts, and an update must not wait for playback or
+for an upload. Consequences:
+- **Q1 is answered as proposed.** A daemon SIGTERM, stop or restart leaves the cast
+  running in the agent; only an explicit stop or "Quit SmoothCast" ends it. Slice 5
+  applies this and rewrites `test_scenario8_sigterm_mid_play...` accordingly.
+- **Uploads must not block an update either.** Section 5 still counts room transfers
+  as busy after slice 5. That is no longer sufficient: an in-flight upload must
+  survive or resume across a daemon bounce without losing received bytes, and the
+  updater's busy check then stops counting it. This needs its own slice and a
+  bounce-mid-upload test; until it lands, transfers keep deferring the restart.
+
+Open questions (Q2 and Q3 remain open):
+- **Q1 SIGTERM semantics (answered above).** Today SIGTERM to the daemon stops the
+  live cast by ruling (`headless_lifecycle.shutdown(reason='signal')`, scenario 8).
+  With the agent, daemon SIGTERM/stop leaves the cast running (agent keeps it) and only
+  an explicit "Quit SmoothCast" stops it.
 - **Q2 Auto-advance during a bounce.** Accept a few seconds' gap (daemon replays
   `finished` and sends the next `load`), or let the daemon push a one-item "next up"
   hint so the agent advances alone? Proposed: gap in v1, hint later.
