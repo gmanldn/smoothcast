@@ -275,7 +275,7 @@ picker.addEventListener("change",()=>chooseLocal(picker.value));
 function note(text){if(status.textContent!==text)status.textContent=text}
 function changed(){window.dispatchEvent(new Event("sc-local-preview-change"))}
 function ready(){note(source?"On this device · "+source.title:"")}
-let audioTracks=[],audioKey="",audioChoice=null,audioLoadedFor="",preparedGeneration=null;
+let audioTracks=[],audioKey="",audioChoice=null,playingAudio=null,audioLoadedFor="",preparedGeneration=null;
 function validAudioRow(row){
   return !!row&&Number.isInteger(row.index)&&row.index>=0&&row.index<=65535
       &&typeof row.label==="string"&&row.label.length>0&&row.label.length<=120;
@@ -327,14 +327,15 @@ function chooseAudio(value){
   preparedAttempted=false;
   audioChoice=index;
   syncControls();
-  void prepareLocal(nativeGeneration||preparedGeneration,position,index);
+  // The alternative is prepared first; what plays here is untouched until it is ready.
+  void prepareLocal(nativeGeneration||preparedGeneration,position,index,true);
 }
 audioPick.addEventListener("change",()=>chooseAudio(audioPick.value));
 function clear(){
   endDialogue();epoch++;if(request)request.abort();request=null;
   wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
-  audioChoice=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
+  audioChoice=null;playingAudio=null;audioLoadedFor="";audioRow.hidden=true;audioPick.disabled=true;
   if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
   video.hidden=true;stop.hidden=true;play.hidden=false;play.disabled=false;syncControls();
   if(was)changed();
@@ -389,15 +390,19 @@ async function attachMedia(url,position,token){
     if(token===epoch&&localTransportLive()&&wantsPlayback&&video.paused)note("Press play in the local player to begin.");
   }
 }
-async function prepareLocal(generation,position,audio=null){
+async function prepareLocal(generation,position,audio=null,switchTrack=false){
   if(!source||!session||!running||preparedAttempted)return;
   endDialogue();preparedAttempted=true;
   const token=++epoch,selected=source,credential=session,chosen=audio===null?null:audio;
   if(request)request.abort();
   const controller=new AbortController();request=controller;
-  nativeGeneration=null;metadataReady=false;
-  if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
-  video.hidden=true;syncControls();
+  // A soundtrack switch prepares the alternative before disturbing what is playing.
+  const live=!!switchTrack&&localReady()&&!video.error;
+  if(!live){
+    nativeGeneration=null;metadataReady=false;
+    if(video.hasAttribute("src")){video.pause();video.removeAttribute("src");video.load()}
+    video.hidden=true;syncControls();
+  }
   const base="/api/media/"+selected.id+"?preview=1";
   const pick=chosen===null?"":"&audio="+chosen;
   const mime=selected.kind==="audio"?"audio/mp4":"video/mp4";
@@ -420,8 +425,10 @@ async function prepareLocal(generation,position,audio=null){
       if(status===200){
         if(!validGeneration(data.rendition)||data.mime!==mime||!video.canPlayType(data.mime))
           throw new Error("Invalid prepared media response.");
-        // The server echoes the soundtrack this rendition carries.
+        // The server echoes the soundtrack this rendition carries; it is now what plays.
+        nativeGeneration=null;
         audioChoice=chosen===null?(data.audio??null):Number.isInteger(data.audio)?data.audio:chosen;
+        playingAudio=audioChoice;
         await attachMedia(base+"&generation="+generation+"&rendition="+data.rendition+pick,position,token);
         syncControls();
         return;
@@ -431,7 +438,16 @@ async function prepareLocal(generation,position,audio=null){
       await waitPoll(1500,controller.signal);
     }
     throw new Error("Local preparation timed out. Retry.");
-  }catch(err){failLocal(err,token)}
+  }catch(err){
+    if(live&&token===epoch){
+      // The alternative failed: this device keeps the track it is already playing.
+      preparedAttempted=false;
+      audioChoice=playingAudio;
+      syncControls();
+      const reason=err.name==="AbortError"?"Soundtrack switch timed out":err.message||"That soundtrack is unavailable here";
+      note(reason+(video.paused||video.ended?"":" · still playing here"));
+    }else failLocal(err,token);
+  }
   finally{if(request===controller)request=null}
 }
 async function begin(){
