@@ -271,7 +271,9 @@ class MeshLibrary:
         """Title and holder of a replicated item, whether or not its computer is online."""
         with self._lock:
             row = self.store.conn.execute(
-                "SELECT r.title, r.origin_id, o.name FROM rentries r JOIN origins o "
+                # Drive the existing composite PK from the bounded origin roster.
+                # CROSS JOIN prevents SQLite choosing a full replica-table scan.
+                "SELECT r.title, r.origin_id, o.name FROM origins o CROSS JOIN rentries r "
                 "ON o.origin_id = r.origin_id WHERE r.content_key = ? "
                 "ORDER BY o.last_seen_at DESC LIMIT 1", (key,)).fetchone()
         if row is None:
@@ -342,7 +344,7 @@ class MeshLibrary:
         """Online peers whose replica holds this content key, best first."""
         with self._lock:
             rows = self.store.conn.execute(
-                "SELECT r.origin_id FROM rentries r JOIN origins o ON o.origin_id=r.origin_id "
+                "SELECT r.origin_id FROM origins o CROSS JOIN rentries r ON o.origin_id=r.origin_id "
                 "WHERE r.content_key=? AND o.state IN ('fresh','stale') "
                 "ORDER BY o.last_seen_at DESC", (key,)).fetchall()
         return [r[0] for r in rows]
