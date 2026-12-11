@@ -708,6 +708,8 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             def advance(_result=None):
                 # Release the guard only after old stream cleanup.
                 self.busy = False
+                if getattr(self, "_closing", False):
+                    return  # quitting: do not start another cast after shutdown began
                 self._cast_path(next_path, 0.0)
 
             if session is not None:
