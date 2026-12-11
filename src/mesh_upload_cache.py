@@ -64,17 +64,21 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         part = dest.with_name(dest.name + ".part")
         part.unlink(missing_ok=True)
         try:
-            os.link(path, part)
-        except OSError:
-            if disk_usage(directory).free < size + house_fetch.MIN_FREE_BYTES:
-                return "full"
-            with open(path, "rb") as source, open(part, "wb") as target:
-                os.chmod(part, 0o600)
-                while chunk := source.read(COPY_CHUNK):
-                    target.write(chunk)
-        if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
-            part.unlink(missing_ok=True)
-            return "unavailable"
+            try:
+                os.link(path, part)
+            except OSError:
+                if disk_usage(directory).free < size + house_fetch.MIN_FREE_BYTES:
+                    return "full"
+                with open(path, "rb") as source, open(part, "wb") as target:
+                    os.chmod(part, 0o600)
+                    while chunk := source.read(COPY_CHUNK):
+                        target.write(chunk)
+            if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
+                part.unlink(missing_ok=True)
+                return "unavailable"
+        except BaseException:
+            part.unlink(missing_ok=True)  # eviction skips .part files: never orphan one (#5935)
+            raise
         promote_file(part, dest)
         return "cached"
     except (OSError, house_fetch.FetchError):

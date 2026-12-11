@@ -173,3 +173,49 @@ def test_unexpected_copy_failure_is_catalogued_and_releases_admission(tmp_path, 
     again.join(10)
     assert not again.is_alive()
     assert house_fetch.cached(cache, muc.key_of(source), ".mkv") is not None
+
+
+def test_failed_copy_leaves_no_orphaned_partial(tmp_path, monkeypatch):
+    """Eviction skips .part files, so a failed copy must clean up its own (#5935)."""
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    before = source.read_bytes()
+
+    def no_link(_src, _dst):
+        raise OSError("different filesystem")
+    monkeypatch.setattr(muc.os, "link", no_link)
+    real_chmod = muc.os.chmod
+
+    def boom(path, mode):
+        if str(path).endswith(".part"):
+            raise OSError("disk full")
+        return real_chmod(path, mode)
+    monkeypatch.setattr(muc.os, "chmod", boom)
+    assert muc.store(source, cache, GB, disk_usage=lambda _d: SimpleNamespace(free=10 * GB)) == "unavailable"
+    assert not list(cache.glob("*.part")) and source.read_bytes() == before
+    monkeypatch.setattr(muc.os, "chmod", real_chmod)
+    assert muc.store(source, cache, GB, disk_usage=lambda _d: SimpleNamespace(free=10 * GB)) == "cached"
+
+
+def test_unexpected_copy_exception_leaves_no_partial(tmp_path, monkeypatch):
+    source, cache = _upload(tmp_path), tmp_path / "house"
+    monkeypatch.setattr(muc.os, "link", lambda _s, _d: (_ for _ in ()).throw(OSError("no link")))
+    monkeypatch.setattr(muc, "COPY_CHUNK", 1)
+    real_open = open
+
+    class Flaky:
+        def __init__(self, handle):
+            self._h = handle
+        def write(self, _data):
+            raise RuntimeError("unexpected")
+        def __getattr__(self, name):
+            return getattr(self._h, name)
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            self._h.close()
+    monkeypatch.setattr(muc, "open", lambda p, m="r", *a, **k: Flaky(real_open(p, m, *a, **k)) if "w" in m else real_open(p, m, *a, **k), raising=False)
+    try:
+        muc.store(source, cache, GB, disk_usage=lambda _d: SimpleNamespace(free=10 * GB))
+    except RuntimeError:
+        pass
+    assert not list(cache.glob("*.part"))
