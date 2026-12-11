@@ -1066,11 +1066,7 @@ class _Handler(BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:
         uploads = getattr(self.server, "uploads", None)
         if uploads is not None:
-            try:
-                uploads.sweep_stale()
-            except Exception:  # noqa: BLE001 - retention never blocks a request
-                error_log.log_throttled("Portal upload retention sweep failed", "Portal upload retention sweep failed",
-                                        code="upload.retention_sweep_failed")
+            uploads.sweep_stale_soon()  # hourly directory scan runs off the request thread
         self._req_t0 = None
         self._is_stream = False
         try:
