@@ -130,6 +130,61 @@ def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
         raise SubtitleEncodingError(f"Could not stage SRT captions: {exc}") from exc
 
 
+def _clock(seconds: float) -> str:
+    total = max(0, round(seconds * 1000))
+    hours, rest = divmod(total, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    return f"{hours:02d}:{minutes:02d}:{rest // 1000:02d},{rest % 1000:03d}"
+
+
+def shift_srt_text(text: str, offset: float, speed: float = 1.0) -> str:
+    """Re-time SRT cues to a stream that starts at ``offset`` and runs at ``speed``.
+
+    New time is ``(cue - offset) / speed``. Cues ending at or before zero are
+    dropped, a cue straddling the start keeps its tail from zero, and the
+    remaining cues are renumbered. Offset 0 at speed 1 returns ``text``.
+    """
+    offset = float(offset) if offset == offset and offset > 0 else 0.0
+    speed = float(speed)
+    if not (speed == speed and 0 < speed < float("inf")):
+        speed = 1.0
+    if offset == 0.0 and speed == 1.0:
+        return text
+    blocks = re.split(r"\n[ \t]*\n", text.replace("\r\n", "\n").replace("\r", "\n").strip("\n"))
+    kept: list[str] = []
+    for block in blocks:
+        lines = block.split("\n")
+        marker = next((i for i, line in enumerate(lines[:3]) if "-->" in line), None)
+        if marker is None:
+            continue
+        left, right = lines[marker].split("-->", 1)
+        fields = right.split(None, 1)
+        start = _cue_time(left)
+        end = _cue_time(fields[0]) if fields else None
+        if start is None or end is None:
+            continue
+        end = (end - offset) / speed
+        if end <= 0:
+            continue
+        start = max(0.0, (start - offset) / speed)
+        trailer = f" {fields[1]}" if len(fields) > 1 else ""
+        timing = f"{_clock(start)} --> {_clock(end)}{trailer}"
+        kept.append("\n".join([str(len(kept) + 1), timing, *lines[marker + 1:]]))
+    return "\n\n".join(kept) + "\n\n" if kept else ""
+
+
+def shift_staged_srt(path: Path, offset: float, speed: float = 1.0) -> None:
+    """Rewrite a privately staged SRT in place (atomically) for a seeked or sped-up stream."""
+    path = Path(path)
+    try:
+        text = _read_regular(path, MAX_SUBTITLE_BYTES + 1).decode("utf-8")
+        shifted = shift_srt_text(text, offset, speed)
+        if shifted != text:
+            store.replace_bytes(path, shifted.encode("utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SubtitleEncodingError(f"Could not shift SRT captions: {exc}") from exc
+
+
 def stage_raw(source: Path, destination: Path) -> Path:
     """Stage non-SRT captions unchanged, with bounded regular-file reads."""
     destination = Path(destination)

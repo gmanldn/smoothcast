@@ -2081,6 +2081,7 @@ class Session:
 
     def _stage_subs(
         self, subs_file: pathlib.Path | None, *, receiver: bool = False,
+        offset: float = 0.0, speed: float = 1.0,
     ) -> pathlib.Path | None:
         """Stage owned caption bytes in the private cache, never user media.
 
@@ -2104,6 +2105,10 @@ class Session:
         try:
             if extension == ".srt":
                 subtitle_encoding.stage_srt(subs_file, staged)
+                if receiver and (offset > 0 or speed != 1.0):
+                    # #5560: assumes the receiver reads sidecar cues on the
+                    # stream timeline (UNVERIFIED on a real device).
+                    subtitle_encoding.shift_staged_srt(staged, offset, speed)
             else:
                 subtitle_encoding.stage_raw(subs_file, staged)
         except subtitle_encoding.SubtitleEncodingError as exc:
@@ -2370,7 +2375,7 @@ class Session:
         audio_map = f"0:a:{audio_track.index}" if audio_track is not None else "0:a:0?"
         staged = self._stage_subs(subs_file) if burn_subs and subs_file is not None else None
         receiver_subs = (
-            self._stage_subs(subs_file, receiver=True)
+            self._stage_subs(subs_file, receiver=True, offset=offset, speed=speed)
             if not burn_subs and subs_file is not None and subs_file.suffix.lower() == ".srt"
             else subs_file
         )
