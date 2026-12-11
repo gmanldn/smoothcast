@@ -170,6 +170,9 @@ class MediaKnowledge:
         with db_metrics.operation("knowledge_get", self._lock):
             now = self.clock()
             lookup_key, external_alias, ambiguous = key, key.startswith("["), False
+            direct = self._hot.get(key)
+            if direct is not None and 0 <= now - direct[1] < TTL and 0 <= now - direct[2] < HOT_TTL:
+                external_alias = False  # a warm exact entry never reopens SQLite for alias resolution
             if external_alias and self.path.is_file():
                 try:
                     with closing(self._read_connect()) as db:
