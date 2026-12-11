@@ -1,0 +1,91 @@
+"""Parametric EQ model (#6224): validation plus frequency response measured on real FFmpeg output."""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import parametric_eq as eq
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+RATE = 48000
+
+
+def test_flat_bypass_and_zero_gain_emit_no_filter():
+    assert eq.filter_args() == []
+    assert eq.filter_args("speech", bypass=True) == []
+    zero = [eq.band("peak", 1000, 0)] * 6
+    assert eq.filter_args("custom", zero) == []
+
+
+def test_invalid_input_is_clamped_or_flat():
+    assert eq.clamp("junk") == eq.clamp(None) == eq.PRESETS["flat"][1]
+    assert eq.clamp([eq.band()] * 3) == eq.PRESETS["flat"][1]  # fewer than six bands
+    wild = [{"type": "nope", "freq": 1e9, "gain": "x", "q": -4}, {"type": "peak", "freq": float("nan"),
+            "gain": 99, "q": 99}] + [eq.band()] * 4
+    for b in eq.clamp(wild):
+        assert b["type"] in eq.TYPES and eq.FREQ_MIN <= b["freq"] <= eq.FREQ_MAX
+        assert abs(b["gain"]) <= eq.GAIN_MAX_DB and eq.Q_MIN <= b["q"] <= eq.Q_MAX
+
+
+def test_presets_have_at_least_six_bands_and_each_type_builds_its_filter():
+    for _name, bands in eq.PRESETS.values():
+        assert eq.MIN_BANDS <= len(bands) <= eq.MAX_BANDS
+    custom = [eq.band("highpass", 100), eq.band("lowpass", 8000), eq.band("lowshelf", 150, 4),
+              eq.band("highshelf", 6000, -3), eq.band("peak", 1000, 6, 2), eq.band("peak", 3000, 0, 1, on=False)]
+    args = eq.filter_args("custom", custom)
+    assert args[0] == "volume=-6.0dB"
+    kinds = [a.split("=")[0] for a in args[1:]]
+    assert kinds == ["highpass", "lowpass", "lowshelf", "highshelf", "equalizer"]
+    assert eq.filter_args("custom", [dict(b, on=False) for b in custom]) == []
+
+
+def _gain_db(filters, freq):
+    """Measured steady-state gain of the chain at ``freq`` (output RMS over input RMS)."""
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+           f"sine=frequency={freq}:sample_rate={RATE}:duration=1.0", "-af", ",".join(filters or ["anull"]),
+           "-f", "s16le", "-ac", "1", "-"]
+    data = subprocess.run(cmd, capture_output=True, check=True).stdout
+    values = struct.unpack(f"<{len(data) // 2}h", data)[RATE // 2:]
+    rms = math.sqrt(sum(v * v for v in values) / len(values))
+    return 20 * math.log10(rms / (0.125 * 32768 / math.sqrt(2)))
+
+
+@needs_ffmpeg
+def test_bell_boost_peaks_at_its_centre_with_the_requested_gain():
+    bands = [eq.band("peak", 1000, 9, 2)] + [eq.band("peak", 1000, 0)] * 5
+    args = eq.filter_args("custom", bands)
+    # volume preamp (-9 dB) offsets the +9 dB boost: centre ends near 0 dB, far bins at -9.
+    centre, far = _gain_db(args, 1000), _gain_db(args, 100)
+    assert abs((centre - far) - 9.0) < 0.7
+    assert centre > _gain_db(args, 2000) + 3
+
+
+@needs_ffmpeg
+def test_shelves_and_filters_shape_the_response_on_the_right_side():
+    cases = {
+        "lowshelf": ([eq.band("lowshelf", 200, 8, 0.707)], 50, 4000, True),
+        "highshelf": ([eq.band("highshelf", 4000, -8, 0.707)], 12000, 200, False),
+    }
+    pad = [eq.band("peak", 1000, 0)] * 5
+    for kind, (band, probe, ref, boost) in cases.items():
+        args = eq.filter_args("custom", band + pad)
+        delta = _gain_db(args, probe) - _gain_db(args, ref)
+        assert (delta > 5) if boost else (delta < -5), kind
+    hp = eq.filter_args("custom", [eq.band("highpass", 1000, 0, 0.707)] + pad)
+    assert _gain_db(hp, 100) < _gain_db(hp, 8000) - 15
+    lp = eq.filter_args("custom", [eq.band("lowpass", 1000, 0, 0.707)] + pad)
+    assert _gain_db(lp, 8000) < _gain_db(lp, 100) - 15
+
+
+@needs_ffmpeg
+def test_speech_preset_lifts_presence_over_low_mud_and_headroom_keeps_peak_gain_near_unity():
+    args = eq.filter_args("speech")
+    assert _gain_db(args, 2500) > _gain_db(args, 250) + 3
+    assert max(_gain_db(args, f) for f in (200, 1000, 2500, 4500, 8000)) <= 1.0  # overlapping bells may add ~0.7 dB
