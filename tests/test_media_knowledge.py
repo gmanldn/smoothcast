@@ -45,9 +45,10 @@ def test_invalid_or_corrupt_database_is_a_cache_miss(tmp_path):
     cache = MediaKnowledge(path)
     key = identity_key(query=("episode", "example", 1, 2))
     assert cache.get(key) is None
+    # Positive corruption evidence sets the file aside and the cache rebuilds (#5758).
+    assert [p.read_bytes() for p in tmp_path.glob("*.corrupt-*")] == [b"not SQLite"]
     cache.put(key, 1200)
-    assert cache.get(key) is None
-    assert path.read_bytes() == b"not SQLite"
+    assert cache.get(key) == 1200
 
 
 def test_local_duration_wins_over_durable_catalogue_estimate(tmp_path):
@@ -387,3 +388,25 @@ def test_metadata_only_remake_blocks_bare_title_runtime_until_evidence_expires(t
     now[0] += TTL + 1
     cache.put(identity_key(query=original), 6000)
     assert fresh.title_duration(bare) == 6000
+
+
+def test_corrupt_knowledge_is_set_aside_but_busy_is_not(tmp_path):
+    import sqlite3
+    path = tmp_path / "metadata.sqlite3"
+    cache = MediaKnowledge(path)
+    key = identity_key(query=("film", "deadpool", 2016, 0))
+    cache.put(key, 6480)
+    holder = sqlite3.connect(path, timeout=0.1)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        cache.put(identity_key(query=("film", "heat", 1995, 0)), 100)
+    finally:
+        holder.rollback()
+        holder.close()
+    assert path.is_file() and not list(tmp_path.glob("*.corrupt-*"))
+    path.write_bytes(b"this is not a sqlite database" * 100)
+    fresh = MediaKnowledge(path)
+    assert fresh.get(key) is None
+    assert len(list(tmp_path.glob("*.corrupt-*"))) == 1
+    fresh.put(key, 6480)
+    assert fresh.get(key) == 6480
