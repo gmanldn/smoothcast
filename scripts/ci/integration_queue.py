@@ -49,6 +49,15 @@ _pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood
 _clear_since: list = [None]     # monotonic time the host last looked calm, or None
 MIN_FREE_DISK_MIB = 1024
 BUSY_POLL, IDLE_POLL_MAX = 5, 60
+# The one required check finishes about twenty seconds after publication. Checking
+# it once and handing the head to the next sweep made the poll interval a whole
+# pass (queue list, lease, PR view, fetch, prepare, audit), not BUSY_POLL: a median
+# of 47 s between a passed check and the merge (#5536). The service instead waits
+# here, bounded, and merges in the same pass. Every fence still runs after the wait.
+IDENTITY_WAIT = 90.0   # longest in-place wait for the exact-head verdict; then pending as before
+IDENTITY_POLL = 3.0
+MERGE_SETTLE_TRIES = 3  # GitHub computes mergeability shortly after the check passes
+MERGE_SETTLE_POLL = 2.0
 
 
 class Refused(RuntimeError):
@@ -530,7 +539,31 @@ def exact_merge_readback(base, candidate, current):
     return True
 
 
-def integrate(number, apply, holder=None):
+def await_identity(candidate, wait, while_waiting=None, *, clock=None, sleep=None):
+    """Exact-head identity verdict, observed for at most *wait* seconds.
+
+    Read-only: one hosted-run query per poll. *while_waiting* runs once, after a
+    first pending verdict, so advisory work uses time the check needs anyway.
+    """
+    verdict = hosted_identity_state(candidate)
+    if verdict != "pending" or wait <= 0:
+        return verdict
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    deadline = clock() + wait
+    if while_waiting is not None:
+        try:
+            while_waiting()
+        except Exception:  # noqa: BLE001 - advisory work never decides an integration
+            pass
+    while True:
+        verdict = hosted_identity_state(candidate)
+        remaining = deadline - clock()
+        if verdict != "pending" or remaining <= 0:
+            return verdict
+        sleep(min(IDENTITY_POLL, remaining))
+
+
+def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if apply:
         require_lease(holder)
     try:
@@ -578,7 +611,7 @@ def integrate(number, apply, holder=None):
         return False
     if visible_head != candidate:
         raise Refused("PR head changed before merge; preserve branch")
-    verdict = hosted_identity_state(candidate)
+    verdict = await_identity(candidate, wait, while_waiting)
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")
     if verdict != "pass":
@@ -589,6 +622,36 @@ def integrate(number, apply, holder=None):
     # No --auto or --admin: only this lane requests the immediate merge.
     # Pending mandatory checks retain this exact head for the next sweep.
     require_lease(holder)
+    settle = MERGE_SETTLE_TRIES if wait > 0 else 0
+    while True:
+        outcome = _merge_exact(number, base, candidate)
+        if outcome is not False or settle <= 0:
+            break
+        # Refused with no failed required check and develop unchanged: GitHub
+        # is usually still computing mergeability. Ask again briefly, under the
+        # same lease and exact-head guard, before giving the head a whole sweep.
+        settle -= 1
+        time.sleep(MERGE_SETTLE_POLL)
+        require_lease(holder)
+    if outcome is not None:
+        if outcome is False:
+            print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
+        return outcome
+    try:
+        integrated = exact_merge_readback(base, candidate, refresh())
+    except MutationUncertain:
+        raise
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
+    if not integrated:
+        raise MutationUncertain("merge outcome not yet confirmed; reobserve next sweep")
+    print(f"PR #{number}: integrated {candidate[:12]}", flush=True)
+    return True
+
+
+def _merge_exact(number, base, candidate):
+    """One exact-head merge request: None when accepted, True when a lost
+    acknowledgement is recovered, False when it must be asked again."""
     try:
         gh("pr", "merge", str(number), "--merge", "--match-head-commit", candidate)
     except (Refused, OSError, subprocess.SubprocessError) as exc:
@@ -612,18 +675,8 @@ def integrate(number, apply, holder=None):
             # ticket must still qualify independently against current develop.
             raise Refused("terminal required checks failed; repair or rerun: "
                           + ", ".join(failed[:5]))
-        print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return False
-    try:
-        integrated = exact_merge_readback(base, candidate, refresh())
-    except MutationUncertain:
-        raise
-    except (Refused, OSError, subprocess.SubprocessError) as exc:
-        raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
-    if not integrated:
-        raise MutationUncertain("merge outcome not yet confirmed; reobserve next sweep")
-    print(f"PR #{number}: integrated {candidate[:12]}", flush=True)
-    return True
+    return None
 
 
 def _host_pressure(meminfo="/proc/meminfo", load=None) -> str:
@@ -777,10 +830,12 @@ def exclusive():
         yield  # OS releases lock on exit, including process crash.
 
 
-def integrate_with_retry(number, apply, holder=None):
+def integrate_with_retry(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     """Retry only a confirmed base advance; never retry uncertain head or lease."""
     for attempt in range(3):
         try:
+            if wait > 0:
+                return integrate(number, apply, holder, wait=wait, while_waiting=while_waiting)
             return integrate(number, apply, holder)
         except StaleBase:
             if not apply or attempt == 2 or pressure():
@@ -866,7 +921,7 @@ def preflight_waiting(numbers):
             print(f"PR #{number}: lookahead {base[:12]}/{head[:12]}: {result}; advisory only", flush=True)
 
 
-def sweep(apply, limit, holder=None, rows=None):
+def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
     rows = queued_numbers() if rows is None else rows
     memo = conflicts_load()
     if any(key not in {str(n) for n in rows} for key in memo):
@@ -881,7 +936,13 @@ def sweep(apply, limit, holder=None, rows=None):
             print(f"standing down between tickets: {reason}", flush=True)
             return bool(rows)
         try:
-            pending = not integrate_with_retry(number, apply, holder)
+            if apply and wait > 0:
+                later = rows[index + 1:]
+                pending = not integrate_with_retry(
+                    number, apply, holder, wait=wait,
+                    while_waiting=lambda later=later: preflight_waiting(later))
+            else:
+                pending = not integrate_with_retry(number, apply, holder)
         except (LeaseLost, RuntimeReload):
             raise  # stop publishing after losing ownership or observing new helper code
         except MutationUncertain as exc:
@@ -998,7 +1059,9 @@ def main():
                         if rows and args.apply:
                             # integrate() already fences ownership before work and
                             # before every mutation. No redundant outer renewal.
-                            worked = sweep(True, args.limit, holder, rows=rows)
+                            # Only the long-running service waits in place (#5536).
+                            worked = sweep(True, args.limit, holder, rows=rows,
+                                           wait=IDENTITY_WAIT if args.watch else 0.0)
                             advertised = True
                         else:
                             worked = sweep(args.apply, args.limit, holder, rows=rows)
