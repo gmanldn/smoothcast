@@ -107,7 +107,7 @@ JS = r"""(function(){
       if(d.can_start&&h?.action==="check")btn.dataset.updateAction="check";
       else delete btn.dataset.updateAction;
       const label=pending?"Checking updates…":runtimeStale?"Restart needed":warning?"Update status":"Up to date";
-      detail=warning?detail:"Up to date";
+      detail=pending?"Checking the current update status.":warning?detail:"Up to date";
       // A current runner message must not contradict a real runtime warning.
       btn.title=detail;
       name(label,detail);
