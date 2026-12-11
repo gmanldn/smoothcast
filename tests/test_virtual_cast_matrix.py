@@ -332,6 +332,111 @@ def test_native_cast_recovers_after_stale_media_session_event():
         assert [call for call in observed if call not in READ_ONLY] == expected_changes
 
 
+def test_native_cast_recovers_after_delayed_prior_content_status():
+    with FakeCastReceiver(profile="chromecast-with-google-tv", advertise=False) as receiver:
+        with receiver._lock:
+            receiver._media_session_id = 2
+        observer_cast = pychromecast.get_chromecast_from_host(
+            (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "Observer"),
+            tries=1, retry_wait=.1, timeout=1,
+        )
+
+        def discover(*, callback, **_kwargs):
+            callback(observer_cast)
+            return SimpleNamespace(stop_discovery=lambda: None)
+
+        backend = PyChromecastBackend(discover=discover)
+        updates = []
+        unsubscribe = None
+        external_cast = None
+        current_url = "http://127.0.0.1/current-generation-synthetic.mp4"
+        prior_url = "http://127.0.0.1/prior-generation-synthetic.mp4"
+        try:
+            assert [device.name for device in backend.scan(timeout=0)] == ["Observer"]
+            observer_cast.wait(timeout=2)
+            unsubscribe = backend.subscribe("Observer", updates.append)
+            assert unsubscribe is not None
+
+            external_cast = pychromecast.get_chromecast_from_host(
+                (receiver.host, receiver.port, uuid.uuid4(), receiver.profile, "External"),
+                tries=1, retry_wait=.1, timeout=1,
+            )
+            external_cast.wait(timeout=2)
+            external_cast.start_app("CC1AD845")
+            external_cast.media_controller.play_media(
+                current_url, "video/mp4", title="Current generation synthetic media",
+            )
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 2
+                and status.get("content_id") == current_url
+                and status.get("player_state") == "PLAYING"
+                for status in updates
+            )), updates
+            with receiver._lock:
+                receiver._current_time = 52.0
+
+            # A delayed event from the prior session arrives after current content.
+            before = len(updates)
+            receiver.emit_media_status({
+                "currentTime": 19.0,
+                "media": {
+                    "contentId": prior_url,
+                    "contentType": "video/mp4",
+                    "duration": 180.0,
+                    "streamType": "BUFFERED",
+                },
+                "mediaSessionId": 1,
+                "playerState": "PLAYING",
+                "supportedMediaCommands": 15,
+                "volume": {"level": 0.5, "muted": False},
+            })
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 1
+                and status.get("content_id") == prior_url
+                and status.get("current_time") == 19.0
+                for status in updates[before:]
+            )), updates[before:]
+            stale = backend.info("Observer") or {}
+            assert stale.get("media_session_id") == 1
+            assert stale.get("content_id") == prior_url
+
+            # Refresh reads the fake's current session, not the delayed event.
+            before = len(updates)
+            backend._refresh_status(str(observer_cast.uuid))
+            assert wait_for(lambda: any(
+                status.get("media_session_id") == 2
+                and status.get("content_id") == current_url
+                and status.get("current_time") == 52.0
+                and status.get("player_state") == "PLAYING"
+                for status in updates[before:]
+            )), updates[before:]
+            current = backend.info("Observer") or {}
+            assert current.get("media_session_id") == 2
+            assert current.get("content_id") == current_url
+            assert current.get("current_time") == 52.0
+            assert current.get("player_state") == "PLAYING"
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+            backend.close()
+            if external_cast is not None:
+                external_cast.disconnect(timeout=1)
+
+        assert wait_for(lambda: not receiver._clients), "sender still connected"
+        with receiver._lock:
+            calls = list(receiver.calls)
+            assert receiver._media_session_id == 2
+            assert receiver._content_id == current_url
+            assert receiver._current_time == 52.0
+            assert receiver._media_state == "PLAYING"
+        observed = [(namespace, data.get("type")) for namespace, data in calls]
+        expected_changes = [
+            (NS_RECEIVER, "LAUNCH"),
+            (NS_MEDIA, "LOAD"),
+        ]
+        assert [call for call in observed if call not in READ_ONLY] == expected_changes
+
+
 def test_native_cast_observes_seek_capability_change_and_recovers():
     with FakeCastReceiver(profile="chromecast-with-google-tv", advertise=False) as receiver:
         cast = pychromecast.get_chromecast_from_host(
