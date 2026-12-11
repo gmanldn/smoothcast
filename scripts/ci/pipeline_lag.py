@@ -323,7 +323,7 @@ def gather(root: Path = ROOT, now: float | None = None, run: Callable[[list[str]
             gh = None
     if gh is None:
         gh = gh_facts(run or _run)
-        if cache and run is None and not gh["unavailable"]:
+        if cache and run is None and not (set(gh["unavailable"]) - {"queue pagination bound"}):
             try:
                 cache.write_text(json.dumps({"at": now, "gh": gh}), encoding="utf-8")
             except OSError:
