@@ -21,9 +21,9 @@ env:
   SMOOTHCAST_TEST_CONTEXT: '1'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
-# Preserve a running full qualification; superseded pending builds remain unqualified.
+# One running regression workflow per ref; later full and manual runs queue here.
 concurrency:
-  group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && format('-qualify-{0}', github.run_id) || '' }}
+  group: smoothcast-develop-regression-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
