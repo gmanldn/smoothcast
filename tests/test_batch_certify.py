@@ -835,3 +835,91 @@ def test_hosted_case_receipt_requires_complete_independent_collection_and_digest
     raw = b'{"version":1,"version":1}'
     assert rc.read_hosted_case_receipt(
         raw, receipt_sha256=hashlib.sha256(raw).hexdigest(), expected_cases={node}) is None
+
+
+# ---- forward-only certified pointer (#5616) ----------------------------------------------
+H = [f"{i:040x}" for i in range(1, 9)]          # first-parent history, oldest first
+
+
+def _led(**verdicts):
+    return {H[int(k[1:])]: {"verdict": v} for k, v in verdicts.items()}
+
+
+def test_pointer_advances_to_the_tip_when_everything_after_it_is_certified_or_unrecorded():
+    d = bc.pointer_decision(_led(c3="certified", c5="certified"), H, H[1])
+    assert (d.target, d.advance, d.blocked_by) == (H[-1], 6, None)
+    assert d.unrecorded == 4          # commits with no entry owe nothing and are counted
+
+
+def test_pointer_never_moves_backward_or_sideways():
+    assert bc.pointer_decision({}, H, H[-1]).target is None
+    assert bc.pointer_decision({}, H, H[-1]).reason == "up to date"
+    assert bc.pointer_decision({}, H, "f" * 40).target is None      # not on first-parent history
+    assert bc.pointer_decision({}, H, None).target is None          # nothing to seed from
+    assert bc.pointer_decision({}, H, H[3]).target == H[-1]
+    assert H.index(bc.pointer_decision({}, H, H[3]).target) > 3
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("verdict", ["deferred", "suspect", "unverified", "failed", "blocked-by-abc"])
+def test_pointer_stops_before_any_commit_that_is_not_certified(verdict):
+    d = bc.pointer_decision(_led(c4=verdict), H, H[1])
+    assert d.target == H[3] and d.blocked_by == H[4]            # stops just before the block
+    assert bc.pointer_decision(_led(c2=verdict), H, H[1]).target is None   # block is the next commit
+    assert bc.pointer_decision(_led(c2=verdict), H, H[1]).blocked_by == H[2]
+
+
+def test_pointer_ignores_blockers_at_or_before_the_pointer_and_discharged_deferrals():
+    assert bc.pointer_decision(_led(c0="deferred", c1="suspect"), H, H[1]).target == H[-1]
+    assert bc.pointer_decision(_led(c4="certified"), H, H[1]).target == H[-1]   # drained = certified
+
+
+def test_pointer_decision_is_idempotent():
+    ledger = _led(c5="deferred")
+    first = bc.pointer_decision(ledger, H, H[1])
+    again = bc.pointer_decision(ledger, H, first.target)
+    assert again.target is None and again.blocked_by == H[5] and first.target == H[4]
+    assert bc.pointer_decision(ledger, H, H[1]) == first
+
+
+def test_pointer_dry_run_prints_the_target_and_never_pushes():
+    pushed, out = [], []
+    rc_ = bc.run_pointer({}, H, H[1], None, {}, push=False, pusher=pushed.append, now=0, out=out.append)
+    assert rc_ == 0 and pushed == []
+    assert any(H[-1] in line and "would publish" in line for line in out)
+    assert any("dry run" in line for line in out)
+
+
+def test_pointer_push_requires_the_flag_and_publishes_only_the_decided_target():
+    pushed = []
+    bc.run_pointer(_led(c6="deferred"), H, H[1], None, {}, push=True, pusher=pushed.append, now=0, out=lambda _l: None)
+    assert pushed == [H[5]]
+    pushed.clear()
+    bc.run_pointer(_led(c2="deferred"), H, H[1], None, {}, push=True, pusher=pushed.append, now=0, out=lambda _l: None)
+    assert pushed == []                                   # blocked: nothing is pushed
+
+
+def test_pointer_lag_counts_commits_and_hours_and_handles_missing_pointer():
+    times = {sha: 1_000_000.0 + i * 3600 for i, sha in enumerate(H)}
+    lag = bc.pointer_lag(H, H[2], times, now=1_000_000.0 + 10 * 3600)
+    assert lag["commits"] == 5
+    assert lag["gap_h"] == pytest.approx(5.0) and lag["age_h"] == pytest.approx(8.0)
+    assert bc.pointer_lag(H, None, times, 0) is None and bc.pointer_lag(H, "e" * 40, times, 0) is None
+    assert "5 commit(s) behind" in bc.pointer_lag_line(lag)
+    assert "not published" in bc.pointer_lag_line(None)
+
+
+def test_pointer_sees_ledger_entries_keyed_by_the_pr_commits_a_merge_brought_in():
+    # develop: H0 <- M1 (merges side S1) <- M2; the ledger is keyed by S1, not M1.
+    side = "5" * 40
+    history = [H[0], H[1], H[2]]
+    parents = {H[0]: [], side: [H[0]], H[1]: [H[0], side], H[2]: [H[1]]}
+    owned = bc.introduced_map(history, parents)
+    assert owned == {H[1]: [side], H[2]: []}
+    d = bc.pointer_decision({side: {"verdict": "deferred"}}, history, H[0], owned)
+    assert d.target is None and d.blocked_by == side and "in " + H[1][:12] in d.reason
+    ok = bc.pointer_decision({side: {"verdict": "certified"}}, history, H[0], owned)
+    assert ok.target == H[2]
+    assert bc.pointer_decision({side: {"verdict": "deferred"}}, history, H[0]).target == H[2]  # map is required

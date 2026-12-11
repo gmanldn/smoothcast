@@ -3,6 +3,7 @@
 
     python3 scripts/ci/batch_certify.py run --base REF [--tip REF] [--shards N]
     python3 scripts/ci/batch_certify.py status SHA
+    python3 scripts/ci/batch_certify.py certified-pointer [--bootstrap SHA] [--push]   # dry run unless --push
 
 Takes the commits merged since ``--base``, unions every test their changes can
 reach (impact_select, full depth, fail-closed), drops tests whose (test blob +
@@ -640,6 +641,141 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     return out
 
 
+POINTER_REF = "refs/heads/certified"
+POINTER_WINDOW = 3000   # first-parent commits scanned; a base older than this is refused
+
+
+@dataclass(frozen=True)
+class PointerDecision:
+    """Outcome of ``pointer_decision``: a target SHA to publish, or why not."""
+    target: str | None
+    reason: str
+    blocked_by: str | None = None
+    advance: int = 0          # commits the pointer would move forward
+    unrecorded: int = 0       # commits in the advance with no ledger entry (nothing owed)
+
+
+def introduced_map(history: list[str], parents: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Pure: for each first-parent commit, the side-branch commits its merge brought in.
+
+    The ledger is keyed by the PR branch commits a ship ran on, which sit behind the
+    merge commit on develop's first-parent line. Walking oldest first, a merge owns every
+    ancestor not already owned by an earlier first-parent commit.
+    """
+    seen: set[str] = set()
+
+    def closure(start: str) -> list[str]:
+        out, stack = [], [start]
+        while stack:
+            sha = stack.pop()
+            if sha in seen:
+                continue
+            seen.add(sha)
+            out.append(sha)
+            stack.extend(parents.get(sha, ()))
+        return out
+    owned: dict[str, list[str]] = {}
+    for index, sha in enumerate(history):
+        got = closure(sha)
+        if index:
+            owned[sha] = [c for c in got if c != sha]
+    return owned
+
+
+def pointer_decision(ledger: dict, history: list[str], base: str | None,
+                     introduced: dict[str, list[str]] | None = None) -> PointerDecision:
+    """Pure: the newest develop commit every commit up to which is certified or owes nothing.
+
+    *history* is develop's first-parent list oldest first; *base* is the published
+    pointer (or an explicit bootstrap). The result is strictly after *base*, never
+    older, and stops before the first commit whose ledger verdict is anything but
+    ``certified`` (deferred, suspect, failed, blocked-by-*, unverified): a deferral
+    is only discharged once reconcile has turned its entry ``certified``. A commit with
+    no entry at all owes nothing (ship ran its checks and recorded no deferral).
+    """
+    if not base:
+        return PointerDecision(None, "no pointer published; seed one with --bootstrap SHA")
+    if base not in history:
+        return PointerDecision(None, "pointer is not on develop's first-parent history; refusing")
+    target, unrecorded, moved = None, 0, 0
+    for index in range(history.index(base) + 1, len(history)):
+        sha = history[index]
+        keys = [sha, *(introduced or {}).get(sha, ())]
+        found = [(k, ledger[k]) for k in keys if k in ledger]
+        bad = next(((k, e.get("verdict")) for k, e in found
+                    if not isinstance(e, dict) or e.get("verdict") != "certified"), None)
+        if bad is not None:
+            note = f"{bad[0][:12]} ({bad[1]}) in {sha[:12]}" if bad[0] != sha else f"{sha[:12]} ({bad[1]})"
+            if target is None:
+                return PointerDecision(None, f"blocked by {note}", bad[0])
+            return PointerDecision(target, f"advance {moved}; next blocked by {note}", bad[0], moved, unrecorded)
+        moved += 1
+        unrecorded += not found
+        target = sha
+    if target is None:
+        return PointerDecision(None, "up to date")
+    return PointerDecision(target, f"advance {moved}; reaches develop tip", None, moved, unrecorded)
+
+
+def pointer_lag(history: list[str], pointer: str | None, times: dict[str, float], now: float) -> dict | None:
+    """Pure: commits the pointer trails develop by, its age, and the tip-to-pointer gap in hours."""
+    if not pointer or pointer not in history or not history:
+        return None
+    behind = len(history) - 1 - history.index(pointer)
+    stamp, tip_stamp = times.get(pointer), times.get(history[-1])
+    return {"commits": behind,
+            "age_h": None if stamp is None else max(0.0, now - stamp) / 3600,
+            "gap_h": None if stamp is None or tip_stamp is None else max(0.0, tip_stamp - stamp) / 3600}
+
+
+def pointer_lag_line(lag: dict | None) -> str:
+    if lag is None:
+        return "certified pointer: not published (installs would stay on their current build)"
+    age = "?" if lag["age_h"] is None else f"{lag['age_h']:.1f}h"
+    gap = "?" if lag["gap_h"] is None else f"{lag['gap_h']:.1f}h"
+    return f"certified pointer: {lag['commits']} commit(s) behind develop, pointer {age} old, {gap} behind the tip"
+
+
+def run_pointer(ledger: dict, history: list[str], remote_pointer: str | None, bootstrap: str | None,
+                times: dict[str, float], *, push: bool, pusher: Callable[[str], None],
+                now: float, out: Callable[[str], None] = print,
+                introduced: dict[str, list[str]] | None = None) -> int:
+    """Decide, print, and publish only when *push* is set. Dry run (default) never writes."""
+    base = remote_pointer or bootstrap
+    decision = pointer_decision(ledger, history, base, introduced)
+    out(pointer_lag_line(pointer_lag(history, remote_pointer, times, now)))
+    if decision.target is None:
+        out(f"no advance: {decision.reason}")
+        return 0 if decision.blocked_by or decision.reason == "up to date" else 1
+    suffix = f", {decision.unrecorded} without a ledger entry" if decision.unrecorded else ""
+    out(f"{'publish' if push else 'would publish'} {POINTER_REF} -> {decision.target} ({decision.reason}{suffix})")
+    if push:
+        pusher(decision.target)
+    else:
+        out("dry run: nothing written; pass --push to publish")
+    return 0
+
+
+def _pointer_cli(args) -> int:
+    remote = _git("ls-remote", args.remote, POINTER_REF).split()
+    pointer = remote[0] if remote else None
+    history = _git("rev-list", "--first-parent", "--reverse", f"--max-count={POINTER_WINDOW}",
+                   args.develop).split()
+    stamps = dict(line.split() for line in _git("log", "--first-parent", f"--max-count={POINTER_WINDOW}",
+                                                "--format=%H %ct", args.develop).splitlines())
+
+    parents: dict[str, list[str]] = {}
+    for line in _git("rev-list", "--parents", args.develop).splitlines():
+        sha, *rest = line.split()
+        parents[sha] = rest
+
+    def pusher(sha: str) -> None:   # fast-forward only: git refuses a non-fast-forward ref update
+        subprocess.run(["git", "push", args.remote, f"{sha}:{POINTER_REF}"], cwd=ROOT, check=True, timeout=120)
+    return run_pointer(_load(ledger_path()), history, pointer, args.bootstrap,
+                       {k: float(v) for k, v in stamps.items()}, push=args.push, pusher=pusher, now=time.time(),
+                       introduced=introduced_map(history, parents))
+
+
 def _git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=120, check=True).stdout
 
@@ -693,6 +829,12 @@ def main(argv: list[str] | None = None) -> int:
     hosted.add_argument("--runs", type=int, default=HOSTED_RUNS, help="newest completed runs per workflow")
     hosted.add_argument("--repo", default="gmanldn/smoothcast")
     hosted.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
+    ptr = sub.add_parser("certified-pointer",
+                         help="compute (dry run by default) the forward-only certified develop pointer")
+    ptr.add_argument("--develop", default="origin/develop")
+    ptr.add_argument("--remote", default="origin")
+    ptr.add_argument("--bootstrap", help="seed SHA when no pointer is published yet")
+    ptr.add_argument("--push", action="store_true", help="publish refs/heads/certified (explicit; never timed)")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
@@ -705,6 +847,8 @@ def main(argv: list[str] | None = None) -> int:
         entry = records[matches[0]]
         print(json.dumps({"sha": matches[0], **entry}))
         return 0 if entry["verdict"] == "certified" else 1
+    if args.cmd == "certified-pointer":
+        return _pointer_cli(args)
     if args.cmd == "consume":
         return _consume_cli(args)
     if args.cmd == "reconcile-hosted":
