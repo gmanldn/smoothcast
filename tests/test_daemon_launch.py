@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import core_process
 import daemon_launch as dl
 
 
@@ -173,9 +174,10 @@ def test_start_oserror_is_a_clear_failure(endpoint, tmp_path):
     assert "no exec" in out.getvalue()
 
 
-def test_lost_start_race_attaches_to_the_winner(endpoint, tmp_path):
+def test_lost_start_race_attaches_to_the_winner(endpoint, tmp_path, monkeypatch):
     dl.write_endpoint("http://127.0.0.1:50001/", None, path=endpoint)
     out, opened = io.StringIO(), []
+    monkeypatch.setattr(dl.core_process, "is_core_process", lambda pid: pid == os.getpid())
     code = dl.start(["x"], cwd=Path("."), env={}, out=out, timeout=0.3,
                     opener=lambda u: opened.append(u) or True,
                     popen=lambda *a, **k: (FakeProc(pid=os.getpid() + 7, code=dl.ALREADY_RUNNING),
@@ -306,3 +308,48 @@ def test_verifier_timeout_and_non_lan_targets_fail_closed(monkeypatch):
     assert calls == []
     assert dl.verified_entry_url("http://192.168.1.5:8080/", "build")[0] is None
     assert len(calls) == 1
+
+
+# ---- #5567: an endpoint is announced only for a verified SmoothCast daemon -------------------
+
+def test_attach_never_announces_an_endpoint_naming_an_unrelated_live_pid(endpoint):
+    """A killed daemon's leftover endpoint (recycled pid) must not be shown as the web UI."""
+    dl.write_endpoint("http://127.0.0.1:50002/", None, path=endpoint)   # pid == this pytest process
+    out, opened = io.StringIO(), []
+    code = dl.attach(out=out, timeout=0.2, opener=lambda u: opened.append(u) or True)
+    assert code == dl.ALREADY_RUNNING and opened == []
+    assert "50002" not in out.getvalue()
+
+
+def test_attach_still_follows_a_verified_daemon(endpoint):
+    dl.write_endpoint("http://127.0.0.1:50003/", None, path=endpoint)
+    out, opened = io.StringIO(), []
+    assert dl.attach(out=out, timeout=0.2, opener=lambda u: opened.append(u) or True,
+                     verify=lambda pid: pid == os.getpid()) == 0
+    assert opened == ["http://127.0.0.1:50003/"]
+
+
+def test_held_core_lock_with_previous_daemons_stale_endpoint_prints_no_old_url(endpoint):
+    """The core lock is held by a new daemon that has not published yet; the old URL stays unseen."""
+    dl.write_endpoint("http://127.0.0.1:50004/", None, path=endpoint)
+    out = io.StringIO()
+    code = dl.main([], running=lambda: True, attach_daemon=lambda **k: dl.attach(out=out, timeout=0.2, **k),
+                   queue=lambda m: None)
+    assert code == dl.ALREADY_RUNNING and "50004" not in out.getvalue()
+
+
+@pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(), reason="Linux /proc check")
+def test_is_core_process_checks_the_command_line(tmp_path):
+    assert core_process.is_core_process(1, cmdline=lambda p: ["py", "/x/src/sc_core_daemon.py"])
+    assert core_process.is_core_process(1, cmdline=lambda p: ["/usr/bin/smoothcast", "--core"])
+    assert not core_process.is_core_process(1, cmdline=lambda p: ["python3", "-m", "pytest"])
+    assert not core_process.is_core_process(os.getpid())          # a live, same-user, non-daemon process
+
+
+def test_is_core_process_without_proc_falls_back_to_the_liveness_the_caller_already_proved(tmp_path):
+    assert core_process.is_core_process(os.getpid(), proc_root=tmp_path / "no-proc") is True
+
+
+def test_is_core_process_for_a_gone_pid_with_proc_present(tmp_path):
+    (tmp_path / "proc").mkdir()
+    assert core_process.is_core_process(4242, proc_root=tmp_path / "proc") is False

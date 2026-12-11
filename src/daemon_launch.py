@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TextIO
 
+import core_process
 import daemon_spawn
 import ipc_platform
 import owner_arbitration
@@ -242,22 +243,35 @@ def announce(endpoint: Mapping[str, object], *, out: TextIO | None = None,
 def wait_endpoint(*, timeout: float, sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic,
                   alive: Callable[[], bool] = lambda: True,
-                  expect_pid: int | None = None) -> dict | None:
+                  expect_pid: int | None = None,
+                  verify: Callable[[int], bool] | None = None) -> dict | None:
+    """The live endpoint; ``verify(pid)`` additionally vets an endpoint we did not spawn (#5567)."""
+    def current() -> dict | None:
+        found = read_endpoint()
+        if found is not None and verify is not None and not verify(found["pid"]):
+            return None
+        return found
+
     deadline = clock() + timeout
     while True:
-        found = read_endpoint()
+        found = current()
         if found is not None and (expect_pid is None or found["pid"] == expect_pid):
             return found
         if clock() >= deadline or not alive():
-            return read_endpoint() if expect_pid is None else None
+            return current() if expect_pid is None else None
         sleep(0.1)
 
 
 def attach(*, quiet: bool = False, out: TextIO | None = None,
            opener: Callable[[str], bool] | None = None,
-           timeout: float = ATTACH_TIMEOUT_S) -> int:
-    """A daemon is already running: show where it is. Non-zero only when it cannot be found."""
-    endpoint = wait_endpoint(timeout=timeout)
+           timeout: float = ATTACH_TIMEOUT_S,
+           verify: Callable[[int], bool] | None = None) -> int:
+    """A daemon is already running: show where it is. Non-zero only when it cannot be found.
+
+    The endpoint is announced only when its pid is verified as a SmoothCast daemon: a
+    killed daemon's leftover endpoint (its pid possibly recycled) is never shown (#5567).
+    """
+    endpoint = wait_endpoint(timeout=timeout, verify=verify or core_process.is_core_process)
     if endpoint is None:
         print("SmoothCast is already running but is not serving the web UI. "
               f"See {log_path()}; stop that process and retry.", file=out or sys.stderr, flush=True)

@@ -2346,6 +2346,7 @@ def _verified_daemon_pid(pid: int, *, read_endpoint=None, cmdline=None) -> bool:
     recycled pid or a forged endpoint file fail closed. Off Linux the endpoint alone
     decides (UNVERIFIED: no Windows/macOS host).
     """
+    import core_process
     import daemon_launch
     try:
         endpoint = (read_endpoint or daemon_launch.read_endpoint)()
@@ -2353,20 +2354,7 @@ def _verified_daemon_pid(pid: int, *, read_endpoint=None, cmdline=None) -> bool:
         return False
     if not endpoint or endpoint.get("pid") != pid:
         return False
-    if cmdline is None:
-        proc = Path("/proc") / str(pid)
-        if not proc.is_dir():
-            return not Path("/proc").is_dir()
-        try:
-            if proc.stat().st_uid != os.getuid():
-                return False
-            argv = [part.decode("utf-8", "replace")
-                    for part in (proc / "cmdline").read_bytes().split(b"\0") if part]
-        except OSError:
-            return False
-    else:
-        argv = cmdline(pid)
-    return any(Path(part.replace("\\", "/")).name == "sc_core_daemon.py" for part in argv[1:3])
+    return core_process.is_core_process(pid, cmdline=cmdline)
 
 
 def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_check=None) -> bool:
