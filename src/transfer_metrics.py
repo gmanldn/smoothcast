@@ -34,6 +34,10 @@ def summarise(run: dict) -> dict:
     b = float(run.get("bytes") or 0)
     link = run.get("link_bps")
     latency = list(run.get("operation_ms", run.get("chunk_ms", [])) or [])
+    # A run that measured no operation latencies must stay unknown, never 0 ms:
+    # a zero percentile would let gate_coverage report a measured p95 and pass a
+    # real latency bound vacuously (contract in absolute_gate/gate_coverage).
+    samples = [x for x in latency if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)]
     fds_before, fds_after = run.get("fds_before"), run.get("fds_after")
     leaked_fds = (int(fds_after) - int(fds_before)
                   if isinstance(fds_before, int) and isinstance(fds_after, int) else None)
@@ -44,7 +48,7 @@ def summarise(run: dict) -> dict:
     retransmitted = run.get("retransmitted")
     return {"mib_s": round(b / MIB / el, 3), "link_fraction": round(b / el * 8 / link, 3) if link else None,
             "ttfb_s": run.get("ttfb_s"), "playable_s": run.get("playable_s"),
-            "operation_ms": {f"p{p}": percentile(latency, p) for p in (50, 95, 99)},
+            "operation_ms": {f"p{p}": percentile(samples, p) for p in (50, 95, 99)} if samples else None,
             "fairness": round(fairness, 3) if fairness is not None else None,
             "corrupt_bytes": int(corrupt) if isinstance(corrupt, (int, float)) else None,
             "retransmitted": int(retransmitted) if isinstance(retransmitted, (int, float)) else None,

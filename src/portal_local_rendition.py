@@ -67,6 +67,11 @@ def rendition_key(content_sha256: str, kind: str, *, route=None) -> str:
     return hashlib.sha256(f"{profile}:{kind}:{content_sha256}".encode("ascii")).hexdigest()
 
 
+def profile_mode(route=None) -> str:
+    """How :func:`command` produces this profile: the default one always re-encodes."""
+    return "transcode" if route is None else route.mode
+
+
 def command(ffmpeg: str, source: Path, target: Path, kind: str, max_bytes: int, *, route=None) -> list[str]:
     """A complete, ordinary MP4/M4A with fast-start, never an unseekable pipe."""
     if kind not in {"audio", "video"} or type(max_bytes) is not int or not 0 < max_bytes <= MAX_BYTES:

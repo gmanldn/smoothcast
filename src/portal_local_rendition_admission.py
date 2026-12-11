@@ -20,6 +20,15 @@ import portal_local_tracks
 from portal_local_rendition_cache import RenditionCache
 
 
+class Leased(tuple):
+    """``(path, output generation)`` plus how that exact output was produced (#5153)."""
+
+    def __new__(cls, hit, mode):
+        self = super().__new__(cls, hit)
+        self.mode = mode
+        return self
+
+
 class RenditionAdmission:
     """One full-file verification at a time, with bounded generation receipts."""
 
@@ -200,7 +209,8 @@ class RenditionAdmission:
             return
         options = {"route": route} if route is not None else {}
         with self._cache.lease(key[0], generation, digest, kind, **options) as hit:
-            yield hit
+            # Same route as the held output, so the mode can never describe another one.
+            yield hit if hit is None else Leased(hit, worker.profile_mode(route))
 
     def close(self):
         with self._lock:

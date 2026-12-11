@@ -307,9 +307,11 @@ def test_local_library_queue_add_preserves_receiver_and_reports_real_acceptance(
 
     host._enqueue = enqueue
     before = list(host.queue)
-    for _ in range(2):
+    for attempt in range(2):
         if accept:
-            assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Added to the queue."
+            # A repeat is still idempotent, and now says so truthfully (#4459).
+            assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == (
+                "Already in Up Next." if attempt else "Added to the queue.")
         else:
             with pytest.raises(portal.PortalRequestError) as error:
                 host._portal_queue_action("queue_add_key", {"key": "opaque"})
@@ -346,8 +348,9 @@ def test_queue_add_key_is_revision_fenced_for_http_clients():
     assert host.queue == before + [path]
 
     # In-process callers (GTK Find, CLI helpers) send no revision and own the
-    # live queue they already hold, so their behaviour is unchanged.
-    assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Added to the queue."
+    # live queue they already hold: no fence, and a repeat is named (#4459).
+    assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Already in Up Next."
+    assert host.queue == before + [path]
 
 
 def test_queue_only_contribution_preserves_active_source_time_and_track_choices(tmp_path):

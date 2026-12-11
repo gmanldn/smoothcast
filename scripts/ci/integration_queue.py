@@ -35,7 +35,7 @@ LEASE_TTL = 120          # seconds a silent holder keeps the lease
 LEASE_REUSE_MARGIN = 90  # two 45-second remote command budgets; includes clock-skew margin
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_AVAILABLE_MIB = 768  # below this free memory the sweep is skipped, not started
-MAX_LOAD_PER_CPU = 1.5
+MAX_LOAD_PER_CPU = 3.0  # #5535: 1.5 stood the queue down whenever a few agents ran tests
 # The queue only moves git objects and calls gh, so a busy or memory-tight host must not starve
 # it forever (a host at load 40 never merged anything). After this many seconds of CPU *or*
 # memory stand-down the gate opens and stays open until the queue is empty, so a backlog drains

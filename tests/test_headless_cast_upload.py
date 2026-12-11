@@ -83,7 +83,8 @@ def test_a_changed_casting_target_is_refused_and_nothing_is_cast(served):
     assert served.port_fake.loaded == [] and path not in served.host.queue
 
 
-def test_an_early_cast_is_declined_so_the_finished_file_is_cast_instead(served):
+def test_an_early_cast_is_declined_on_a_port_that_cannot_follow_a_growing_file(served):
+    # DLNA and unknown ports: nothing proves they can play a file that is still arriving.
     path, payload = upload(served, early=True)
     with pytest.raises(PortalRequestError) as declined:
         served.server.dispatch("cast_upload", payload)
@@ -92,6 +93,105 @@ def test_an_early_cast_is_declined_so_the_finished_file_is_cast_instead(served):
     payload["early"] = False
     assert served.server.dispatch("cast_upload", payload) == portal_cast_upload.ACCEPTED_MESSAGE
     assert served.port_fake.loaded[-1] == path
+
+
+def test_the_cast_port_follows_growing_files_and_the_dlna_port_does_not():
+    import cast_receiver_port
+    import dlna_receiver_port
+
+    assert cast_receiver_port.CastReceiverPort.GROWING_INPUTS is True
+    assert not getattr(dlna_receiver_port.DlnaReceiverPort, "GROWING_INPUTS", False)
+
+
+def test_an_arriving_upload_starts_early_once_and_its_completion_is_not_a_second_load(served):
+    served.port_fake.GROWING_INPUTS = True
+    path, payload = upload(served, early=True)
+    assert served.server.dispatch("cast_upload", payload) == portal_cast_upload.ACCEPTED_MESSAGE
+    assert served.port_fake.loaded == [path] and served.host.now_playing == path
+    payload["early"] = False  # the transfer finished while it plays
+    assert served.server.dispatch("cast_upload", payload) == portal_cast_upload.DUPLICATE_MESSAGE
+    assert served.port_fake.loaded == [path]
+
+
+def test_an_early_cast_that_someone_replaced_is_not_cast_again_at_completion(served):
+    served.port_fake.GROWING_INPUTS = True
+    path, payload = upload(served, early=True)
+    served.server.dispatch("cast_upload", payload)
+    other, chosen = upload(served, name="other.wav")
+    assert served.server.dispatch("cast_upload", chosen) == portal_cast_upload.ACCEPTED_MESSAGE
+    payload["early"] = False
+    assert served.server.dispatch("cast_upload", payload) == portal_cast_upload.DUPLICATE_MESSAGE
+    assert served.port_fake.loaded == [path, other] and served.host.now_playing == other
+    served.host._early_load_failed(path)  # a late report about the replaced cast changes nothing
+    assert served.port_fake.loaded == [path, other]
+
+
+@pytest.fixture
+def refusing(tmp_path, monkeypatch):
+    """A room whose owner loads off the caller, as the daemon does, and whose port refuses once."""
+    roots, original, pending = [], portal_uploads.UploadManager, []
+
+    def manager(*, active_playback_path):
+        made = original(tmp_path, disk_usage=lambda p: None, active_playback_path=active_playback_path)
+        roots.append(made.root)
+        return made
+
+    class Refusing(Port):
+        GROWING_INPUTS = True
+
+        def load(self, media):
+            self.loaded.append(media)
+            return len(self.loaded) > 1
+
+    monkeypatch.setattr(hp.portal_uploads, "UploadManager", manager)
+    port = Refusing()
+    owner = headless_owner.HeadlessOwner(port=port, spawn=lambda work: pending.append(work) or True)
+    room = hp.HostedPortal(hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None),
+                           ("127.0.0.1", 0), "246810")
+    room.port_fake, room.upload_root, room.pending = port, roots[0], pending
+    yield room
+    room.close()
+
+
+def test_a_refused_early_cast_lets_the_finished_upload_cast_instead(refusing):
+    room = refusing
+    marks = []
+    room.server.uploads.mark_early_cast = lambda upload_id, *, accepted, transient=False: marks.append(
+        (upload_id, accepted))
+    path, payload = upload(room, early=True)
+    assert room.server.dispatch("cast_upload", payload) == portal_cast_upload.ACCEPTED_MESSAGE
+    room.pending.pop()()  # the load worker: the receiver refuses
+    assert room.port_fake.loaded == [path] and room.host.now_playing is None
+    assert marks == [("u-film.wav", False)]  # the guest's page is told it did not start
+    payload["early"] = False  # the bytes finish arriving: this is a fresh request, not a duplicate
+    assert room.server.dispatch("cast_upload", payload) == portal_cast_upload.ACCEPTED_MESSAGE
+    room.pending.pop()()
+    assert room.port_fake.loaded == [path, path] and room.host.now_playing == path
+    assert room.server.dispatch("cast_upload", payload) == portal_cast_upload.DUPLICATE_MESSAGE
+
+
+def test_a_refusal_after_the_upload_finished_casts_it_once_for_the_same_guest_and_target(refusing):
+    room = refusing
+    path, payload = upload(room, early=True)
+    room.server.dispatch("cast_upload", payload)
+    payload["early"] = False  # completion is answered while the receiver is still deciding
+    assert room.server.dispatch("cast_upload", payload) == portal_cast_upload.DUPLICATE_MESSAGE
+    asked = []
+    room.server.uploads.recovery_target = lambda upload_id, media: (
+        asked.append((upload_id, media)) or payload["cast_target"])
+    room.pending.pop()()  # the refusal arrives late; the same worker then loads the finished file
+    assert asked == [("u-film.wav", path)]  # consent and completeness are re-read from the upload
+    assert room.port_fake.loaded == [path, path] and room.host.now_playing == path
+    assert not room.pending  # once: a second refusal is the room's ordinary recovery offer
+
+
+def test_a_late_refusal_is_not_recast_to_a_receiver_the_guest_did_not_confirm(refusing):
+    room = refusing
+    path, payload = upload(room, early=True)
+    room.server.dispatch("cast_upload", payload)
+    room.server.uploads.recovery_target = lambda upload_id, media: "f" * 64  # the target changed
+    room.pending.pop()()
+    assert room.port_fake.loaded == [path] and not room.pending and room.host.now_playing is None
 
 
 def test_upload_target_is_unchanged_for_the_room(served):

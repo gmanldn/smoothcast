@@ -3061,16 +3061,31 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const feedback=document.createElement("p");feedback.className="field-hint";feedback.setAttribute("role","status");text.append(feedback);
     const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
     if(!(it.copies||[]).some(c=>c.online)){add.disabled=true;add.title="Its computer is offline"}
+    // #4459: a re-add names the row it matched; the guest jumps there or, for a playing title with no row, adds it anyway.
+    let warn=true;
+    function jumpToQueued(id){
+      const go=()=>{const row=[...document.querySelectorAll("#queuePanel [data-queue-id]")].find(r=>r.dataset.queueId===id);
+        if(row){row.scrollIntoView({block:"center"});row.querySelector("button")?.focus()}};
+      if(location.hash==="#queuePanel")go();
+      else{addEventListener("hashchange",()=>setTimeout(go,0),{once:true});location.hash="#queuePanel"}
+    }
+    function offerDuplicate(dup){
+      const choice=document.createElement("button");choice.className="tiny secondary";choice.type="button";
+      if(dup.id){choice.textContent="Jump there";choice.addEventListener("click",()=>jumpToQueued(dup.id))}
+      else{choice.textContent="Add anyway";choice.addEventListener("click",()=>{warn=false;add.disabled=false;add.click()})}
+      feedback.append(" ",choice);
+    }
     add.addEventListener("click",async()=>{
       if(add.disabled)return;
       add.disabled=true;feedback.textContent="Submitting request…";
-      const session=csrf;
+      const session=csrf,warned=warn;warn=true;
       try{
-        const d=await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+        const d=await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,...(warned?{warn_duplicate:true}:{}),
           queue_command_id:"qa"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
         if(csrf!==session)return;
         // A remote copy may still be transferring. Acknowledgement is not queue confirmation.
         feedback.textContent=d.message||"Request accepted; check Up Next for confirmation.";
+        if(d.duplicate){add.textContent="Add to Up Next";add.disabled=false;offerDuplicate(d.duplicate);void refresh();return}
         add.textContent=d.message==="Added to the queue."?"Added":"Requested";
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
