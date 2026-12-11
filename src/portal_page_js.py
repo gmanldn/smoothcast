@@ -1719,6 +1719,7 @@ function paintLiveSnapshot(s){
   $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
   const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
   renderPlaybackToggle(s.state);
+  renderLevels(null); // reserve the output-meter row so the first status never shifts the card
   document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
   window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
   window.scLocalPreview?.reset();
