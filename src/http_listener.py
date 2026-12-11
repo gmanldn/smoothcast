@@ -11,6 +11,7 @@ import selectors
 import socket
 import socketserver
 import threading
+from typing import Protocol, cast
 
 
 class _NoLookupBind:
@@ -25,6 +26,14 @@ class _NoLookupBind:
 
 # Keep idle wakeups low; a private socketpair wakes the selector on shutdown.
 IDLE_POLL_SECONDS = 2.0
+
+
+class _AcceptLoopServer(Protocol):
+    """Socketserver operations supplied by the concrete HTTP server."""
+
+    def fileno(self) -> int: ...
+    def _handle_request_noblock(self) -> None: ...
+    def service_actions(self) -> None: ...
 
 
 class _PromptShutdown:
@@ -47,17 +56,18 @@ class _PromptShutdown:
             reader, writer = socket.socketpair()
             self._wake = writer
             self._stopped.clear()
+        listener = cast(_AcceptLoopServer, self)
         try:
             with selectors.DefaultSelector() as selector:
-                selector.register(self, selectors.EVENT_READ)
+                selector.register(listener, selectors.EVENT_READ)
                 selector.register(reader, selectors.EVENT_READ)
                 while not self._stopping.is_set():
                     ready = selector.select(max(float(poll_interval), IDLE_POLL_SECONDS))
                     if self._stopping.is_set():
                         break
-                    if any(key.fileobj is self for key, _ in ready):
-                        self._handle_request_noblock()
-                    self.service_actions()
+                    if any(key.fileobj is listener for key, _ in ready):
+                        listener._handle_request_noblock()
+                    listener.service_actions()
         finally:
             with self._stop_lock:
                 self._wake = None
