@@ -628,3 +628,46 @@ def test_completion_refusal_retires_charge_without_worker_callback(rpc, monkeypa
         transport._runtime.tasks["network"][i][1].set_result((b"ok", None))
     assert not seen and not loop.callbacks
     assert transport.completion_refused == mesh_http.MAX_CLIENT_PENDING * 2
+
+
+@pytest.mark.parametrize("lane,payload", [
+    ("network", b"sync\n{}"), ("network_probe", b"ping\n{}"),
+])
+def test_charged_receipts_bypass_admissible_routine_backlog(rpc, monkeypatch, lane, payload):
+    transport, loop = rpc
+    seen, completed = [], []
+    routine = [lambda: seen.append("routine")]
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: (routine.append(run), True)[1])
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda run: False)
+    monkeypatch.setattr(loop, "call_soon_completion", lambda run: (completed.append(run), True)[1])
+    transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
+    transport._runtime.tasks[lane][0][1].set_result((b"ok", None))
+    # Ordinary admission remains open, yet the charged result must bypass it.
+    assert len(routine) == len(completed) == 1
+    assert seen == []
+    completed.pop()()
+    assert seen == [(b"ok", None)]
+    routine.pop()()
+    assert seen == [(b"ok", None), "routine"]
+
+
+def test_charged_receipt_uses_routine_fallback_when_completion_refused(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_completion", lambda run: False)
+    transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    transport._runtime.tasks["network"][0][1].set_result((b"ok", None))
+    assert len(loop.callbacks) == 1 and not seen
+    loop.drain()
+    assert seen == [(b"ok", None)] and transport.completion_refused == 0
+
+
+def test_uncharged_notices_do_not_consume_reserved_receipt_capacity(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_completion",
+                        lambda run: pytest.fail("uncharged notice used a reserved slot"))
+    transport.request("127.0.0.1:0", b"sync\n{}", lambda *args: seen.append(args))
+    assert len(loop.callbacks) == 1
+    loop.drain()
+    assert seen == [(None, "unreachable")]
