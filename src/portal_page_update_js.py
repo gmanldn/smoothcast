@@ -130,7 +130,7 @@ JS = r"""(function(){
     if(tone==="warn")btn.dataset.statusTone="warn";
     const hint=btn.dataset.updateHint||"";
     btn.title=[btn.title,detail,hint].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" — ");
-    if(detail||hint)btn.setAttribute("aria-label",[btn.textContent,detail,hint].filter(Boolean).join(". "));
+    if(detail||hint)btn.setAttribute("aria-label",[btn.textContent,detail,hint].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(". "));
     if(line)line.hidden=true;
     const fast=(h&&h.busy)||Date.now()<checkUntil;if(fast&&!timer)timer=setInterval(load,3000);else if(!fast&&timer){clearInterval(timer);timer=0}
   }
