@@ -220,7 +220,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(btn.dataset.updateAction,"check");
   assert.equal(btn.disabled,false);
   assert.match(btn.title,/Awaiting local settlement/);
-  assert.equal(btn.dataset.statusDetail,"Awaiting settlement");
+  assert.equal(btn.dataset.statusDetail,"Finishing update");
   assert.equal(sent.length,0);
   await btn.click();
   assert.deepEqual(sent,[["/api/update",{action:"check"}]]);
@@ -235,9 +235,9 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(btn.dataset.updateAction,"check");
   assert.equal(btn.disabled,false);
   assert.match(btn.title,/Waiting for proof/);
-  assert.equal(btn.dataset.statusDetail,"Awaiting restart proof");
+  assert.equal(btn.dataset.statusDetail,"Checking update");
   for(const [reason,casting,expected] of [
-    ["uptime",false,"Waiting for restart interval"],["claim_refused",false,"Waiting for supervisor"],
+    ["uptime",false,"Installs in a moment"],["claim_refused",false,"Waiting to restart"],
     ["",true,"Waiting for room"],["constructor",false,"2.7.191"]]){
     payload={...payload,bounce_blocked:reason,casting,target_version:"2.7.191"};
     await tick();assert.equal(btn.dataset.statusDetail,expected);

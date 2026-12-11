@@ -637,6 +637,7 @@ py-modules = [
     "update_facts",
     "update_installed",
     "update_managed",
+    "update_plain_words",
     "update_release_notes",
     "update_runner_wrappers",
     "update_status",

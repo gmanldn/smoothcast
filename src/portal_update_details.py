@@ -55,7 +55,9 @@ def _incoming(snap: dict) -> str:
     if not label:
         label = f"build {revision}" if revision else "Not reported yet"
     behind = snap.get("behind")
-    if isinstance(behind, int) and not isinstance(behind, bool) and behind > 0:
+    # An installed copy only knows "newer", not how many changes (#5677).
+    if (snap.get("behind_known") is not False
+            and isinstance(behind, int) and not isinstance(behind, bool) and behind > 0):
         label += f" · {behind} change{'' if behind == 1 else 's'} newer"
     return label
 
@@ -82,6 +84,8 @@ def _next(state: str, snap: dict, *, can_start: bool) -> str:
         return "The verified build is being installed. This page updates by itself."
     if state == "restarting":
         return "This page reconnects by itself. Reload it if nothing changes after a minute."
+    if state == "failed" and snap.get("failed_step") == "check":
+        return "The installed version keeps running. SmoothCast checks again by itself."
     if state == "failed":
         return ("The installed version keeps running. Check again to retry." if can_start
                 else "The installed version keeps running. Retry from the SmoothCast computer.")
@@ -99,7 +103,14 @@ def details(snapshot: object, *, identity: object = None, can_start: bool = Fals
     following = _next(state, snap, can_start=can_start)
     rows = [["Installed", _installed(identity)], ["New version", incoming],
             ["Status", status], ["Next", following]]
+    checking = state == "failed" and snap.get("failed_step") == "check"
+    if checking:
+        rows.pop(1)  # no new version was found, so there is none to name
+    reason = _clean(snap.get("failure_reason"), 120)
+    if state == "failed" and reason:
+        rows.append(["Technical detail", reason])
     # The page remembers a dismissal per key: a new candidate or state shows again.
     key = f"{state}|{incoming}"
-    return {"key": key, "state": state, "tone": _TONE[state],
-            "headline": _HEADLINE[state], "summary": following, "rows": rows}
+    return {"key": key, "state": state, "tone": "warn" if checking else _TONE[state],
+            "headline": "Could not check for updates" if checking else _HEADLINE[state],
+            "summary": following, "rows": rows}
