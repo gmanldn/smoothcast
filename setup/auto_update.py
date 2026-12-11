@@ -566,7 +566,8 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
     except (OSError, ValueError, StageError, subprocess.SubprocessError):
         pass
     except Exception as exc:  # noqa: BLE001 - an HTTP history failure only means: keep the plain tip
-        if type(exc).__name__ != "FetchError":
+        import managed_fetch
+        if not isinstance(exc, managed_fetch.FetchError):
             raise
     return tip
 
