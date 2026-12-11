@@ -123,3 +123,15 @@ assert.equal(timers.size,0);
 """
     subprocess.run(["node", "-"], input=harness + script + scenario,
                    text=True, check=True, timeout=10)
+
+
+def test_dismiss_button_keeps_a_44px_target_and_visible_keyboard_focus():
+    import re
+
+    html = t.panel_html()
+    rule = re.search(r"#toastRegion \.toast button\{([^}]*)\}", html)
+    assert rule, "dismiss button rule missing"
+    assert "min-height:44px" in rule.group(1) and "min-width:44px" in rule.group(1)
+    focus = re.search(r"#toastRegion \.toast button:focus-visible\{([^}]*)\}", html)
+    assert focus and "outline:2px solid" in focus.group(1)
+    assert "outline:none" not in focus.group(1) and "outline:0" not in focus.group(1)
