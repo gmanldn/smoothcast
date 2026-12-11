@@ -339,6 +339,8 @@ def test_daemon_files_are_detected_and_weigh_more(tmp_path, monkeypatch):
     (tmp_path / "test_daemon.py").write_text("import sc_core" + "_daemon\n")
     assert plugin.daemon_files(["test_plain.py", "test_daemon.py::t", "tests"], tmp_path) == ["test_daemon.py"]
     assert plugin.daemon_files(["missing.py"], tmp_path) == []
+    (tmp_path / "test_declared.py").write_text("# pytest-lane: heavy\ndef test_a():\n    assert 1\n")
+    assert plugin.daemon_files(["test_declared.py"], tmp_path) == ["test_declared.py"]
     assert plugin.daemon_extra({}) == 1
     assert plugin.daemon_extra({plugin.DAEMON_WEIGHT: "3"}) == 3
     assert plugin.daemon_extra({plugin.DAEMON_WEIGHT: "x"}) == 1
