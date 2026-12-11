@@ -450,8 +450,14 @@ def test_the_service_keeps_one_message_on_screen_through_a_recheck():
     assert [(snap["state"], snap["message"], snap["needs_restart"]) for snap in seen] == [
         ("deferred", first["message"], True)]
     panel = lambda snap: details.details(snap, identity={"version": "2.7.1"}, can_start=True)  # noqa: E731
-    assert panel(seen[0]) == panel(first)
-    assert status.home_status(seen[0], can_start=True) == status.home_status(first, can_start=True)
+    # #6014: while rechecking, the panel is check-only and never offers
+    # ready/restart advice; the underlying candidate snapshot stays stable.
+    assert panel(first)["headline"] == "Update ready, waiting to install"
+    assert panel(seen[0])["headline"] == "Checking retained update"
+    assert panel(seen[0])["tone"] == "busy"
+    assert seen[0]["target_version"] == first["target_version"]
+    home = status.home_status(seen[0], can_start=True)
+    assert home["headline"] == "Checking retained update" and home["action"] is None
 
 
 def test_a_proven_restart_stays_proven_on_screen_while_rechecking():
