@@ -671,3 +671,69 @@ def test_uncharged_notices_do_not_consume_reserved_receipt_capacity(rpc, monkeyp
     assert len(loop.callbacks) == 1
     loop.drain()
     assert seen == [(None, "unreachable")]
+
+
+def test_unadmitted_busy_notices_use_only_spare_completion_headroom(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    capacity = mesh_http.MAX_COMPLETION_PENDING
+    spare = capacity - mesh_http.MAX_CLIENT_PENDING - mesh_http.MAX_PROBE_PENDING
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
+    monkeypatch.setattr(loop, "call_soon_urgent", lambda run: False)
+
+    def complete(run):
+        if len(loop.callbacks) >= capacity:
+            return False
+        loop.callbacks.append(run)
+        return True
+
+    monkeypatch.setattr(loop, "call_soon_completion", complete)
+    for lane, payload, count in (("network", b"sync\n{}", mesh_http.MAX_CLIENT_PENDING),
+                                 ("network_probe", b"ping\n{}", mesh_http.MAX_PROBE_PENDING)):
+        for _ in range(count):
+            transport.request("127.0.0.1:8888", payload, lambda *args: seen.append(args))
+        assert len(transport._runtime.tasks[lane]) == count
+
+    # Saturate notice admission *before* the charged receipts complete.
+    for _ in range(spare + 5):
+        transport.request("127.0.0.1:8888", b"sync\n{}", lambda *args: seen.append(args))
+    assert len(loop.callbacks) == spare
+    assert transport.completion_refused == 5
+    assert len(transport._runtime.tasks["network"]) == mesh_http.MAX_CLIENT_PENDING
+    for tasks in transport._runtime.tasks.values():
+        for _, future, _ in tasks:
+            future.set_result((b"ok", None))
+    assert len(loop.callbacks) == capacity and not seen
+    loop.drain()
+    assert seen == [(None, "busy")] * spare + [(b"ok", None)] * (
+        mesh_http.MAX_CLIENT_PENDING + mesh_http.MAX_PROBE_PENDING)
+    assert transport.completion_refused == 5
+    transport.request("127.0.0.1:0", b"sync\n{}", lambda *args: seen.append(args))
+    loop.drain()
+    assert seen[-1] == (None, "unreachable")
+
+
+def test_notice_lane_refusal_returns_permit_and_never_runs_worker_callback(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
+    monkeypatch.setattr(loop, "call_soon_completion", lambda run: False)
+    for _ in range(20):
+        transport.request("127.0.0.1:0", b"sync\n{}", lambda *args: seen.append(args))
+    assert not seen and transport.completion_refused == 20
+    monkeypatch.setattr(loop, "call_soon_completion", lambda run: (loop.callbacks.append(run), True)[1])
+    transport.request("127.0.0.1:0", b"sync\n{}", lambda *args: seen.append(args))
+    assert not seen and len(loop.callbacks) == 1
+    loop.drain()
+    assert seen == [(None, "unreachable")]
+
+
+def test_close_fences_queued_overflow_notice(rpc, monkeypatch):
+    transport, loop = rpc
+    seen = []
+    monkeypatch.setattr(loop, "call_soon_threadsafe", lambda run: False)
+    transport.request("127.0.0.1:0", b"sync\n{}", lambda *args: seen.append(args))
+    assert len(loop.callbacks) == 1
+    transport.close()
+    loop.drain()
+    assert not seen
