@@ -78,6 +78,7 @@ import portal_survey
 import portal_survey_panel
 import portal_pool_panel
 import portal_queue_http
+import queue_duplicate
 import portal_browser_ranges
 import portal_cover
 import portal_preview
@@ -888,7 +889,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     payload = ({**body, "_portal_auth_key": session_key}
                                if session_key is not None else body)
                     message = self.dispatch(action, payload)
-                    status, result = 202, str(message or "Queue updated")
+                    status, result = 202, (
+                        message if isinstance(message, queue_duplicate.QueueNotice)
+                        else str(message or "Queue updated"))
                 except PortalRequestError as exc:
                     status, result = exc.status, exc.message
                 except Exception:  # noqa: BLE001 - any queue edit failure becomes a 503
@@ -2188,6 +2191,8 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._send(queue_reply.status, {
                             "ok": True, "message": queue_reply.message,
                             "queue_command_id": queue_reply.queue_command_id,
+                            **({"duplicate": queue_reply.duplicate}
+                               if queue_reply.duplicate else {}),
                         })
                     if action in {"next", "previous", "queue_play"}:
                         try:
