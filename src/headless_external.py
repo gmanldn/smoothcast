@@ -155,6 +155,15 @@ def _continuous_metadata(previous, current):
                     "metadataType", "releaseDate"):
             if key not in meta and key in prior_meta:
                 meta[key] = prior_meta[key]
+        if "genre" not in meta and "genre" in prior_meta:
+            genre = prior_meta["genre"]
+            if isinstance(genre, str) and len(genre) <= 256:
+                meta["genre"] = genre
+            elif isinstance(genre, list):
+                bounded = [value for value in genre[:3]
+                           if isinstance(value, str) and len(value) <= 256]
+                if bounded:
+                    meta["genre"] = bounded
     if not new_title and old_title:
         meta["title"] = old_title
     if meta:
