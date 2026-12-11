@@ -122,7 +122,7 @@ BLOCK
   assert.equal(btn.hidden,false);
   assert.equal(btn.disabled,false);
   assert.equal(btn.dataset.updateReady,"queued");
-  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.dataset.statusTone,"warn");
   assert.equal(line.hidden,true);
   assert.match(btn.title,/v2.6.527/);
@@ -134,14 +134,14 @@ BLOCK
   payload={...payload,casting:false};
   now+=5000; idleTick(); await new Promise(setImmediate);
   assert.equal(btn.hidden,false);
-  assert.equal(btn.textContent,"Update ready — recheck");
+  assert.equal(btn.textContent,"Update ready");
   assert.equal(btn.disabled,false);
   assert.equal(btn.dataset.updateReady,"queued");
   postError="Update response timed out";
   await btn.click();
   assert.equal(sent.length,3,"timeout must never replay a POST");
   assert.equal(btn.disabled,false,"fresh authoritative state restores safe recheck");
-  assert.equal(btn.textContent,"Update ready — recheck","failed POST must not retain optimistic acknowledgement");
+  assert.equal(btn.textContent,"Update ready","failed POST must not retain optimistic acknowledgement");
   assert.equal(btn.dataset.updateAction,"check");
   postError=null;
   payload={...payload,can_start:false};
@@ -216,7 +216,7 @@ BLOCK
 async function tick(){now+=5000;window.updateTick();await new Promise(setImmediate)}
 (async()=>{
   await tick();
-  assert.equal(btn.textContent,"Update pending — recheck");
+  assert.equal(btn.textContent,"Update pending");
   assert.equal(btn.dataset.updateAction,"check");
   assert.equal(btn.disabled,false);
   assert.match(btn.title,/Awaiting local settlement/);
@@ -231,7 +231,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   payload={...payload,needs_restart:true,bounce_blocked:"restart_unproven",
     message:"Waiting for proof that a restart is safe"};
   await tick();
-  assert.equal(btn.textContent,"Verifying update — recheck");
+  assert.equal(btn.textContent,"Verifying update");
   assert.equal(btn.dataset.updateAction,"check");
   assert.equal(btn.disabled,false);
   assert.match(btn.title,/Waiting for proof/);
@@ -254,7 +254,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(sent.length,1);
   payload={...payload,can_start:true,needs_restart:false,bounce_blocked:"settlement_pending"};
   await tick();
-  assert.equal(btn.textContent,"Update pending — recheck");
+  assert.equal(btn.textContent,"Update pending");
   payload={ok:true,state:"current",can_start:true,home:{state:"current",action:"check",headline:"Up to date",tone:"ok"}};
   await tick();
   assert.equal(btn.dataset.statusDetail,"Up to date");
