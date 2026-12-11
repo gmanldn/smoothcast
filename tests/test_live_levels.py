@@ -200,3 +200,50 @@ def test_pause_never_invents_silence_for_an_unmetered_source():
     levels = live_levels.Levels(monitor_factory=_FakeMonitor)
     levels.start("/m/a.mkv", [])                                 # no window was ever analysed
     assert live_levels.status_payload(_paused_host(levels, False), 5.0) is None
+
+
+def test_dynamics_are_aligned_measured_fields_not_invented_compressor_reduction():
+    meter = live_levels.Meter()
+    sample = _sample(-24, -18, peak=-6)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -36, -30, -32, -20
+    meter.update(sample, now=0)
+    assert meter.payload(now=0)["dynamics"] == {
+        "in_l": -36.0, "in_r": -30.0, "out_l": -24.0, "out_r": -18.0,
+        "net_gain_db": 12.0}
+    sample.out_rms = -40
+    meter.update(sample, now=1)
+    assert meter.payload(now=1)["dynamics"]["net_gain_db"] == -8.0
+    assert meter.payload(now=5) is None
+    meter.update(_sample(-20, -20), now=6)
+    assert "dynamics" not in meter.payload(now=6)
+    sample.in_l = float("nan")
+    meter.update(sample, now=7)
+    assert "dynamics" not in meter.payload(now=7)
+
+
+def test_dynamics_and_output_never_survive_source_or_chain_change():
+    levels = live_levels.Levels(monitor_factory=_FakeMonitor)
+    assert levels.start("a.mkv", ["acompressor"])
+    sample = _sample(-24, -18)
+    sample.in_l, sample.in_r, sample.in_rms, sample.out_rms = -30, -30, -30, -20
+    levels._sampler.monitor.sample = sample
+    assert levels.payload(1, now=0)["dynamics"]["net_gain_db"] == 10
+    assert levels.start("a.mkv", ["acompressor"])
+    assert levels.payload(1, now=0)["dynamics"]["net_gain_db"] == 10
+    assert levels.start("a.mkv", ["volume=3dB"])
+    assert levels.payload(1, now=0.1) is None
+    assert levels.resting(now=0.1) is None
+    levels._sampler.monitor.sample = sample
+    assert levels.payload(1, now=1)["dynamics"]["net_gain_db"] == 10
+    assert "dynamics" not in levels.resting(now=2)
+    assert levels.start("b.mkv", [])
+    assert levels.payload(1, now=2.1) is None
+
+
+def test_held_peak_does_not_refresh_clip_latch_on_quiet_windows():
+    meter = live_levels.Meter()
+    meter.update(_sample(-3, -3, peak=-0.5), now=0)
+    meter.update(_sample(-24, -24, peak=-20), now=1)
+    assert meter.payload(now=1)["clip"]
+    meter.update(_sample(-24, -24, peak=-20), now=2.6)
+    assert not meter.payload(now=2.6)["clip"]
