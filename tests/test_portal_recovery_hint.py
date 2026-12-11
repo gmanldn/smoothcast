@@ -92,7 +92,7 @@ for(const d of [{state:"current"},{state:"available"},{state:"deferred",needs_re
   window.scUpdateSnapshot={at:now-4000,d};$("recoveryStrip").hidden=true;renderRecoveryStrip(false,"");
   assert.equal($("recoveryStrip").hidden,false,d.state+" is not a rollover");
 }
-window.scUpdateSnapshot={at:now-90000,d:{state:"updating"}};$("recoveryStrip").hidden=true;
+window.scUpdateSnapshot={at:now-241000,d:{state:"updating"}};$("recoveryStrip").hidden=true;
 renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,false,"rollover gave up: recovery help returns");
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351/);

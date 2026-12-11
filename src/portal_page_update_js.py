@@ -165,14 +165,14 @@ JS = r"""(function(){
       updateFailures=r.ok?0:Math.min(updateFailures+1,3);
       if(reloadForChangedBuild(d)){window.scUpdateSnapshot=null;return}
       show(r.ok?d:null);
-      window.scUpdateSnapshot=r.ok?{at:Date.now(),d}:null;
+      if(r.ok)window.scUpdateSnapshot={at:Date.now(),d};else if(!updateRolloverState(window.scUpdateSnapshot?.d))window.scUpdateSnapshot=null;
       if(!r.ok){
         // A restarted host may have invalidated the old session. Check the
         // public build endpoint rather than depending on room traffic.
         const config=await fetch("/api/config",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
         if(config.ok&&sessionCurrent(session)){const data=await config.json();if(sessionCurrent(session))reloadForChangedBuild(data)}
       }
-    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null);window.scUpdateSnapshot=null}}
+    }catch(_){if(sessionCurrent(session)){updateFailures=Math.min(updateFailures+1,3);if(csrf)show(null);if(!updateRolloverState(window.scUpdateSnapshot?.d))window.scUpdateSnapshot=null}}
     finally{
       if(updateFailures&&timer){clearInterval(timer);timer=0}clearTimeout(deadline);loading=false;window.scUpdateInflight=null;settle();
       // A refresh can restore a session while the public identity read is
