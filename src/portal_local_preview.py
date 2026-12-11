@@ -304,13 +304,13 @@ function updateAudio(rows){
   syncControls();
 }
 function cancelTrackDiscovery(){
-  if(trackRequest){trackRequest.abort();trackRequest=null}
+  if(trackRequest){trackRequest.abort();trackRequest=null;audioLoadedFor=""}
 }
 async function loadTracks(generation,token){
   if(token!==epoch||!running||!validGeneration(generation)||!source
       ||audioLoadedFor===generation||trackRequest)return;
   const base="/api/media/"+source.id+"?preview=1",credential=session;
-  const controller=new AbortController();trackRequest=controller;
+  const controller=new AbortController();trackRequest=controller;audioLoadedFor=generation;
   try{
     for(let attempt=0;attempt<8;attempt++){
       if(token!==epoch||!running||controller.signal.aborted)return;
@@ -319,7 +319,7 @@ async function loadTracks(generation,token){
       if(!reply.data?.ok||reply.data.generation!==generation)return;
       if(reply.status===200){
         if(Array.isArray(reply.data.audio_tracks)){
-          audioLoadedFor=generation;updateAudio(reply.data.audio_tracks);
+          updateAudio(reply.data.audio_tracks);
         }
         return;
       }
