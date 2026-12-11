@@ -2577,7 +2577,7 @@ class Portal:
         if self._zeroconf is not None:
             try:
                 goodbye = task_runtime.shared().submit(
-                    "network", task_runtime.shared().scope(), lambda _scope: self._unadvertise())
+                    "network", task_runtime.shared().scope(deadline=10.0), lambda _scope: self._unadvertise())
             except Exception:  # noqa: BLE001 - fall back to the serial goodbye
                 error_log.log_throttled("portal.goodbye.submit", "Portal mDNS goodbye could not start",
                                         code="discovery.cleanup_failed")
