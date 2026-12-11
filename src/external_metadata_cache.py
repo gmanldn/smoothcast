@@ -12,6 +12,7 @@ import threading
 import time
 
 import cache_privacy
+from media_identity import identity_key, programme_key
 from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
 
 TTL = 30 * 86400
@@ -28,8 +29,6 @@ _MATCH_BASES = frozenset({"exact_title_year_unique", "exact_series_episode_uniqu
 
 
 def _identity(query):
-    from media_knowledge import MediaKnowledge, identity_key
-
     if (isinstance(query, tuple) and len(query) == 4 and query[0] == "music"
             and all(isinstance(value, str) and 1 <= len(value) <= 120
                     and all(ch.isprintable() and ch not in "/\\:@" for ch in value)
@@ -38,7 +37,7 @@ def _identity(query):
                  and all(ch.isprintable() and ch not in "/\\:@" for ch in query[3])))):
         return json.dumps(("music", *(" ".join(value.casefold().split()) for value in query[1:])),
                           ensure_ascii=True)
-    return identity_key(query=query) or MediaKnowledge._programme_key(query)
+    return identity_key(query=query) or programme_key(query)
 
 
 def _text(value, maximum):
