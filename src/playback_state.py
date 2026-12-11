@@ -5,6 +5,7 @@ import math
 import random
 import re
 from dataclasses import dataclass
+from collections.abc import Callable
 
 from external_identity import (
     _external_title as _external_title,
@@ -379,7 +380,8 @@ def external_length_label(info: dict | None) -> str:
 
 def external_display_clock(info: dict | None, state: str,
                            metadata: ExternalDuration | None = None, *,
-                           generation: int | None = None):
+                           generation: int | None = None,
+                           clock: Callable[[], float] | None = None):
     """Observational display clock; never grants ownership or seek capability.
 
     Position and duration are independent: live streams may report a position
@@ -387,7 +389,7 @@ def external_display_clock(info: dict | None, state: str,
     """
     from position_tracker import PositionTracker
 
-    tracker = PositionTracker()
+    tracker = PositionTracker(clock=clock)
     total, _source = external_display_duration(info, metadata, generation=generation)
     position = _display_seconds(info.get("current_time")) if isinstance(info, dict) else None
     if position is not None:
