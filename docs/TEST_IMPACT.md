@@ -1,9 +1,22 @@
-# Test-impact declaration and preflight (#5239)
+# Test-impact declaration and staged audit (#5239)
 
 Granite 1: test decisions are mandatory engineering work; evidence must be
-honest. This version implements an object-only **preflight validator**, not
-a new required hosted check. It is intentionally introduced without changing
-the integration queue, PATCH allocation, rolling activation or promotion.
+honest. This version provides an object-only **preflight validator** and a
+bounded, non-gating audit of declarations in the existing serial coordinator.
+It adds no required hosted check and does not change merge admission, PATCH
+allocation, rolling activation or promotion.
+
+## Serial coordinator audit
+
+The coordinator reads the PR body and audits one `sc-test-impact-v1` block
+against the exact source head and changed Git objects with trusted develop
+code. It never executes PR code. Missing, malformed, stale or structurally
+invalid declarations are reported per PR; a structurally valid declaration is
+labelled as self-reported evidence, with UNVERIFIED or nonpassing kinds shown.
+The report is cached by source head and declaration digest. Transient
+coordinator failures remain INCOMPLETE and retry on a later sweep. This is
+compatibility measurement only: it does not block a queued PR or qualify a
+build, and it adds no CI lane.
 
 ## Select the right tests
 
@@ -187,13 +200,12 @@ nonpassing/UNVERIFIED kinds remain visible in output.
 
 ## Rollout without slowing the pipeline
 
-1. Preflight and documentation (this slice). Run on new source declarations;
+1. Preflight validator and documentation (earlier slice). Run on new source declarations;
    legacy PRs and current rolling deployments are not blocked.
-2. Under #5239, measure compatibility on the existing queue in audit mode
-   within the existing coordinator, using trusted code and exact original
-   source identity. Automate native/hosted receipt production, cache audit by
-   source and declaration digest, revalidate stale head/changed receipt, report
-   per-ticket deficiencies without stalling unrelated work. No extra CI lane.
+2. Under #5239, use the coordinator's non-gating audit to measure declaration
+   compatibility on the existing queue. Extend receipt production and
+   revalidation only after the report identifies concrete gaps; retain exact
+   source identity, bounded work and per-ticket diagnostics. No extra CI lane.
 3. Add node-level retirement/skip/ratchet checks and reviewed replacement
    records. Establish compatibility before mandatory admission for new
    handoffs. Grandfather already queued heads explicitly; no blanket bypass

@@ -11,7 +11,7 @@ the user's live X11/Wayland display or desktop DBus.
 **[Test-impact preflight and matrix](../TEST_IMPACT.md):** declare unit/regression/
 mutation/smoke dispositions per affected component. Reuse dependency-keyed
 positive evidence only as allowed; never stale/negative results as passes.
-Validator is preflight only, not mandatory CI. The [review tripwires](../TEST_IMPACT.md#review-tripwires) audit runs in the serial coordinator; address findings with evidence, never manufacture success.
+The object-only validator and the serial coordinator's exact-source declaration audit are non-gating; they report structure and self-reported evidence, not qualification. The [review tripwires](../TEST_IMPACT.md#review-tripwires) audit also runs in the coordinator; address findings with evidence, never manufacture success.
 
 **Owner policy (28 Nov 2026):** lazy scheduling, not coverage/evidence.
 Link behaviour to regressions (ideally red then green); run headless or record
