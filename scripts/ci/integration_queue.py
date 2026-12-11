@@ -598,14 +598,17 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
             retry_conflict_notice(number, branch, head)
         raise Unchanged("same head, same develop paths as the recorded conflict; waiting for the owner")
     base = refresh_ticket(branch, head)
-    # Audit the exact fetched source head and PR declaration. This is a
-    # bounded report only; it never executes candidate code or changes admission.
-    review_handoff.report_test_impact(number, head, row.get("body"))
+    # Dry runs and known source conflicts have no identity wait to reuse.
+    # For a successful applied candidate, defer this bounded advisory audit
+    # until the published exact head is waiting on its required identity check.
+    if not apply:
+        review_handoff.report_test_impact(number, head, row.get("body"))
     if apply and os.environ.get("SC_INTEGRATION_SERVICE_REFRESH") == "1":
         require_current_runtime(base)
     try:
         candidate = prepare(base, head, branch)
     except Conflict as exc:
+        review_handoff.report_test_impact(number, head, row.get("body"))
         remember_conflict(number, branch, head, base, exc.paths, apply)
         raise
     if not apply:
@@ -640,14 +643,19 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         raise Refused("PR head changed before merge; preserve branch")
     started = _stage_elapsed(number, candidate, "publication", started, "visible")
 
-    review_attempted = False
+    reviews_attempted = False
 
-    def review_candidate():
-        """Run the bounded advisory scan once, without making it a gate."""
-        nonlocal review_attempted
-        if review_attempted:
+    def run_advisory_reviews():
+        """Run bounded source and candidate audits once, without gates."""
+        nonlocal reviews_attempted
+        if reviews_attempted:
             return
-        review_attempted = True
+        reviews_attempted = True
+        try:
+            review_handoff.report_test_impact(number, head, row.get("body"))
+        except Exception as exc:  # noqa: BLE001 - the declaration audit is advisory
+            print(f"PR #{number}: test-impact audit {head[:12]} "
+                  f"INCOMPLETE ({type(exc).__name__})", flush=True)
         try:
             review_handoff.report(number, base, candidate)
         except Exception as exc:  # noqa: BLE001 - review findings and failures are advisory
@@ -659,14 +667,14 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
             if while_waiting is not None:
                 while_waiting()
         finally:
-            # Use the existing hosted-check wait for this independent advisory
-            # scan; its deadline still starts before any waiting work.
-            review_candidate()
+            # Use the existing hosted-check wait for these independent
+            # advisory scans; its deadline starts before any waiting work.
+            run_advisory_reviews()
 
     verdict = await_identity(candidate, wait, waiting_work)
     # Terminal or zero-budget observations skip the wait callback. Keep the
-    # audit before any merge/refusal while preserving its once-per-attempt run.
-    review_candidate()
+    # audits before any merge/refusal while preserving once-per-attempt runs.
+    run_advisory_reviews()
     started = _stage_elapsed(number, candidate, "identity", started, verdict)
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")

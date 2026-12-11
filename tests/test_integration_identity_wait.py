@@ -106,6 +106,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(q, "refresh", lambda: MERGED)
     monkeypatch.setattr(q, "exact_merge_readback", lambda b, c, d: (b, c, d) == (BASE, CANDIDATE, MERGED))
     monkeypatch.setattr(q.review_handoff, "report", lambda *args: None)  # advisory audit; spawns a process
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: None)
     monkeypatch.setattr(q.time, "sleep", lambda seconds: calls.append(("sleep", seconds)))
     return calls
 
@@ -129,7 +130,7 @@ def test_review_audit_overlaps_identity_wait_after_publication(monkeypatch, lane
 
     def inspect(_number):
         events.append(("inspect", published["head"]))
-        return {"headRefName": "sc/issue-7-x", "headRefOid": published["head"]}
+        return {"headRefName": "sc/issue-7-x", "headRefOid": published["head"], "body": "impact"}
 
     monkeypatch.setattr(q, "inspect", inspect)
     monkeypatch.setattr(q, "prepare", lambda *args: candidate)
@@ -152,43 +153,50 @@ def test_review_audit_overlaps_identity_wait_after_publication(monkeypatch, lane
 
     monkeypatch.setattr(q, "hosted_identity_state", identity)
     monkeypatch.setattr(q.review_handoff, "report", lambda *args: events.append("audit"))
+    monkeypatch.setattr(q.review_handoff, "report_test_impact",
+                        lambda number, head, body: events.append(("impact", number, head, body)))
     monkeypatch.setattr(q, "gh", lambda *args: events.append("merge"))
 
     assert q.integrate(7, True, "holder", wait=90,
                        while_waiting=lambda: events.append("lookahead")) is True
 
     publish_at = events.index(("publish", candidate))
+    impact_event = ("impact", 7, CANDIDATE, "impact")
+    impact_at = events.index(impact_event)
     audit_at = events.index("audit")
     check_at = [i for i, event in enumerate(events) if event == "identity"]
     assert events.count("audit") == 1
-    assert publish_at < events.index("lookahead") < audit_at < check_at[1]
-    assert check_at[0] < events.index("lookahead") < audit_at < check_at[1] < events.index("merge")
+    assert events.count(impact_event) == 1
+    assert publish_at < events.index("lookahead") < impact_at < audit_at < check_at[1]
+    assert check_at[0] < events.index("lookahead") < impact_at < audit_at < check_at[1] < events.index("merge")
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
 def test_review_audit_still_runs_for_an_immediate_identity_verdict(monkeypatch, lane, verdict):
     events = []
     monkeypatch.setattr(q.review_handoff, "report", lambda *args: events.append("audit"))
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: events.append("impact"))
     monkeypatch.setattr(q, "hosted_identity_state", lambda _sha: events.append("identity") or verdict)
     monkeypatch.setattr(q, "gh", lambda *args: events.append("merge"))
 
     if verdict == "pass":
         assert q.integrate(7, True, "holder", wait=90) is True
-        assert events == ["identity", "audit", "merge"]
+        assert events == ["identity", "impact", "audit", "merge"]
     else:
         with pytest.raises(q.Refused, match="hosted identity"):
             q.integrate(7, True, "holder", wait=90)
-        assert events == ["identity", "audit"]
+        assert events == ["identity", "impact", "audit"]
 
 
 def test_review_audit_runs_for_a_zero_budget_pending_identity(monkeypatch, lane):
     events = []
     verdicts(monkeypatch, "pending")
     monkeypatch.setattr(q.review_handoff, "report", lambda *args: events.append("audit"))
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: events.append("impact"))
 
     assert q.integrate(7, True, "holder", wait=0,
                        while_waiting=lambda: pytest.fail("no wait work without a budget")) is False
-    assert events == ["audit"]
+    assert events == ["impact", "audit"]
 
 
 def test_review_audit_error_is_reported_without_becoming_a_gate(monkeypatch, lane, capsys):
@@ -202,6 +210,20 @@ def test_review_audit_error_is_reported_without_becoming_a_gate(monkeypatch, lan
 
     assert q.integrate(7, True, "holder", wait=90) is True
     assert "Granite review" in capsys.readouterr().out
+    assert any(call[:2] == ("pr", "merge") for call in lane if isinstance(call, tuple))
+
+
+def test_test_impact_audit_error_is_reported_without_becoming_a_gate(monkeypatch, lane, capsys):
+    verdicts(monkeypatch, "pass")
+
+    def broken_audit(*_args):
+        raise RuntimeError("validator failed")
+
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", broken_audit)
+    monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
+
+    assert q.integrate(7, True, "holder", wait=90) is True
+    assert "test-impact audit" in capsys.readouterr().out
     assert any(call[:2] == ("pr", "merge") for call in lane if isinstance(call, tuple))
 
 
