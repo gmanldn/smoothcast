@@ -60,7 +60,10 @@ BUSY_POLL, IDLE_POLL_MAX = 5, 60
 # of 47 s between a passed check and the merge (#5536). The service instead waits
 # here, bounded, and merges in the same pass. Every fence still runs after the wait.
 IDENTITY_WAIT = 90.0   # longest in-place wait for the exact-head verdict; then pending as before
-IDENTITY_POLL = 3.0
+IDENTITY_POLL = 2.0   # first (fastest) re-check interval
+# Poll fast while the verdict may be near, then widen: fewer REST calls per integrated PR
+# for a small added latency (never more than the last step). The final step repeats.
+IDENTITY_POLL_STEPS = (IDENTITY_POLL, IDENTITY_POLL, 3.0, 4.0, 5.0, 6.0)
 MERGE_SETTLE_TRIES = 3  # GitHub computes mergeability shortly after the check passes
 MERGE_SETTLE_POLL = 2.0
 # The PR API often still shows the old head for a few seconds after the push. Handing
@@ -565,12 +568,14 @@ def await_identity(candidate, wait, while_waiting=None, *, clock=None, sleep=Non
             while_waiting()
         except Exception:  # noqa: BLE001 - advisory work never decides an integration
             pass
+    step = 0
     while True:
         verdict = hosted_identity_state(candidate)
         remaining = deadline - clock()
         if verdict != "pending" or remaining <= 0:
             return verdict
-        sleep(min(IDENTITY_POLL, remaining))
+        sleep(min(IDENTITY_POLL_STEPS[min(step, len(IDENTITY_POLL_STEPS) - 1)], remaining))
+        step += 1
 
 
 def _stage_elapsed(number, candidate, stage, started, outcome):
