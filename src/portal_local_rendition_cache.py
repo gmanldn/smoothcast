@@ -366,17 +366,23 @@ class RenditionCache:
                     if entry is not None and not self._closed and not cancelled():
                         self._entries[key] = entry
                         published = True
-                        self._write_manifest()
+                        try:
+                            self._write_manifest()
+                        finally:
+                            # A ready entry and its released reservation are one
+                            # atomic transition. Never clear a later job's latch.
+                            self._pending = None
                 if not published and path is not None and path.parent.parent == self._root:
                     _discard_unpublished(path.parent)
             finally:
-                with self._lock:
-                    if not published and not self._closed:
-                        self._failed[key] = failure
-                        while len(self._failed) > self._max_entries:
-                            self._failed.popitem(last=False)
-                    self._pending = None
-                    self._finish_close()
+                if not published:
+                    with self._lock:
+                        if not self._closed:
+                            self._failed[key] = failure
+                            while len(self._failed) > self._max_entries:
+                                self._failed.popitem(last=False)
+                        self._pending = None
+                        self._finish_close()
 
     def verified_rendition(self, source, generation, digest, kind, *, route=None,
                            cancelled=lambda: False, compute=True):
