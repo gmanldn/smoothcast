@@ -40,6 +40,12 @@ def _generations(root: Path) -> dict[str, float]:
     return found
 
 
+def _could_be_smoothcast(cmdline: str) -> bool:
+    """True when a command line might belong to a SmoothCast/Python process."""
+    lowered = cmdline.lower()
+    return "python" in lowered or "smoothcast" in lowered or "releases" in lowered
+
+
 def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
     """Generations any running process references; ``None`` when unknowable.
 
@@ -67,6 +73,14 @@ def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
             texts.append(os.readlink(entry / "cwd"))
         except FileNotFoundError:
             pass  # exited or kernel thread; retain the command-line evidence
+        except PermissionError:
+            # Non-dumpable same-user helpers (``systemd --user``, ``(sd-pam)``,
+            # ``ssh-agent``) hide their cwd on every Linux user session, which made
+            # the live set unknowable and retirement a permanent no-op. Their command
+            # line was readable, and a SmoothCast process is a dumpable Python
+            # process; only a hidden cwd on something that could be one stays unknown.
+            if _could_be_smoothcast(texts[0]):
+                return None
         except OSError:
             return None
         for text in texts:
