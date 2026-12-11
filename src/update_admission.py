@@ -11,10 +11,12 @@ import time
 import weakref
 
 
-def _write_diagnostic(message, **kwargs) -> bool:
+def _write_diagnostic(message, *, site=None, **kwargs) -> bool:
     """Keep diagnostic failures out of restart decisions; expose the outcome."""
     try:
         import error_log
+        if site is not None:
+            message = error_log.site_tag(site) + message
         error_log.log(message, **kwargs)
     except Exception:  # noqa: BLE001 - the logging backend itself may be unavailable
         return False
@@ -68,7 +70,7 @@ class Admission:
         except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
             self.diagnostic_failed = not _write_diagnostic(
                 "Update admission could not read activity; treating the room as busy",
-                exc_info=True, code="runtime.background_job_failed")
+                site="update_admission", exc_info=True, code="runtime.background_job_failed")
             return False
         finally:
             if not admitted:

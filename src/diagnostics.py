@@ -226,6 +226,12 @@ def error_code_counts(lines: list[str]) -> dict[str, int]:
     return _error_log.group_by_code([ln for ln in lines if _ENTRY_START.match(ln)])
 
 
+def background_job_site_counts(lines: list[str]) -> dict[str, int]:
+    """Background-job failures per closed job label; continuation lines are skipped."""
+    import error_log as _error_log
+    return _error_log.group_by_site([ln for ln in lines if _ENTRY_START.match(ln)])
+
+
 def collect(*, error_log=None, activity=None, config=None, home=None, server_log=None,
             receiver=None, reliability=None, receiver_learning=None, supervisor=None) -> dict:
     """Assemble the redacted diagnostic document over known-safe inputs."""
@@ -252,6 +258,8 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
         "errors": [redact(line, home=home_value) for line in error_lines],
         # Counts per stable [code:X] tag; uncoded entries stay visible (#694).
         "error_groups": error_code_counts(error_lines),
+        # Background-job failures per fixed job label (#5558).
+        "background_job_sites": background_job_site_counts(error_lines),
         "activity": [redact(line, home=home_value)
                      for line in _tail(activity, MAX_ACTIVITY_LINES)],
         # HLS server errors (bad requests, bind failures, crashes), redacted.
