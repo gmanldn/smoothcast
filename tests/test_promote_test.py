@@ -26,6 +26,25 @@ def workflow(name: str) -> str:
     return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
 
 
+def queued_group_options(text: str, group: str) -> list[list[str]]:
+    lines = text.splitlines()
+    options = []
+    for index, line in enumerate(lines):
+        if line.strip() != f"group: {group}":
+            continue
+        indent = len(line) - len(line.lstrip())
+        block = []
+        for following in lines[index + 1:]:
+            if following.strip():
+                following_indent = len(following) - len(following.lstrip())
+                if following_indent < indent:
+                    break
+                if following_indent == indent:
+                    block.append(following.strip())
+        options.append(block)
+    return options
+
+
 def test_newest_unpromoted_head_is_qualified():
     assert pt.plan("d", "d", "b", ancestor) == (True, "newest develop head, not yet promoted")
 
@@ -150,8 +169,10 @@ def test_qualification_never_blocks_develop_and_never_cancels_a_running_cycle():
     assert "recovery-dispatch:" not in text
     assert "needs: [plan, regressions, verify, browser-journeys, strict-release, close-tested, promote, report-incomplete, mark, record-outcome]" in text
     assert "-f continuation=true" in text
-    assert text.count("group: smoothcast-test-promotion-writer") == 2
-    assert text.count("queue: max") == 2
+    promotion_writers = queued_group_options(text, "smoothcast-test-promotion-writer")
+    assert len(promotion_writers) >= 2
+    assert all("cancel-in-progress: false" in options and "queue: max" in options
+               for options in promotion_writers)
     assert "github.sha" not in text.split("concurrency:", 1)[1].split("jobs:", 1)[0]
     assert "ref: ${{ github.sha }}" in text
     # Only issue bookkeeping is advisory; qualification lanes cannot ignore red.
