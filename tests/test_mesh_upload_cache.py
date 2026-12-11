@@ -241,6 +241,25 @@ def test_full_cache_outcome_reaches_the_media_pane_row(tmp_path):
     assert rows[0]["note"] == "Uploaded to this computer"
 
 
+def test_unavailable_cache_outcome_reaches_the_media_pane_row(tmp_path):
+    import portal_pool
+    import share_ledger
+    source = _upload(tmp_path)
+    server = SimpleNamespace(library_browser=SimpleNamespace(cache_dir=tmp_path / "house"),
+                             uploads=SimpleNamespace(root=tmp_path / "uploads", by_id=lambda _i: None),
+                             room=SimpleNamespace(snapshot=lambda: {"participants": []}))
+    upload_id = source.stem
+    ledger = server.share_ledger = share_ledger.ShareLedger(tmp_path / "uploads")
+    ledger.note_started(upload_id, "film.mkv", source.stat().st_size, "Sam", "p1")
+    ledger.note_complete(upload_id)
+    muc.note_outcome(server, upload_id, "unavailable")
+    rows, _ = portal_pool._shared_rows(server, "p1")
+    assert rows[0]["note"] == "Uploaded to this computer · not cached: mesh cache unavailable"
+    muc.note_outcome(server, upload_id, "present")
+    rows, _ = portal_pool._shared_rows(server, "p1")
+    assert rows[0]["note"] == "Uploaded to this computer"
+
+
 def test_copy_in_use_is_deleted_once_its_use_ends(tmp_path):
     source, cache = _upload(tmp_path), tmp_path / "house"
     assert muc.store(source, cache, GB) == "cached"
