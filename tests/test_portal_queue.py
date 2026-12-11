@@ -548,3 +548,37 @@ def test_add_to_up_next_on_an_already_queued_upload_moves_it(tmp_path):
     assert host.queue == ["/private/one.mkv", resolved, "/private/two.mkv"]
     assert host.queue.count(resolved) == 1
 
+
+
+@pytest.mark.parametrize("placement", ["next", "append"])
+@pytest.mark.parametrize("already_queued", [False, True])
+def test_remote_copy_retains_placement_after_queue_changes(tmp_path, placement, already_queued):
+    host = _next_host(tmp_path)
+    copied = str(tmp_path / "remote.mkv")
+    host._mesh_library = SimpleNamespace(
+        remote_source=lambda key: {"title": "Remote film", "name": "Peer"},
+        fetch_remote=lambda *args, **kwargs: copied,
+    )
+
+    def hold(work, done, failed):
+        host.copy_work, host.copy_done = work, done
+
+    host._portal_run_async = hold
+    revision = host._portal_observe_queue()
+    assert "Copying" in host._portal_queue_action("queue_add_key", {
+        "key": "qh:" + "a" * 32, "placement": placement, "queue_revision": revision,
+    })
+    assert copied not in host.queue
+    # Another guest adds an item and playback advances during the transfer.
+    host._enqueue(["/private/three.mkv"])
+    if already_queued:
+        host._enqueue([copied])
+    host.now_playing = "/private/two.mkv"
+    host.copy_done(host.copy_work())
+    expected = ["/private/one.mkv", "/private/two.mkv"]
+    expected += ([copied, "/private/three.mkv"] if placement == "next"
+                 else ["/private/three.mkv", copied])
+    assert host.queue == expected
+    assert host.now_playing == "/private/two.mkv"
+    assert host._portal_copy_status()[0]["stage"] == "ready"
+    assert room_events.replay(host._room_service.queue.log).items == expected
