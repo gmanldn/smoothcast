@@ -166,6 +166,11 @@
               "rotation",
               "show_cover_art",
               "sleep_fade_seconds",
+              "strip_bass",
+              "strip_mid",
+              "strip_mode",
+              "strip_top",
+              "strip_trim",
               "subs",
               "subtitle_style",
               "update_channel"
