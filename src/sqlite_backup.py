@@ -13,6 +13,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import store
+
 SUFFIX = ".bak"
 
 
@@ -60,9 +62,7 @@ def backup_database(source: Path | str, backup_dir: Path | str, *, keep: int = 3
             src.close()
         if not _verify(partial):
             raise sqlite3.DatabaseError("backup failed integrity check")
-        if os.name == "posix":
-            os.chmod(partial, 0o600)
-        os.replace(partial, final)
+        store.promote_file(partial, final, mode=0o600 if os.name == "posix" else None)
     except (sqlite3.Error, OSError):
         partial.unlink(missing_ok=True)
         return None
