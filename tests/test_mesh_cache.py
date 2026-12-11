@@ -192,6 +192,33 @@ def test_transient_lock_is_not_treated_as_corruption(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("c.sqlite.corrupt-*"))
 
 
+@pytest.mark.parametrize("message", [
+    "database or disk is full", "attempt to write a readonly database",
+    "unable to open database file", "disk I/O error"])
+def test_non_corruption_failures_keep_a_healthy_cache(tmp_path, monkeypatch, message):
+    path = tmp_path / "c.sqlite"
+    c = mc.MeshCache(path).open()
+    c.record_view(view(rec("a")))
+    c.close()
+    before = path.read_bytes()
+    real = mc.MeshCache._connect
+
+    def failing(self):
+        real(self).close()
+        raise sqlite3.OperationalError(message)
+
+    monkeypatch.setattr(mc.MeshCache, "_connect", failing)
+    cache = mc.MeshCache(path)
+    with pytest.raises(sqlite3.OperationalError):
+        cache.open()
+    assert not cache.recovered
+    assert not list(tmp_path.glob("c.sqlite.corrupt-*"))
+    monkeypatch.setattr(mc.MeshCache, "_connect", real)
+    again = mc.MeshCache(path).open()
+    assert not again.recovered and again.counts()["peers"] == 1
+    again.close()
+
+
 def test_quarantine_files_are_bounded(tmp_path):
     for stamp in range(5):
         (tmp_path / f"c.sqlite.corrupt-{stamp}").write_bytes(b"x")
