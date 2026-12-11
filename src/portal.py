@@ -2572,7 +2572,18 @@ class Portal:
         peers, self.peers = self.peers, None
         if peers is not None:
             peers.close()
-        self._unadvertise()
+        # The mDNS goodbye waits for its broadcasts (~250 ms); run it beside the server stop (#5955).
+        goodbye = None
+        if self._zeroconf is not None:
+            try:
+                goodbye = task_runtime.shared().submit(
+                    "network", task_runtime.shared().scope(), lambda _scope: self._unadvertise())
+            except Exception:  # noqa: BLE001 - fall back to the serial goodbye
+                error_log.log_throttled("portal.goodbye.submit", "Portal mDNS goodbye could not start",
+                                        code="discovery.cleanup_failed")
+                goodbye = None
+            if goodbye is None:
+                self._unadvertise()
         if self.thread.is_alive():
             self.server.shutdown()
         scope = getattr(self, "_server_scope", None)
@@ -2583,6 +2594,12 @@ class Portal:
         self.server.server_close()
         if self.server.uploads is not None:
             self.server.uploads.close()
+        if goodbye is not None:
+            try:
+                goodbye.result(timeout=1.0)
+            except Exception:  # noqa: BLE001 - the goodbye is a courtesy; never block or fail exit
+                error_log.log_throttled("portal.goodbye.wait", "Portal mDNS goodbye did not finish",
+                                        code="discovery.cleanup_failed")
 
 
 # Fallback computer list (#591): same tokens and permanent Home control as the room.
