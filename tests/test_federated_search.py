@@ -281,4 +281,5 @@ def test_content_lookup_work_is_bounded_by_roster_not_catalogue(tmp_path):
         assert large <= 10
     finally:
         mesh.stop()
-        local.close()
+        local.stop()
+        local._conn.close()
