@@ -61,3 +61,16 @@ def test_inherited_pytest_options_cannot_escape_budget(monkeypatch):
     monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto")
     result, reason = agent._run_once([sys.executable, "-m", "pytest", "-q"], 30)
     assert result is None and "PYTEST_ADDOPTS" in reason
+
+
+def test_every_static_ratchet_is_scheduled_before_importers_for_a_src_change():
+    ratchets = {name: "" for name in agent.RATCHETS}
+    assert {"tests/test_broad_except_ratchet.py", "tests/test_request_path_file_openers_ratchet.py",
+            "tests/test_settings_key_literals.py"} <= set(ratchets)
+    for name in ratchets:
+        assert (Path(__file__).resolve().parent / Path(name).name).is_file(), name
+    tests = {**ratchets, "tests/test_widget.py": "", "tests/test_other.py": "import widget\n"}
+    got = agent.tests_for(["src/widget.py"], tests)
+    assert got[0] == "tests/test_widget.py" and got[-1] == "tests/test_other.py"
+    assert set(got[1:-1]) == set(ratchets)
+    assert not set(ratchets) & set(agent.tests_for(["tests/test_widget.py"], tests))

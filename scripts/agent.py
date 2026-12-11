@@ -59,8 +59,11 @@ PRIORITY_SCORE = {"P0": 150, "P1": 50, "P2": 20, "P3": 0}
 SHARED = {"CHANGELOG.md", "pyproject.toml", "docs/complexity-baseline.json", ".github/workflows/verify.yml",
           "docs/a11y-baseline.json", "docs/silent-except-baseline.json"}
 # Cheap static ratchets that a src/ or baseline change can silently trip (red heads so far).
+# Every static ratchet belongs here: one left out is only reached when the pytest budget allows,
+# and develop then collects a fresh violation per merge behind the recorded red one (#5622).
 RATCHETS = ("tests/test_complexity_budget.py", "tests/test_a11y_inventory.py",
-            "tests/test_no_silent_swallow.py")
+            "tests/test_no_silent_swallow.py", "tests/test_broad_except_ratchet.py",
+            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py")
 PLAN_FIRST = {"src/cast_session.py", "src/streamer.py", "src/startup_cleanup.py", "src/dlna.py"}
 _MARK = re.compile(r"<!--\s*sc-(claim|release)\s+v1\s+([^>]*?)\s*-->")
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|scripts|setup|docs|packaging|fakecast|\.github)/[\w./-]+\.(?:py|md|yml|json|toml|sh))")
