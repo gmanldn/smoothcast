@@ -82,6 +82,8 @@ HTML = """
 </div>
 <button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
 <button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
+<button id="localPreviewFramePrev" type="button" class="secondary" title="Step back one frame on this device (comma)" aria-label="Local frame back" disabled>◂ Frame</button>
+<button id="localPreviewFrameNext" type="button" class="secondary" title="Step forward one frame on this device (period)" aria-label="Local frame forward" disabled>Frame ▸</button>
 <button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
 <button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
 <label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
@@ -121,6 +123,7 @@ const root=document.getElementById("localPreview"),video=document.getElementById
       mute=document.getElementById("localPreviewMute"),volume=document.getElementById("localPreviewVolume"),
       volumeText=document.getElementById("localPreviewVolumeText"),
       back=document.getElementById("localPreviewBack"),forward=document.getElementById("localPreviewForward"),
+      framePrev=document.getElementById("localPreviewFramePrev"),frameNext=document.getElementById("localPreviewFrameNext"),
       previous=document.getElementById("localPreviewPrevious"),nextItem=document.getElementById("localPreviewNext"),
       picker=document.getElementById("localPreviewItem"),autoplay=document.getElementById("localPreviewAutoplay"),
       audioRow=document.getElementById("localPreviewAudioRow"),audioPick=document.getElementById("localPreviewAudio");
@@ -160,6 +163,8 @@ function syncControls(){
   const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
   set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
+  const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error;
+  set(framePrev,"disabled",!stepable);set(frameNext,"disabled",!stepable);
   set(replay,"disabled",!seekable||video.ended||!!video.error);
   set(picture,"hidden",!active||source?.kind!=="video"||!metadataReady||!(video.videoWidth>0));
   const index=playlist.findIndex(row=>row.id===source?.id);
@@ -184,6 +189,14 @@ function seekLocal(seconds){
   endDialogue();
   try{video.currentTime=Math.max(0,Math.min(video.duration,seconds))}catch(_){}
 }
+const FRAME=1/30;
+function stepFrame(direction){
+  if(!localReady()||!metadataReady||source?.kind!=="video"||!(video.videoWidth>0)||!Number.isFinite(video.duration)||video.duration<=0)return;
+  wantsPlayback=false;if(!video.paused)video.pause();
+  seekLocal(video.currentTime+direction*FRAME);
+}
+framePrev.addEventListener("click",()=>{stepFrame(-1);syncControls()});
+frameNext.addEventListener("click",()=>{stepFrame(1);syncControls()});
 rate.addEventListener("change",()=>{
   const value=Number(rate.value);
   if(localReady()&&rates.has(value)){try{video.defaultPlaybackRate=value;video.playbackRate=value}catch(_){}}
@@ -204,10 +217,11 @@ root.addEventListener("keydown",event=>{
   if(!localReady()||event.target!==video||event.defaultPrevented||event.isComposing||
       event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
   const key=event.key.toLowerCase();
-  if(![" ","k","arrowleft","arrowright","m","f","r"].includes(key)&&!/^[0-9]$/.test(key))return;
+  if(![" ","k","arrowleft","arrowright","m","f","r",",","."].includes(key)&&!/^[0-9]$/.test(key))return;
   event.preventDefault();event.stopPropagation();
   if(key===" "||key==="k"){if(!event.repeat){if(video.paused)void video.play().catch(()=>{});else video.pause()}}
   else if(key==="r"){if(!event.repeat)replayDialogue()}
+  else if(key===","||key===".")stepFrame(key==="."?1:-1);
   else if(key==="arrowleft")seekLocal(video.currentTime-10);
   else if(key==="arrowright")seekLocal(video.currentTime+10);
   else if(key==="m"){if(!event.repeat)video.muted=!video.muted}
