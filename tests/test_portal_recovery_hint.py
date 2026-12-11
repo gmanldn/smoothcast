@@ -80,7 +80,20 @@ assert.equal($("recoveryStrip").hidden,true,"joined room: update owns the status
 $("recoveryStrip").hidden=true;window.scBootPending=()=>true;renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,true,"splash: update owns the status");
 window.scBootPending=()=>false;
-scReloadWhenBack.pending=null;renderRecoveryStrip(false,"");
+scReloadWhenBack.pending=null;
+// The host announces "restarting" as it drops, so the last update read is
+// usually an armed or installing one. It counts only while fresh.
+for(const d of [{state:"updating"},{state:"restarting"},{state:"deferred",needs_restart:true,auto_restart:true},
+                {state:"deferred",restart_armed:true}]){
+  window.scUpdateSnapshot={at:now-4000,d};$("recoveryStrip").hidden=false;renderRecoveryStrip(false,"");
+  assert.equal($("recoveryStrip").hidden,true,"recent "+d.state+" read: update owns the status");
+}
+for(const d of [{state:"current"},{state:"available"},{state:"deferred",needs_restart:false,auto_restart:true},{state:"deferred"}]){
+  window.scUpdateSnapshot={at:now-4000,d};$("recoveryStrip").hidden=true;renderRecoveryStrip(false,"");
+  assert.equal($("recoveryStrip").hidden,false,d.state+" is not a rollover");
+}
+window.scUpdateSnapshot={at:now-90000,d:{state:"updating"}};$("recoveryStrip").hidden=true;
+renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,false,"rollover gave up: recovery help returns");
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351/);
 scRecovery.update=null;renderRecoveryStrip(false,"");
