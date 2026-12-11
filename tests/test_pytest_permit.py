@@ -394,3 +394,23 @@ def test_run_identity_tracks_head_diff_and_arguments(tmp_path):
     (tmp_path / "new.txt").write_text("x")
     assert base != plugin.run_identity(["tests/a.py"], tmp_path)  # uncommitted work differs
     assert plugin.run_identity(["a"], tmp_path / "nope") is None  # not a checkout: no dedupe
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows cannot unlink open lock files")
+def test_serialize_identical_prunes_stale_unheld_locks_only(tmp_path):
+    old = time.time() - 2 * plugin.IDENTICAL_STALE_SECONDS
+    stale = tmp_path / "identical-stale.lock"
+    held = tmp_path / "identical-held.lock"
+    fresh = tmp_path / "identical-fresh.lock"
+    for path in (stale, held, fresh):
+        path.write_text("1")
+    for path in (stale, held):
+        os.utime(path, (old, old))
+    live = plugin.serialize_identical("held", 1, tmp_path)  # a running identical run owns this lock
+    os.utime(held, (old, old))
+    mine = plugin.serialize_identical("mine", 1, tmp_path)
+    assert not stale.exists()
+    assert held.exists() and fresh.exists()
+    assert (tmp_path / "identical-mine.lock").exists()
+    live.close()
+    mine.close()
