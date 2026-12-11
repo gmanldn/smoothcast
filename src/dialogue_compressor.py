@@ -1,0 +1,85 @@
+"""Fully adjustable dialogue compressor model and FFmpeg filter builder (#6225). Pure: no I/O.
+
+Every value is validated and clamped to a range FFmpeg's ``acompressor`` accepts, so a bad
+setting can never produce an invalid filter graph. Defaults are neutral: a default or
+"original" profile emits no filter, leaving the audio chain byte-identical. Output gain is a
+separate ``volume`` stage after the compressor and an optional safety limiter follows it.
+"""
+from __future__ import annotations
+
+import math
+
+LIMITER = "alimiter=limit=0.89:level=disabled"
+# name -> (lower, upper, default); units in the key comments.
+RANGES: dict[str, tuple[float, float, float]] = {
+    "threshold_db": (-60.0, 0.0, 0.0),    # dB; 0 dB never engages
+    "ratio": (1.0, 20.0, 1.0),            # :1; 1 is transparent
+    "attack_ms": (0.1, 2000.0, 20.0),
+    "release_ms": (1.0, 9000.0, 250.0),
+    "knee_db": (0.0, 12.0, 0.0),          # soft-knee width; 0 is a hard knee
+    "mix": (0.0, 1.0, 1.0),               # wet fraction; 0 is fully dry
+    "makeup_db": (0.0, 24.0, 0.0),
+    "output_gain_db": (-24.0, 12.0, 0.0),
+}
+PRESETS: dict[str, tuple[str, dict[str, float]]] = {
+    "broadcast": ("Broadcast", dict(threshold_db=-24, ratio=3.5, attack_ms=10, release_ms=180,
+                                    knee_db=3, mix=1.0, makeup_db=4)),
+    "warm": ("Warm", dict(threshold_db=-20, ratio=2.0, attack_ms=30, release_ms=300,
+                          knee_db=6, mix=0.8, makeup_db=2)),
+}
+PROFILES = ("original", "dialogue", "night")
+PROFILE_PRESET = {"dialogue": "broadcast", "night": "custom"}
+NIGHT = dict(threshold_db=-32, ratio=5, attack_ms=10, release_ms=200, makeup_db=6)
+
+
+def clamp(settings) -> dict[str, float]:
+    """All eight values, finite and in range; missing or malformed entries use the default."""
+    source = settings if isinstance(settings, dict) else {}
+    out = {}
+    for key, (low, high, default) in RANGES.items():
+        try:
+            value = float(source.get(key, default))
+        except (TypeError, ValueError):
+            value = default
+        out[key] = max(low, min(high, value)) if math.isfinite(value) else default
+    return out
+
+
+def settings_for(preset, custom=None) -> dict[str, float]:
+    """A named preset's values, or the caller's ``custom`` values for any other name."""
+    if preset in PRESETS:
+        return clamp(PRESETS[preset][1])
+    return clamp(custom)
+
+
+def is_neutral(settings) -> bool:
+    values = clamp(settings)
+    return values["ratio"] <= 1.0 or values["threshold_db"] >= 0.0 or values["mix"] <= 0.0
+
+
+def filter_args(settings=None, limiter: bool = True) -> list[str]:
+    """FFmpeg ``-af`` fragments; empty when the processor would do nothing."""
+    values = clamp(settings)
+    chain = []
+    if not is_neutral(values):
+        # acompressor takes knee as a linear factor (1..8); map the dB width onto it.
+        knee = 10 ** (values["knee_db"] / 20.0) if values["knee_db"] else 1.0
+        chain.append(
+            f"acompressor=threshold={values['threshold_db']:.1f}dB:ratio={values['ratio']:.2f}"
+            f":attack={values['attack_ms']:.1f}:release={values['release_ms']:.1f}"
+            f":knee={min(8.0, knee):.2f}:makeup={10 ** (values['makeup_db'] / 20.0):.3f}"
+            f":mix={values['mix']:.2f}")
+    if abs(values["output_gain_db"]) >= 0.05:
+        chain.append(f"volume={values['output_gain_db']:.1f}dB")
+    if chain and limiter:
+        chain.append(LIMITER)
+    return chain
+
+
+def profile_args(profile, custom=None, limiter: bool = True) -> list[str]:
+    """Filters for Original / Dialogue / Night; anything unknown is Original."""
+    if profile == "dialogue":
+        return filter_args(settings_for("broadcast"), limiter)
+    if profile == "night":
+        return filter_args(NIGHT, limiter)
+    return filter_args(custom, limiter) if profile == "custom" else []
