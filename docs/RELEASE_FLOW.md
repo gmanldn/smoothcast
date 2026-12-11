@@ -343,8 +343,8 @@ For #5743, the coordinator emits `integration-stage` lines with PR number, full
 candidate SHA, stage (`prepare`, `publication`, `identity`, `merge`), monotonic
 elapsed milliseconds and observed outcome. Durations are per attempt, not whole
 PR lifetime: preparation includes admission and Git refresh; publication includes
-advisory audit and visibility readback; identity includes remote polling and
-advisory work; merge includes eligibility retries and confirmation. Pending
+candidate visibility readback; identity includes remote polling and advisory
+review/waiting work; merge includes eligibility retries and confirmation. Pending
 attempts must not be added as independent completed PRs. The identity duration
 is not the hosted job execution duration; correlate with GitHub event/runner
 logs for that breakdown. Exceptions can leave the last stage unreported.
