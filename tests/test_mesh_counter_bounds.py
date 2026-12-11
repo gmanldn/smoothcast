@@ -120,9 +120,24 @@ def seed_member(m, incarnation=5):
 
 def test_local_suspect_within_range_refutes_by_raising_incarnation():
     m, beacon, rpc, _ = membership(incarnation=2)
-    reply = m._on_ping("192.168.1.9", {"suspect": 5})
-    assert reply["incarnation"] == 6 and beacon.local.incarnation == 6
-    assert beacon.announced == [6]
+    reply = m._on_ping("192.168.1.9", {"suspect": 2})
+    assert reply["incarnation"] == 3 and beacon.local.incarnation == 3
+    assert beacon.announced == [3]
+    assert m._on_ping("192.168.1.9", {"suspect": 2})["incarnation"] == 3
+    assert beacon.announced == [3]
+
+
+@pytest.mark.parametrize("forged", [3, 5, MAX - 1])
+def test_unannounced_higher_suspect_never_inflates_incarnation(forged):
+    m, beacon, _rpc, _ = membership(incarnation=2)
+    assert m._on_ping("192.168.1.9", {"suspect": forged})["incarnation"] == 2
+    assert beacon.local.incarnation == 2 and beacon.announced == []
+
+
+def test_local_counter_at_ceiling_cannot_overflow():
+    m, beacon, _rpc, _ = membership(incarnation=MAX)
+    assert m._on_ping("192.168.1.9", {"suspect": MAX})["incarnation"] == MAX
+    assert beacon.local.incarnation == MAX and beacon.announced == []
 
 
 @pytest.mark.parametrize("bad", [MAX, MAX + 1, -1, True, 2.5, "9", None])
