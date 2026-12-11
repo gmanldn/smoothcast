@@ -74,7 +74,14 @@ class BurstCiWorkflowTests(unittest.TestCase):
                 seen.add(value)
                 # Only the cheap, risk-scoped portal check may drop a superseded run;
                 # full verification, scans and packaging always finish.
-                self.assertEqual(cancel, "true" if filename == "portal-security.yml" else "false")
+                if filename == "package.yml":
+                    # #5704: only a superseded standalone push may be cancelled.
+                    self.assertEqual(
+                        cancel,
+                        "${{ github.event_name == 'push' && !inputs.qualification "
+                        "&& !inputs.windows_only }}")
+                else:
+                    self.assertEqual(cancel, "true" if filename == "portal-security.yml" else "false")
 
     def test_portable_and_security_workflows_keep_their_branch_triggers(self):
         for filename in ("verify.yml", "codeql.yml"):
@@ -137,3 +144,27 @@ class BurstCiWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackageSupersessionTests(unittest.TestCase):
+    def test_standalone_push_cancels_but_qualification_and_windows_only_never_do(self):
+        text = workflow("package.yml")
+        match = re.search(r"(?m)^  cancel-in-progress: (.+)$", text)
+        self.assertIsNotNone(match)
+        expr = match.group(1)
+        # Evaluate the three-term conjunction for each run kind.
+        def cancels(event_name, qualification, windows_only):
+            self.assertEqual(
+                expr, "${{ github.event_name == 'push' && !inputs.qualification "
+                "&& !inputs.windows_only }}")
+            return event_name == "push" and not qualification and not windows_only
+        self.assertTrue(cancels("push", False, False))
+        self.assertFalse(cancels("push", True, False))   # qualification group never cancels
+        self.assertFalse(cancels("push", False, True))   # SHA-keyed Windows lane never cancels
+        self.assertFalse(cancels("workflow_dispatch", False, False))
+
+    def test_linux_and_macos_package_jobs_restore_the_pip_cache(self):
+        text = workflow("package.yml")
+        self.assertIn("path: ~/.cache/pip", text)
+        self.assertIn("path: ~/Library/Caches/pip", text)
+        self.assertIn("hashFiles('pyproject.toml')", text)

@@ -41,9 +41,11 @@ permissions:
   contents: read
 
 # Coalesce manual requests per ref, retain tag-specific release builds.
+# Only a superseded standalone develop push is cancelled: the newer push rebuilds a tree
+# that contains the earlier change. Qualification, Windows-only and tag runs always finish.
 concurrency:
   group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.qualification && format('qualify-{0}', github.run_id) || inputs.windows_only && github.sha || 'standalone' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' && !inputs.qualification && !inputs.windows_only }}
 
 # Never start the actual GUI or contact a receiver during artifact checks.
 env:
@@ -57,6 +59,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-package-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pip-${{ runner.os }}-package-
       - name: Install Python and media prerequisites
         run: |
           sudo apt-get update
@@ -86,6 +93,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/pip
+          key: pip-${{ runner.os }}-package-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pip-${{ runner.os }}-package-
       - name: Install Homebrew Python and FFmpeg
         run: |
           brew install python ffmpeg
