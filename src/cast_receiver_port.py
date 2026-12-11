@@ -29,6 +29,10 @@ from pychromecast_backend import PyChromecastBackend
 
 DEFAULT_APP = "CC1AD845"  # the default media receiver
 LOAD_SETTLE_TIMEOUT = 60.0  # longest a transport command waits for an accepted play's LOAD
+# #5502: the room owner runs one command at a time and its HTTP caller gives up after 4 s.
+# A receiver that has not acknowledged by then is reported as refused, so the next command
+# is not left waiting behind a call nobody is listening to any more.
+TRANSPORT_TIMEOUT = 3.0
 ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external observation
 
 
@@ -203,7 +207,7 @@ class CastReceiverPort:
         # A timeout is not permission to send to an unsettled receiver.
         if not self._loaded.wait(LOAD_SETTLE_TIMEOUT) or not self._device:
             return False
-        return bool(castctl.command(self._device, *args)[0])
+        return bool(castctl.command(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
 
     def pause(self) -> bool:
         ok = self._command("pause")
@@ -421,7 +425,7 @@ class CastReceiverPort:
         if not self._loaded.wait(LOAD_SETTLE_TIMEOUT):
             return False
         try:
-            ok = bool(self._own_backend("command")(self._device, *args)[0])
+            ok = bool(self._own_backend("command")(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
         except Exception:  # noqa: BLE001 - a refused command, never a daemon crash
             return False
         if ok and command == "volume":
