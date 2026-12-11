@@ -2590,7 +2590,7 @@ def _demo_badge() -> str:
             'background:#b45309;border-radius:var(--sc-radius-pill);padding:2px 9px;margin-left:6px">DEMO</span>')
 
 
-_NODES_HTML_RAW = r"""<!doctype html>
+_NODES_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark"><title>SmoothCast computers</title>
 <style>/*TOKENS*/
@@ -2619,7 +2619,7 @@ li a:hover{border-color:var(--accent)}
 <ul><li><a href="/">__MINE__ (this one)</a></li>__ROWS__</ul></main></body></html>"""
 
 
-_HTML = r"""<!doctype html>
+_HTML_RAW = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark"><meta name="smoothcast-portal" content="1"><title>SmoothCast</title>
 <style>
