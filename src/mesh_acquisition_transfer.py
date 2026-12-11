@@ -59,7 +59,9 @@ class TransferServer:
         self._bytes_sent = 0
         self._closing = threading.Event()
         sampler = network_conditions.Sampler()
-        self._pacer = _BackgroundPacer(lambda: background_rate(sampler.sample(bind_ip)))
+        self._control_pressure: Callable[[], bool] = lambda: False
+        self._pacer = _BackgroundPacer(lambda: background_rate(
+            sampler.sample(bind_ip), control_pressure=self._control_pressure()))
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -149,6 +151,10 @@ class TransferServer:
         with self._lock:
             result = {"active_transfers": self._active_transfers, "bytes_sent": self._bytes_sent}
         return {**result, **self._pacer.diagnostics()}
+
+    def set_control_pressure(self, read: Callable[[], bool]) -> None:
+        """Attach the current mesh owner's nonblocking observation reader."""
+        self._control_pressure = read
 
     def register(self, job: str, path: Path, size: int) -> str:
         """Offer exactly this file for this job; returns the ticket token."""
