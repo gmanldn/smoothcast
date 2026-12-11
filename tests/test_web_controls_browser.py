@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 
 import pytest
+expect = pytest.importorskip("playwright.sync_api").expect
 
 import ab_repeat
 import browser_journeys
@@ -93,10 +95,10 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
         g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
+        g.page.locator("#npFine > summary").click()  # the 30 s buttons live under Playback options
         back, fwd = g.page.locator("#seekBackThirty"), g.page.locator("#seekForwardThirty")
         wait_until(fwd.is_enabled, "+30 s enabled", pump=g.page)
-        g.page.wait_for_function("Math.abs(Number(document.getElementById('seek').value) - 100) < 3",
-                                 timeout=15000)
+        expect(g.page.locator("#seek")).to_have_value(re.compile(r"^(9[7-9]|10[0-2])(\.|$)"), timeout=15000)
         fwd.click()
         wait_until(lambda: room.app.actions.count("seek") == 1, "a seek command on host",
                    timeout=15.0, pump=g.page)
@@ -112,6 +114,8 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
 def test_ab_loop_buttons_mark_and_clear(room):
     with chromium() as browser:
         g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        g.page.locator("#npFine > summary").click()  # the A-B loop lives under Playback options
         mark_a, mark_b, clear = (g.page.locator(i) for i in ("#abMarkA", "#abMarkB", "#abClear"))
         wait_until(mark_a.is_enabled, "Mark A enabled", pump=g.page)
         mark_a.click()
@@ -182,7 +186,7 @@ def test_update_details_are_on_demand_and_never_move_the_room(room, width):
         page = g.page
         button = page.locator("#updateBtn")
         tooltip = page.locator("#updateDetails")
-        page.wait_for_function("document.querySelector('#updateBtn').getAttribute('aria-describedby')==='updateDetails'")
+        expect(button).to_have_attribute("aria-describedby", "updateDetails")
         assert tooltip.is_hidden()
         assert page.locator("#updateStatus").is_hidden()
         before = page.locator("#homePanel").bounding_box()
