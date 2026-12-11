@@ -137,7 +137,11 @@ def _continuous_metadata(previous, current):
     same_bare_film = bool(old_query and new_query and old_query[0] == "film"
                           and new_query == ("programme", old_query[1], 0, 0)
                           and old_title == new_title)
-    if (new_title and new_title != old_title) or (new_query and new_query != old_query and not same_bare_film):
+    # The same sender title under the same session fence is the same media even when
+    # a sparse push omits the series fields that shaped the earlier query.
+    same_titled = bool(old_title and old_title == new_title)
+    if (new_title and new_title != old_title) or (
+            new_query and new_query != old_query and not same_bare_film and not same_titled):
         return current
     if not old_title and not old_query:
         return current
