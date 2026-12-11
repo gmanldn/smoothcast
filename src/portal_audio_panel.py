@@ -26,8 +26,8 @@ import settings_catalog
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
     ("10-band equaliser", "Built for the encoder; no browser control yet."),
-    ("Dialogue and input/output level monitor",
-     "Shows how hard the dialogue compressor is working; desktop only so far."),
+    ("Isolated compressor gain reduction",
+     "The console shows analysed input/output and net chain gain; a compressor-only tap is not available yet."),
     ("Dialogue-first surround mix-down",
      "Automatic with the Dialogue and Night sound profiles; there is nothing to set."),
 )
@@ -127,6 +127,21 @@ STYLE = r"""<style>
 @media(max-width:760px){#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "timing" "language" "more"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill{transition:none}}
 @media(forced-colors:active){#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
+
+#audioPanel .audio-dynamics{grid-column:1/-1;display:grid;grid-template-columns:minmax(3rem,1fr) minmax(0,3fr) minmax(3rem,1fr);gap:var(--sc-space-sm);padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--input);align-items:center;text-align:center}
+#audioPanel .audio-dynamics-bank{min-width:0;display:grid;gap:var(--sc-space-xs);font-size:.75rem}
+#audioPanel .audio-dynamics-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-xs);justify-items:center}
+#audioPanel .audio-dynamics-track{position:relative;height:6.5rem;width:clamp(.45rem,1.2vw,.8rem);background:repeating-linear-gradient(to top,var(--line) 0 5px,transparent 5px 7px)}
+#audioPanel .audio-dynamics-track span{position:absolute;inset:auto 0 0;height:var(--level,0%);background:linear-gradient(to top,var(--ok) 0 75%,var(--warn) 75% 94%,var(--danger) 94%) bottom/100% 6.5rem;mask-image:repeating-linear-gradient(to top,black 0 5px,transparent 5px 7px)}
+#audioPanel .audio-dynamics-dial{min-width:0;display:grid;gap:var(--sc-space-xs);color:var(--entry-outline)}
+#audioPanel .audio-dynamics-dial strong,#audioPanel .audio-dynamics-dial output{color:var(--text)}
+#audioPanel .audio-dynamics-dial svg{width:100%;max-height:7rem}
+#audioPanel .audio-dial-arc,#audioPanel .audio-dial-tick{stroke:currentColor;stroke-width:2;fill:none}
+#audioPanel .audio-dial-scale{font-size:10px;fill:var(--muted);text-anchor:middle}
+#audioPanel #audioDynNeedle{stroke:var(--text);stroke-width:2;stroke-linecap:round}
+#audioPanel .audio-dynamics-dial small{font-size:.68rem;color:var(--muted)}
+#audioPanel #audioDynStatus{grid-column:1/-1}
+@media(forced-colors:active){#audioPanel .audio-dynamics-track span{background:Highlight;mask-image:none}}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
@@ -213,6 +228,30 @@ def _tone_graph() -> str:
         '<div class="audio-tone-labels"><span>Bass</span><span>Mid</span><span>Treble</span></div></div>')
 
 
+def _dynamics_display() -> str:
+    def bars(prefix, label):
+        return (f'<div class="audio-dynamics-bank"><strong>{label}</strong>'
+                '<div class="audio-dynamics-pair">' + "".join(
+                    f'<div><div class="audio-dynamics-track"><span id="audioDyn{prefix}{channel}"></span></div>'
+                    f'<small>{channel}</small></div>' for channel in ("L", "R")) + '</div></div>')
+
+    return (
+        '<div class="audio-dynamics" id="audioDynamics" aria-label="Analysed input and output levels">'
+        + bars("In", "IN") +
+        '<div class="audio-dynamics-dial"><strong>Net chain gain</strong>'
+        '<svg viewBox="0 0 240 100" role="img" aria-label="Net change in RMS level, minus 24 to plus 24 dB">'
+        '<path class="audio-dial-arc" d="M24 78 Q120 -32 216 78"/>'
+        '<path class="audio-dial-tick" d="M24 78L33 72 M67 43L73 50 M120 23V34 M167 43L173 50 M216 78L207 72"/>'
+        '<g class="audio-dial-scale"><text x="24" y="96">−24</text><text x="68" y="39">−12</text>'
+        '<text x="120" y="17">0</text><text x="172" y="39">+12</text><text x="216" y="96">+24</text></g>'
+        '<line id="audioDynNeedle" x1="120" y1="88" x2="120" y2="28" hidden/>'
+        '<circle cx="120" cy="88" r="4" fill="currentColor"/></svg>'
+        '<output id="audioDynGain">Unavailable</output>'
+        '<small>Analysed window · includes all processing, not compressor-only attenuation.</small></div>'
+        + bars("Out", "OUT") +
+        '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
+
+
 def _cards() -> str:
     keys = shaping_keys()
     placed = {key for _id, _title, _why, wanted in CARDS for key in wanted}
@@ -230,7 +269,8 @@ def _cards() -> str:
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled '
                      f'data-audio-reset="{" ".join("audioSetting-" + key for key in TONE_FADERS if key in keys)}" '
                      'title="Set bass, mid, top and trim back to 0 dB">Reset to 0</button>')
-        graph = _tone_graph() if heading == "audioToneHeading" else ""
+        graph = (_tone_graph() if heading == "audioToneHeading" else
+                 _dynamics_display() if heading == "audioVoiceHeading" else "")
         out.append(f'<section class="audio-card" aria-labelledby="{heading}"><h3 id="{heading}">'
                    f'<span>{escape(title)}</span>{extra}</h3><p>{escape(why)}</p>{graph}{rows}</section>')
     return "".join(out)
@@ -359,6 +399,7 @@ SCRIPT = r"""<script>
       flag(range,"disabled",box.disabled||!open);
     }
     syncTone();
+    syncDynamics();
     for(const button of resets){
       const boxes=button.dataset.audioReset.split(" ").map(get).filter(Boolean);
       flag(button,"disabled",!open||!boxes.length||boxes.some(b=>b.disabled)||boxes.every(b=>Number(b.value)===0));
@@ -420,6 +461,37 @@ SCRIPT = r"""<script>
     const cancel=()=>{toneDrag=null;syncTone();request()};
     graph.addEventListener("pointercancel",cancel);
     graph.addEventListener("lostpointercapture",cancel);
+  }
+
+  // Retain only the latest validated sample; repaint through the existing
+  // coalesced visible-tab sync. No new timer or meter request.
+  let dynamics=null;
+  window.scAudioDynamics=(sample,floor)=>{
+    const keys=["in_l","in_r","out_l","out_r","net_gain_db"];
+    const valid=sample&&keys.every(key=>typeof sample[key]==="number"&&Number.isFinite(sample[key]));
+    dynamics=valid&&typeof floor==="number"&&Number.isFinite(floor)&&floor<0?
+      {floor,...Object.fromEntries(keys.map(key=>[key,sample[key]]))}:null;
+    request();
+  };
+  function syncDynamics(){
+    const dial=get("audioDynNeedle");if(!dial)return;
+    for(const [id,key] of [["InL","in_l"],["InR","in_r"],["OutL","out_l"],["OutR","out_r"]]){
+      const value=dynamics?Math.max(0,Math.min(100,(dynamics[key]-dynamics.floor)/-dynamics.floor*100)):0;
+      const node=get("audioDyn"+id),percent=value+"%";
+      if(node.style.getPropertyValue("--level")!==percent)node.style.setProperty("--level",percent);
+    }
+    dial.toggleAttribute("hidden",!dynamics);
+    if(dynamics){
+      const gain=dynamics.net_gain_db,angle=Math.max(-24,Math.min(24,gain))*2.7;
+      const transform="rotate("+angle+" 120 88)";
+      if(dial.getAttribute("transform")!==transform)dial.setAttribute("transform",transform);
+      text(get("audioDynGain"),(gain>0?"+":"")+gain.toFixed(1)+" dB");
+      text(get("audioDynStatus"),"Input L "+dynamics.in_l.toFixed(1)+" · R "+dynamics.in_r.toFixed(1)+
+        " dBFS / Output L "+dynamics.out_l.toFixed(1)+" · R "+dynamics.out_r.toFixed(1)+" dBFS");
+    }else{
+      text(get("audioDynGain"),"Unavailable");
+      text(get("audioDynStatus"),"No analysed input/output reading yet");
+    }
   }
   let queued=false;
   const shown=()=>dash.getAttribute("data-room-blade")==="audioPanel";
