@@ -137,7 +137,8 @@ class CastPathMixin:
         audio_track = requested_audio if type(requested_audio) is int and requested_audio >= 0 else -1
         learned = receiver_memory.ReceiverMemory(CONFIG_DIR / receiver_memory.STATE_NAME)
         picture_config = picture_adjustments.for_path(cfg, path)
-        master_filters = streamer.master_strip_filters(typed.audio)
+        master_filters = (streamer.master_strip_filters(typed.audio)
+                          if typed.audio.strip_mode == "manual" else [])
         use_direct = (
             not master_filters and bool(cfg["direct"]) and cfg["audio"] == "original"
             and speed == 1.0 and rotation == 0 and audio_track < 0 and not adelay
@@ -549,7 +550,8 @@ class CastPathMixin:
                 chain, hint = streamer.monitor_summary(
                     profile, gain, streamer.state_loudness(session.state))
                 if master_filters:
-                    chain = list(getattr(session, "audio_chain", chain + master_filters))
+                    emitted = getattr(session, "audio_chain", None)
+                    chain = list(emitted) if isinstance(emitted, list) else chain + master_filters
                     hint += " · Manual master EQ"
             else:
                 chain = []
