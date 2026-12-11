@@ -14,7 +14,7 @@ LIVE_CSS = r"""
 #playback .room-heading{margin-bottom:var(--sc-space-sm)}
 #playback .np-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);gap:10px;align-items:center}
 #playback .np-description{min-width:0}
-#playback #nowLinks{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0;font-size:.78rem;line-height:1.25}
+#playback #nowLinks{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs) var(--sc-space-md);margin:0;font-size:.78rem;line-height:1.25}
 #playback #nowLinks a{color:var(--accent);font-weight:650;text-decoration:none}
 #playback #nowLinks a:hover{text-decoration:underline}
 #playback .np-overview #livePoster,#playback .np-overview #nowArt{width:100%;max-width:240px;margin:0;justify-self:end}
