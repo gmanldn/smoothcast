@@ -71,7 +71,7 @@ function lpPost(url,body,controller){
 function lpMissingCover(){
   coverMissing=true;
   if(fig.dataset.kind==="placeholder"&&cardNote.textContent.includes("Finding artwork…")){
-    cardNote.textContent=cardNote.textContent.replace("Finding artwork…","External media");fig.setAttribute("aria-label","SmoothCast title card for "+cardTitle.textContent);
+    cardNote.textContent=cardNote.textContent.replace("Finding artwork…","External media");fig.dataset.pending="false";fig.setAttribute("aria-label","SmoothCast title card for "+cardTitle.textContent);
   }
 }
 async function lpFetchCover(){
@@ -184,7 +184,7 @@ window.scLivePoster={
     if(!active&&!external){cardTitle.textContent="SmoothCast";cardNote.textContent="Ready to play";caption.textContent="SmoothCast · preview";fig.setAttribute("aria-label","SmoothCast preview: ready to play")}
     else if(external){
       cardTitle.textContent=fig.dataset.title||"External media";
-      const pending=coverToken&&!coverMissing;
+      const pending=coverToken&&!coverMissing;fig.dataset.pending=String(!!pending);
       cardNote.textContent=[s.cover_year?String(s.cover_year):"",pending?"Finding artwork…":"External media"].filter(Boolean).join(" · ");
       fig.setAttribute("aria-label",pending?"External source artwork pending":"SmoothCast title card for "+cardTitle.textContent);
     }
