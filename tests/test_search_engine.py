@@ -150,3 +150,18 @@ def test_artist_and_album_filters_use_fts_phrases_and_combine_with_text(tmp_path
     assert "Davis Cup" not in titles(idx.search("artist:davis"))          # artist column only
     idx.search('artist:"; DROP TABLE entries --"')                       # hostile phrase never raises
     assert idx.count() == 4
+
+
+def test_ascii_text_skips_the_accent_stripping_pass(monkeypatch):
+    """#5971: search normalises every candidate title; plain ASCII needs no NFD walk."""
+    import unicodedata
+    import search_query
+    calls = []
+    real = unicodedata.combining
+    monkeypatch.setattr(search_query.unicodedata, "combining",
+                        lambda ch: calls.append(ch) or real(ch))
+    assert search_query.normalise("  Bohemian   RHAPSODY ") == "bohemian rhapsody"
+    assert calls == []
+    assert search_query.normalise("Beyoncé  Café") == "beyonce cafe"
+    assert calls
+    assert search_query.normalise("Straße") == "strasse"
