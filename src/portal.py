@@ -116,6 +116,8 @@ UPLOAD_CHUNK_TIMEOUT = 30  # Larger chunks from slower Wi-Fi clients.
 EVENT_STREAMS_TOTAL = 64
 MAX_HTTP_CONNECTIONS = 64
 EVENT_STREAMS_PER_PARTICIPANT = 4
+SEARCH_STREAMS_TOTAL = 16  # each stream fans out to every mesh peer
+SEARCH_STREAMS_PER_PARTICIPANT = 2
 EVENT_POLL_SECONDS = 0.25
 EVENT_PING_SECONDS = 15.0
 EVENT_RESEND_SECONDS = 10.0
@@ -393,6 +395,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._upload_index_lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
+        self._search_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
         self.library_search: Callable | None = None
         self.library_search_stream: Callable | None = None
@@ -560,6 +563,23 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 self._event_streams[participant_id] = left
             else:
                 self._event_streams.pop(participant_id, None)
+
+    def acquire_search_stream(self, participant_id: str) -> bool:
+        """Admit one more house-search stream: at most 16 in total and 2 per participant."""
+        with self._event_lock:
+            if (sum(self._search_streams.values()) >= SEARCH_STREAMS_TOTAL
+                    or self._search_streams.get(participant_id, 0) >= SEARCH_STREAMS_PER_PARTICIPANT):
+                return False
+            self._search_streams[participant_id] = self._search_streams.get(participant_id, 0) + 1
+            return True
+
+    def release_search_stream(self, participant_id: str) -> None:
+        with self._event_lock:
+            left = self._search_streams.get(participant_id, 0) - 1
+            if left > 0:
+                self._search_streams[participant_id] = left
+            else:
+                self._search_streams.pop(participant_id, None)
 
     def server_close(self) -> None:
         # TCPServer.__init__ calls this when the bind fails, before the fields
@@ -1406,6 +1426,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(400, "Type something to search.")
         if stream is None:
             return self._error(404, "House search is not enabled")
+        if self._throttle("read"):
+            return
+        participant = self.server.session_participant(self._cookie_token())
+        if participant is None or not self.server.acquire_search_stream(participant):
+            return self._send(429, {"ok": False, "error": "Too many searches are running. Try again shortly.",
+                                    "code": "room.rate_limited"}, extra_headers={"Retry-After": "2"})
+        try:
+            self._serve_search_stream(stream, text)
+        finally:
+            self.server.release_search_stream(participant)
+
+    def _serve_search_stream(self, stream: Callable, text: str) -> None:
         self.send_response(200)
         self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
@@ -1413,12 +1445,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("Connection", "close")
         self.end_headers()
+        events = stream(text, 50)
         try:
-            for event, payload in stream(text, 50):
+            for event, payload in events:
                 self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode("utf-8"))
                 self.wfile.flush()
+                if self.server.stopping.is_set():
+                    break
         except (OSError, ValueError):
             pass
+        finally:
+            close = getattr(events, "close", None)
+            if close is not None:
+                close()
         self.close_connection = True
 
     def _search(self) -> None:
