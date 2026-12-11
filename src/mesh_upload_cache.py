@@ -20,8 +20,8 @@ import cache_policy
 import cache_privacy
 import error_log
 import fingerprint
-import room_checkpoint
 import task_runtime
+from mesh_cache_forget import cache_dir_for, forget, sweep, unremember  # noqa: F401
 from store import promote_file
 
 _LOG = logging.getLogger(__name__)
@@ -29,12 +29,6 @@ COPY_CHUNK = 1024 * 1024
 MAX_WAITING = 8
 _serial = threading.Lock()          # one background copy at a time
 _waiting = threading.BoundedSemaphore(MAX_WAITING)
-
-
-def cache_dir_for(server) -> Path | None:
-    library = getattr(server, "library_browser", None)
-    directory = getattr(library, "cache_dir", None)
-    return Path(directory) if directory is not None else None
 
 
 def _held_bytes(directory: Path) -> int:
@@ -95,6 +89,8 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
             with _serial:
                 outcome = store(Path(path), directory,
                                 (limit or cache_policy.configured_mesh_cache_bytes)())
+            if outcome in {"cached", "present"}:
+                unremember(server, key_of(path))
             if outcome in {"full", "unavailable"}:
                 _LOG.info("Upload not added to the mesh cache: %s", outcome)
             if on_outcome is not None:
@@ -144,50 +140,3 @@ def key_of(path: object) -> str | None:
         return fingerprint.quick_hash(Path(path))  # type: ignore[arg-type]
     except (OSError, TypeError):
         return None
-
-
-def _in_use(server) -> set[str] | None:
-    """Files the queue or playback still reference; None when that is unknown."""
-    uploads = getattr(server, "uploads", None)
-    held: set[str] = set()
-    checkpoint = getattr(uploads, "_checkpoint", None)
-    if checkpoint is not None:
-        result = room_checkpoint.load_checkpoint(checkpoint)
-        if result.error is not None:
-            return None
-        held.update(os.path.realpath(item) for item in result.items)
-    provider = getattr(uploads, "_active_playback_path", None)
-    if provider is not None:
-        try:
-            playing = provider()
-        except Exception:  # noqa: BLE001 - unknown playback state must block deletion
-            return None
-        if isinstance(playing, (str, os.PathLike)):
-            held.add(os.path.realpath(playing))
-        elif playing is not None:
-            return None
-    return held
-
-
-def forget(server, key: str | None) -> int:
-    """Remove this computer's cached copies of ``key``; returns how many went.
-
-    A copy the queue or playback still uses is left for normal cache eviction,
-    as is every copy when that state cannot be read: never pull a playing file.
-    """
-    directory = cache_dir_for(server)
-    if directory is None or fingerprint.valid_key(key) is None:
-        return 0
-    held = _in_use(server)
-    if held is None:
-        return 0
-    removed = 0
-    try:
-        for path in directory.glob(key[3:] + ".*"):  # type: ignore[index]
-            if os.path.realpath(path) in held:
-                continue
-            path.unlink(missing_ok=True)
-            removed += 1
-    except OSError:
-        pass
-    return removed
