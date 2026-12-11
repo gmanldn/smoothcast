@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TextIO
 
+import core_process
 import daemon_spawn
 import ipc_platform
 import owner_arbitration
@@ -81,35 +82,6 @@ def read_endpoint(path: Path | None = None) -> dict | None:
     if build is not None and (not isinstance(build, str) or not build or len(build) > 128):
         return None
     return data if _pid_alive(pid) else None
-
-
-def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = None,
-                    proc_root: Path = Path("/proc")) -> bool:
-    """True only when ``pid`` is this user's own live SmoothCast daemon (#2007, #5567).
-
-    Where ``/proc`` exists the process must be owned by this user and run
-    ``sc_core_daemon.py`` (or a frozen build's ``--core``), so a recycled pid or a
-    forged endpoint fails closed. Where there is no ``/proc`` (Windows, macOS) the
-    liveness test is all that can be asked and this explicitly returns True
-    (UNVERIFIED on those hosts). ``cmdline`` injects the argv lookup for tests.
-    """
-    if cmdline is None:
-        proc = Path(proc_root) / str(pid)
-        if not Path(proc_root).is_dir():
-            return True
-        if not proc.is_dir():
-            return False
-        try:
-            if proc.stat().st_uid != os.getuid():
-                return False
-            argv = [part.decode("utf-8", "replace")
-                    for part in (proc / "cmdline").read_bytes().split(b"\0") if part]
-        except OSError:
-            return False
-    else:
-        argv = cmdline(pid)
-    return (any(Path(part.replace("\\", "/")).name == "sc_core_daemon.py" for part in argv[1:3])
-            or argv[1:2] == ["--core"])
 
 
 def clear_endpoint(path: Path | None = None, *, pid: int | None = None) -> None:
@@ -299,7 +271,7 @@ def attach(*, quiet: bool = False, out: TextIO | None = None,
     The endpoint is announced only when its pid is verified as a SmoothCast daemon: a
     killed daemon's leftover endpoint (its pid possibly recycled) is never shown (#5567).
     """
-    endpoint = wait_endpoint(timeout=timeout, verify=verify or is_core_process)
+    endpoint = wait_endpoint(timeout=timeout, verify=verify or core_process.is_core_process)
     if endpoint is None:
         print("SmoothCast is already running but is not serving the web UI. "
               f"See {log_path()}; stop that process and retry.", file=out or sys.stderr, flush=True)

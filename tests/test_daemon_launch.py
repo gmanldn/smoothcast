@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import core_process
 import daemon_launch as dl
 
 
@@ -176,7 +177,7 @@ def test_start_oserror_is_a_clear_failure(endpoint, tmp_path):
 def test_lost_start_race_attaches_to_the_winner(endpoint, tmp_path, monkeypatch):
     dl.write_endpoint("http://127.0.0.1:50001/", None, path=endpoint)
     out, opened = io.StringIO(), []
-    monkeypatch.setattr(dl, "is_core_process", lambda pid: pid == os.getpid())
+    monkeypatch.setattr(dl.core_process, "is_core_process", lambda pid: pid == os.getpid())
     code = dl.start(["x"], cwd=Path("."), env={}, out=out, timeout=0.3,
                     opener=lambda u: opened.append(u) or True,
                     popen=lambda *a, **k: (FakeProc(pid=os.getpid() + 7, code=dl.ALREADY_RUNNING),
@@ -339,16 +340,16 @@ def test_held_core_lock_with_previous_daemons_stale_endpoint_prints_no_old_url(e
 
 @pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(), reason="Linux /proc check")
 def test_is_core_process_checks_the_command_line(tmp_path):
-    assert dl.is_core_process(1, cmdline=lambda p: ["py", "/x/src/sc_core_daemon.py"])
-    assert dl.is_core_process(1, cmdline=lambda p: ["/usr/bin/smoothcast", "--core"])
-    assert not dl.is_core_process(1, cmdline=lambda p: ["python3", "-m", "pytest"])
-    assert not dl.is_core_process(os.getpid())          # a live, same-user, non-daemon process
+    assert core_process.is_core_process(1, cmdline=lambda p: ["py", "/x/src/sc_core_daemon.py"])
+    assert core_process.is_core_process(1, cmdline=lambda p: ["/usr/bin/smoothcast", "--core"])
+    assert not core_process.is_core_process(1, cmdline=lambda p: ["python3", "-m", "pytest"])
+    assert not core_process.is_core_process(os.getpid())          # a live, same-user, non-daemon process
 
 
 def test_is_core_process_without_proc_falls_back_to_the_liveness_the_caller_already_proved(tmp_path):
-    assert dl.is_core_process(os.getpid(), proc_root=tmp_path / "no-proc") is True
+    assert core_process.is_core_process(os.getpid(), proc_root=tmp_path / "no-proc") is True
 
 
 def test_is_core_process_for_a_gone_pid_with_proc_present(tmp_path):
     (tmp_path / "proc").mkdir()
-    assert dl.is_core_process(4242, proc_root=tmp_path / "proc") is False
+    assert core_process.is_core_process(4242, proc_root=tmp_path / "proc") is False
