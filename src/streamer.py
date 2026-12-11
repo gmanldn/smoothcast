@@ -2700,6 +2700,15 @@ class Session:
         later. Observe receiver status until it reports our content or times
         out. A catt process that exits non-zero fails immediately.
         """
+        # The isolated fake-receiver suite may shorten a known-refusal case;
+        # production keeps the full connection and discovery window.
+        if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            try:
+                test_timeout = float(os.environ.get("SMOOTHCAST_TEST_RECEIVER_CONFIRM_TIMEOUT", ""))
+            except ValueError:
+                test_timeout = timeout
+            if math.isfinite(test_timeout) and 0 < test_timeout < timeout:
+                timeout = test_timeout
         # catt itself allows up to 30 seconds for connection, plus discovery.
         # A 10-second confirmation deadline could kill a still-connecting load.
         deadline = time.monotonic() + timeout
