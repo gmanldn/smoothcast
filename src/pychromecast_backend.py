@@ -34,15 +34,9 @@ StatusListener = Callable[[ReceiverInfo], None]
 _MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
 
 
-def _is_status_connection_race(exc: BaseException) -> bool:
-    """A receiver still connecting or just closed (typed pychromecast errors, #5608)."""
-    try:
-        from pychromecast import error as cast_error
-    except ImportError:
-        return False
-    return isinstance(exc, (cast_error.NotConnected, cast_error.PyChromecastStopped,
-                            cast_error.ChromecastConnectionError,
-                            cast_error.ChromecastConnectionClosed))
+def _library_error() -> type[Exception]:
+    from pychromecast.error import PyChromecastError  # lazy: keeps the library off the import path
+    return PyChromecastError
 
 
 def _request_passive_media_status(receiver: Any) -> None:
@@ -394,12 +388,10 @@ class PyChromecastBackend:
             # Never hold the shared registry lock during that request.
             try:
                 _request_passive_media_status(cast)
-            except Exception as exc:  # noqa: BLE001 - the initial status request is optional
-                # A socket still connecting or just closed (#5608) is expected: status is
-                # requested again on connect, so it is not a cleanup failure.
-                if not _is_status_connection_race(exc):
-                    error_log.log("Initial Cast status request failed", exc_info=True,
-                                  code="cast.backend_cleanup_failed")
+            except _library_error():
+                pass  # connecting or just closed (#5608): status is requested again on connect
+            except Exception:  # noqa: BLE001 - the initial status request is optional
+                error_log.log("Initial Cast status request failed", exc_info=True, code="cast.backend_cleanup_failed")
             return identifier
 
         # A rejected connection can wait on its socket thread. Keep unrelated
