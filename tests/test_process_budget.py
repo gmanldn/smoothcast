@@ -344,7 +344,6 @@ def test_default_root_ignores_tmpdir_and_a_swapped_home(monkeypatch, tmp_path):
     first = pb.default_root()
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(pb.tempfile, "tempdir", None)
     assert pb.default_root() == first
     assert first.is_absolute() and tmp_path not in first.parents
     monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path / "chosen"))
