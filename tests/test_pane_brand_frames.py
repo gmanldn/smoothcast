@@ -193,3 +193,64 @@ def test_more_contrast_swaps_the_tint_and_cap_for_a_plain_strong_border(rooms):
             assert m["border"] == m["text"] and m["shadow"] == "none" and m["image"] == "none", (pane, m)
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("scheme,width", [("dark", 1280), ("light", 1280), ("dark", 390), ("light", 320)])
+def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width):
+    page = rooms(scheme, width=width)
+    try:
+        _show(page, "homePanel")
+        # Exercise the same DOM label that both room snapshot renderers update.
+        probe = """async name => {
+          const box=document.getElementById('roomIdentityBox'),heading=document.getElementById('homeHeading');
+          const nav=document.querySelector('#dashboard > nav');
+          nav.scrollLeft=0;heading.textContent=name;
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          const b=box.getBoundingClientRect(),n=nav.getBoundingClientRect(),s=getComputedStyle(nav);
+          const links=[...nav.querySelectorAll('a')].map(a=>({r:a.getBoundingClientRect(),a}));
+          const visible=links.filter(({r})=>r.width>0&&r.left>=n.left+nav.clientLeft+parseFloat(s.paddingLeft)-1
+            &&r.right<=n.left+nav.clientLeft+nav.clientWidth-parseFloat(s.paddingRight)+1);
+          const ordinary=links.find(({a})=>!a.hasAttribute('aria-current'));
+          return {left:b.left,right:b.right,width:b.width,height:b.height,edges:visible.map(({r})=>r.right),
+            first:visible[0]?.r.left,shadow:getComputedStyle(box).boxShadow,navShadow:getComputedStyle(ordinary.a).boxShadow,
+            border:getComputedStyle(box).borderColor,navBorder:getComputedStyle(ordinary.a).borderColor,
+            name:heading.textContent,prefix:document.getElementById('roomIdentityPrefix').textContent,
+            bold:Number(getComputedStyle(heading).fontWeight),
+            fits:heading.scrollWidth<=heading.clientWidth+1,
+            overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+        }"""
+        short = page.evaluate(probe, "Widget")
+        long = page.evaluate(probe, "W" * 40)
+        for result in (short, long):
+            assert result["prefix"] == "In Room:" and result["bold"] >= 850
+            assert result["edges"] and abs(result["left"] - result["first"]) <= 1.5, result
+            assert any(abs(result["right"] - edge) <= 1.5 for edge in result["edges"]), result
+            assert result["shadow"] == result["navShadow"] and result["border"] == result["navBorder"]
+            assert result["fits"] and result["overflow"] <= 1, result
+        assert short["name"] == "Widget" and long["name"] == "W" * 40
+        assert long["width"] >= short["width"]
+        if width <= 390:
+            assert long["height"] > short["height"], (short, long)
+        page.set_viewport_size({"width": 1024 if width < 500 else 390, "height": 900})
+        resized = page.evaluate(probe, "Widget")
+        assert any(abs(resized["right"] - edge) <= 1.5 for edge in resized["edges"]), resized
+    finally:
+        page.close()
+
+
+def test_room_identity_rename_hit_target_is_host_only(rooms):
+    page = rooms("dark")
+    try:
+        _show(page, "homePanel")
+        result = page.evaluate("""() => {
+          const box=document.getElementById('roomIdentityBox'),link=document.getElementById('roomRenameLink');
+          const hit=()=>{const r=box.getBoundingClientRect();return document.elementFromPoint(r.left+10,r.top+r.height/2)};
+          renderRoomIdentity({name:'Widget',can_rename:false});
+          const guest=link.hidden&&hit()!==link;
+          renderRoomIdentity({name:'Widget',can_rename:true});
+          const host=!link.hidden&&hit()===link&&link.hash==='#roomNameForm';
+          return {guest,host};
+        }""")
+        assert result == {"guest": True, "host": True}, result
+    finally:
+        page.close()

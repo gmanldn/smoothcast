@@ -2745,7 +2745,7 @@ __SC_PAGE_CSS__
 __SC_ROOM_NAV__
 <p id="errorDash" role="status" aria-live="polite"></p>
 <section id="homePanel" aria-labelledby="homeHeading">
-<div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
+<div class="room-heading"><div class="home-room-title" id="roomIdentityBox"><span id="roomIdentityPrefix">In Room:</span><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" title="Rename this room" hidden><span class="sr-only">Rename room</span></a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
 <h2 id="subtitlesHeading">Subtitles</h2>
 <div class="actions"><button id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>

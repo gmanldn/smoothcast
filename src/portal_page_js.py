@@ -2009,6 +2009,41 @@ async function saveHostSetting(key,input){
     finally{submit.disabled=false}
   });
 })();
+// Fit Live's room identity to the real navigation button edges, not guessed columns.
+(()=>{
+  const box=$("roomIdentityBox"),name=$("homeHeading"),nav=document.querySelector("#dashboard > nav");
+  if(!box||!name||!nav)return;
+  const row=box.parentElement,links=[...nav.querySelectorAll("a")];
+  let frame=0;
+  const fit=()=>{
+    frame=0;
+    if(!row.getClientRects().length||!nav.clientWidth)return;
+    const bounds=row.getBoundingClientRect(),n=nav.getBoundingClientRect(),style=getComputedStyle(nav);
+    const leftLimit=Math.max(bounds.left,n.left+nav.clientLeft+parseFloat(style.paddingLeft));
+    const rightLimit=Math.min(bounds.right,n.left+nav.clientLeft+nav.clientWidth-parseFloat(style.paddingRight));
+    const visible=links.map(link=>link.getBoundingClientRect()).filter(r=>r.width>0&&r.left>=leftLimit-1&&r.right<=rightLimit+1);
+    const left=visible.length?Math.max(leftLimit,visible[0].left):leftLimit;
+    const edges=visible.map(r=>Math.min(rightLimit,r.right)-left);
+    const available=Math.max(0,rightLimit-left);
+    if(!available)return;
+    // Intrinsic width includes the actual rendered font, prefix, padding and border.
+    box.style.width="max-content";box.style.maxWidth="none";
+    const wanted=box.getBoundingClientRect().width;
+    box.style.maxWidth="";
+    box.style.marginLeft=Math.max(0,left-bounds.left)+"px";
+    box.style.width=(edges.find(width=>width>=wanted)||edges.at(-1)||available)+"px";
+  };
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(fit)};
+  if(typeof ResizeObserver!=="undefined"){
+    const observer=new ResizeObserver(schedule);
+    observer.observe(row);observer.observe(nav);links.forEach(link=>observer.observe(link));
+  }
+  new MutationObserver(schedule).observe(name,{childList:true,characterData:true,subtree:true});
+  nav.addEventListener("scroll",schedule,{passive:true});
+  window.addEventListener("resize",schedule,{passive:true});
+  document.fonts?.ready.then(schedule);
+  schedule();
+})();
 function renderRoomIdentity(room){
   window.scRenderHostAccess?.(room);
   const canRename=room?.can_rename===true;
