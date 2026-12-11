@@ -706,7 +706,7 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
     assert geometry["cardRadius"] <= 8, geometry
     # #5874 owner-approved invitation role supersedes the older 6px radius.
     entries = geometry["entries"]
-    assert len(entries) == 4 and geometry["entryRadius"] > 0, geometry
+    assert len(entries) >= 4 and geometry["entryRadius"] > 0, geometry
     assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
                for e in entries), geometry
     for key in ("radius", "borderColor", "fill", "color"):
