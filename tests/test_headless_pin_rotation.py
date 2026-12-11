@@ -139,4 +139,4 @@ def test_withdrawal_failure_never_masks_the_original_error_log(served, monkeypat
 
     served.on_pin_rotated = broken
     served.server.pin_rotated("555555")
-    assert logged == ["runtime.background_job_failed"]
+    assert logged == ["runtime.background_job_failed"] * 2  # withdrawal failure and the republish failure

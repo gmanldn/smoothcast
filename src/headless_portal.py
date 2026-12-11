@@ -372,8 +372,9 @@ class HostedPortal:
         import daemon_launch
         try:
             daemon_launch.clear_endpoint()
-        except Exception:  # noqa: BLE001 - best effort; the failure itself is logged by the caller
-            pass
+        except Exception:  # noqa: BLE001 - best effort; the republish failure is logged by the caller
+            error_log.log("Could not withdraw the stale launcher endpoint", exc_info=True,
+                          code="runtime.background_job_failed")
 
     def _save_survey_scan(self, value: bool) -> None:
         self.host.cfg["survey_scan"] = bool(value)
