@@ -130,6 +130,10 @@ class Observation:
                 and not cancelled()):
             # The provider estimate belongs to the resolved catalogue identity.
             cache.put(rich["identity_id"], seconds)
+        if (cache is not None and query and query[0] != "music" and _valid_duration(seconds)
+                and seconds_source in {"catalogue_metadata", "catalogue_duration"}
+                and not cancelled()):
+            cache.put_title(query, seconds)  # the title-keyed estimate stays reusable without the catalogue
         if (not _valid_duration(seconds) and query and query[0] != "music"
                 and cache is not None and not cancelled()):
             seconds = cache.title_duration(query)
@@ -144,6 +148,8 @@ class Observation:
                         and isinstance(rich.get("identity_id"), str)
                         and _valid_duration(seconds) and not cancelled()):
                     cache.put(rich["identity_id"], seconds)
+                if cache is not None and _valid_duration(seconds) and not cancelled():
+                    cache.put_title(query, seconds)
         if (not _valid_duration(seconds) and not rich) or cancelled():
             return None
         return ExternalDuration(identity, generation, seconds if _valid_duration(seconds) else 0.0, rich)
