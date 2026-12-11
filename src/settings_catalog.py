@@ -194,8 +194,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "strip_mode": {
         "group": "Audio",
         "title": "Master strip mode",
-        "description": "Autogain normalises the master output automatically; "
-                       "the first manual Top/Mid/Bass/Trim change switches to manual.",
+        "description": "Manual applies the saved Bass/Mid/Top/Trim values to Cast encodes. "
+                       "Autogain currently leaves these manual filters off; loudness normalisation is separate.",
         "kind": "choice", "default": "autogain",
         "choices": (("Autogain", "autogain"), ("Manual", "manual")),
         "apply_timing": "Applies to the next cast or encoder restart.",
