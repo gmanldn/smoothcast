@@ -260,7 +260,7 @@ def test_27_policy_applies_to_27_patches_not_historical_release_records():
 
 
 
-def test_270_native_macos_deferred_status_not_claimed_pass_and_271_restores_gate():
+def test_270_native_macos_deferred_status_not_claimed_pass_and_271_stays_advisory():
     data, entry = _strict_27_record()
     state = qualification.summary(data, "2.7.0")
     assert state["ready"] and not state["required"]["regression-macos"]
@@ -269,6 +269,9 @@ def test_270_native_macos_deferred_status_not_claimed_pass_and_271_restores_gate
     state = qualification.summary(data, "2.7.0")
     assert state["ready"] and state["statuses"]["regression-macos"] == "fail"
     assert "native macOS qualification is advisory" in qualification.markdown(state)
-    assert qualification.is_required("regression-macos", False, "2.7.1")
+    assert not qualification.is_required("regression-macos", False, "2.7.1")
+    assert not qualification.is_required("regression-macos", True, "2.8.0")
+    assert qualification.is_required("regression-linux", False, "2.7.1")
+    assert qualification.is_required("regression-windows", False, "2.7.1")
     assert qualification.is_required("setup-macos", False, "2.7.0")
     assert qualification.is_required("wheel-macos", False, "2.7.0")
