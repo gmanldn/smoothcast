@@ -2273,6 +2273,34 @@ def central_split(selected: list[str], *, local: bool, root: Path | None = None)
     return guards, [t for t in selected if t not in guards]
 
 
+def _mypy_version() -> str:
+    try:
+        from importlib import metadata
+        return metadata.version("mypy")
+    except Exception:  # noqa: BLE001 - an unreadable version only makes the cache key coarser
+        return "unknown"
+
+
+def mypy_cache_dir() -> str:
+    """One incremental mypy cache shared by every worktree, keyed by python and mypy version.
+
+    A per-worktree ``.mypy_cache`` is cold for every ticket, so a whole-scope run overran the
+    ship budget (#5794). mypy validates entries by source hash, so sharing across worktrees is safe.
+    """
+    override = os.environ.get("SMOOTHCAST_MYPY_CACHE_DIR")
+    base = Path(override) if override else (
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        / "smoothcast" / "mypy" / f"py{sys.version_info[0]}.{sys.version_info[1]}-mypy-{_mypy_version()}")
+    base.mkdir(parents=True, exist_ok=True)
+    return str(base)
+
+
+def mypy_owed_note(cmd: list[str]) -> str:
+    """Loud, named record of a mypy run that did not finish: owed, never a pass."""
+    files = [c for c in cmd[1:] if c.endswith(".py")]
+    return f"mypy (UNVERIFIED; owed to batch certification: {', '.join(files) or 'whole gated scope'})"
+
+
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
                 skip: list[str] = ()) -> list[tuple[str, list[str]]]:
     """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
@@ -2281,8 +2309,10 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
-    if any(f in mypy_gated() for f in changed):
-        steps.append(("mypy", ["mypy"]))
+    gated = mypy_gated()
+    typed = sorted(f for f in changed if f in gated)
+    if typed:
+        steps.append(("mypy", ["mypy", "--cache-dir", mypy_cache_dir(), *typed]))
     skipped = set(skip)
     chosen = [t for t in tests_for(changed, tests) if t not in skipped]
     chosen += [t for t in extra if t not in chosen and t not in skipped]
@@ -2308,6 +2338,7 @@ _TEST_FILE = re.compile(r"^tests/.+\.py$")
 PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
 PYTEST_BATCH_CAP = 2  # per-agent fan-out; the shared limiter caps the host
 PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
+_MYPY_SECONDS = 240      # mypy gets its own, longer cap: a cold cache fill is slow once, then incremental
 SHIP_CHECK_SECONDS = 90  # per-phase cap for ship's local checks; overflow is UNVERIFIED + deferred
 PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
 
@@ -3518,7 +3549,11 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
             for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
                 started = time.time()
-                res, unavailable = run_headless_check(cmd)
+                res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
+                if res is None and label == "mypy":
+                    unverified_checks.append(mypy_owed_note(cmd))
+                    print(f"  MYPY NOT RUN: {unavailable}. {mypy_owed_note(cmd)}")
+                    continue
                 if res is None:
                     owed = (ship_impact.defer_unverified([t for t in cmd if _TEST_FILE.match(t)], changed,
                                                          issue=(task or {}).get("issue"))
