@@ -10,10 +10,19 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import managed_activation as ma
-from test_managed_activation import A, B, Clock, ok, root, settle_into_a  # noqa: F401
+from test_managed_activation import A, B, Clock, ok, settle_into_a, stage
 
 pytestmark = pytest.mark.skipif(
     not hasattr(os, "O_NOFOLLOW"), reason="No race-safe staging primitive")
+
+
+@pytest.fixture
+def root(tmp_path):
+    install = tmp_path / "install"
+    install.mkdir(mode=0o700)
+    for commit in (A, B):
+        stage(install, commit, tmp_path)
+    return install
 
 
 def test_far_future_lease_does_not_block_recovery_or_new_activation(root):
