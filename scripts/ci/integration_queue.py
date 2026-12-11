@@ -20,7 +20,7 @@ from check_pr_identity import validate
 from check_version_history import RECOVERY_SUBJECT, recovery_version, validate_recovery, VersionHistoryError
 from tmp_clean import disk_hint
 from temp_base import configured_temp
-from ship_patch import MARKER, VERSION_PATH, shipment_source
+from ship_patch import MARKER, VERSION_PATH, PatchAllocationError, shipment_source
 
 REPO = "gmanldn/smoothcast"
 LABEL = "sc-integration-ready"
@@ -940,6 +940,40 @@ def preflight_waiting(numbers):
             print(f"PR #{number}: lookahead {base[:12]}/{head[:12]}: {result}; advisory only", flush=True)
 
 
+def preview_chain(numbers):
+    """Estimate a source-tree chain behind the pending head; never publish it."""
+    try:
+        depth = int(os.environ.get("SC_INTEGRATION_SPECULATIVE_DEPTH", "0"))
+    except ValueError:
+        return
+    if depth < 2 or len(numbers) < 2 or pressure():
+        return
+    depth = min(depth, LOOKAHEAD_LIMIT + 1)
+    try:
+        row = inspect(numbers[0])
+        base = refresh_ticket(row["headRefName"], row["headRefOid"])
+        validate(base, row["headRefOid"], row["headRefName"])
+        if remote_base() != base:
+            return
+        chain = row["headRefOid"]
+        count = 0
+        for number in numbers[1:depth]:
+            row = inspect(number)
+            head = row["headRefOid"]
+            if refresh_ticket(row["headRefName"], head) != base:
+                break
+            try:
+                tree = merge_tree(chain, head)
+            except Conflict:
+                break
+            chain = commit_tree(tree, [chain, head], "chore(integration): local chain preview")
+            count += 1
+        print(f"PR #{numbers[0]}: would chain {count} younger PR(s); advisory only", flush=True)
+    except (Refused, PatchAllocationError, VersionHistoryError, ValueError, OSError,
+            subprocess.SubprocessError):
+        return  # A preview is never an admission or publication decision.
+
+
 def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
     rows = queued_numbers() if rows is None else rows
     memo = conflicts_load()
@@ -985,6 +1019,7 @@ def sweep(apply, limit, holder=None, rows=None, *, wait=0.0):
             if pending:
                 if apply:
                     preflight_waiting(rows[index + 1:])
+                    preview_chain(rows[index:])
                 break  # keep the allocated head stable until readback and checks complete
     return attempted > 0
 
