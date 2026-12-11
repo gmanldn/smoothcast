@@ -1500,6 +1500,7 @@ function meterPaint(id,percent){
 function renderLevels(levels){
   const box=$("masterLevels");if(!box)return;
   const l=levels&&typeof levels==="object"?levels:null;
+  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor);
   const floor=l?l.floor:null;
   const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
   const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
