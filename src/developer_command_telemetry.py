@@ -27,6 +27,12 @@ STAGES = frozenset({
     "receiver_ack", "receiver_failed", "receiver_confirmed", "unconfirmed",
     "rejected", "completed", "replayed", "status_observed",
 })
+# Recorded for local support bundles only. They are not part of the wire
+# contract, which an older long-running publisher and the private report also
+# enforce, so they are projected out before export. Extending the wire is a
+# coordinated producer/publisher/report change, never a side effect.
+LOCAL_ONLY_STAGES = frozenset({"preflight_started", "subtitle_scanned", "media_probed",
+                               "encoder_ready"})
 SOURCES = frozenset({"cli", "control_api", "desktop", "portal", "other"})
 CLI_ACTIONS = frozenset({"cast", "pause", "resume", "stop", "status", "seek",
                          "diagnose", "clear_history"})
@@ -111,16 +117,22 @@ def persist(db: Path) -> None:
         import version
 
         now = int(time.time())
+        sha = version.RUNNING_REVISION
         traces = []
         for row in command_trace.developer_snapshot(MAX_TRACES):
-            if not row["stages"] or not -10 <= now-row["started_at"] <= TRACE_AGE:
+            if not -10 <= now-row["started_at"] <= TRACE_AGE:
                 continue
-            traces.append({"id": row["id"], "started_at": row["started_at"],
-                           "source": row["source"] if row["source"] in SOURCES - {"other"} else "other",
-                           "action": row["action"] if row["action"] in COMMAND_ACTIONS else "other",
-                           "stages": row["stages"]})
-        value = {"observed_at": now, "build_sha": version.RUNNING_REVISION,
-                 "traces": traces}
+            trace = {"id": row["id"], "started_at": row["started_at"],
+                     "source": row["source"] if row["source"] in SOURCES - {"other"} else "other",
+                     "action": row["action"] if row["action"] in COMMAND_ACTIONS else "other",
+                     "stages": [event for event in row["stages"]
+                                if event.get("stage") not in LOCAL_ONLY_STAGES]}
+            # One trace that cannot be exported is left out by itself. It used
+            # to fail the whole snapshot, which stopped every later write and
+            # so withheld control timing and error counts as well.
+            if valid({"observed_at": now, "build_sha": sha, "traces": [trace]}, now):
+                traces.append(trace)
+        value = {"observed_at": now, "build_sha": sha, "traces": traces}
         if valid(value, now):
             store.Store(db.with_name(NAME)).write(value)
     except Exception:  # noqa: BLE001 - diagnostics cannot interrupt the recorder
