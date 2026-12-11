@@ -70,7 +70,7 @@ def test_compact_row_distributes_five_equal_actions_across_the_card():
     assert "display:grid" in card and "grid-template-columns:minmax(0,1fr)" in card
     assert "align-items:center" in card and "border-bottom:var(--hair)" in card and "border-top" not in card
     assert "margin:0 0 var(--sc-space-sm)" in card and "padding:0 0 var(--sc-space-sm)" in card
-    assert "grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr))" in _rule(QUICK + " .actions")
+    assert "grid-template-columns:repeat(5,minmax(0,1fr))" in _rule(QUICK + " .actions")
     assert "margin:0" in _rule("#dashboard #homePanel #playback #quickCastHeading")
     assert "grid-column:1/-1" in _rule(QUICK + ">p")
 
