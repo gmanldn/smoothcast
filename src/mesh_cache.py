@@ -377,6 +377,12 @@ def persist_control_timing(read: Callable[[], dict], generation: str, *,
         if not valid_slow_callbacks(slow):
             return False
         payload["slow_callbacks"] = {kind: dict(stats) for kind, stats in slow.items()}
+    if "timer_admission" in timing:
+        from mesh_udp import valid_timer_admission
+        admission = timing["timer_admission"]
+        if not valid_timer_admission(admission):
+            return False
+        payload["timer_admission"] = dict(admission)
     return store.Store(target.with_name("control-timing.json")).write(payload)
 
 
