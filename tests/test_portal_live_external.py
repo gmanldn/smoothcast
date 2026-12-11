@@ -72,12 +72,14 @@ def test_live_does_not_regrow_queue_management_controls():
 
 NODE_CASES = r"""
 const assert=require("node:assert/strict");
-const full={state:"EXTERNAL",receiver:"Lounge TV",snapshot_age_ms:0,volume:40,external:{title:"Big Buck Bunny",app:"YouTube",
+const full={state:"EXTERNAL",receiver:"Lounge TV",snapshot_age_ms:0,volume:40,
+  media_details:"Subtitle: Chapter · Video: h264",media_size:"2.00 GB",external:{title:"Big Buck Bunny",app:"YouTube",
   art:"/api/external-art/1",position:62,duration:596,duration_label:"9:56",duration_provenance:"receiver",paused:false,
-  can_pause:true,can_seek:true,can_stop:true,volume:35,receiver:"Living Room TV"}};
+  can_pause:true,can_seek:true,can_stop:true,volume:35,receiver:"Living Room TV",details:"Fallback details"}};
 let v=liveView(full);
 assert.equal(v.external_view,true);assert.equal(v.active,true);assert.equal(v.state,"PLAYING");
 assert.equal(v.title,"Big Buck Bunny");assert.equal(v.external_app,"YouTube");assert.equal(v.receiver,"Living Room TV");
+assert.equal(v.media_details,"Subtitle: Chapter · Video: h264");assert.equal(v.media_size,"2.00 GB");
 assert.equal(v.position,62);assert.equal(v.duration,596);assert.equal(v.length_label,"9:56");assert.equal(v.volume,35);
 assert.equal(v.can_play_pause,true);assert.equal(v.can_seek,true);assert.equal(v.can_stop,true);
 assert.equal(v.external_art,"/api/external-art/1");assert.equal(v.can_preview,false);assert.equal(v.cover_id,null);
@@ -93,6 +95,9 @@ v=liveView({...full,external:{...full.external,can_pause:false,can_seek:false,ca
 assert.equal(v.can_play_pause,false);assert.equal(v.can_seek,false);assert.equal(v.can_stop,false);assert.equal(v.volume,null);
 assert.equal(v.external_art,"","remote artwork is not loaded (page CSP is same-origin)");
 assert.equal(shortcutCommand("play_pause",v,0,0),null);
+v=liveView({state:"EXTERNAL",external:{title:"Example",details:"Receiver details"},media_size:"Size unavailable"});
+assert.equal(v.media_details,"Receiver details","external details fill a missing top-level field");
+assert.equal(v.media_size,"");
 const nulls={};for(const k of Object.keys(full.external))nulls[k]=null;
 v=liveView({state:"EXTERNAL",receiver:"Kitchen speaker",title:null,external:nulls});
 assert.equal(v.title,"Another app is playing");assert.equal(v.receiver,"Kitchen speaker");
@@ -152,7 +157,8 @@ class ExternalRoom:
     def dispatch(self, action, payload):
         if action == "status":
             status = {"state": "EXTERNAL", "state_label": "External playback", "receiver": "Living Room TV",
-                      "title": "", "active": False, "queue": [], "volume": 35}
+                      "title": "", "active": False, "queue": [], "volume": 35,
+                      "media_details": "Subtitle: Sample chapter", "media_size": "1.20 GB"}
             if self.external_sample is not None:
                 status["external"] = self.external_sample.snapshot()
             elif self.external:
@@ -214,6 +220,7 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
       return {app: t('nowApp'), appShown: !document.getElementById('nowApp').hidden, state: t('state'),
         receiver: t('receiver'), duration: t('duration'), seek: !document.getElementById('seek').hidden
           && !document.getElementById('seek').disabled,
+        details: t('nowDetails'), detailsShown: !document.getElementById('nowDetails').hidden,
         play: !btn('play_pause').disabled, stop: !btn('stop').disabled, next: !btn('next').disabled,
         previous: !btn('previous').disabled, volume: t('volumeText'),
         poster: !document.getElementById('livePoster').hidden,
@@ -221,6 +228,7 @@ def test_external_cast_shows_title_app_clock_and_permitted_transport(external_pa
     assert card["appShown"] and card["app"] == "From YouTube", card
     assert card["state"] == "External · Playing" and "Living Room TV" in card["receiver"], card
     assert card["duration"] == "9:56" and card["seek"], card
+    assert card["detailsShown"] and "Subtitle: Sample chapter" in card["details"] and "1.20 GB" in card["details"], card
     assert card["play"] and not card["stop"] and not card["next"] and not card["previous"], card
     assert card["volume"] == "35%" and card["poster"] and card["sideways"] == 0, card
     assert page.locator("#livePoster .lp-card strong").text_content() == "Big Buck Bunny"

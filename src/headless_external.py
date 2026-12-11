@@ -145,7 +145,8 @@ def _continuous_metadata(previous, current):
     next_meta = current.get("media_metadata")
     meta = dict(next_meta) if isinstance(next_meta, dict) else {}
     if isinstance(prior_meta, dict):
-        for key in ("seriesTitle", "season", "episode", "seasonNumber", "episodeNumber", "images",
+        for key in ("subtitle", "artist", "seriesTitle", "albumName", "season", "episode",
+                    "seasonNumber", "episodeNumber", "width", "height", "images",
                     "metadataType", "releaseDate"):
             if key not in meta and key in prior_meta:
                 meta[key] = prior_meta[key]
@@ -153,6 +154,13 @@ def _continuous_metadata(previous, current):
         meta["title"] = old_title
     if meta:
         result["media_metadata"] = meta
+    # The receiver adapter emits these as typed facts beside media_metadata.
+    # Keep them across sparse status pushes only under the same session fence;
+    # live position, commands and volume remain observations of the current push.
+    for key in ("content_type", "width", "height", "size_bytes", "bitrate_bps", "frame_rate",
+                "sample_rate_hz", "audio_channels", "video_codec", "audio_codec"):
+        if key not in result and key in previous:
+            result[key] = previous[key]
     # A sparse status push is not a new source. Preserve the last measured
     # length only under the exact session fence above; explicit zero, a new
     # duration, a live transition or an out-of-range position wins.
@@ -197,6 +205,7 @@ class ExternalPlayback:
         self._clock = clock
         self._lock = threading.RLock()
         self.duration_cache: media_knowledge.MediaKnowledge | None = None
+        self._metadata_cache = None
         self._harvester = None
         self._observer: observation.Observation | None = None
         self._wrapper = None
@@ -216,6 +225,8 @@ class ExternalPlayback:
         self._sample_key: tuple | None = None
         self._total, self._provenance, self._label = 0.0, "unknown", None
         self._duration_current = False
+        self._rich_metadata: dict | None = None
+        self._rich_identity = None
 
     # -- observation ------------------------------------------------------------
     def active(self, receiver: str | None = None) -> bool:
@@ -393,6 +404,16 @@ class ExternalPlayback:
             bridge_changed = self._sender.reconcile(sender_metadata.mirror_key(receiver, info))
             self.harvest(info if self._duration_current else {**info, "duration": None})
             metadata, generation = self._lookup(info, receiver)
+            observed_meta = info.get("media_metadata")
+            observed_meta = observed_meta if isinstance(observed_meta, dict) else {}
+            rich_identity = (receiver, playback_state.external_title_identity(info),
+                             info.get("app_id"), info.get("media_session_id"),
+                             info.get("receiver_session_id"), observed_meta.get("title"),
+                             observed_meta.get("artist"), observed_meta.get("albumName"))
+            if rich_identity != self._rich_identity:
+                self._rich_identity, self._rich_metadata = rich_identity, None
+            if metadata is not None and metadata.generation == generation and metadata.rich_metadata:
+                self._rich_metadata = dict(metadata.rich_metadata)
             # A pushed status cache repeats one sample until the receiver reports again:
             # keep the running display clock instead of snapping back to that sample.
             # Duration is metadata, not a new position sample. In particular a
@@ -447,11 +468,19 @@ class ExternalPlayback:
         if self._wrapper is None or self._wrapper.base is not base:
             from library_runtime import LibraryDurationProvider
             self._wrapper = LibraryDurationProvider(base, self.indexer)
+        cache_path = getattr(self.duration_cache, "path", None)
+        if cache_path is not None and (self._metadata_cache is None
+                                       or getattr(self._metadata_cache, "path", None) != cache_path):
+            from external_metadata_cache import MetadataCache
+            self._metadata_cache = MetadataCache(cache_path)
         if (self._observer is None or self._observer.provider is not self._wrapper
-                or self._observer.knowledge is not self.duration_cache):
+                or self._observer.knowledge is not self.duration_cache
+                or self._observer.metadata_cache is not self._metadata_cache):
             def start(work):
                 return self._submit(work, done=self._refresh)
-            self._observer = observation.Observation(self._wrapper, start, knowledge=self.duration_cache)
+            self._observer = observation.Observation(
+                self._wrapper, start, knowledge=self.duration_cache,
+                metadata_cache=self._metadata_cache)
         return self._observer.observe(info, receiver, enabled=enabled, title_enabled=title_enabled)
 
     def _refresh(self) -> None:
@@ -467,15 +496,35 @@ class ExternalPlayback:
                 title_enabled=cfg.get(observation.TITLE_LOOKUP_KEY,
                                       DEFAULTS[observation.TITLE_LOOKUP_KEY]) is True,
                 request=False)
+            observed_meta = info.get("media_metadata")
+            observed_meta = observed_meta if isinstance(observed_meta, dict) else {}
+            rich_identity = (self._receiver, playback_state.external_title_identity(info),
+                             info.get("app_id"), info.get("media_session_id"),
+                             info.get("receiver_session_id"), observed_meta.get("title"),
+                             observed_meta.get("artist"), observed_meta.get("albumName"))
+            rich_changed = False
+            if rich_identity != self._rich_identity:
+                self._rich_identity, self._rich_metadata = rich_identity, None
+                rich_changed = True
+            if metadata is not None and metadata.generation == generation and metadata.rich_metadata:
+                rich = dict(metadata.rich_metadata)
+                rich_changed = rich != self._rich_metadata or rich_changed
+                self._rich_metadata = rich
             total, provenance = playback_state.external_display_duration(
                 info, metadata, generation=generation)
             position = tracker.value()
             if provenance in {"provider", "estimate"} and position is not None and position > total:
-                return  # a stale provider length cannot move the playhead backwards
-            label = observation.label(
-                info, total, provenance,
-                catalogue_runtime=playback_state.external_mirror_catalogue_duration(info, metadata, generation))
-            if (total, provenance, label) == (self._total, self._provenance, self._label):
+                if not rich_changed:
+                    return  # a stale provider length cannot move the playhead backwards
+                total, provenance = self._total, self._provenance
+                label = self._label
+            else:
+                label = observation.label(
+                    info, total, provenance,
+                    catalogue_runtime=playback_state.external_mirror_catalogue_duration(
+                        info, metadata, generation))
+            if ((total, provenance, label) == (self._total, self._provenance, self._label)
+                    and not rich_changed):
                 return
             tracker.duration = total
             self._total, self._provenance = total, provenance
@@ -502,13 +551,55 @@ class ExternalPlayback:
             position = self._tracker.value() if self._tracker is not None else None
             volume = castctl.volume_percent(info) if "volume_level" in info else None
             from portal_cover import external_art_url
+            rich = dict(self._rich_metadata) if isinstance(self._rich_metadata, dict) else None
+            detail_parts = [playback_state.external_details(info, length_label=self._label)]
+            if rich:
+                first_detail = detail_parts[0]
+                artist = rich.get("artist")
+                if isinstance(artist, str) and artist and "Artist:" not in first_detail:
+                    detail_parts.append("Artist: " + artist)
+                album = rich.get("album")
+                if isinstance(album, str) and album and "Album:" not in first_detail:
+                    detail_parts.append("Album: " + album)
+                genres = rich.get("genres")
+                if isinstance(genres, list) and genres:
+                    detail_parts.append("Genres: " + ", ".join(genres[:3]))
+                description = rich.get("description")
+                if isinstance(description, str) and description:
+                    detail_parts.append(description[:240])
+            details = " · ".join(part for part in detail_parts if part)[:480]
+            industry_links = []
+            if rich:
+                imdb_id = rich.get("imdb_id")
+                if isinstance(imdb_id, str) and re.fullmatch(r"tt[0-9]{7,10}", imdb_id):
+                    industry_links.append({"label": "IMDb", "href": f"https://www.imdb.com/title/{imdb_id}/"})
+                provider_id = rich.get("provider_id")
+                if type(provider_id) is int and 0 < provider_id <= 2**53 - 1:
+                    if rich.get("provider") == "TVmaze":
+                        industry_links.append({"label": "TVmaze", "href": f"https://www.tvmaze.com/shows/{provider_id}"})
+                    elif rich.get("provider") == "Apple" and rich.get("kind") == "film":
+                        industry_links.append({"label": "Apple", "href": f"https://itunes.apple.com/movie/id{provider_id}"})
+                    elif (rich.get("provider") == "Apple" and rich.get("kind") == "music"
+                          and type(rich.get("collection_id")) is int
+                          and 0 < rich["collection_id"] <= 2**53 - 1):
+                        industry_links.append({"label": "Apple Music", "href":
+                                               f"https://music.apple.com/us/album/id{rich['collection_id']}?i={provider_id}"})
+            receiver_year = None
+            media_metadata = info.get("media_metadata")
+            media_metadata = media_metadata if isinstance(media_metadata, dict) else {}
+            release = media_metadata.get("releaseDate")
+            if (type(media_metadata.get("metadataType")) is int
+                    and media_metadata["metadataType"] in {1, 2, 3, 4}
+                    and isinstance(release, str)
+                    and re.fullmatch(r"(?:19[2-9]|20[0-4])\d(?:-\d{2}-\d{2})?", release)):
+                receiver_year = int(release[:4])
             view = {
                 "title": title or None,
                 "acquisition": _acquisition_identity(info),
                 # Preserve the structured edition/episode, including an explicit
                 # miss. Display text is not a substitute for receiver metadata.
                 "catalogue_identity": (None if playback_state.external_video_identity(info)
-                                       else playback_state.external_title_query(info)),
+                                       else observation.external_metadata_query(info, allowed=True)),
                 "artwork": external_art_url(info),
                 "app": app.strip()[:80] if isinstance(app, str) and app.strip() else None,
                 "art": _art(info),
@@ -524,8 +615,11 @@ class ExternalPlayback:
                 "can_stop": True,
                 "volume": volume,
                 "receiver": self._receiver_label or None,
-                "details": playback_state.external_details(info, length_label=self._label) or None,
-                "identified": False,
+                "details": details or None,
+                "rich_metadata": rich,
+                "year": (rich.get("year") if rich and type(rich.get("year")) is int else receiver_year),
+                "industry_links": industry_links,
+                "identified": rich is not None,
             }
             source = self._sender.view(sender_metadata.mirror_key(self._receiver, info))
             if source is not None:

@@ -222,6 +222,7 @@ class ExternalDuration:
     video_id: str
     generation: int
     seconds: float
+    rich_metadata: dict | None = None
 
 
 def _display_seconds(value: object) -> float | None:
@@ -410,8 +411,19 @@ _FORMAT_NAMES = {
 }
 
 
+def _external_detail_text(value: object) -> str | None:
+    """Accept short receiver labels only; never display a path or URL."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
+        return None
+    clean = " ".join(value.split())
+    if (not clean or any(not char.isprintable() or char in "/\\@" for char in clean)
+            or re.match(r"(?i)^(?:https?|file|ftp|data|blob|magnet|chrome|javascript):", clean)):
+        return None
+    return clean[:36].rstrip()
+
+
 def external_details(info: dict | None, *, length_label: str | None = None) -> str:
-    """One-line "what is this" for media we did not start: format, kind, length, source.
+    """One-line receiver-reported media details for a stream we did not start.
 
     Metadata only; the content URL is reduced to a public host name (never a
     LAN address, path or query) and is never fetched.
@@ -419,15 +431,35 @@ def external_details(info: dict | None, *, length_label: str | None = None) -> s
     if not isinstance(info, dict):
         return ""
     parts: list[str] = []
+    meta = info.get("media_metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    for key, label in (("seriesTitle", "Series"), ("subtitle", "Subtitle"),
+                       ("artist", "Artist"), ("albumName", "Album")):
+        value = _external_detail_text(meta.get(key))
+        if value:
+            parts.append(f"{label}: {value}")
+    season = meta.get("season", meta.get("seasonNumber"))
+    episode = meta.get("episode", meta.get("episodeNumber"))
+    if (type(season) is int and 0 <= season <= 99
+            and type(episode) is int and 1 <= episode <= 999):
+        parts.append(f"S{season:02d}E{episode:02d}")
+    release = meta.get("releaseDate")
+    if (type(meta.get("metadataType")) is int and meta["metadataType"] == 1
+            and isinstance(release, str)
+            and re.fullmatch(r"(?:19[2-9]|20[0-4])\d(?:-\d{2}-\d{2})?", release)):
+        parts.append(f"Released: {release[:4]}")
     ctype = info.get("content_type")
     if isinstance(ctype, str) and ctype.strip():
         key = ctype.split(";")[0].strip().lower()
         parts.append(_FORMAT_NAMES.get(key) or key.replace("x-", "").replace("/", " ").upper()[:40])
-    meta = info.get("media_metadata")
-    meta = meta if isinstance(meta, dict) else {}
     width, height = meta.get("width"), meta.get("height")
-    if type(width) is int and type(height) is int and width > 0 and height > 0:
+    if (type(width) is int and type(height) is int and 0 < width <= 100_000
+            and 0 < height <= 100_000):
         parts.append(f"{width}×{height}")
+    for key, label in (("video_codec", "Video"), ("audio_codec", "Audio")):
+        value = info.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", value):
+            parts.append(f"{label}: {value[:24]}")
     parts.append(length_label or external_length_label(info))
     app = info.get("display_name")
     if isinstance(app, str) and app.strip():
@@ -438,7 +470,13 @@ def external_details(info: dict | None, *, length_label: str | None = None) -> s
         host = (urlsplit(source).hostname or "").lower()
         if host and not host.replace(".", "").isdigit() and ":" not in host:
             parts.append(host[:60])
-    return " · ".join(parts)
+    visible: list[str] = []
+    for part in parts:
+        candidate = " · ".join((*visible, part))
+        if len(candidate) > 160:
+            break
+        visible.append(part)
+    return " · ".join(visible)
 
 
 def external_media_labels(info: dict | None) -> tuple[str, str]:

@@ -72,7 +72,7 @@ class HeadlessPreviewMixin:
                 query = None
             if not (policy.video if is_video else policy.title):
                 url = None
-            if query and query[0] not in {"film", "episode", "programme"}:
+            if query and query[0] not in {"film", "episode", "programme", "music"}:
                 query = None  # resolver independently qualifies bare-title candidates
             # Catalogue resolution has a private cache and its own pinned transport.
             # Direct receiver artwork still requires an isolated provider.

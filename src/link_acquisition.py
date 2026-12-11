@@ -887,6 +887,53 @@ def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float
         _TITLE_DURATION_SLOT.release()
 
 
+def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict | None:
+    """Resolve one exact rich title record through the existing fixed-origin budget."""
+    if not CommandProvider._platform_supported() or cancelled():
+        return None
+    isolated = provider is not None and provider._read_only_verified("curl", provider.archive_curl)
+    if not isolated and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        return None
+    if not _TITLE_DURATION_SLOT.acquire(blocking=False):
+        return None
+    try:
+        deadline = time.monotonic() + 12
+
+        def fetch(url):
+            if cancelled() or time.monotonic() >= deadline:
+                return None
+            wikidata = url.startswith("https://www.wikidata.org/w/api.php?")
+            request_deadline = min(deadline, time.monotonic() + (4 if wikidata else 2))
+            if not isolated:
+                from catalogue_https import shared_json
+                return shared_json(url, cancelled, request_deadline)
+            options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
+                       if wikidata else {})
+            raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
+                                 SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
+            return json.loads(raw)
+
+        from external_identify import metadata
+        from wikimedia_duration import film_metadata, film_imdb_id
+        record = metadata(query, fetch, cancelled, film_fallback=film_metadata)
+        if (record and record.get("kind") == "film" and record.get("year")
+                and record.get("provider") != "Wikidata"
+                and not record.get("imdb_id") and not cancelled()):
+            try:
+                imdb_id = film_imdb_id(record["title"], record["year"], fetch, cancelled)
+            except (LinkError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired):
+                imdb_id = None
+            if isinstance(imdb_id, str) and re.fullmatch(r"tt[0-9]{7,10}", imdb_id):
+                record["imdb_id"] = imdb_id
+                provenance = record.setdefault("provenance", {})
+                provenance["imdb_id"] = "Wikidata"
+        return record if not cancelled() else None
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        _TITLE_DURATION_SLOT.release()
+
+
 class CommandProvider:
     """Real command adapters; only an owner-configured isolation launcher may run them.
 

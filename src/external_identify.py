@@ -6,12 +6,14 @@ text into a short ranked list of film, episode and series candidates for them to
 confirm; nothing here is applied without that confirmation. Pure: the caller
 supplies ``fetch`` (the pinned catalogue transport) and ``cancelled``.
 
-Sources: Apple iTunes Search (films), TVmaze (series and episodes). Runtimes are
-catalogue estimates; an edition on screen can differ.
+Sources: Apple Search (films and songs), TVmaze (series and episodes), and
+Wikidata for exact film cross-identifiers. Runtimes are catalogue estimates;
+an edition on screen can differ.
 """
 from __future__ import annotations
 
 import difflib
+from html.parser import HTMLParser
 import re
 from urllib.parse import urlencode
 
@@ -21,6 +23,49 @@ MAX_TEXT = 120
 MAX_SECONDS = 7 * 86400
 _YEAR = r"(?:19[2-9]|20[0-4])\d"
 _SIMILAR = 0.72
+
+
+class _PlainText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def _summary(value):
+    """Turn catalogue HTML into short plain text; it is never rendered as markup."""
+    if not isinstance(value, str) or len(value) > 16000:
+        return None
+    parser = _PlainText()
+    try:
+        parser.feed(value)
+        parser.close()
+    except (ValueError, AssertionError):
+        return None
+    text = " ".join("".join(parser.parts).split())
+    text = re.sub(r"(?i)https?://\S+", "", text)
+    text = " ".join(ch if ch.isprintable() else " " for ch in text).split()
+    return " ".join(text)[:500] or None
+
+
+def _genres(value):
+    rows = value if isinstance(value, list) else [value]
+    found = []
+    for row in rows:
+        if isinstance(row, str):
+            text = " ".join(row.split())
+            if 1 <= len(text) <= 40 and all(c.isprintable() and c not in "/\\@" for c in text):
+                if text.casefold() not in {item.casefold() for item in found}:
+                    found.append(text)
+        if len(found) == 3:
+            break
+    return found
+
+
+def _imdb(value):
+    return value if isinstance(value, str) and re.fullmatch(r"tt[0-9]{7,10}", value) else None
 
 
 def _normal(value) -> str:
@@ -105,12 +150,25 @@ def _films(name, year, fetch, cancelled) -> list[tuple[float, dict]]:
             if year is not None:
                 score += 0.2 if made == year else -0.3
             key = (_normal(title), made)
+            provider_id = (row.get("trackId") if type(row.get("trackId")) is int
+                           and 0 < row["trackId"] <= 2**53 - 1 else None)
             entry = {"kind": "film", "title": title, "year": made,
                      "runtime": _seconds(row.get("trackTimeMillis"), 0.001),
-                     "query": ("film", title.casefold(), made, 0), "artwork": None}
+                     "query": ("film", title.casefold(), made, 0), "artwork": None,
+                     "provider": "Apple", "provider_id": provider_id,
+                     "description": _summary(row.get("longDescription") or row.get("shortDescription")),
+                     "genres": _genres(row.get("genres") or row.get("primaryGenreName"))}
             # Earlier storefront rows are the catalogue's own best matches.
-            if key not in found or (found[key][1]["runtime"] is None and entry["runtime"]):
+            if key not in found:
                 found[key] = (score - order * 0.001, entry)
+            else:
+                prior = found[key][1]
+                if (provider_id is None or prior.get("provider_id") is None
+                        or prior.get("provider_id") != provider_id):
+                    prior["ambiguous"] = True
+                if prior["runtime"] is None and entry["runtime"]:
+                    entry["ambiguous"] = prior.get("ambiguous", False)
+                    found[key] = (score - order * 0.001, entry)
         if any(score >= 1.0 for score, _ in found.values()):
             break  # an exact title needs no second storefront
     return list(found.values())
@@ -133,8 +191,11 @@ def _shows(name, year, season, episode, fetch, cancelled) -> list[tuple[float, d
         image = show.get("image") if isinstance(show.get("image"), dict) else {}
         art = image.get("original") or image.get("medium")
         runtime = _seconds(show.get("averageRuntime") or show.get("runtime"), 60)
+        externals = show.get("externals") if isinstance(show.get("externals"), dict) else {}
         out.append((score - order * 0.001, {
             "kind": "series", "title": title, "year": made, "runtime": runtime, "id": ident,
+            "provider": "TVmaze", "provider_id": ident, "imdb_id": _imdb(externals.get("imdb")),
+            "description": _summary(show.get("summary")), "genres": _genres(show.get("genres")),
             "query": None, "artwork": art if isinstance(art, str) else None}))
     if season is None or episode is None:
         return out
@@ -148,10 +209,15 @@ def _shows(name, year, season, episode, fetch, cancelled) -> list[tuple[float, d
         if not isinstance(row, dict) or row.get("season") != season or row.get("number") != episode:
             continue
         series = show["title"].casefold() + (f" ({show['year']})" if show["year"] else "")
+        episode_externals = row.get("externals") if isinstance(row.get("externals"), dict) else {}
         episodes.append((score + 0.1, {
             "kind": "episode", "title": f"{show['title']} S{season:02d}E{episode:02d}",
             "episode_title": _display(row.get("name")), "year": show["year"],
             "runtime": _seconds(row.get("runtime"), 60) or show["runtime"],
+            "provider": "TVmaze", "provider_id": show["id"],
+            "imdb_id": show.get("imdb_id") or _imdb(episode_externals.get("imdb")),
+            "description": _summary(row.get("summary") or show.get("description")),
+            "genres": list(show.get("genres") or []),
             "query": ("episode", series, season, episode), "artwork": None}))
     return episodes
 
@@ -184,3 +250,137 @@ def candidates(text, fetch, cancelled=lambda: False, *, limit: int = 4) -> list[
         entry["label"] = label(entry)
         out.append(entry)
     return out
+
+
+def _music_metadata(title, artist, album, fetch, cancelled):
+    if (not all(isinstance(value, str) and 1 <= len(value) <= 120
+                and all(ch.isprintable() and ch not in "/\\:@" for ch in value)
+                for value in (title, artist))
+            or (album is not None and (not isinstance(album, str) or len(album) > 120
+                or any(not ch.isprintable() or ch in "/\\:@" for ch in album)))):
+        return None
+    params = {"term": " ".join(part for part in (title, artist, album or "") if part),
+              "media": "music", "entity": "song", "limit": 50}
+    rows = _get(fetch, "https://itunes.apple.com/search?" + urlencode(params))
+    rows = rows.get("results") if isinstance(rows, dict) else None
+    if not isinstance(rows, list) or len(rows) >= 50 or cancelled():
+        return None
+    exact = [row for row in rows[:50] if isinstance(row, dict) and row.get("kind") == "song"
+             and _normal(row.get("trackName")) == _normal(title)
+             and _normal(row.get("artistName")) == _normal(artist)]
+    if isinstance(album, str) and album.strip():
+        exact = [row for row in exact if _normal(row.get("collectionName")) == _normal(album)]
+    ids = {row.get("trackId") for row in exact if type(row.get("trackId")) is int
+           and 0 < row["trackId"] <= 2**53 - 1}
+    if len(ids) != 1:
+        return None
+    track_id = next(iter(ids))
+    matches = [row for row in exact if row.get("trackId") == track_id]
+    years = {int(row["releaseDate"][:4]) for row in matches
+             if isinstance(row.get("releaseDate"), str)
+             and re.fullmatch(_YEAR, row["releaseDate"][:4])}
+    runtimes = {_seconds(row.get("trackTimeMillis"), 0.001) for row in matches}
+    runtimes.discard(None)
+    collection_ids = {row.get("collectionId") for row in matches
+                      if type(row.get("collectionId")) is int and 0 < row["collectionId"] <= 2**53 - 1}
+    genre_values = [row.get("primaryGenreName") for row in matches]
+    genres = _genres(genre_values)
+    if cancelled():
+        return None
+    provider_id = track_id
+    collection_id = next(iter(collection_ids)) if len(collection_ids) == 1 else None
+    provenance = {"title": "Apple", "artist": "Apple"}
+    year = next(iter(years)) if len(years) == 1 else None
+    runtime = next(iter(runtimes)) if len(runtimes) == 1 else None
+    albums = {row["collectionName"] for row in matches
+              if isinstance(row.get("collectionName"), str) and row["collectionName"].strip()}
+    album_name = next(iter(albums)) if len(albums) == 1 else None
+    if year is not None:
+        provenance["year"] = "Apple"
+    if runtime is not None:
+        provenance["runtime"] = "Apple"
+    if genres:
+        provenance["genres"] = "Apple"
+    if album_name:
+        provenance["album"] = "Apple"
+    return {"kind": "music", "title": title, "artist": artist, "album": album_name,
+            "year": year, "runtime": runtime, "description": None, "genres": genres,
+            "provider": "Apple", "provider_id": provider_id, "collection_id": collection_id,
+            "imdb_id": None, "provenance": provenance}
+
+
+def metadata(query, fetch, cancelled=lambda: False, *, film_fallback=None) -> dict | None:
+    """Return one exact film/episode/show record; reject fuzzy or colliding titles."""
+    if not isinstance(query, tuple) or len(query) != 4 or cancelled():
+        return None
+    kind, name, first, second = query
+    if kind == "music" and len(query) == 4:
+        return _music_metadata(name, first, second or None, fetch, cancelled)
+    if not isinstance(name, str) or len(name) > 200:
+        return None
+    if kind == "film":
+        text = f"{name} {first}"
+        expected = "film"
+    elif kind == "episode":
+        show_name = re.sub(r" \((?:19[2-9]|20[0-4])\d\)$", "", name)
+        text = f"{show_name} S{first:02d}E{second:02d}"
+        expected = "episode"
+    elif kind == "programme" and first == 0 and second == 0:
+        text, expected = name, None
+    else:
+        return None
+
+    wanted = _normal(name)
+    found = candidates(text, fetch, cancelled, limit=50)
+    exact = []
+    for candidate in found:
+        candidate_kind = candidate.get("kind")
+        if expected is not None and candidate_kind != expected:
+            continue
+        year = candidate.get("year")
+        if kind == "film" and (candidate_kind != "film" or year != first
+                                or _normal(candidate.get("title")) != wanted):
+            continue
+        if kind == "episode":
+            if (candidate_kind != "episode" or candidate.get("query") is None
+                    or candidate["query"][2:] != (first, second)):
+                continue
+            candidate_series = re.sub(r" S\d{2}E\d{2}$", "", candidate.get("title", ""))
+            if _normal(candidate_series) != _normal(re.sub(r" \((?:19[2-9]|20[0-4])\d\)$", "", name)):
+                continue
+            qualified_year = re.search(r" \((\d{4})\)$", name)
+            if qualified_year and year != int(qualified_year[1]):
+                continue
+        if kind == "programme":
+            if (candidate_kind == "film" and _normal(candidate.get("title")) != wanted
+                    or candidate_kind == "series" and _normal(candidate.get("title")) != wanted
+                    or candidate_kind == "episode"):
+                continue
+        identity = (candidate_kind, _normal(candidate.get("title")), year,
+                    (candidate.get("query") or ())[2:] if candidate.get("query") else ())
+        if identity not in {item[0] for item in exact}:
+            exact.append((identity, candidate))
+    if not exact and film_fallback is not None and kind in {"film", "programme"} and not cancelled():
+        try:
+            fallback = film_fallback(name, first if kind == "film" else None, fetch, cancelled)
+        except (OSError, ValueError, TimeoutError):
+            fallback = None
+        return fallback if not cancelled() else None
+    if len(exact) != 1 or cancelled():
+        return None
+    candidate = exact[0][1]
+    if candidate.get("ambiguous") is True:
+        return None
+    provider = candidate.get("provider")
+    record = {
+        "kind": candidate["kind"], "title": candidate["title"],
+        "year": candidate.get("year"), "runtime": candidate.get("runtime"),
+        "description": candidate.get("description"), "genres": candidate.get("genres", []),
+        "provider": provider, "provider_id": candidate.get("provider_id"),
+        "imdb_id": candidate.get("imdb_id"),
+        "provenance": {field: provider for field in ("title", "year", "runtime", "description", "genres")
+                       if candidate.get(field) is not None},
+    }
+    if record["imdb_id"]:
+        record["provenance"]["imdb_id"] = "TVmaze"
+    return record

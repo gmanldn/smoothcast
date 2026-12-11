@@ -317,6 +317,19 @@ def test_bare_film_art_independent_of_runtime(runtime):
     assert art.catalogue_url(("programme", "almost famous", 0, 0), fetch, lambda: False) == CANON
 
 
+def test_bare_programme_art_ignores_missing_duplicate_image_but_rejects_conflict():
+    query = ("programme", "example film", 0, 0)
+    movie = {**row(), "trackName": "Example Film", "releaseDate": "2000-01-01"}
+    missing = {**movie, "artworkUrl100": None, "artworkUrl60": None, "artworkUrl30": None}
+
+    def fetch(rows):
+        return lambda url: [] if "tvmaze.com" in url else {"results": rows}
+
+    assert art.catalogue_url(query, fetch([movie, missing]), lambda: False) == CANON
+    conflict = {**movie, "artworkUrl100": APPLE.replace("film.jpg", "other.jpg")}
+    assert art.catalogue_url(query, fetch([movie, conflict]), lambda: False) is None
+
+
 @pytest.mark.parametrize("failure", [None, OSError("offline"), TimeoutError("TV timeout")])
 def test_documented_film_art_survives_tv_catalogue_outage(failure):
     movie = {**row(), "trackName": "Almost Famous", "releaseDate": "2000-09-13"}
