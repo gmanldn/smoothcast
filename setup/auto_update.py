@@ -2004,14 +2004,74 @@ def _snapshot_revision(path: Path) -> str | None:
     return value if _SHA.fullmatch(value) else None
 
 
-def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
+SNAPSHOT_DIGEST = ".snapshot-digest"
+STALE_SNAPSHOT_TEMP_S = 3600.0
+
+
+def _snapshot_digest(root: Path) -> str | None:
+    """sha256 over every managed file's path and bytes; None if anything is not a plain file."""
+    import hashlib
+    import install_location
+    digest = hashlib.sha256()
     try:
-        entries = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()),
-                         key=lambda p: p.stat().st_mtime, reverse=True)
+        for name in install_location.APP_DIRS + install_location.APP_FILES:
+            top = Path(root) / name
+            if top.is_symlink():
+                return None
+            if top.is_file():
+                files = [top]
+            elif top.is_dir():
+                files = []
+                for base, dirs, names in os.walk(top, followlinks=False):
+                    dirs.sort()
+                    for entry in dirs:
+                        if (Path(base) / entry).is_symlink():
+                            return None
+                    files.extend(Path(base) / entry for entry in sorted(names))
+            else:
+                continue
+            for path in files:
+                if path.is_symlink() or not path.is_file():
+                    return None
+                digest.update(path.relative_to(root).as_posix().encode("utf-8", "surrogateescape") + b"\0")
+                with open(path, "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                digest.update(b"\0")
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _snapshot_intact(path: Path, previous: str) -> bool:
+    """The copy proves ``previous`` AND still hashes to what was copied (#5568).
+
+    A marker alone says nothing about the other sources, so a truncated or edited copy
+    would otherwise be restored over a good install. A copy without a digest (older
+    builds) is not trusted either: the caller rebuilds it from the running install.
+    """
+    if _snapshot_revision(path) != previous:
+        return False
+    try:
+        recorded = (Path(path) / SNAPSHOT_DIGEST).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return False
+    return bool(recorded) and recorded == _snapshot_digest(path)
+
+
+def _prune_snapshots(root: Path, *, keep: int = 2, now: float | None = None) -> None:
+    """Keep the ``keep`` newest real snapshots. ``.snapshot-*`` temp dirs (a crashed copy)
+    are never ranked as snapshots, so they cannot evict one; stale ones are removed."""
+    now = time.time() if now is None else now
+    try:
+        found = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
+        real = sorted((p for p in found if not p.name.startswith(".snapshot-")),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        leaked = [p for p in found if p.name.startswith(".snapshot-")
+                  and now - p.stat().st_mtime > STALE_SNAPSHOT_TEMP_S]
     except OSError:
         return
-    for stale in entries[keep:]:
-        import shutil
+    for stale in real[keep:] + leaked:
         shutil.rmtree(stale, ignore_errors=True)
 
 
@@ -2027,7 +2087,7 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
         return None
     root = Path(cache_root) / "rollback"
     destination = root / previous
-    if _snapshot_revision(destination) == previous:
+    if _snapshot_intact(destination, previous):
         return destination
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -2044,9 +2104,28 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
                 shutil.copy2(source, temporary / name)
         if _snapshot_revision(temporary) != previous:
             raise OSError("rollback copy does not prove the running revision")
+        digest = _snapshot_digest(temporary)
+        if digest is None:
+            raise OSError("rollback copy is not plain files")
+        (temporary / SNAPSHOT_DIGEST).write_text(digest + "\n", encoding="ascii")
         if destination.exists() or destination.is_symlink():
-            shutil.rmtree(temporary, ignore_errors=True)
-            return destination if _snapshot_revision(destination) == previous else None
+            if _snapshot_intact(destination, previous):   # a concurrent updater won the race
+                shutil.rmtree(temporary, ignore_errors=True)
+                return destination
+            # Replace, never delete first: rename the old copy aside, move the new one in,
+            # then drop the old one, so a crash leaves a rollback copy at every moment.
+            log("SmoothCast update: replacing an unverified rollback copy.")
+            aside = root / f".snapshot-old-{os.getpid()}-{previous[:12]}"
+            shutil.rmtree(aside, ignore_errors=True)
+            destination.rename(aside)
+            try:
+                temporary.rename(destination)
+            except OSError:
+                aside.rename(destination)
+                raise
+            _prune_snapshots(root)
+            shutil.rmtree(aside, ignore_errors=True)
+            return destination
         temporary.rename(destination)
         _prune_snapshots(root)
         return destination
@@ -2061,7 +2140,7 @@ def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print
     import checkout_refresh
     import install_location
     installed, snapshot = Path(installed), Path(snapshot)
-    if _snapshot_revision(snapshot) != previous:
+    if not _snapshot_intact(snapshot, previous):
         log("SmoothCast update: rollback copy does not match the previous build; not restored.")
         return False
     marker = _read_build_marker(snapshot)
