@@ -306,7 +306,7 @@ def test_library_repoint_transient_failure_retries_without_terminal_log(home, mo
 def test_library_repoint_failure_is_reported_in_folder_state(home, monkeypatch):
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: None)
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
     monkeypatch.setattr(hf, "_INDEXER_FAILED", False)
 
     def broken(folders):
