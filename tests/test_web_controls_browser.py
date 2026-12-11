@@ -167,28 +167,39 @@ def test_now_playing_card_and_timeline_fit_the_viewport(room, name, size):
         g.assert_clean()
 
 
-def test_update_status_line_shows_staged_restart_needed(room, monkeypatch):
-    """The page must render the install block's staged/restart-needed state (#2285).
+@pytest.mark.parametrize("width", [320, 1280])
+def test_update_details_are_on_demand_and_never_move_the_room(room, width):
+    class PendingRunner(_Runner):
+        def snapshot(self):
+            return {"state": "deferred", "message": "Waiting for playback.",
+                    "target_version": "3.0.1", "auto_restart": True,
+                    "needs_restart": True, "casting": True}
 
-    The block is injected (the real builder is unit-tested against real markers);
-    this proves the browser turns it into the visible status line.
-    """
-    import portal_update_install
-    block = {"available": True, "settings": {"channel": "develop", "check_release_updates": True,
-                                             "channels": ["develop", "main"]},
-             "state": "ready", "headline": "Update ready",
-             "detail": "Restart SmoothCast to use 3.0.1", "running_line": "", "channel_line": "",
-             "tone": "info", "restart_needed": True}
-    monkeypatch.setattr(portal_update_install, "install_status", lambda *a, **k: block)
-    room.server.update_runner = _Runner()
+    room.server.update_runner = PendingRunner()
     with chromium() as browser:
-        g = Guest(browser, room, "Ann", (1280, 900))
+        g = Guest(browser, room, "Ann", (width, 900))
         g.open("homePanel")
-        line = g.page.locator("#updateStatus")
-        line.filter(has_text="Update ready").wait_for(state="visible", timeout=15000)
-        _shot(g.page, "update-status")
-        assert line.get_attribute("data-tone") == "info"
-        assert "Restart SmoothCast" in line.inner_text()
+        page = g.page
+        button = page.locator("#updateBtn")
+        tooltip = page.locator("#updateDetails")
+        page.wait_for_function("document.querySelector('#updateBtn').getAttribute('aria-describedby')==='updateDetails'")
+        assert tooltip.is_hidden()
+        assert page.locator("#updateStatus").is_hidden()
+        before = page.locator("#homePanel").bounding_box()
+        button.hover(force=True)
+        tooltip.wait_for(state="visible")
+        assert tooltip.get_attribute("role") == "tooltip"
+        assert "3.0.1" in tooltip.inner_text()
+        assert "Waiting for playback" in tooltip.inner_text()
+        assert "Installs and restarts by itself" in tooltip.inner_text()
+        assert page.locator("#homePanel").bounding_box() == before
+        bounds = tooltip.bounding_box()
+        assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width + 1
+        _shot(page, "update-tooltip")
+        page.keyboard.press("Escape")
+        assert tooltip.is_hidden()
+        assert page.locator("#homePanel").bounding_box() == before
+
 
 
 def test_first_run_card_lists_found_receivers_and_health_line(room):
