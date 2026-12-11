@@ -298,6 +298,7 @@ py-modules = [
     "managed_bytecode",
     "master_mixer",
     "mdns_names",
+    "media_activity",
     "media_catalogue",
     "media_index",
     "media_knowledge",

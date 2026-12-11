@@ -15,6 +15,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 import egress
+import media_activity
 from mesh_file_wire import (_CONTENT_RANGE, _matches_request, _valid_resume as _valid_resume,
                             drop_range_for_if_range, identity_body, parse_wire_uint, pump_stream,
                             valid_unsatisfied_range)
@@ -145,10 +146,15 @@ class MeshFiles:
                 return True
             # Acquire capacity BEFORE sending HTTP success. A full stream pool
             # must produce a real 503, not corrupt an already committed 200/206.
-            with portal_media.stream_slot():
+            with portal_media.stream_slot(), media_activity.shared.serving() as sent:
                 write_headers(reply.status, headers)
-                self._pump(handler, key, url, conn, reply, start, length, total,
-                           reply.getheader("ETag"), generation)
+                wfile = handler.wfile
+                handler.wfile = media_activity.CountedWriter(wfile, sent)
+                try:
+                    self._pump(handler, key, url, conn, reply, start, length, total,
+                               reply.getheader("ETag"), generation)
+                finally:
+                    handler.wfile = wfile
             return True
         finally:
             conn.close()

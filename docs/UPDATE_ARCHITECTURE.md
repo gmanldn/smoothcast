@@ -362,6 +362,39 @@ per generation, activation/rollback journal and exact new-generation health
 acknowledgement before enabling background installation. Native MSI/package
 installs follow their own signed installer mechanisms.
 
+### What counts as idle before the single daemon restarts (#5600)
+
+The installed daemon is still one process, so an update restart cuts everything
+it serves. Until the casting and mesh services have their own lifecycles, the
+idle gate is the only protection. `portal_update_runner.attach_daemon` asks one
+predicate before preparing, before reserving admission and again before quitting;
+`network_recovery.recover_if_idle` asks the same one. It is busy while any of
+these is true:
+
+- the room owns a cast that is loading, playing, paused or buffering;
+- a browser upload, link download or inbound mesh copy is in flight;
+- a room screen reports `loading`, `playing`, `paused` or `buffering`
+  (`portal_update_runner.WATCHING_STATES`); a screen that stops polling
+  expires after `portal_screens.SCREEN_TTL`;
+- a media body is being delivered (`media_activity`, fed by `portal_media`
+  and the mesh file relay: browser playback, a
+  converted stream, or a mesh peer reading or relaying a file), or one of at
+  least `LINGER_MIN_BYTES` ended less than `LINGER_SECONDS` ago. The linger
+  covers the gap between one player's range requests. Smaller reads never
+  linger, so periodic probes cannot hold an update off for ever.
+
+A clip that a guest's browser has already buffered completely has no stream
+open, so the gate cannot see it once the linger has passed (measured with
+Chrome: a 1.8 MB clip stops holding the gate 30 s after download; a 114 MB film
+holds one connection, and the gate, through play, a 50 s pause and resume). The
+page covers that case: on a changed build it leaves a local player that reports
+`scLocalPreview.active()` alone and reloads only when that playback ends or is
+stopped.
+
+Unreadable evidence counts as busy. This only defers the restart; it does not
+keep a stream alive across one. Another app's cast on the receiver is observed,
+not owned, and does not defer the restart.
+
 ### Restart scope (#1971)
 
 `setup/restart_scope.py:classify` decides whether a candidate patch needs a GUI
