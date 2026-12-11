@@ -684,14 +684,29 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
       const action=document.getElementById('uploadCastNow');
       const nav=document.querySelector('#dashboard nav');
       const css=el=>getComputedStyle(el);
+      const entries=[...card.querySelectorAll('#quickCastCard [data-entry-action]')];
+      const styles=entries.map(el=>({radius:parseFloat(css(el).borderTopLeftRadius),
+        borderWidth:css(el).borderTopWidth,borderColor:css(el).borderTopColor,
+        fill:css(el).backgroundImage,color:css(el).color,
+        glow:css(el).boxShadow,enabled:!el.disabled&&el.getAttribute('aria-disabled')!=='true'}));
       return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
-        buttonRadius:parseFloat(css(action).borderTopLeftRadius),
+        entryRadius:parseFloat(css(action).getPropertyValue('--sc-radius-md')),
+        entries:styles,
         navRadius:parseFloat(css(nav).borderTopLeftRadius),
         shadow:css(card).boxShadow,
         height:action.getBoundingClientRect().height,
         sideways:document.documentElement.scrollWidth-document.documentElement.clientWidth};
     }""")
-    assert geometry["cardRadius"] <= 8 and geometry["buttonRadius"] <= 6, geometry
+    assert geometry["cardRadius"] <= 8, geometry
+    # #5874 owner-approved invitation role supersedes the older 6px radius.
+    entries = geometry["entries"]
+    assert len(entries) == 4 and geometry["entryRadius"] > 0, geometry
+    assert all(e["radius"] == geometry["entryRadius"] and e["borderWidth"] == "2px"
+               for e in entries), geometry
+    for key in ("radius", "borderColor", "fill", "color"):
+        assert len({e[key] for e in entries}) == 1, (key, geometry)
+    assert entries[0]["fill"].startswith("linear-gradient("), geometry
+    assert all(e["glow"] != "none" for e in entries if e["enabled"]), geometry
     assert geometry["navRadius"] <= 8 and geometry["shadow"] == "none", geometry
     assert geometry["height"] >= 44 and geometry["sideways"] <= 0, geometry
     assert page.locator("#identifyExternal").is_visible()
