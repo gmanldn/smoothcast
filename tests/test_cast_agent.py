@@ -289,11 +289,15 @@ def test_sigterm_ends_live_cast_as_agent_stopped(agent):
 
 def test_exit_when_idle_lets_the_cast_play_out_then_exits_zero_without_a_stop(agent):
     client = _connect(agent)
-    sid = _play(client, duration=1.5)
+    # A long cast and an explicit seek to its last instant replace a short cast raced
+    # against a sleep: the cast cannot end by itself on a slow host, so "still alive
+    # mid-cast" is a state check, not a timing bet. Seeking is playback, not a stop.
+    sid = _play(client, duration=600.0)
     assert client.result("exit_when_idle") == {"draining": True, "live": 1}
-    time.sleep(0.5)
     assert agent.proc.poll() is None  # mid-cast: the update waits, playback is untouched
-    assert client.result("status", {"session": sid})["receiver_calls"] == ["load"]
+    status = client.result("status", {"session": sid})
+    assert status["state"] == "playing" and status["receiver_calls"] == ["load"]
+    client.result("seek", {"session": sid, "position": 599.7})  # the cast now plays out on its own
     client.close()
     assert agent.proc.wait(10) == 0
     events = [json.loads(line) for line in (agent.state / "cast-agent.journal").read_text().splitlines()]
