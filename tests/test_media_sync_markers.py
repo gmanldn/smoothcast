@@ -101,3 +101,31 @@ def test_timing_oracle_rejects_known_misalignment(sync_media, audio_ms, cue_ms):
         np.testing.assert_allclose(sound - picture, audio_ms / 1000, atol=.04, rtol=0)
     else:
         np.testing.assert_allclose(cues - picture, cue_ms / 1000, atol=.1, rtol=0)
+
+
+@pytest.fixture(scope="module")
+def fast_seek_markers(sync_media):
+    folder, fps = sync_media
+    return measure(folder, fps, 2, 2, 0, 0)
+
+
+@pytest.mark.parametrize("audio_ms,cue_ms", [(200, 0), (-200, 0), (0, 300), (0, -300)])
+def test_signed_delay_domains_after_seek_and_speed_change(sync_media, fast_seek_markers,
+                                                         audio_ms, cue_ms):
+    """Audio delay is output time; subtitle delay is source time before speed."""
+    folder, fps = sync_media
+    picture, sound, cues = measure(folder, fps, 2, 2, audio_ms, cue_ms)
+    base_picture, base_sound, base_cues = fast_seek_markers
+    # Preserve the absolute sync tests above. This independent relative oracle
+    # checks user-controlled offsets even when baseline A/V alignment is red.
+    assert len(picture) == len(sound) == len(cues) == len(base_picture) == 3
+    assert len(base_sound) == len(base_cues) == 3
+    np.testing.assert_array_equal(picture, base_picture)
+    if audio_ms:
+        np.testing.assert_array_equal(cues, base_cues)
+        np.testing.assert_allclose(sound - base_sound, audio_ms / 1000,
+                                   atol=.002, rtol=0)
+    else:
+        np.testing.assert_array_equal(sound, base_sound)
+        np.testing.assert_allclose(cues - base_cues, cue_ms / 2000,
+                                   atol=1 / fps + 1e-8, rtol=0)
