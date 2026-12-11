@@ -300,6 +300,9 @@ def board_lines(ledger: Path | None, now: float | None = None) -> list[str]:
                      "evidence by: python3 scripts/ci/batch_certify.py reconcile-hosted")
     else:
         lines.append("batch certification: no pending deferrals")
+    superseded = sum(1 for v in data.values() if isinstance(v, dict) and v.get("verdict") == "superseded")
+    if superseded:
+        lines.append(f"batch certification: {superseded} superseded (abandoned branch commits, not pending)")
     for sha, v in sorted(red.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:8]:
         where = f" #{v['issue']}" if v.get("issue") else ""
         tests = ", ".join(v.get("tests", [])[:3]) if isinstance(v.get("tests"), list) else ""
@@ -441,6 +444,30 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
     return _update(ledger, change)
 
 
+def supersede_orphans(ledger: Path | None, *, is_on_develop: Callable[[str], bool],
+                      pr_state: Callable[[str], str | None], branch_gone: Callable[[str], bool],
+                      now: int | None = None) -> dict[str, dict]:
+    """Reclassify deferrals of abandoned branch commits as ``superseded`` (entry kept).
+
+    Only a deferral that is NOT on develop, has no open pull request (``pr_state`` is
+    ``merged``/``closed``, or unknown while the branch is gone) is touched. ``pr_state``
+    returns ``open``, ``merged``, ``closed`` or None when unknown; an open PR always wins.
+    """
+    now = int(time.time()) if now is None else now
+
+    def change(data: dict) -> dict:
+        out = {}
+        for sha, entry in data.items():
+            if not (isinstance(entry, dict) and entry.get("verdict") == "deferred") or is_on_develop(sha):
+                continue
+            state = pr_state(sha)
+            if state == "open" or not (state in ("merged", "closed") or (state is None and branch_gone(sha))):
+                continue
+            out[sha] = {**entry, "verdict": "superseded", "was": "deferred", "superseded_ts": now}
+        return out
+    return _update(ledger, change)
+
+
 def _gh_json(path: str):
     res = subprocess.run(["gh", "api", path], cwd=ROOT, capture_output=True, text=True, timeout=60)
     if res.returncode:
@@ -523,6 +550,45 @@ def fetch_hosted_runs(repo: str, cache: Path, limit: int = HOSTED_RUNS) -> list[
     return sorted(out, key=lambda r: r.run_id, reverse=True)
 
 
+def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str) -> int:
+    """Wire :func:`supersede_orphans` to git and GitHub. Only terminal PR states are cached,
+    so an open PR is re-asked, and an unreadable answer leaves the entry deferred."""
+    path = cache / "pr-state.json"
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+
+    def on_develop(sha: str) -> bool:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, develop], cwd=ROOT,
+                              capture_output=True, timeout=60).returncode == 0
+
+    def pr_state(sha: str) -> str | None:
+        if sha in known:
+            return known[sha]
+        rows = _gh_json(f"repos/{repo}/commits/{sha}/pulls")
+        if not isinstance(rows, list):
+            return None
+        states = {("merged" if r.get("merged_at") else r.get("state")) for r in rows if isinstance(r, dict)}
+        state = "open" if "open" in states else ("merged" if "merged" in states
+                                                  else ("closed" if "closed" in states else None))
+        if state in ("merged", "closed"):
+            known[sha] = state
+        return state
+
+    def branch_gone(sha: str) -> bool:
+        res = subprocess.run(["git", "branch", "-r", "--contains", sha], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60)
+        return res.returncode == 0 and not res.stdout.strip()
+
+    out = supersede_orphans(ledger, is_on_develop=on_develop, pr_state=pr_state, branch_gone=branch_gone)
+    try:
+        path.write_text(json.dumps(known), encoding="utf-8")
+    except OSError:
+        pass
+    return len(out)
+
+
 def _reconcile_hosted_cli(args) -> int:
     ledger = ledger_path()
     if not pending_deferrals(ledger):
@@ -551,6 +617,10 @@ def _reconcile_hosted_cli(args) -> int:
             trees[sha] = frozenset(_git("ls-tree", "-r", "--name-only", sha, "--", "tests").splitlines())
         return path in trees[sha]
     out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run)
+    if not args.dry_run:
+        moved = _supersede_cli(ledger, cache, args.repo, develop)
+        if moved:
+            print(f"superseded {moved} deferral(s) of abandoned branch commits (entries kept)")
     verb = "would update" if args.dry_run else "updated"
     certified = sorted(s for s, v in out.items() if v["verdict"] == "certified")
     print(f"hosted evidence: {len(runs)} run(s) " + " ".join(f"{r.run_id}@{r.sha[:12]}" for r in runs))
