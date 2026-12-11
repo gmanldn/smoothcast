@@ -15,6 +15,7 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import unicodedata
 
 MAX_FILES = 100_000
@@ -226,6 +227,30 @@ def _sync_dir(path: Path) -> None:
         os.close(fd)
 
 
+ABANDONED_STAGING_AGE_S = 3600.0
+
+
+def _sweep_abandoned_staging(releases: Path, now: float | None = None) -> None:
+    """Remove ``.staging-*`` scratch left by a killed or power-lost stage (never a recent one).
+
+    A stamp far in the future is as untrustworthy as an old one. Best effort: published
+    releases never match the prefix, and a sweep failure never blocks staging.
+    """
+    now = time.time() if now is None else now
+    try:
+        entries = list(releases.glob(".staging-*"))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            info = entry.lstat()
+            if not stat.S_ISDIR(info.st_mode) or abs(now - info.st_mtime) <= ABANDONED_STAGING_AGE_S:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+
+
 def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
                          commit_date: str | None = None) -> Path:
     """Stage a locally supplied candidate; NEVER switch the active generation.
@@ -279,6 +304,7 @@ def stage_local_snapshot(root: Path, source: Path, commit: str, entries: object,
     releases = root / "releases"
     _directory(root)
     _directory(releases)
+    _sweep_abandoned_staging(releases)
     target = releases / commit
     if target.exists() or target.is_symlink():
         raise StageError("Generation already exists; never overwrite a verified release")
