@@ -24,6 +24,7 @@ AGENT_ROOTS = (
     "streamer", "server", "dlna", "castctl", "cast_receiver_port", "dlna_receiver_port",
     "receiver_watch", "startup_cleanup", "process_identity", "local_api_transport",
     "ipc_platform", "paths", "task_runtime", "cast_agent_protocol",
+    "cast_agent",  # slice 2: the agent process itself (fakes only, #4038)
 )
 # Doc ban list (portal*, room_*, mesh_*, cast_host, cast_session, gi) plus the UI
 # surfaces (ui_*, mpris*) and GTK spellings.
