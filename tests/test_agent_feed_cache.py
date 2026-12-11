@@ -182,7 +182,7 @@ def test_the_memo_serves_back_to_back_scans_but_never_across_a_write(cache, monk
 
 
 def test_two_processes_racing_on_the_cache_never_corrupt_it(cache, monkeypatch):
-    fake = serve(monkeypatch, [make(i, 80 - i) for i in range(1, 40)])
+    serve(monkeypatch, [make(i, 80 - i) for i in range(1, 40)])
     monkeypatch.setattr(agent, "FEED_MEMO_S", 0)
     errors, results = [], []
 
