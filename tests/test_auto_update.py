@@ -414,6 +414,7 @@ def test_prune_keeps_newest_two(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["b", "c"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlink timestamps (utime follow_symlinks) are POSIX-only")
 def test_prune_sweeps_stale_scratch_of_every_kind_but_keeps_fresh_and_symlinks(tmp_path):
     now = time.time()
     stale = [".fetch-old", ".stage-old", ".cache-rebuild-old", ".cache-rebuild-future"]
