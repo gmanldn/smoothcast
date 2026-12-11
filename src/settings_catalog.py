@@ -474,6 +474,16 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "min": 0.0, "max": 1000000.0, "step": 256.0, "integer": True,
         "apply_timing": "Applies to the next conversion.",
     },
+    "mesh_cache_gb": {
+        "group": "Shared room",
+        "title": "Mesh cache size (GB)",
+        "description": "Most disk space this computer's mesh cache may use. Media sent with "
+                       "Upload and cast is cached in the background only while it fits; "
+                       "nothing already cached is removed to make room for it. 0 keeps nothing.",
+        "kind": "number", "web_only": True, "default": 20,
+        "min": 0.0, "max": 100000.0, "step": 1.0, "integer": True,
+        "apply_timing": "Applies to the next upload or mesh copy.",
+    },
     "hls_port": {
         "group": "Picture and delivery",
         "title": "Streaming port",
@@ -667,6 +677,7 @@ ADVANCED_SETTING_REASONS = {
     "external_title_duration_lookup": "Disable if you prefer not to share recognised viewing titles with metadata services; local estimates still work.",
     "portal_port": "Keep 0 to prefer 8080 and retry it at startup; set a fixed high port only for a planned network configuration.",
     "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
+    "mesh_cache_gb": "Raise to keep more media ready on this computer for the mesh; lower to reserve disk space for other uses.",
     "cache_cap_mb": "Raise for large conversions when disk space permits; lower to reserve space for other applications.",
     "lower_ffmpeg_priority": "Disable only on a dedicated encoder if conversion is too slow; other applications may become less responsive.",
     "release_check_verify": "Keep enabled unless you deliberately administer an alternative trust policy.",

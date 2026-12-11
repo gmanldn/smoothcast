@@ -344,6 +344,7 @@ py-modules = [
     "mesh_sync",
     "mesh_transport",
     "mesh_udp",
+    "mesh_upload_cache",
     "mesh_view_model",
     "mesh_visibility",
     "mesh_vote_protocol",
