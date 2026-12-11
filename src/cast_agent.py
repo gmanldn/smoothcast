@@ -143,7 +143,20 @@ class Journal:
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND
                          | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0), 0o600)
             try:
-                os.write(fd, line)
+                start, view = os.fstat(fd).st_size, memoryview(line)
+                try:
+                    while view:  # a short write (full disk) must finish or be undone, never left torn
+                        written = os.write(fd, view)
+                        if written <= 0:
+                            raise OSError("journal write made no progress")
+                        view = view[written:]
+                except OSError:
+                    if len(view) != len(line):
+                        try:
+                            os.ftruncate(fd, start)  # drop the torn partial record
+                        except OSError:
+                            pass
+                    raise
             finally:
                 os.close(fd)
         except OSError:
