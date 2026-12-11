@@ -15,10 +15,22 @@ from collections.abc import Mapping
 
 import streamer_generation
 
-try:
-    import psutil
-except ImportError:  # Source-only portable tests need not install runtime deps.
-    psutil = None
+_UNLOADED = object()
+# Loaded on first use, not at daemon import (#5648). Tests may replace this
+# module attribute with None or a fake; _psutil() honours any such value.
+psutil = _UNLOADED
+
+
+def _psutil():
+    """The psutil module, or None when it is not installed."""
+    global psutil
+    if psutil is _UNLOADED:
+        try:
+            import psutil as loaded
+        except ImportError:  # Source-only portable tests need not install runtime deps.
+            loaded = None
+        psutil = loaded
+    return psutil
 
 
 @dataclass(frozen=True)
@@ -79,10 +91,11 @@ def inspect_tag(identity: Identity, *, expected_role: str) -> ProcessTag | None:
     a missing, mismatched or unreadable tag remains unknown. Never use this
     function to authorise termination or to infer ownership from env alone.
     """
-    if psutil is None or expected_role not in TAG_ROLES or snapshot(identity.pid) != identity:
+    ps = _psutil()
+    if ps is None or expected_role not in TAG_ROLES or snapshot(identity.pid) != identity:
         return None
     try:
-        tag = parse_tag(psutil.Process(identity.pid).environ())
+        tag = parse_tag(ps.Process(identity.pid).environ())
     except Exception:  # noqa: BLE001 - inaccessible environment means unknown metadata
         return None
     if tag is None or tag.role != expected_role or snapshot(identity.pid) != identity:
@@ -134,16 +147,17 @@ def snapshot(pid: int | None) -> Identity | None:
     """Inspect command line, birth time and current-user ownership atomically enough
     to reject stale PIDs; a failed read never grants ownership.
     """
-    if (psutil is None or type(pid) is not int or pid <= 1
+    ps = _psutil()
+    if (ps is None or type(pid) is not int or pid <= 1
             or pid == os.getpid()):
         return None
     try:
-        process = psutil.Process(pid)
+        process = ps.Process(pid)
         with process.oneshot():
             argv = tuple(process.cmdline())
             started = float(process.create_time())
             owner = process.username()
-        user = psutil.Process(os.getpid()).username()
+        user = ps.Process(os.getpid()).username()
         if (not argv or not isinstance(owner, str) or owner != user
                 or not math.isfinite(started) or started <= 0):
             return None
@@ -190,16 +204,17 @@ def signal_verified(
     The same psutil Process object whose create_time was read handles the
     signal, so psutil's own PID-reuse guard also applies.
     """
-    if psutil is None or type(pid) is not int or pid <= 1:
+    ps = _psutil()
+    if ps is None or type(pid) is not int or pid <= 1:
         return False
     try:
-        process = psutil.Process(pid)
+        process = ps.Process(pid)
         with process.oneshot():
             current = Identity(
                 pid, float(process.create_time()), tuple(process.cmdline()),
                 process.username(),
             )
-        if current.username != psutil.Process(os.getpid()).username():
+        if current.username != ps.Process(os.getpid()).username():
             return False
         if not matches(current, role, expected_start=expected_start,
                        expected_argv=expected_argv,
