@@ -38,6 +38,9 @@ INCIDENT_LOW = (2, 6, 729)
 _SHA = re.compile(r"[a-fA-F0-9]{40,64}\Z")
 
 
+_PARSED: dict[str, tuple[int, int, int]] = {}  # version blob name -> parsed SemVer
+
+
 class VersionHistoryError(ValueError):
     """An invalid or unsafe release-number transition."""
 
@@ -134,7 +137,13 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
     if not blobs:
         raise VersionHistoryError("no published version history")
     peak = revision_version(base)
-    ordered = sorted(blobs)
+    # #5535: a blob name is a content hash, so its parsed version never changes.
+    # Without this memo every call re-parsed thousands of historical files
+    # (about two minutes of CPU per integrated ticket in a long-lived worker).
+    known = [_PARSED[blob] for blob in blobs if blob in _PARSED]
+    if known:
+        peak = max(peak, max(known))
+    ordered = sorted(blob for blob in blobs if blob not in _PARSED)
     for offset in range(0, len(ordered), 128):
         batch = ordered[offset:offset + 128]
         try:
@@ -152,7 +161,8 @@ def first_parent_peak(base: str) -> tuple[int, int, int]:
                 if (name != blob or kind != "blob" or not 0 < size <= 131072
                         or proc.stdout[stop:stop + 1] != b"\n"):
                     raise VersionHistoryError("invalid published version blob")
-                peak = max(peak, parse_version(proc.stdout[start:stop].decode("utf-8")))
+                parsed = _PARSED[blob] = parse_version(proc.stdout[start:stop].decode("utf-8"))
+                peak = max(peak, parsed)
                 cursor = stop + 1
             if cursor != len(proc.stdout):
                 raise VersionHistoryError("unexpected version blob output")
