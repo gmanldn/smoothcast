@@ -191,7 +191,7 @@ CSS += r"""
  #dashboard #homePanel #playback .np-overview:has(#livePoster[data-external="false"][data-idle="false"]:not([hidden])){grid-template-columns:minmax(0,1fr)}
  #dashboard #homePanel #playback .np-overview #livePoster[data-external="false"][data-idle="false"]{width:min(100%,240px);max-width:240px;max-height:135px;justify-self:start}
 }
-/* External media without artwork (#5498): the SmoothCast logo, not a repeat of the title beside it.
+/* External media without artwork (issue 5498): the SmoothCast logo, not a repeat of the title beside it.
    The title and note stay in the DOM for assistive technology; "Finding artwork" stays visible. */
 @media(prefers-contrast:no-preference) and (forced-colors:none){
  #livePoster[data-kind="placeholder"][data-external="true"] .lp-brand-mark{position:relative;inset:auto;z-index:1;width:clamp(40px,30%,112px);opacity:1;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45))}
