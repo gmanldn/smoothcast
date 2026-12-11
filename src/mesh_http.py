@@ -193,7 +193,12 @@ class HttpRpc:
                 # Strict ASCII digits: int() would also take "+4", "1_0" or a signed value.
                 if not (raw_length.isascii() and raw_length.isdigit()):
                     return self._reply(400)
-                length = int(raw_length)
+                # Bound conversion before int(): very long decimal headers can
+                # otherwise raise (or consume excessive CPU on older Python).
+                digits = raw_length.lstrip("0") or "0"
+                if len(digits) > len(str(MAX_RPC_BYTES)):
+                    return self._reply(413)
+                length = int(digits)
                 if length > MAX_RPC_BYTES:
                     return self._reply(413)
                 try:
@@ -348,7 +353,9 @@ class HttpRpc:
                 callback: Callable[[bytes | None, str | None], None],
                 timeout: float = 3.0) -> None:
         host, _, port = address.partition(":")
-        if (not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536
+        # Preserve zero padding, but never convert an unbounded peer-supplied integer.
+        port = port.lstrip("0") or "0"
+        if (len(port) > 5 or not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536
                 or not mesh_model.is_lan_address(host)):
             self._post_result(callback, None, "unreachable")
             return
