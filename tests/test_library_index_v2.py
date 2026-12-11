@@ -367,3 +367,34 @@ def test_walk_never_revisits_a_directory_that_re_enters_an_ancestor(tmp_path, mo
     assert [rel for rel, _ in found] == ["b/clip.mkv"]
     assert str(back) not in calls, calls      # deduped, never scanned
     assert sorted(calls) == sorted([str(lib), str(b_dir)]), calls
+
+
+def test_first_scan_commits_in_batches_not_once_per_file(tmp_path):
+    """#5966: each commit is a disk sync; a first scan must not pay one per file."""
+    idx, folder, lib = make(tmp_path)
+    for i in range(30):
+        (lib / f"Track {i}.mp3").write_bytes(b"x" * (10 + i))
+    commits: list[str] = []
+    idx._conn.set_trace_callback(lambda sql: commits.append(sql) if sql == "COMMIT" else None)
+    assert idx.scan_all()["added"] == 30
+    assert len(commits) <= 3
+    assert idx.count() == 30
+    _origin, epoch, seq = idx.generation()
+    assert seq == 30 and len(idx.changes_since(epoch, 0)) == 30
+
+
+def test_a_stopped_scan_still_commits_what_it_indexed(tmp_path):
+    idx, folder, lib = make(tmp_path)
+    for i in range(5):
+        (lib / f"Track {i}.mp3").write_bytes(b"x" * (10 + i))
+    seen = []
+
+    def probe(path):
+        seen.append(path)
+        if len(seen) == 3:
+            idx._stop.set()
+        return {}
+    idx.probe = probe
+    idx.scan_all()
+    assert idx._conn.in_transaction is False
+    assert idx.count() >= 3
