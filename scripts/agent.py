@@ -35,6 +35,7 @@ import agent_leases  # noqa: E402
 import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
+import gh_tally  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution, selective_receipt  # noqa: E402
@@ -363,6 +364,7 @@ def gh(*args: str) -> object:
 
 def gh_cli(*args: str) -> subprocess.CompletedProcess:
     """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
+    gh_tally.note(args)
     return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
 
 
@@ -1901,10 +1903,12 @@ def release(number: int, note: str, as_agent: str | None = None) -> None:
         return
     left = active_claims(parse_events(current), utcnow())
     if not any(c["issue"] == number for c in left):
+        gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"])
         subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"],
                        capture_output=True)
         me_login = gh("user")
         if isinstance(me_login, dict) and me_login.get("login"):
+            gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees"])
             subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees",
                             "-f", f"assignees[]={me_login['login']}"], capture_output=True)
 
