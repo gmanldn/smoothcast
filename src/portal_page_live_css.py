@@ -117,7 +117,7 @@ LIVE_CSS += r"""
 #playback #livePoster[data-idle="true"]{border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));box-shadow:0 4px 18px color-mix(in srgb,var(--scene-ink) 20%,transparent)}
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{padding:var(--sc-space-md) 14px;border-radius:var(--r-md)}
 #dashboard #homePanel #quickCastCard .actions{gap:6px}
-#dashboard #homePanel #quickCastCard #identifyExternal{grid-column:1/-1;min-height:44px;font-size:.84rem;text-wrap:balance}
+#dashboard #homePanel #quickCastCard [data-entry-action]{min-height:44px;text-wrap:balance}
 #dashboard #homePanel #quickCastCard .primary-action{min-height:44px}
 #playback .np-timeline{padding:6px 9px;margin:var(--sc-space-sm) 0}
 #playback .np-audio{margin-top:6px;padding-top:6px}
@@ -213,7 +213,7 @@ LIVE_CSS += r"""
 #dashboard #homePanel #companionOffer .actions{grid-column:2;grid-row:1/span 2;display:flex;flex-wrap:nowrap;gap:var(--sc-space-xs);margin:0}
 #dashboard #homePanel #companionOffer .actions button{width:auto;min-height:44px;padding:0 var(--sc-space-lg);font-size:.88rem;white-space:nowrap;box-shadow:none}
 @media(max-width:760px){#dashboard #homePanel #companionOffer{grid-template-columns:minmax(0,1fr)}#dashboard #homePanel #companionOffer .actions{grid-column:1;grid-row:auto}#dashboard #homePanel #companionOffer .actions button{flex:1 1 0;min-width:0;padding:0 var(--sc-space-sm);white-space:normal}}
-#dashboard #homePanel #playback #quickCastCard .primary-action,#dashboard #homePanel #playback #quickCastCard #identifyExternal{grid-column:auto;min-width:0;min-height:44px;font-size:.85rem;white-space:normal;overflow-wrap:anywhere}
+#dashboard #homePanel #playback #quickCastCard .primary-action,#dashboard #homePanel #playback #quickCastCard [data-entry-action]{grid-column:auto;min-width:0;min-height:44px;font-size:.85rem;white-space:normal;overflow-wrap:anywhere}
 #dashboard #homePanel #playback #quickCastCard .actions a,#dashboard #homePanel #playback #quickCastCard .actions button{min-width:0;font-size:.85rem;white-space:normal}
 #playback #quickCastStatus,#playback #externalAcquireStatus{margin:var(--sc-space-xs) 0 0}
 #playback #quickCastLive{grid-column:1/-1;margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-xs) var(--sc-space-sm);border-left:3px solid var(--nav-outline);border-radius:var(--sc-radius-sm);background:color-mix(in srgb,var(--info) 9%,var(--card));color:var(--text);font-size:.86rem;font-weight:600;overflow-wrap:anywhere}
