@@ -66,7 +66,10 @@ LIB = r"""
       if (img && img !== 'none') {
         if (/url\(/.test(img)) return null;
         const stops = (img.match(/(rgba?\([^)]*\)|color\(srgb [^)]*\))/g) || []).map(parse).filter(Boolean);
-        const next = []; for (const c of cands) { next.push(c); for (const st of stops) next.push(over(st, c)); }
+        // A gradient paints over the whole box, so the backdrop is each stop over what lies
+        // beneath it, never the bare layer beneath (translucent stops included).
+        if (!stops.length) return null;
+        const next = []; for (const c of cands) for (const st of stops) next.push(over(st, c));
         cands = next;
       }
     }
@@ -258,7 +261,9 @@ def test_checkers_catch_planted_failures():
                 + '<input id="axPale" aria-label="Pale" placeholder="pale hint" style="background:#fff">'
                 + '<button id="axNoRing" type="button" style="outline:none;box-shadow:none">No ring</button>'
                 + '<div id="axDimWrap"><button id="axDimRing" type="button">Dim ring</button></div>'
-                + '<button id="axSkipped" type="button" tabindex="-1">Mouse only</button>';
+                + '<button id="axSkipped" type="button" tabindex="-1">Mouse only</button>'
+                + '<div style="background:#101820"><p id="axGradOk" style="margin:0;color:#102128;background:linear-gradient(rgba(180,222,156,.92),rgba(147,201,133,.92))">dark on light gradient</p>'
+                + '<p id="axGradLow" style="margin:0;color:#667;background:linear-gradient(rgba(90,100,110,.92),rgba(80,90,100,.92))">dim on dim gradient</p></div>';
               document.querySelector('#homePanel').prepend(box);
               const style = document.createElement('style');
               style.textContent = '#axPale::placeholder{color:#bbb;opacity:1}'
@@ -267,7 +272,9 @@ def test_checkers_catch_planted_failures():
             })()""")
             _lib(page)
             contrast = page.evaluate("window.__a11y.contrast(document.querySelector('#axPlant'))")
-            assert {f["where"] for f in contrast["failures"]} >= {"axLow", "axFaded", "axPale::placeholder"}, contrast
+            assert {f["where"] for f in contrast["failures"]} >= {"axLow", "axFaded", "axPale::placeholder", "axGradLow"}, contrast
+            # A gradient fill covers the page colour beneath it: readable text on it is not a failure.
+            assert "axGradOk" not in {f["where"] for f in contrast["failures"]}, contrast
             names = page.evaluate("window.__a11y.names(document.querySelector('#axPlant'))")
             flagged = " ".join(names["bad"])
             for ident in ("axSymbol", "axEmpty", "axPlaceholderOnly"):
