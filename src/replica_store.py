@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 import paths
+from store import is_sqlite_corruption
 
 MAX_ORIGINS = 16
 MAX_ENTRIES_PER_ORIGIN = 200_000
@@ -79,14 +80,20 @@ class ReplicaStore:
 
     def _open(self) -> sqlite3.Connection:
         conn = None
+        failed_check = False
         try:
             conn = self._connect()
             if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                failed_check = True
                 raise sqlite3.DatabaseError("quick_check failed")
             return conn
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
             if conn is not None:
                 conn.close()
+            # A replica is rebuildable, but contention, missing FTS support,
+            # disk-full and permission failures are not corruption evidence.
+            if not failed_check and not is_sqlite_corruption(exc):
+                raise
             if self.path.exists():
                 self.path.rename(self.path.with_name(
                     f"{self.path.name}.corrupt-{int(self.clock())}"))
