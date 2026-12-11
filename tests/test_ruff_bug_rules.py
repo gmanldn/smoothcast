@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-RULES = {"B025", "B904", "PLE2502", "PLE2515"}
+RULES = {"B017", "B025", "B904", "PLE2502", "PLE2515"}
 
 
 def test_the_bug_finding_rules_are_selected():

@@ -153,7 +153,7 @@ def test_dlna_sink_types_become_container_capabilities_with_unknown_codecs(mimes
 
 def test_plan_is_deterministic_and_immutable():
     assert plan_session(CAST_BASELINE, GOOD) == plan_session(CAST_BASELINE, GOOD)
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         plan_session(CAST_BASELINE, GOOD).mode = "transcode"
 
 

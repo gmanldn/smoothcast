@@ -17,7 +17,7 @@ def record(state="receiving", digest=None, length=4, display_name="film.mkv",
 def test_explicit_private_bootstrap_and_reopen(tmp_path):
     path = tmp_path / "private" / "catalogue.sqlite3"
     catalogue = MediaCatalogue(path)
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.OperationalError):
         catalogue.get("media:1")
     catalogue.create()
     assert catalogue.get("media:1") is None
