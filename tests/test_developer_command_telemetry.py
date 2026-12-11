@@ -180,3 +180,63 @@ def test_read_rejects_hostile_documents(tmp_path):
         assert dct.read(db, now) is None, raw[:40]
     path.write_bytes(_json.dumps(good).encode())
     assert dct.read(db, now) == {k: v for k, v in good.items() if k != "_schema"}
+
+
+def _enrolled_db(tmp_path, monkeypatch):
+    db = tmp_path / "install-state.sqlite3"
+    monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)
+    monkeypatch.setattr(command_trace, "_RECORDS", command_trace.OrderedDict())
+    db.with_name("developer-telemetry.enabled").touch()
+    return db
+
+
+def test_cast_preflight_stages_never_black_out_the_snapshot(tmp_path, monkeypatch):
+    """A cast that reaches preflight must not stop every later telemetry write.
+
+    The recorder knows four preflight stages the wire contract does not. One
+    such trace used to fail whole-snapshot validation, so nothing was written
+    while it stayed among the newest traces; the file went stale and the
+    enrolled publisher then withheld control timing and error counts too.
+    """
+    db = _enrolled_db(tmp_path, monkeypatch)
+    with command_trace.scope("portal", "queue_remove") as before:
+        pass
+    with command_trace.scope("desktop", "cast") as cast:
+        for name in ("preflight_started", "subtitle_scanned", "media_probed", "encoder_ready"):
+            command_trace.stage(name)
+        command_trace.stage("fenced")
+        command_trace.stage("dispatched")
+        command_trace.stage("receiver_ack")
+    assert {e["stage"] for e in cast.stages} > telemetry.STAGES & {e["stage"] for e in cast.stages}
+    telemetry.persist(db)
+    value = telemetry.read(db, int(telemetry.time.time()))
+    assert value is not None, "one cast silenced the whole snapshot"
+    by_id = {trace["id"]: trace for trace in value["traces"]}
+    assert set(by_id) == {before.id, cast.id}
+    assert [e["stage"] for e in by_id[cast.id]["stages"]] == [
+        "received", "fenced", "dispatched", "receiver_ack", "completed"]
+    # Elapsed times of the stages that remain are untouched by the projection.
+    kept = {e["stage"]: e["elapsed_ms"] for e in cast.stages}
+    assert all(kept[e["stage"]] == e["elapsed_ms"] for e in by_id[cast.id]["stages"])
+
+
+def test_every_recorder_stage_is_either_exported_or_deliberately_local():
+    """Drift guard: a new recorder stage must be classified, never silently fatal."""
+    assert telemetry.STAGES <= command_trace._STAGE_NAMES
+    assert command_trace._STAGE_NAMES - telemetry.STAGES == telemetry.LOCAL_ONLY_STAGES
+    assert not telemetry.LOCAL_ONLY_STAGES & telemetry.STAGES
+
+
+def test_one_unexportable_trace_does_not_take_the_others_with_it(tmp_path, monkeypatch):
+    db = _enrolled_db(tmp_path, monkeypatch)
+    with command_trace.scope("portal", "queue_remove") as good:
+        pass
+    with command_trace.scope("portal", "pause") as bad:
+        pass
+    bad.stages.append({"stage": "completed", "elapsed_ms": -5})      # cannot be exported
+    with command_trace.scope("portal", "pause") as only_local:
+        pass
+    only_local.stages[:] = [{"stage": "preflight_started", "elapsed_ms": 1}]
+    telemetry.persist(db)
+    value = telemetry.read(db, int(telemetry.time.time()))
+    assert [trace["id"] for trace in value["traces"]] == [good.id]
