@@ -5,6 +5,7 @@ budget. GTK-free logic against the window; the caller owns the GTK thread.
 """
 from __future__ import annotations
 
+import recency_map
 from config_persistence import save_config
 from settings import TrackSettings
 
@@ -29,8 +30,7 @@ def apply_audio_track_choice(w, choice: int) -> bool:
     if (saved.get(path, -1) == choice
             and getattr(state, "audio_track_index", -1) == choice):
         return True
-    saved[path] = choice
-    w.cfg["audio_track_by_file"] = saved
+    recency_map.remember(w.cfg, "audio_track_by_file", path, choice)
     save_config(w.cfg)
     w._refresh_direct_note()
     position = w.tracker.value() or 0.0
@@ -63,8 +63,7 @@ def apply_subtitle_track_choice(w, choice: int) -> bool:
     if (saved.get(path, -1) == choice
             and getattr(state, "embedded_subtitle_index", -1) == choice):
         return True
-    saved[path] = choice
-    w.cfg["subtitle_track_by_file"] = saved
+    recency_map.remember(w.cfg, "subtitle_track_by_file", path, choice)
     if choice >= 0:
         w.cfg["subs"] = "embedded"
     save_config(w.cfg)
