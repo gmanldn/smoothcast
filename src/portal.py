@@ -1323,9 +1323,11 @@ class _Handler(BaseHTTPRequestHandler):
         # Include their bounded public records so joins, endpoint/capability
         # changes and departures wake SSE without waiting for the resend timer.
         directory = getattr(self.server, "peer_directory", None)
-        peer_rows = tuple(tuple(sorted(row.items())) for row in
-                          (directory.snapshot() if directory is not None else ())
-                          if isinstance(row, dict))
+        peer_rows = tuple(
+            tuple((name, tuple(value) if isinstance(value, list) else value)
+                  for name, value in sorted(row.items()))
+            for row in (directory.snapshot() if directory is not None else ())
+            if isinstance(row, dict))
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
                 activity.revision() if activity is not None else 0, transfers, screen_rows,
                 directory is not None, peer_rows)
