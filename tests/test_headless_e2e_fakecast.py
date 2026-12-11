@@ -67,6 +67,40 @@ def needs(slice_name: str):
 
 
 
+def confirmed_target(client, timeout: float = 30.0) -> dict:
+    """The room's cast target, once the host has published its first receiver state (#6132).
+
+    The control socket answers before the first receiver poll finishes; until then the
+    portal truthfully answers 409 NO_RECEIVER. Only that answer is retried, so any other
+    refusal still fails at once.
+    """
+    seen = []
+
+    def ask():
+        status, target, _ = client.request("POST", "/api/uploads/target", {})
+        seen.append(status)
+        return target if status == 200 and target.get("target_id") else None
+
+    target = until(ask, timeout, step=0.1)
+    assert target, f"no cast target within {timeout}s; statuses {sorted(set(seen))}"
+    return target
+
+
+def test_confirmed_target_waits_out_the_first_receiver_poll_and_only_that():
+    class Slow:
+        def __init__(self, answers):
+            self.answers = list(answers)
+
+        def request(self, method, path, body):
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    ready = (200, {"target_id": "abc"}, b"")
+    refused = (409, {"error": "No reachable room receiver."}, b"")
+    assert confirmed_target(Slow([refused, refused, ready]), timeout=5)["target_id"] == "abc"
+    with pytest.raises(AssertionError, match="409"):
+        confirmed_target(Slow([refused]), timeout=0.3)
+
+
 def until(condition, timeout: float = 4.0, step: float = 0.05):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -433,8 +467,7 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
     guest.login("Guest")
     _upload_in_chunks(guest, clip)
     assert until(lambda: len(guest.queue_ids()) == 1), "the guest upload never reached the queue"
-    status, target, _ = guest.request("POST", "/api/uploads/target", {})
-    assert status == 200 and target.get("target_id"), target
+    target = confirmed_target(guest)
     guest.action("queue_play", id=guest.queue_ids()[0], cast_target=target["target_id"])
     state = PacedPortalStatus(guest)
     assert until(lambda: service.calls("LOAD"), LOAD_WAIT), service.failure()
@@ -502,8 +535,7 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     assert not service.calls("LOAD")
     # Match the browser's explicit device confirmation before an authenticated
     # first LOAD; this fixture is a real HTTP client, so it must carry the target.
-    status, target, _ = service.client.request("POST", "/api/uploads/target", {})
-    assert status == 200 and target.get("target_id"), target
+    target = confirmed_target(service.client)
     receipt = service.client.action("queue_play", id=first, cast_target=target["target_id"])
     # A replay of item 1 could also send two LOADs. Require the core to report item 2 (#3238).
     # Retain a bounded transition history so a red run distinguishes a failed LOAD,
