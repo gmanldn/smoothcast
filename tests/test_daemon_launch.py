@@ -191,6 +191,63 @@ def test_attach_without_endpoint_is_an_error(endpoint):
     assert "already running" in out.getvalue()
 
 
+def test_attach_waits_through_shared_readiness_window(monkeypatch):
+    elapsed = [0.0]
+    announced = {"pid": os.getpid(), "url": "http://127.0.0.1:50005/"}
+    original_wait = dl.wait_endpoint
+    seen = {}
+
+    monkeypatch.setattr(dl, "read_endpoint",
+                        lambda: announced if elapsed[0] >= 22.0 else None)
+    monkeypatch.setattr(dl, "core_running", lambda: True)
+
+    def advance(seconds):
+        elapsed[0] += seconds
+
+    def wait(**kwargs):
+        seen["timeout"] = kwargs["timeout"]
+        return original_wait(**kwargs, sleep=advance, clock=lambda: elapsed[0])
+
+    monkeypatch.setattr(dl, "wait_endpoint", wait)
+    out = io.StringIO()
+    code = dl.attach(quiet=True, out=out, verify=lambda pid: pid == os.getpid())
+
+    assert code == 0
+    assert seen["timeout"] == dl.READY_TIMEOUT_S
+    assert elapsed[0] >= 22.0
+    assert "http://127.0.0.1:50005/" in out.getvalue()
+
+
+def test_attach_stops_waiting_when_core_ownership_disappears(monkeypatch):
+    elapsed = [0.0]
+    ownership = iter((True, False))
+    original_wait = dl.wait_endpoint
+    monkeypatch.setattr(dl, "read_endpoint", lambda: None)
+    monkeypatch.setattr(dl, "core_running", lambda: next(ownership))
+
+    def advance(seconds):
+        elapsed[0] += seconds
+
+    def wait(**kwargs):
+        return original_wait(**kwargs, sleep=advance, clock=lambda: elapsed[0])
+
+    monkeypatch.setattr(dl, "wait_endpoint", wait)
+    assert dl.attach(quiet=True, out=io.StringIO()) == dl.ALREADY_RUNNING
+    assert elapsed[0] == 0.1
+
+
+def test_attach_timeout_message_does_not_recommend_stopping_service(monkeypatch, tmp_path):
+    monkeypatch.setattr(dl, "wait_endpoint", lambda **kwargs: None)
+    log = tmp_path / "core.log"
+    monkeypatch.setattr(dl, "log_path", lambda: log)
+    out = io.StringIO()
+
+    assert dl.attach(quiet=True, out=out) == dl.ALREADY_RUNNING
+    assert str(log) in out.getvalue()
+    assert "retry once it is ready" in out.getvalue()
+    assert "stop that process" not in out.getvalue()
+
+
 def test_no_browser_env_suppresses_open(endpoint, monkeypatch):
     monkeypatch.setenv(dl.BROWSER_FREE_ENV, "1")
     opened = []
