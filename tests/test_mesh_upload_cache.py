@@ -6,6 +6,7 @@ import cache_policy
 import config_control
 import fingerprint
 import house_fetch
+import mesh_cache_forget as mcf
 import mesh_upload_cache as muc
 import settings_catalog
 
@@ -229,6 +230,6 @@ def test_pending_delete_is_cancelled_when_the_content_is_cached_again(tmp_path):
 
 def test_pending_deletes_are_bounded(tmp_path):
     server = SimpleNamespace()
-    for n in range(muc.PENDING_LIMIT + 10):
-        muc._remember(server, f"k{n}")
-    assert len(server.mesh_cache_pending) == muc.PENDING_LIMIT
+    for n in range(mcf.PENDING_LIMIT + 10):
+        mcf.remember(server, f"k{n}")
+    assert len(server.mesh_cache_pending) == mcf.PENDING_LIMIT
