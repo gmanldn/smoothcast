@@ -31,12 +31,14 @@ ALLOWED = {
     ("mesh_service.py", "read_text"): 2,
     ("portal_local_preview_http.py", "open_regular"): 1,  # freshly owner-resolved queue file
     ("portal_local_rendition.py", "open_regular"): 2,  # worker generation and bounded full digest
+    ("portal_local_rendition_cache.py", "open_regular"): 1,  # private digest read via the hardened opener
     ("portal_media.py", "open_regular"): 3,  # def + serve_direct + serve_transcode
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
     ("portal_upload_mp4.py", "open"): 1,  # incremental index scan of generated upload partial
-    ("portal_uploads.py", "fdopen"): 1,  # sampled fingerprint; O_NOFOLLOW, O_BINARY, regular fstat
-    ("portal_uploads.py", "open"): 8,
+    ("portal_upload_identity.py", "fdopen"): 1,  # sampled fingerprint (moved from portal_uploads);
+    ("portal_upload_identity.py", "open"): 1,    # O_NOFOLLOW, O_BINARY, regular fstat
+    ("portal_uploads.py", "open"): 7,
     ("portal_uploads.py", "read_text"): 1,
 }
 
