@@ -7,6 +7,8 @@ There is intentionally **no root `IMPROVEMENTS.md`**.
 
 ## Fast agent path — live claims before work
 
+**2.8 scope is frozen (owner, 11 Dec 2026, #5617).** File new findings with `release-2.9.0`; only regressions and release blockers (`bug`, `regression` or `2.8-must-ship`) may take `release-2.8.0`. Work the `2.8-must-ship` list first. `agent.py start --new` applies this automatically.
+
 The owner has lifted release freeze #4787. Use normal backlog prioritization, including approved 2.8 work. Preserve strict exact-SHA qualification and the owner/coordinator release controls described in the [coordinator guide](COORDINATION.md).
 
 See the [coordinator guide](COORDINATION.md). **Finish**, not just claim, tickets; prefer near-complete slices after P0 safety.
