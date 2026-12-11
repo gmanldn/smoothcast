@@ -290,3 +290,115 @@ def test_the_question_fits_a_small_phone_and_both_answers_are_touch_sized(room):
             page.locator("#castConfirmNo").click()
         finally:
             guest.close()
+
+
+# -- the film starts on the TV while the rest of it is still uploading ----------------
+
+
+@pytest.fixture(scope="module")
+def long_film(room) -> Path:
+    """A 24 s, ~39 MB film with its index at the front, big enough to start early."""
+    film = room.sandbox.media / "Long film.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-f", "lavfi",
+         "-i", "sine", "-t", "24", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "13M",
+         "-minrate", "13M", "-maxrate", "13M", "-bufsize", "13M", "-x264-params", "nal-hrd=cbr",
+         "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(film)],
+        check=True, timeout=120)
+    assert film.stat().st_size > 34 * 1024 * 1024
+    return film
+
+
+def _slow_uplink(guest: Guest, bytes_per_second: int = 2_500_000) -> None:
+    session = guest.page.context.new_cdp_session(guest.page)
+    session.send("Network.enable")
+    session.send("Network.emulateNetworkConditions", {
+        "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": bytes_per_second})
+
+
+def _completed(guest: Guest) -> bool:
+    guest.live()  # talking to the page is what delivers its pending request events
+    return any(method == "POST" and url.endswith("/complete") for method, url in guest.requests)
+
+
+def _stream_seconds(load: dict) -> float:
+    """Total media time the cast's finished HLS playlist offers the receiver."""
+    import urllib.request
+
+    url = load["media"]["contentId"]
+    assert url.startswith("http://127.0.0.1:"), url
+
+    def finished():
+        body = urllib.request.urlopen(url, timeout=5).read().decode()  # noqa: S310 - loopback only
+        return body if "#EXT-X-ENDLIST" in body else None
+
+    body = _until(finished, 90)
+    assert body, "the cast's stream never finished"
+    return sum(float(line.split(":", 1)[1].split(",")[0]) for line in body.splitlines()
+               if line.startswith("#EXTINF"))
+
+
+@needs_browser
+@pytest.mark.integration
+def test_a_film_starts_on_the_tv_while_it_is_still_uploading_and_plays_to_its_end(room, long_film):
+    loads = len(room.calls("LOAD"))
+    with sync_playwright() as playwright:
+        guest = Guest(playwright, room, name="Dee")
+        try:
+            _slow_uplink(guest)
+            guest.choose(long_film)
+            guest.page.locator("#castConfirmYes").click()
+            seen: list[str] = []
+
+            def started():
+                text = guest.live()
+                if text and (not seen or seen[-1] != text):
+                    seen.append(text)
+                return len(room.calls("LOAD")) > loads
+
+            assert _until(started, 90), (seen[-3:], room.failure())
+            # The TV was asked while bytes were still on their way: not after the whole upload.
+            assert not _completed(guest), "the cast waited for the whole upload"
+            assert any("Starting on the TV or speaker now" in text for text in seen), seen[-3:]
+            assert any("It starts as soon as enough has arrived" in text for text in seen), seen[:3]
+            assert _until(lambda: _completed(guest), 90)
+            assert _until(lambda: "waiting for the TV" in guest.live(), 30), guest.live()
+            time.sleep(3.0)
+            # One start, and the stream is the whole film, not the part that had arrived.
+            assert len(room.calls("LOAD")) == loads + 1
+            assert _stream_seconds(room.calls("LOAD")[-1]) >= 23.0
+            playback = room.status()["room"]["playback"]
+            assert playback["owner"] == "core" and playback["status"] != "idle"
+            assert not guest.errors, guest.errors
+        finally:
+            guest.close()
+            _stop(room)
+
+
+@needs_browser
+@pytest.mark.integration
+def test_a_tv_that_refuses_the_early_start_still_gets_the_finished_film_once(room, long_film):
+    loads = len(room.calls("LOAD"))
+    room.receiver.error_command("LOAD", "fake refusal")
+    with sync_playwright() as playwright:
+        guest = Guest(playwright, room, name="Eve")
+        try:
+            _slow_uplink(guest)
+            guest.choose(long_film)
+            guest.page.locator("#castConfirmYes").click()
+            assert _until(lambda: len(room.calls("LOAD")) > loads, 90), room.failure()
+            room.receiver.command_errors.pop("LOAD", None)  # only the early start is refused
+            assert _until(lambda: _completed(guest), 90)
+            # The refusal is known only after the receiver-confirmation window; the daemon
+            # then casts the finished upload itself, because its completion was already answered.
+            assert _until(lambda: len(room.calls("LOAD")) > loads + 1, 120), room.failure()
+            assert _stream_seconds(room.calls("LOAD")[-1]) >= 23.0
+            playing = _until(lambda: (state := room.status()["room"]["playback"])["status"] != "idle" and state, 30)
+            assert playing and playing["owner"] == "core"
+            time.sleep(3.0)
+            assert len(room.calls("LOAD")) == loads + 2  # once: no retry loop
+            assert not guest.errors, guest.errors
+        finally:
+            room.receiver.command_errors.pop("LOAD", None)
+            guest.close()
+            _stop(room)
