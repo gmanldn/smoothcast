@@ -2124,6 +2124,38 @@ def test_existing_cache_fetch_uses_official_url(tmp_path):
     assert "+refs/heads/develop:refs/heads/develop" in cmd
 
 
+def test_failed_cache_rebuild_keeps_the_existing_cache(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    (cache / "objects-marker").write_text("kept")
+    offline = subprocess.CalledProcessError(128, ["git"], stderr="unable to access")
+    run = _fake(lambda _cmd: offline)
+    with pytest.raises(subprocess.CalledProcessError):
+        A._sync_cache(tmp_path, A.ORIGIN, run)
+    assert (cache / "objects-marker").read_text() == "kept"
+    assert [p.name for p in tmp_path.iterdir()] == [".cache.git"]
+
+
+def test_successful_cache_rebuild_replaces_a_damaged_cache(tmp_path):
+    cache = tmp_path / ".cache.git"
+    cache.mkdir()
+    (cache / "HEAD").write_text("ref: refs/heads/develop\n")
+    (cache / "damaged").write_text("x")
+
+    def run(cmd, **kw):
+        if "fetch" in cmd:
+            raise subprocess.CalledProcessError(128, cmd, stderr="corrupt")
+        target = Path(cmd[-1])
+        target.mkdir(parents=True)
+        (target / "HEAD").write_text("ref: refs/heads/develop\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    assert A._sync_cache(tmp_path, A.ORIGIN, run) == cache
+    assert (cache / "HEAD").is_file() and not (cache / "damaged").exists()
+    assert [p.name for p in tmp_path.iterdir()] == [".cache.git"]
+
+
 def test_develop_update_policy_ignores_release_candidate_ci(tmp_path, monkeypatch):
     installed = tmp_path / "install"
     stage = tmp_path / "stage"
