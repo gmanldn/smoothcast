@@ -1,25 +1,48 @@
 """Is a pid this user's own SmoothCast daemon? Shared by launch/attach and the updater (#5567)."""
 from __future__ import annotations
 
+import getpass
 import os
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
+
+ProcessInfo = Callable[[int], Optional[tuple[bool, list[str]]]]
+
+
+def psutil_process_info(pid: int) -> Optional[tuple[bool, list[str]]]:
+    """``(owned_by_this_user, argv)`` for a live pid via psutil, else None (gone, unreadable, no psutil)."""
+    try:
+        import psutil
+        proc = psutil.Process(pid)
+        argv = proc.cmdline()
+        owner = proc.username().replace("\\", "/").rsplit("/", 1)[-1]
+    except Exception:  # NoSuchProcess, AccessDenied, ImportError: identity unproven
+        return None
+    return owner.lower() == getpass.getuser().lower(), argv
 
 
 def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = None,
-                    proc_root: Path = Path("/proc")) -> bool:
+                    proc_root: Path = Path("/proc"),
+                    process_info: ProcessInfo | None = None) -> bool:
     """True only when ``pid`` is this user's own live SmoothCast daemon (#2007, #5567).
 
     Where ``/proc`` exists the process must be owned by this user and run
     ``sc_core_daemon.py`` (or a frozen build's ``--core``), so a recycled pid or a
     forged endpoint fails closed. Where there is no ``/proc`` (Windows, macOS) the
-    liveness test is all that can be asked and this explicitly returns True
-    (UNVERIFIED on those hosts). ``cmdline`` injects the argv lookup for tests.
+    same two facts come from ``process_info`` (psutil by default, injectable for
+    tests) and anything unreadable fails closed (#6114). ``cmdline`` injects the argv lookup.
     """
     if cmdline is None:
         proc = Path(proc_root) / str(pid)
         if not Path(proc_root).is_dir():
-            return True
+            try:
+                info = (process_info or psutil_process_info)(pid)
+            except Exception:
+                return False
+            if info is None or not info[0]:
+                return False
+            argv = info[1]
+            return _is_daemon_argv(argv)
         if not proc.is_dir():
             return False
         getuid = getattr(os, "getuid", None)
@@ -34,5 +57,9 @@ def is_core_process(pid: int, *, cmdline: Callable[[int], list[str]] | None = No
             return False
     else:
         argv = cmdline(pid)
+    return _is_daemon_argv(argv)
+
+
+def _is_daemon_argv(argv: list[str]) -> bool:
     return (any(Path(part.replace("\\", "/")).name == "sc_core_daemon.py" for part in argv[1:3])
             or argv[1:2] == ["--core"])

@@ -24,7 +24,7 @@ def test_proc_owner_and_argv_fences(tmp_path, monkeypatch):
     assert not core_process.is_core_process(123, proc_root=proc)
 
 
-def test_no_proc_preserves_documented_liveness_only_fallback(tmp_path):
-    assert core_process.is_core_process(123, proc_root=tmp_path / "absent")
+def test_no_proc_no_longer_trusts_bare_liveness_but_cmdline_injection_still_works(tmp_path):
+    assert not core_process.is_core_process(123, proc_root=tmp_path / "absent", process_info=lambda _: None)
     assert not core_process.is_core_process(123, cmdline=lambda _: ["python3", "unrelated.py"])
     assert core_process.is_core_process(123, cmdline=lambda _: ["smoothcast", "--core"])
