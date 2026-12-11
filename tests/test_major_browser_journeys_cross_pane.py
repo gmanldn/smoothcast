@@ -316,3 +316,47 @@ def test_revoked_guest_on_a_locked_room_is_told_then_rejoins_once_unlocked_witho
             ben.assert_clean()
     finally:
         room.close()
+
+
+def test_host_down_mid_journey_shows_the_strip_leaves_the_cast_alone_and_recovers_when_it_returns():
+    songs = [f"/private/up-next/song{i}.mp3" for i in range(2)]
+    room = Room(songs)
+    room.app._cast_path(songs[0], 30.0)
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (390, 844))
+            ann.open("queuePanel")
+            chip = ann.page.locator("#queue .queue-item").filter(has_text=shown(songs[0])).locator(
+                ".chip", has_text="Playing now")
+            chip.wait_for(timeout=10000)
+            strip = ann.page.locator("#recoveryStrip")
+            assert strip.is_hidden()
+            before = list(room.app.actions)
+
+            # Host down: end every open event stream (healthy SSE would otherwise suppress status
+            # polling) and refuse every room request, as an unreachable computer does.
+            def refuse(route):
+                ann.blocked_by_outage += 1
+                route.abort("connectionrefused")
+
+            ann.blocked_by_outage = 0
+            api = lambda url: url.startswith(room.origin + "/api/")  # noqa: E731 - one object to route and unroute
+            ann.page.route(api, refuse)
+            room.server.stopping.set()
+            strip.wait_for(state="visible", timeout=30000)
+            assert "Can't reach SmoothCast" in ann.page.locator("#recoveryLine").inner_text()
+            assert ann.blocked_by_outage, "the outage must have been exercised"
+            # The last snapshot stays on screen, and the host never saw a command.
+            chip.wait_for()
+            assert room.app.queue == songs and room.app.now_playing == songs[0]
+            assert room.app.state == "PLAYING" and room.app.actions == before, room.app.actions
+
+            # Host back: the page reconnects by itself and the strip clears.
+            room.server.stopping.clear()
+            ann.page.unroute(api, refuse)
+            strip.wait_for(state="hidden", timeout=40000)
+            chip.wait_for()
+            assert room.app.queue == songs and room.app.actions == before, room.app.actions
+            ann.assert_clean()
+    finally:
+        room.close()
