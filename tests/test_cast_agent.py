@@ -187,7 +187,8 @@ sid = _play(c)
 c.result("subscribe")
 print(sid, flush=True)
 time.sleep(60)
-"""], cwd=str(ROOT), env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+"""], cwd=str(ROOT), env={**os.environ, "PYTHONPATH": os.pathsep.join(
+        [str(ROOT / "src"), *(p for p in sys.path if p)])},  # the helper imports this module, so it needs pytest too
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         sid = daemon.stdout.readline().strip()

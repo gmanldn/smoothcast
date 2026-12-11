@@ -342,6 +342,8 @@ class Agent:
     def _cmd_load(self, args: dict) -> dict:
         self._refuse_if_draining()
         s = self._session(args)
+        if s.state == "ended":  # terminal: reviving it could double up a receiver that was reopened
+            raise proto.ProtocolError("bad_arguments", "Session has ended; open a new one.")
         self._play(s, args["media"], args.get("start", 0.0), self._duration(args.get("options")))
         s.item_id = None
         return {"generation": s.generation, "stream_url": s.stream_url}
