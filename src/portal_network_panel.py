@@ -380,6 +380,7 @@ _PANEL = r"""
     const rows=[],link=net&&net.link;
     rows.push(machineRow("",m.roomName,"This computer",m.casting?"Casting":"Online",
       [m.mine&&m.mine.headline,link&&link.interface?(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+" "+link.interface:"",link&&link.address].filter(Boolean).join(" · ")));
+    // Keep per-target detail in the inspector; summarize one row per computer.
     for(const n of m.others){
       if(n.joined)rows.push(machineRow("",n.name,n.role==="Primary"?"Mesh · coordinating":"In the mesh",n.link&&n.link.text?n.link.text:"Online",
         [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", "),Array.isArray(n.targets)&&n.targets.length?plural(n.targets.length,"reported target"):""].filter(Boolean).join(" · ")));
