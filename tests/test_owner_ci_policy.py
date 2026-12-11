@@ -84,7 +84,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
                 self.assertIn("    env:\n      SMOOTHCAST_TEST_PRIORITY: normal\n", block)
                 self.assertNotIn("self-hosted", block)
                 self.assertEqual(content.count("SMOOTHCAST_TEST_PRIORITY: normal"), 1)
-                self.assertIn(" -n auto ", block)
+                self.assertIn(" -n logical ", block)
                 self.assertIn("--timeout=180", block)
                 self.assertIn("--max-worker-restart=8", block)
 
@@ -98,7 +98,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", hosted)
         self.assertIn("cache: pip", hosted)
         self.assertIn("cache-dependency-path: pyproject.toml", hosted)
-        self.assertIn("--durations=25 -n auto", hosted)
+        self.assertIn("--durations=25 -n logical", hosted)
 
     def test_portable_regression_lane_uses_actions_python_without_gtk(self):
         text = workflow("develop-regressions.yml")
