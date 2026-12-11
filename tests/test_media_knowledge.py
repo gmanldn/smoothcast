@@ -365,3 +365,25 @@ def test_receiver_only_legacy_knowledge_is_readable_without_schema_repair(tmp_pa
     before = path.read_bytes()
     assert MediaKnowledge(path).title_duration(query) == 600
     assert path.read_bytes() == before
+
+
+def test_metadata_only_remake_blocks_bare_title_runtime_until_evidence_expires(tmp_path):
+    import json
+    now = [1000.0]
+    cache = MediaKnowledge(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    original = ("film", "example", 1999, 0)
+    remake = ("film", "example", 2024, 0)
+    bare = ("programme", "example", 0, 0)
+    cache.put(identity_key(query=original), 6000)
+    assert cache.title_duration(bare) == 6000
+    metadata = json.dumps({"stream_type": "BUFFERED", "width": 1920, "height": 1080})
+    assert cache.record_observation(identity_key(query=original), metadata)
+    assert cache.title_duration(bare) == 6000
+    assert cache.record_observation(identity_key(query=remake), metadata)
+    fresh = MediaKnowledge(cache.path, clock=lambda: now[0])
+    assert fresh.title_duration(bare) is None
+    assert fresh.title_duration(original) == 6000
+    assert fresh.title_duration(remake) is None
+    now[0] += TTL + 1
+    cache.put(identity_key(query=original), 6000)
+    assert fresh.title_duration(bare) == 6000
