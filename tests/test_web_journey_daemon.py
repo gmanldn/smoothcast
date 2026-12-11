@@ -77,12 +77,20 @@ def journey():
     start()
     origin = f"http://127.0.0.1:{sandbox.portal_port}"
     problems: list[str] = []
+    seen_dialogs: list[str] = []
     with pw_api.sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
 
         def open_page(context, who):
             page = context.new_page()
             page.on("pageerror", lambda exc: problems.append(f"{who} page error: {exc}"))
+            # Playing to the TV asks first; the journey answers that one question. Other
+            # dialogs are the test's own to handle (it registers its own handler for them).
+            def answer(box):
+                seen_dialogs.append(f"{box.type}: {box.message[:120]}")
+                if box.type == "confirm" and box.message.startswith("Play this media on "):
+                    box.accept()
+            page.on("dialog", answer)
 
             def response(reply):
                 line = f"{reply.request.method} {reply.url[len(origin):].split('?')[0]} -> {reply.status}"
@@ -95,6 +103,7 @@ def journey():
         rig = type("Journey", (), {})()
         rig.sandbox, rig.receiver, rig.origin, rig.browser, rig.err = sandbox, receiver, origin, browser, err
         rig.open_page, rig.problems, rig.restart = open_page, problems, None
+        rig.dialogs = seen_dialogs
 
         def restart():
             e2e.stop_process(state["proc"])
@@ -169,7 +178,10 @@ def test_first_run_to_restart_as_a_web_only_user(journey):
     assert "Press Play to start Up Next" in host.locator("#idleHint").inner_text()
     play.click()
     loaded = until(lambda: j.receiver._content_id != FAKE_DEFAULT and j.receiver._content_id, LOAD_WAIT, 1.0)
-    assert loaded and ".m3u8" in loaded, "the fake TV never received a LOAD"
+    assert loaded and ".m3u8" in loaded, (
+        f"the fake TV never received a LOAD; dialogs {j.dialogs}; state "
+        f"{host.locator('#state').inner_text(timeout=2000)!r}; "
+        f"problems {problems}")
     go(host, "Live")
     assert until(lambda: "Alpha" in host.locator("#title").inner_text(), 60, 1.0), \
         "Live never showed Alpha as now playing"
