@@ -457,7 +457,7 @@ def test_orderly_bounce_preserves_identity_and_committed_bytes(tmp_path, monkeyp
     second.close()
 
 
-def test_published_catalogue_media_is_not_evicted_by_age_alone(tmp_path):
+def test_published_catalogue_media_is_reclaimed_after_the_completed_ttl(tmp_path):
     first = portal_uploads.UploadManager(tmp_path, clock=lambda: 100.0)
     uid = first.create("owner", "film.mkv", 3)["id"]
     first.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
@@ -468,8 +468,8 @@ def test_published_catalogue_media_is_not_evicted_by_age_alone(tmp_path):
     second = portal_uploads.UploadManager(
         tmp_path, clock=lambda: 101 + portal_uploads.COMPLETED_TTL_SECONDS)
     try:
-        assert final.read_bytes() == b"abc"
-        assert second.completed_media()[0]["id"] == uid
+        assert not final.exists()  # #5942: published media ages out like any finished upload
+        assert second.completed_media() == []
     finally:
         second.close()
 

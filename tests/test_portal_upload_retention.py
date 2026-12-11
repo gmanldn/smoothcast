@@ -105,3 +105,31 @@ def test_unknown_playback_snapshot_fails_closed_on_retention(tmp_path):
         tmp_path, clock=lambda: now[0], disk_usage=lambda p: None,
         active_playback_path=unavailable)
     assert playing.exists()
+
+
+def test_published_catalogue_upload_ages_out_unless_pinned(tmp_path):
+    """#5942: every finished upload is published, so catalogue records must not pin forever."""
+    from io import BytesIO
+    import shutil
+    now = [time.time()]
+    manager = portal_uploads.UploadManager(tmp_path, clock=lambda: now[0],
+                                           disk_usage=shutil.disk_usage)
+    paths = []
+    for name in ("old.mkv", "queued.mkv"):
+        uid = manager.create("owner", name, 3)["id"]
+        manager.append("owner", uid, "bytes 0-2/3", 3, BytesIO(b"abc"))
+        final, _, _ = manager.finalize("owner", uid)
+        manager.finish_dispatch("owner", uid, accepted=True)
+        paths.append(final)
+    assert len(manager.completed_media()) == 2
+    old, queued = paths
+    manager._pending_queue_pins.add(queued.stem)
+    for path in paths:
+        os.utime(path, (now[0], now[0]))
+    now[0] += portal_uploads.COMPLETED_TTL_SECONDS + 1
+    for path in paths:
+        os.utime(path, (now[0] - portal_uploads.COMPLETED_TTL_SECONDS - 10,) * 2)
+    manager.sweep_stale(force=True)
+    assert not old.exists()
+    assert queued.exists()
+    assert [row["id"] for row in manager.completed_media()] == [queued.stem]
