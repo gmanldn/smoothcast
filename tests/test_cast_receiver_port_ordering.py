@@ -164,8 +164,8 @@ def test_transport_timeout_is_shorter_than_the_http_wait_and_the_backend_default
 
     import portal_dispatch
 
-    assert 0 < cast_receiver_port.TRANSPORT_TIMEOUT < 4  # portal_dispatch waits 4 s for the owner
-    assert "completed.wait(4)" in inspect.getsource(portal_dispatch.dispatch)
+    assert portal_dispatch.OWNER_WAIT_SECONDS == 4
+    assert 0 < cast_receiver_port.TRANSPORT_TIMEOUT < portal_dispatch.OWNER_WAIT_SECONDS
     backend_default = inspect.signature(cast_receiver_port.castctl.command).parameters["timeout"].default
     assert cast_receiver_port.TRANSPORT_TIMEOUT < backend_default == 12
 
