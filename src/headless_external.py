@@ -124,6 +124,7 @@ def _continuous_metadata(previous, current):
     if (type(session) is not int or session <= 0
             or not isinstance(content, str) or not content
             or not isinstance(app, str) or not app
+            or current.get("receiver_session_id") != previous.get("receiver_session_id")
             or (session, content, app) != (previous.get("media_session_id"),
                                           previous.get("content_id"), previous.get("app_id"))):
         return current
@@ -259,7 +260,8 @@ class ExternalPlayback:
             # Content-less renderers can similarly change tracks without a new ID.
             source = (playback_state.external_title_identity(info)
                       if playback_state.external_is_mirroring(info) or not content else None)
-            return (self._receiver, content, info.get("media_session_id"), source)
+            return (self._receiver, content, info.get("media_session_id"), source,
+                    info.get("receiver_session_id"))
 
     def bind_sender(self) -> str | None:
         """Internal pairing hook: caller must authenticate and obtain sender consent."""
@@ -398,6 +400,7 @@ class ExternalPlayback:
             identity = (info.get("app_id"), info.get("media_session_id"), content)
             if not any(identity[1:]):
                 identity += (playback_state.external_title_identity(info),)
+            identity += (info.get("receiver_session_id"),)
             key = (receiver, state, info.get("current_time"), identity,
                    info.get("playback_rate"))
             fresh = key != self._sample_key or self._tracker is None
