@@ -203,6 +203,7 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
         # Exercise the same DOM label that both room snapshot renderers update.
         probe = """async name => {
           const box=document.getElementById('roomIdentityBox'),heading=document.getElementById('homeHeading');
+          const prefix=document.getElementById('roomIdentityPrefix');
           const nav=document.querySelector('#dashboard > nav');
           nav.scrollLeft=0;heading.textContent=name;
           await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -211,11 +212,13 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
           const visible=links.filter(({r})=>r.width>0&&r.left>=n.left+nav.clientLeft+parseFloat(s.paddingLeft)-1
             &&r.right<=n.left+nav.clientLeft+nav.clientWidth-parseFloat(s.paddingRight)+1);
           const ordinary=links.find(({a})=>!a.hasAttribute('aria-current'));
+          const prefixRect=prefix.getBoundingClientRect(),headingRect=heading.getBoundingClientRect();
           return {left:b.left,right:b.right,width:b.width,height:b.height,edges:visible.map(({r})=>r.right),
             first:visible[0]?.r.left,shadow:getComputedStyle(box).boxShadow,navShadow:getComputedStyle(ordinary.a).boxShadow,
             border:getComputedStyle(box).borderColor,navBorder:getComputedStyle(ordinary.a).borderColor,
             name:heading.textContent,prefix:document.getElementById('roomIdentityPrefix').textContent,
             bold:Number(getComputedStyle(heading).fontWeight),
+            prefixCenter:prefixRect.top+prefixRect.height/2,headingCenter:headingRect.top+headingRect.height/2,
             fits:heading.scrollWidth<=heading.clientWidth+1,
             overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
         }"""
@@ -223,6 +226,7 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
         long = page.evaluate(probe, "W" * 40)
         for result in (short, long):
             assert result["prefix"] == "In Room:" and result["bold"] >= 850
+            assert abs(result["prefixCenter"] - result["headingCenter"]) <= 1.5, result
             assert result["edges"] and abs(result["left"] - result["first"]) <= 1.5, result
             assert any(abs(result["right"] - edge) <= 1.5 for edge in result["edges"]), result
             assert result["shadow"] == result["navShadow"] and result["border"] == result["navBorder"]
