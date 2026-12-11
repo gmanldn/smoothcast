@@ -83,7 +83,8 @@ def test_mesh_node_inspector_search_selection_and_session_privacy():
     script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
     harness = r"""
 const assert=require("node:assert/strict");
-let csrf="room-one",blade="meshPanel",next=0,observer;
+let now=100000,csrf="room-one",blade="meshPanel",next=0,observer;
+Date.now=()=>now;
 const elements={},fetches=[];
 class Element {
   constructor(tag="div"){
@@ -128,8 +129,17 @@ const fetch=(path,options)=>{fetches.push(String(path));return new Promise(()=>{
   assert.match(elements.netNodeFacts.textContent,/Private to each computer/);
   assert.match(elements.netNodeFacts.textContent,/Joined mesh/);
   assert.match(elements.netNodeFacts.textContent,/Received by this browser 0 s ago/);
+  assert.match(elements.netNodeFacts.textContent,/Discovery source \/ discovery age.*Not reported by the mesh profile/);
   assert.match(elements.netNodeFacts.textContent,/Unavailable/);
   assert.doesNotMatch(elements.netNodeFacts.textContent,/192\.0\.2\./);
+
+  now+=31000;window.scRenderNetwork({});
+  assert.match(elements.netNodeFacts.textContent,/Last known · Received by this browser 31 s ago/,
+    "the profile age advances on the existing room update and is marked last known after 30 seconds");
+  now-=62000;window.scRenderNetwork({});
+  assert.match(elements.netNodeFacts.textContent,/Unknown · local clock changed/,
+    "a backward local clock adjustment does not produce a negative or fabricated age");
+  now+=62000;window.scRenderNetwork({});
 
   search.value="relay";search.dispatch("input");
   assert.deepEqual(select.children.map(option=>option.value),["remote"],"search covers reported capability");
