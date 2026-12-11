@@ -14,6 +14,7 @@ import re
 import secrets
 import socket
 import stat
+import signal
 import subprocess
 import threading
 import time
@@ -997,15 +998,32 @@ class PidHandle:
         return 0
 
 
+def _signal_group_or_proc(proc, sig: int) -> None:
+    """Signal the whole process group of a child we started in its own session."""
+    pid = getattr(proc, "pid", 0)
+    killpg = getattr(os, "killpg", None)
+    if killpg is not None and type(pid) is int and pid > 1 and isinstance(proc, subprocess.Popen):
+        try:
+            killpg(pid, sig)
+            return
+        except OSError as exc:  # not a group leader / already gone: signal the leader itself
+            _ATTEMPT_LOG.debug("process-group signal failed (%s); signalling the leader", exc)
+    if sig == getattr(signal, "SIGKILL", None) or not hasattr(proc, "terminate"):
+        proc.kill()
+    else:
+        proc.terminate()
+
+
 def _terminate(proc) -> None:
     if proc is None or proc.poll() is not None:
         return
     try:
-        proc.terminate()
+        _signal_group_or_proc(proc, signal.SIGTERM)
         proc.wait(timeout=4)
     except (OSError, subprocess.SubprocessError):
         try:
-            proc.kill()
+            _signal_group_or_proc(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+            proc.wait(timeout=2)   # reap: never leave the killed child a zombie
         except (OSError, subprocess.SubprocessError):
             pass
 
