@@ -33,6 +33,7 @@ import task_runtime
 import cache_privacy
 import portal_local_rendition as worker
 import portal_media
+import store
 
 
 _MANIFEST_NAME = "renditions.json"
@@ -438,7 +439,7 @@ class RenditionCache:
         target = directory / "media.mp4"
         try:
             cache_privacy.ensure_private_directory(directory)
-            os.replace(path, target)      # same filesystem: atomic publication
+            store.move_file(path, target)  # same filesystem: atomic publication
         except OSError:
             try:
                 shutil.copyfile(path, target)   # staged elsewhere: bounded copy
