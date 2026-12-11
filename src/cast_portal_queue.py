@@ -268,8 +268,8 @@ class PortalQueueController:
         return [dict(row) for row in getattr(w, "_portal_copy_receipts", {}).values()]
 
     def _portal_fetch_remote(self, key: object, contributor: str | None = None,
-                             session_key: object = None) -> str:
-        """Copy a file from another computer into the cache, then queue the copy."""
+                             session_key: object = None, *, placement: str = "append") -> str:
+        """Copy a file, then apply the accepted queue placement intent."""
         w = self.w
         mesh = getattr(w, "_mesh_library", None)
         source = mesh.remote_source(key) if mesh is not None and isinstance(key, str) else None
@@ -323,7 +323,22 @@ class PortalQueueController:
             try:
                 w._portal_queue_display_names = getattr(w, "_portal_queue_display_names", {})
                 w._portal_queue_display_names[str(path)] = title
-                w._portal_enqueue_contributed(str(path), contributor, "library")
+                if placement == "next":
+                    # The original revision was checked at admission. Playback
+                    # and other guests may have advanced during a long copy:
+                    # resolve the relative intent at the live revision, never
+                    # reuse a stale numeric position or fall back to append.
+                    live = {"placement": "next", "queue_revision": w._portal_observe_queue()}
+                    position, revision = self._portal_next_position(live)
+                    if str(path) in w.queue:
+                        current = getattr(w, "now_playing", None) or getattr(w, "_local_video_path", None)
+                        if str(path) != current:
+                            self._portal_queue_action("queue_next", {**live, "id": portal_queue_id(str(path))})
+                    else:
+                        w._portal_enqueue_contributed(str(path), contributor, "library",
+                                                      position=position, expected_revision=revision)
+                else:
+                    w._portal_enqueue_contributed(str(path), contributor, "library")
                 if str(path) in w.queue:
                     receipt.update(stage="ready", queue_id=portal_queue_id(str(path)))
                 else:
@@ -471,11 +486,11 @@ class PortalQueueController:
             except PortalRequestError:
                 path = cache_first.cached_copy(getattr(w, "_mesh_library", None), payload.get("key"))
                 if path is None:
-                    # Placement for a copy that is still being fetched is carried
-                    # through to its completion; that durable hand-off is the
-                    # remaining acceptance for #4407.
+                    # Carry the validated relative placement through the copy,
+                    # rather than appending from the asynchronous completion.
                     return w._portal_fetch_remote(payload.get("key"), w._portal_contributor(payload),
-                                                     payload.get("_portal_auth_key"))
+                                                  payload.get("_portal_auth_key"),
+                                                  placement="next" if position is not None else "append")
                 source = cache_first.FROM_CACHE
             if position is not None and str(path) in w.queue:
                 # Already queued: move it after the current item (fenced, #4407).
