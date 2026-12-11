@@ -2021,7 +2021,10 @@ class _Handler(BaseHTTPRequestHandler):
                         raise PortalRequestError(503, "SmoothCast could not start this upload") from exc
                     self.server.uploads.finish_dispatch(token, upload_id, accepted=True)
                 upload_probe.for_server(self.server).warm(media_path)
-                mesh_upload_cache.offer(self.server, media_path)
+                mesh_upload_cache.offer(
+                    self.server, media_path,
+                    on_outcome=lambda outcome, _s=self.server, _u=upload_id:
+                    mesh_upload_cache.note_outcome(_s, _u, outcome))
                 portal_pool.note_finished(self.server, upload_id, complete=True)
                 message = ("Added to the shared queue." if queue_only else
                            "Upload received; playback request accepted.")

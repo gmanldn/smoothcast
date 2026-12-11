@@ -100,6 +100,9 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
             state, note = "incomplete", "Never finished arriving"
         elif (root / f"{entry['upload_id']}{suffix}").is_file():
             state, note = "ready", "Uploaded to this computer"
+            extra = mesh_upload_cache.row_note(server, entry["upload_id"])
+            if extra:
+                note += " · " + extra
         else:
             state, note = "gone", "No longer stored on this computer"
         person = people.get(entry["participant"])
