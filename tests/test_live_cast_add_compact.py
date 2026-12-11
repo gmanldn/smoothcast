@@ -153,7 +153,7 @@ BOXES = """() => {
   const box = (sel) => { const e = document.querySelector(sel); if (!e) return null;
     const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, w: r.width}; };
   const all = (sel) => [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect();
-    return {top: r.top, left: r.left, right: r.right, h: r.height, w: r.width}; });
+    return {top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
   return {card: box('#quickCastCard'), heading: box('#quickCastHeading'), title: box('#title'), player: box('#playback'),
           transport: box('#playback .np-transport'), fine: box('#npFine'), actions: all('#quickCastCard .actions>*'),
           offer: box('#companionOffer'), offerHeading: box('#companionOffer h2'), offerCopy: box('#companionOffer p'),
@@ -175,10 +175,11 @@ def _measure(browser, width: int, scheme: str = "dark") -> dict:
         page.close()
 
 
+@pytest.mark.parametrize("scheme", ["dark", "light"])
 @pytest.mark.parametrize("width", [1280, 1024])
-def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, monkeypatch, width):
+def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, monkeypatch, width, scheme):
     monkeypatch.setattr(sender_companion_files, "offer_pending", lambda root=None: True)
-    m = _measure(browser, width)
+    m = _measure(browser, width, scheme)
     card, actions = m["card"], m["actions"]
     assert card["top"] < m["title"]["top"] < m["transport"]["top"]
     assert card["top"] - m["player"]["top"] < 70  # directly under the Now Playing heading
@@ -186,6 +187,7 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     assert m["heading"]["right"] <= actions[0]["left"] + 1  # label sits beside, not above
     assert abs(m["heading"]["top"] + m["heading"]["h"] / 2 - (actions[0]["top"] + actions[0]["h"] / 2)) < 4
     assert all(a["h"] >= 44 for a in actions) and max(a["w"] for a in actions) - min(a["w"] for a in actions) < 2
+    assert all(a["overflowX"] <= 1 and a["overflowY"] <= 1 for a in actions), actions
     assert card["h"] <= 110, card
     assert m["scrollWidth"] <= m["clientWidth"]
 
