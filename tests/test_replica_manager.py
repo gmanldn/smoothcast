@@ -285,3 +285,56 @@ def test_replica_row_cap_does_not_drop_existing_change_updates(tmp_path, monkeyp
     assert rows == [("k1", "Updated")]
     assert store.origin("o1")["seq"] == 2
     store.close()
+
+
+def test_locked_replica_database_is_never_replaced(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "replicas.sqlite3"
+    store = rs.ReplicaStore(path)
+    store.touch_origin("peer", "Remembered peer", 1000.0)
+    store.close()
+    before = path.read_bytes()
+    connect = sqlite3.connect
+
+    def connect_nowait(*args, **kwargs):
+        kwargs["timeout"] = 0
+        return connect(*args, **kwargs)
+
+    with closing(connect(path)) as blocker:
+        blocker.execute("BEGIN EXCLUSIVE")
+        with monkeypatch.context() as patch:
+            patch.setattr(rs.sqlite3, "connect", connect_nowait)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                rs.ReplicaStore(path)
+        blocker.rollback()
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("replicas.sqlite3.corrupt-*"))
+    reopened = rs.ReplicaStore(path)
+    try:
+        assert not reopened.recovered
+        assert reopened.origin("peer")["name"] == "Remembered peer"
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("message", [
+    "database or disk is full", "attempt to write a readonly database",
+    "disk I/O error", "no such module: fts5", "unknown error",
+])
+def test_noncorruption_replica_open_failure_preserves_existing_file(tmp_path, monkeypatch, message):
+    import sqlite3
+
+    path = tmp_path / "replicas.sqlite3"
+    rs.ReplicaStore(path).close()
+    before = path.read_bytes()
+
+    def fail(self):
+        raise sqlite3.OperationalError(message)
+
+    monkeypatch.setattr(rs.ReplicaStore, "_connect", fail)
+    with pytest.raises(sqlite3.OperationalError):
+        rs.ReplicaStore(path)
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("replicas.sqlite3.corrupt-*"))
