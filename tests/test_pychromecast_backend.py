@@ -1449,3 +1449,15 @@ def test_stop_media_runs_call_once_and_reraises_real_failures():
     assert calls == [1]
     with pytest.raises(RuntimeError):
         stop_media(mock.Mock(side_effect=RuntimeError("x")), lambda: None)
+
+
+def test_cast_contract_exposes_stop_media_lazily_so_cli_paths_stay_light():
+    import cast_contract
+    import cast_stop_verdict
+    assert cast_contract.stop_media is cast_stop_verdict.stop_media
+    with pytest.raises(AttributeError):
+        cast_contract.not_a_contract_name
+    code = ("import sys; sys.path.insert(0, %r); import cast_contract; "
+            "assert 'cast_stop_verdict' not in sys.modules")
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    assert subprocess.run([sys.executable, "-c", code % src]).returncode == 0
