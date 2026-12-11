@@ -831,14 +831,27 @@ def _lease_commit(holder, expires):
 
 
 def lease_read():
-    """(sha, {'holder','expires'}) of the current GitHub lease, or (None, None) if absent."""
+    """Observe the remote lease every time; reuse only its immutable local commit."""
     try:
-        git("fetch", "--no-tags", "origin", f"+{LEASE_REF}:refs/sc-integration/seen")
+        rows = git("ls-remote", "--exit-code", "--refs", "origin", LEASE_REF).splitlines()
+        fields = rows[0].split() if len(rows) == 1 else []
+        if len(fields) != 2 or fields[1] != LEASE_REF:
+            return None, None
+        sha = identity(fields[0])
+        try:
+            message = git("show", "-s", "--format=%B", sha)
+        except Refused:
+            # Another machine may have renewed the ref. Fetch the live ref,
+            # then use the fetched SHA (not the earlier observation).
+            git("fetch", "--no-tags", "origin", f"+{LEASE_REF}:refs/sc-integration/seen")
+            sha = identity(git("rev-parse", "refs/sc-integration/seen"))
+            message = git("show", "-s", "--format=%B", sha)
     except Refused:
+        # No cached remote observation can grant ownership. An absent or
+        # unavailable ref still requires the existing empty-ref CAS to win.
         return None, None
-    sha = identity(git("rev-parse", "refs/sc-integration/seen"))
     try:
-        data = json.loads(git("show", "-s", "--format=%B", sha))
+        data = json.loads(message)
         return sha, {"holder": str(data["holder"]), "expires": int(data["expires"])}
     except (ValueError, KeyError, TypeError):
         return sha, {"holder": "", "expires": 0}  # a malformed lease is treated as expired
