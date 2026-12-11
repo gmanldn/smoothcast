@@ -468,3 +468,36 @@ def test_collection_cancellation_after_fetch_never_enqueues(tmp_path):
     assert collector.collect(job, cancelled=cancelled.is_set) == "cancelled"
     assert not ledger.jobs[job].enqueued
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("sample", [
+    {}, {"kind": "wired", "speed_mbps": 1000},
+    {"kind": "wifi", "speed_mbps": 100, "wifi": {"quality_percent": 25}},
+])
+def test_control_pressure_only_reduces_existing_background_allowance(sample):
+    base = transfer.background_rate(sample)
+    assert transfer.background_rate(sample, control_pressure=True) == max(1, base // 4)
+    assert transfer.background_rate(sample, control_pressure=False) == base
+
+
+def test_sender_paces_verified_transfer_using_attached_control_pressure(tmp_path, monkeypatch):
+    sample = {"kind": "wired", "speed_mbps": 1000}
+    monkeypatch.setattr(transfer.network_conditions.Sampler, "sample", lambda self, ip: sample)
+    srv = transfer.TransferServer("127.0.0.1")
+    pressure = [True]
+    try:
+        srv.set_control_pressure(lambda: pressure[0])
+        job, token, _ = served(srv, tmp_path)
+        dest = tmp_path / "pressured.mp4"
+        transfer.fetch("127.0.0.1", srv.port, job, token, dest,
+                       expect_size=len(DATA), expect_sha=SHA)
+        assert dest.read_bytes() == DATA
+        assert srv.diagnostics()["rate_bytes_s"] == 4 * (1 << 20)
+        pressure[0] = False
+        dest = tmp_path / "recovered.mp4"
+        transfer.fetch("127.0.0.1", srv.port, job, token, dest,
+                       expect_size=len(DATA), expect_sha=SHA)
+        assert dest.read_bytes() == DATA
+        assert srv.diagnostics()["rate_bytes_s"] == 16 * (1 << 20)
+    finally:
+        srv.close()

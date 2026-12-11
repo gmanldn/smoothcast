@@ -87,6 +87,12 @@ def valid_slow_callbacks(value) -> bool:
     return True
 
 
+def valid_timer_admission(value) -> bool:
+    """Fixed vocabulary; cumulative counters, not live queue depth."""
+    return (isinstance(value, dict) and set(value) == {"refused", "compacted"}
+            and all(type(n) is int and 0 <= n < 2**53 for n in value.values()))
+
+
 class _Timer:
     __slots__ = ("cancelled", "reservation")
 

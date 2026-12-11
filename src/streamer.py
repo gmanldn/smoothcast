@@ -169,10 +169,10 @@ VAAPI_TEN_BIT = frozenset({"yuv420p10le", "p010le"})
 
 VIDEO_EXTS = {
     ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts",
-    ".mpeg", ".mpg", ".wmv", ".flv", ".ogv",
+    ".mpeg", ".mpg", ".wmv", ".flv", ".ogv", ".m2ts", ".mts", ".vob", ".3gp", ".3g2",
 }
 AUDIO_EXTS = {
-    ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif",
+    ".mp3", ".aac", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif", ".wma", ".oga", ".mka",
 }
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 DIRECT_EXTS = {".mp4", ".m4v", ".mov"}
@@ -1849,6 +1849,13 @@ class Session:
 
     _attempt = None  # per-attempt artifact folder for the encoder start in flight (#698)
     _attempt_started = 0.0  # monotonic-ish wall clock of the current attempt (#822)
+    _attempt_phases = None  # seconds into the attempt at which each start phase was reached (#5696)
+
+    def _phase(self, name: str) -> None:
+        """Note that the current encoder start reached ``name``; never raises."""
+        phases, started = self._attempt_phases, getattr(self, "_attempt_started", 0.0)
+        if phases is not None and started:
+            phases[name] = round(max(0.0, time.time() - started), 3)
 
     def _begin_attempt(self, args: list[str], software: bool) -> str:
         """Open an attempt folder (argv, plan reason); returns the plan reason. Never raises."""
@@ -1858,6 +1865,7 @@ class Session:
                 "hardware encode (VAAPI), software fallback on stall")
         self._attempt = None
         self._attempt_started = time.time()
+        self._attempt_phases = {}
         try:
             import attempt_log
             self._attempt = attempt_log.begin(paths.cache_dir(), argv=[str(a) for a in args],
@@ -1873,8 +1881,15 @@ class Session:
         duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
         _record_transcode_event(*_transcode_outcome_event(outcome), duration_ms=duration_ms)
         attempt, self._attempt = self._attempt, None
+        phases, self._attempt_phases = self._attempt_phases, None
         if attempt is None:
             return
+        if phases:
+            # Where a start's seconds went: encoder, first segments or receiver (#5696).
+            try:
+                attempt.write("phases.json", json.dumps(phases))
+            except OSError as exc:
+                _ATTEMPT_LOG.warning("could not keep this attempt's phase timings: %s", exc)
         try:
             attempt.write("ffmpeg.log", _ffmpeg_log_tail())
         except OSError as exc:
@@ -1931,7 +1946,17 @@ class Session:
             duration_ms = max(0, int((time.time() - started) * 1000)) if started else 0
             _record_transcode_event("transcode_stop", "stopped", duration_ms=duration_ms)
         self._stop_sampler()
+        # #5575: the receiver STOP must not wait behind slow local teardown (each
+        # _terminate can wait 4 s). A load helper still running is ended first so
+        # it cannot LOAD again after the STOP; encoder and server follow.
         _terminate(self.caster)
+        remote_error: BaseException | None = None
+        if send_stop:
+            try:
+                remote_stopped, _message = castctl.stop(device)
+                remote_stopped = bool(remote_stopped)
+            except Exception as exc:  # noqa: BLE001 - local teardown must finish; re-raised below
+                remote_error = exc
         _terminate(self.ffmpeg)
         _terminate(self.server)
         if self._growing_input_path is not None:
@@ -1945,9 +1970,6 @@ class Session:
             ):
                 if type(created) in (int, float) and math.isfinite(created) and created > 0:
                     _terminate_pid(pid, role, created)
-        if send_stop:
-            remote_stopped, _message = castctl.stop(device)
-            remote_stopped = bool(remote_stopped)
         clear_session()
         # Revoke this session's generation so a kept-alive server stops
         # answering for a cast that has ended (#228) -- but only if the policy
@@ -1973,6 +1995,8 @@ class Session:
         self.ffmpeg = None
         self.server = None
         self.caster = None
+        if remote_error is not None:
+            raise remote_error
         return remote_stopped
 
     def _start_server(self, bind_ip: str | None = None,
@@ -2057,6 +2081,7 @@ class Session:
 
     def _stage_subs(
         self, subs_file: pathlib.Path | None, *, receiver: bool = False,
+        offset: float = 0.0, speed: float = 1.0,
     ) -> pathlib.Path | None:
         """Stage owned caption bytes in the private cache, never user media.
 
@@ -2080,6 +2105,10 @@ class Session:
         try:
             if extension == ".srt":
                 subtitle_encoding.stage_srt(subs_file, staged)
+                if receiver and (offset > 0 or speed != 1.0):
+                    # #5560: assumes the receiver reads sidecar cues on the
+                    # stream timeline (UNVERIFIED on a real device).
+                    subtitle_encoding.shift_staged_srt(staged, offset, speed)
             else:
                 subtitle_encoding.stage_raw(subs_file, staged)
         except subtitle_encoding.SubtitleEncodingError as exc:
@@ -2346,7 +2375,7 @@ class Session:
         audio_map = f"0:a:{audio_track.index}" if audio_track is not None else "0:a:0?"
         staged = self._stage_subs(subs_file) if burn_subs and subs_file is not None else None
         receiver_subs = (
-            self._stage_subs(subs_file, receiver=True)
+            self._stage_subs(subs_file, receiver=True, offset=offset, speed=speed)
             if not burn_subs and subs_file is not None and subs_file.suffix.lower() == ".srt"
             else subs_file
         )
@@ -2522,8 +2551,10 @@ class Session:
                 **process_priority.launch_kwargs(low_priority),
             )
             process_priority.lower(self.ffmpeg, low_priority)
+        self._phase("encoder_spawned")
         try:
             self._start_server(local_ip, device_ip, token=generation)
+            self._phase("server_ready")
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"stream server did not start: {exc}")
             _terminate(self.ffmpeg)
@@ -2541,6 +2572,8 @@ class Session:
             timeout *= 3
         segments_ready = self._wait_for_segments(
             timeout, **({"cancel": cancel} if cancel is not None else {}))
+        if segments_ready:
+            self._phase("segments_ready")
         if cancel is not None and cancel.is_set():
             self._end_attempt("cancelled", "Superseded while preparing media segments")
             _terminate(self.ffmpeg)
@@ -2602,6 +2635,7 @@ class Session:
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 start_new_session=True, text=True,
             )
+            self._phase("receiver_load_sent")
             self._await_receiver(
                 device,
                 lambda info: playback_state.hls_session_matches(info, url, title),
@@ -2609,6 +2643,7 @@ class Session:
             )
             if cancel is not None and cancel.is_set():
                 raise StreamError("Cast cancelled while waiting for receiver readiness")
+            self._phase("receiver_playing")
         except Exception as exc:  # noqa: BLE001 - record the attempt outcome, then re-raise
             self._end_attempt("failed", f"receiver did not accept the stream: {exc}")
             if self.caster is not None:
@@ -2691,6 +2726,15 @@ class Session:
         later. Observe receiver status until it reports our content or times
         out. A catt process that exits non-zero fails immediately.
         """
+        # The isolated fake-receiver suite may shorten a known-refusal case;
+        # production keeps the full connection and discovery window.
+        if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            try:
+                test_timeout = float(os.environ.get("SMOOTHCAST_TEST_RECEIVER_CONFIRM_TIMEOUT", ""))
+            except ValueError:
+                test_timeout = timeout
+            if math.isfinite(test_timeout) and 0 < test_timeout < timeout:
+                timeout = test_timeout
         # catt itself allows up to 30 seconds for connection, plus discovery.
         # A 10-second confirmation deadline could kill a still-connecting load.
         deadline = time.monotonic() + timeout

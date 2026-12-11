@@ -1,5 +1,4 @@
 """Exercise the actual network panel's background counter renderer."""
-import json
 import shutil
 import subprocess
 

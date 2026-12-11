@@ -52,12 +52,14 @@ _SUFFIX_MIME: dict[str, tuple[str, str]] = {
     ".mkv": ("video", "video/x-matroska"), ".ogv": ("video", "video/ogg"),
     ".avi": ("video", ""), ".wmv": ("video", ""), ".ts": ("video", ""),
     ".mpg": ("video", ""), ".mpeg": ("video", ""), ".flv": ("video", ""),
-    ".m2ts": ("video", ""),
+    ".m2ts": ("video", ""), ".mts": ("video", ""), ".vob": ("video", ""),
+    ".3gp": ("video", ""), ".3g2": ("video", ""),
     ".mp3": ("audio", "audio/mpeg"), ".m4a": ("audio", "audio/mp4"),
     ".aac": ("audio", "audio/aac"), ".flac": ("audio", "audio/flac"),
     ".ogg": ("audio", "audio/ogg"), ".oga": ("audio", "audio/ogg"),
     ".opus": ("audio", "audio/ogg"), ".wav": ("audio", "audio/wav"),
     ".aiff": ("audio", ""), ".aif": ("audio", ""), ".wma": ("audio", ""),
+    ".mka": ("audio", ""),
 }
 # MIME types a screen may claim support for. Anything else is ignored.
 KNOWN_MIMES = frozenset(mime for _kind, mime in _SUFFIX_MIME.values() if mime)

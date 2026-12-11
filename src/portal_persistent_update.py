@@ -5,6 +5,7 @@ import threading
 import time
 
 import update_admission
+import update_plain_words
 
 
 class PersistentStageRunner:
@@ -48,9 +49,9 @@ class PersistentStageRunner:
     def _needs_restart(self, snapshot):
         # A positive live-code proof overrides an advisory scope for this
         # candidate only. Display this evidence without doing I/O in GET.
+        shown = getattr(self.runner, "shown_tip", None) or getattr(self.runner, "tip", None)
         return (snapshot.get("restart_scope") != "none"
-                or (self._restart_proven_tip is not None
-                    and self._restart_proven_tip == getattr(self.runner, "tip", None)))
+                or (self._restart_proven_tip is not None and self._restart_proven_tip == shown))
 
     def snapshot(self):
         result = dict(self.runner.snapshot())
@@ -78,44 +79,32 @@ class PersistentStageRunner:
         return result
 
     def _deferred_message(self, casting, needs_restart):
-        if not needs_restart:
-            return "Applying without restarting when local verification and settlement finish."
-        reason = self._refuse.reason
-        if reason in ("restart_unproven", "not_wired", "candidate_changed", "no_candidate"):
-            return {
-                "restart_unproven": "Waiting for proof that this update requires a safe restart.",
-                "not_wired": "Automatic restart is unavailable; check the registered installation.",
-                "candidate_changed": "Update candidate changed; checking the new build.",
-                "no_candidate": "Waiting for a verified update candidate.",
-            }[reason]
-        if casting:
-            return "Waiting for active room work to finish; playback is not interrupted."
-        return {
-            "uptime": "Waiting for the minimum two-minute interval between restarts.",
-            "prepare_refused": "Update preparation is incomplete; local verification will retry.",
-            "prepare_busy": "Room activity has changed; preparation will retry.",
-            "admission_busy": "Waiting for active room work to finish.",
-            "admission_changed": "Room activity changed; checking restart safety again.",
-            "claim_refused": "Waiting for the update supervisor to admit a restart.",
-            "preparation_stale": "Prepared build changed; repeating local verification.",
-            "settlement_pending": "Waiting for verified update settlement.",
-            "bounce_error": "Restart could not be requested; retrying safely.",
-        }.get(reason, "Update ready; checking that a restart is safe.")
+        return update_plain_words.deferred(self._refuse.reason, casting=casting, needs_restart=needs_restart)
 
     def check(self):
         if not self._advance_lock.acquire(blocking=False):
             return self.snapshot()
         try:
             if self.enabled() and not self._restarting:
-                self.runner.check()
-                self._advance()
+                answer = self.runner.check()
+                # A candidate kept through a failed discovery is shown, never acted on:
+                # the supervisor would refuse it offline and the bounce would be wasted.
+                if not (isinstance(answer, dict) and answer.get("discovery_failed") is True):
+                    self._advance()
             return self.snapshot()
         finally:
             self._advance_lock.release()
 
     def _ready_tip(self, tip) -> bool:
-        return (bool(tip) and self.enabled() and not self._restarting
-                and self.runner.snapshot().get("state") == "available"
+        if not tip or not self.enabled() or self._restarting:
+            return False
+        # The previous available answer may be retained solely for display.
+        # Neither an explicit click nor a later admission recheck may turn it
+        # into activation authority before discovery has succeeded again.
+        snapshot = self.runner.snapshot()
+        return (snapshot.get("state") == "available"
+                and snapshot.get("discovery_failed") is not True
+                and snapshot.get("rechecking") is not True
                 and self.runner.tip == tip)
 
     def _advance(self) -> bool:

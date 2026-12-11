@@ -3,6 +3,7 @@
 
     python3 scripts/ci/batch_certify.py run --base REF [--tip REF] [--shards N]
     python3 scripts/ci/batch_certify.py status SHA
+    python3 scripts/ci/batch_certify.py certified-pointer [--bootstrap SHA] [--push]   # dry run unless --push
 
 Takes the commits merged since ``--base``, unions every test their changes can
 reach (impact_select, full depth, fail-closed), drops tests whose (test blob +
@@ -299,6 +300,9 @@ def board_lines(ledger: Path | None, now: float | None = None) -> list[str]:
                      "evidence by: python3 scripts/ci/batch_certify.py reconcile-hosted")
     else:
         lines.append("batch certification: no pending deferrals")
+    superseded = sum(1 for v in data.values() if isinstance(v, dict) and v.get("verdict") == "superseded")
+    if superseded:
+        lines.append(f"batch certification: {superseded} superseded (abandoned branch commits, not pending)")
     for sha, v in sorted(red.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:8]:
         where = f" #{v['issue']}" if v.get("issue") else ""
         tests = ", ".join(v.get("tests", [])[:3]) if isinstance(v.get("tests"), list) else ""
@@ -421,8 +425,29 @@ def drain_entry(sha: str, entry: dict, runs: list[HostedRun], *, is_ancestor: Ca
     return out
 
 
+_MAJOR_MARKER = re.compile(r"^[^#\n]*\bmark\.major_browser\b", re.M)
+MAJOR_WAIVER = ("owes only MAJOR browser-journey files (marked pytest.mark.major_browser, #2354); "
+                "those gate MAJOR releases only and are not part of develop certification")
+
+
+def is_major_only(source: str | None) -> bool:
+    """True when a test file's own source carries the major_browser marker (comments ignored)."""
+    return bool(source and _MAJOR_MARKER.search(source))
+
+
+def waive_major_only(entry: dict, is_major: Callable[[str], bool], tip: str, now: int) -> dict | None:
+    """Pure: a certified replacement when a deferral owes ONLY major-gate files, else None."""
+    owed = sorted(entry.get("tests") or [])
+    if entry.get("verdict") != "deferred" or not owed or not all(is_major(t) for t in owed):
+        return None
+    keep = {k: entry[k] for k in ("issue", "files") if k in entry}
+    return {**keep, "verdict": "certified", "tip": tip, "ts": now, "source": "major-gate-waiver",
+            "waiver": MAJOR_WAIVER, "waived": owed, "tests": 0}
+
+
 def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor: Callable[[str, str], bool],
-                     exists: Callable[[str, str], bool], dry_run: bool = False) -> dict[str, dict]:
+                     exists: Callable[[str, str], bool], dry_run: bool = False,
+                     is_major: Callable[[str], bool] | None = None, waiver_tip: str = "") -> dict[str, dict]:
     """Drain every pending deferral against *runs*. The read-compute-write happens under the
     ledger lock, so a ship deferral recorded meanwhile is never lost."""
     now = int(time.time())
@@ -430,13 +455,53 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
     def change(data: dict) -> dict:
         out = {}
         for sha, entry in data.items():
-            if isinstance(entry, dict) and entry.get("verdict") == "deferred":
+            if not isinstance(entry, dict):
+                continue
+            verdict = entry.get("verdict")
+            if verdict == "deferred":
                 new = drain_entry(sha, entry, runs, is_ancestor=is_ancestor, exists=exists, now=now)
-                if new is not None:
-                    out[sha] = new
+                if is_major is not None and (new is None or new["verdict"] == "deferred"):
+                    new = waive_major_only({**entry, **(new or {}), "verdict": "deferred"}, is_major,
+                                           waiver_tip, now) or new
+            elif verdict == "suspect" and isinstance(entry.get("tests"), list) and entry["tests"]:
+                owed = sorted({str(t).split("::")[0] for t in entry["tests"]})
+                new = drain_entry(sha, {**entry, "tests": owed}, runs, is_ancestor=is_ancestor,
+                                  exists=exists, now=now)
+                new = {**new, "was": "suspect"} if new and new["verdict"] == "certified" else None
+            elif verdict in ("suspect", "unverified") and not entry.get("tests"):
+                new = {**{k: entry[k] for k in ("issue", "files", "ts") if k in entry},
+                       "verdict": "deferred", "tests": [], "reopened_from": verdict}
+            else:
+                new = None
+            if new is not None:
+                out[sha] = new
         return out
     if dry_run:
         return change(_load(ledger))
+    return _update(ledger, change)
+
+
+def supersede_orphans(ledger: Path | None, *, is_on_develop: Callable[[str], bool],
+                      pr_state: Callable[[str], str | None], branch_gone: Callable[[str], bool],
+                      now: int | None = None) -> dict[str, dict]:
+    """Reclassify deferrals of abandoned branch commits as ``superseded`` (entry kept).
+
+    Only a deferral that is NOT on develop, has no open pull request (``pr_state`` is
+    ``merged``/``closed``, or unknown while the branch is gone) is touched. ``pr_state``
+    returns ``open``, ``merged``, ``closed`` or None when unknown; an open PR always wins.
+    """
+    now = int(time.time()) if now is None else now
+
+    def change(data: dict) -> dict:
+        out = {}
+        for sha, entry in data.items():
+            if not (isinstance(entry, dict) and entry.get("verdict") == "deferred") or is_on_develop(sha):
+                continue
+            state = pr_state(sha)
+            if state == "open" or not (state in ("merged", "closed") or (state is None and branch_gone(sha))):
+                continue
+            out[sha] = {**entry, "verdict": "superseded", "was": "deferred", "superseded_ts": now}
+        return out
     return _update(ledger, change)
 
 
@@ -522,10 +587,50 @@ def fetch_hosted_runs(repo: str, cache: Path, limit: int = HOSTED_RUNS) -> list[
     return sorted(out, key=lambda r: r.run_id, reverse=True)
 
 
+def _supersede_cli(ledger: Path | None, cache: Path, repo: str, develop: str) -> int:
+    """Wire :func:`supersede_orphans` to git and GitHub. Only terminal PR states are cached,
+    so an open PR is re-asked, and an unreadable answer leaves the entry deferred."""
+    path = cache / "pr-state.json"
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+
+    def on_develop(sha: str) -> bool:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, develop], cwd=ROOT,
+                              capture_output=True, timeout=60).returncode == 0
+
+    def pr_state(sha: str) -> str | None:
+        if sha in known:
+            return known[sha]
+        rows = _gh_json(f"repos/{repo}/commits/{sha}/pulls")
+        if not isinstance(rows, list):
+            return None
+        states = {("merged" if r.get("merged_at") else r.get("state")) for r in rows if isinstance(r, dict)}
+        state = "open" if "open" in states else ("merged" if "merged" in states
+                                                  else ("closed" if "closed" in states else None))
+        if state in ("merged", "closed"):
+            known[sha] = state
+        return state
+
+    def branch_gone(sha: str) -> bool:
+        res = subprocess.run(["git", "branch", "-r", "--contains", sha], cwd=ROOT,
+                             capture_output=True, text=True, timeout=60)
+        return res.returncode == 0 and not res.stdout.strip()
+
+    out = supersede_orphans(ledger, is_on_develop=on_develop, pr_state=pr_state, branch_gone=branch_gone)
+    try:
+        path.write_text(json.dumps(known), encoding="utf-8")
+    except OSError:
+        pass
+    return len(out)
+
+
 def _reconcile_hosted_cli(args) -> int:
     ledger = ledger_path()
-    if not pending_deferrals(ledger):
-        print("no pending deferrals")
+    if not any(isinstance(v, dict) and v.get("verdict") in ("deferred", "suspect", "unverified")
+               for v in _load(ledger).values()):
+        print("no pending deferrals or unverified entries")
         return 0
     subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=ROOT, timeout=300, check=False)
     cache = ledger.with_name("sc-hosted-evidence") if ledger else Path(tempfile.mkdtemp(prefix="sc-hosted-"))
@@ -549,7 +654,18 @@ def _reconcile_hosted_cli(args) -> int:
         if sha not in trees:
             trees[sha] = frozenset(_git("ls-tree", "-r", "--name-only", sha, "--", "tests").splitlines())
         return path in trees[sha]
-    out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run)
+    sources: dict[str, bool] = {}
+
+    def major(path: str) -> bool:
+        if path not in sources:  # membership is read from the marker in the file at develop
+            sources[path] = is_major_only(_show(f"{develop}:{path}"))
+        return sources[path]
+    out = reconcile_hosted(ledger, runs, is_ancestor=ancestor, exists=exists, dry_run=args.dry_run,
+                           is_major=major, waiver_tip=develop)
+    if not args.dry_run:
+        moved = _supersede_cli(ledger, cache, args.repo, develop)
+        if moved:
+            print(f"superseded {moved} deferral(s) of abandoned branch commits (entries kept)")
     verb = "would update" if args.dry_run else "updated"
     certified = sorted(s for s, v in out.items() if v["verdict"] == "certified")
     print(f"hosted evidence: {len(runs)} run(s) " + " ".join(f"{r.run_id}@{r.sha[:12]}" for r in runs))
@@ -604,9 +720,19 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
     try:
         failing = runner(todo) if todo else []
     except Incomplete as exc:
-        out = {s: {**base, "verdict": "unverified", "reason": str(exc)[:200]} for s in commits}
-        _store(ledger, out)
-        return out
+        reason = str(exc)[:200]
+        def preserve(prior):
+            out = {}
+            for sha in commits:
+                old = prior.get(sha)
+                if isinstance(old, dict) and old.get("verdict") == "deferred":
+                    out[sha] = {**old, "incomplete": {"tip": tip, "ts": now, "reason": reason}}
+                elif isinstance(old, dict) and old.get("verdict") in ("suspect", "failed", "certified"):
+                    continue
+                else:
+                    out[sha] = {**base, "verdict": "unverified", "reason": reason}
+            return out
+        return _update(ledger, preserve) if ledger is not None else preserve({})
     bad_files = {f.split("::")[0] for f in failing}
     for t in todo:
         if t in bad_files:
@@ -638,6 +764,162 @@ def certify(commits: list[str], changed: dict[str, list[str]], *, tip: str, repo
                           else {**base, "verdict": "certified", "tests": len(per[s]), "quarantined": quarantined})
     _store(ledger, out)
     return out
+
+
+POINTER_REF = "refs/heads/certified"
+OWED_FROM_MARKER = "owed-from-cutoff-v1"   # the first develop commit containing this line is the cutoff
+POINTER_WINDOW = 3000   # first-parent commits scanned; a base older than this is refused
+
+
+@dataclass(frozen=True)
+class PointerDecision:
+    """Outcome of ``pointer_decision``: a target SHA to publish, or why not."""
+    target: str | None
+    reason: str
+    blocked_by: str | None = None
+    advance: int = 0          # commits the pointer would move forward
+    unrecorded: int = 0       # commits in the advance with no ledger entry (nothing owed)
+
+
+def introduced_map(history: list[str], parents: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Pure: for each first-parent commit, the side-branch commits its merge brought in.
+
+    The ledger is keyed by the PR branch commits a ship ran on, which sit behind the
+    merge commit on develop's first-parent line. Walking oldest first, a merge owns every
+    ancestor not already owned by an earlier first-parent commit.
+    """
+    seen: set[str] = set()
+
+    def closure(start: str) -> list[str]:
+        out, stack = [], [start]
+        while stack:
+            sha = stack.pop()
+            if sha in seen:
+                continue
+            seen.add(sha)
+            out.append(sha)
+            stack.extend(parents.get(sha, ()))
+        return out
+    owned: dict[str, list[str]] = {}
+    for index, sha in enumerate(history):
+        got = closure(sha)
+        if index:
+            owned[sha] = [c for c in got if c != sha]
+    return owned
+
+
+def pointer_decision(ledger: dict, history: list[str], base: str | None,
+                     introduced: dict[str, list[str]] | None = None,
+                     owed_from: str | None = None) -> PointerDecision:
+    """Pure: the newest develop commit every commit up to which is certified or owes nothing.
+
+    *history* is develop's first-parent list oldest first; *base* is the published
+    pointer (or an explicit bootstrap). The result is strictly after *base*, never
+    older, and stops before the first commit whose ledger verdict is anything but
+    ``certified`` (deferred, suspect, failed, blocked-by-*, unverified): a deferral
+    is only discharged once reconcile has turned its entry ``certified``. A commit with
+    no entry at all owes nothing (ship ran its checks and recorded no deferral) EXCEPT from
+    *owed_from* onward (the first develop commit carrying this rule, see ``owed_cutoff``):
+    there, a commit with no record is owed and blocks the pointer. History before the
+    cutoff is untouched, so no backlog appears.
+    """
+    if not base:
+        return PointerDecision(None, "no pointer published; seed one with --bootstrap SHA")
+    if base not in history:
+        return PointerDecision(None, "pointer is not on develop's first-parent history; refusing")
+    target, unrecorded, moved = None, 0, 0
+    cut = history.index(owed_from) if owed_from in history else len(history)
+    for index in range(history.index(base) + 1, len(history)):
+        sha = history[index]
+        keys = [sha, *(introduced or {}).get(sha, ())]
+        found = [(k, ledger[k]) for k in keys if k in ledger]
+        if not found and index >= cut:
+            note = f"{sha[:12]} (no certification record)"
+            if target is None:
+                return PointerDecision(None, f"blocked by {note}", sha)
+            return PointerDecision(target, f"advance {moved}; next blocked by {note}", sha, moved, unrecorded)
+        bad = next(((k, e.get("verdict")) for k, e in found
+                    if not isinstance(e, dict) or e.get("verdict") != "certified"), None)
+        if bad is not None:
+            note = f"{bad[0][:12]} ({bad[1]}) in {sha[:12]}" if bad[0] != sha else f"{sha[:12]} ({bad[1]})"
+            if target is None:
+                return PointerDecision(None, f"blocked by {note}", bad[0])
+            return PointerDecision(target, f"advance {moved}; next blocked by {note}", bad[0], moved, unrecorded)
+        moved += 1
+        unrecorded += not found
+        target = sha
+    if target is None:
+        return PointerDecision(None, "up to date")
+    return PointerDecision(target, f"advance {moved}; reaches develop tip", None, moved, unrecorded)
+
+
+def owed_cutoff(develop: str, history: list[str]) -> str | None:
+    """The first first-parent develop commit that introduced ``OWED_FROM_MARKER``, or None.
+
+    Derived from history (never a hand-written SHA): None until the change is on develop.
+    """
+    out = _git("log", "--first-parent", "-m", "--reverse", "--format=%H", "-S" + OWED_FROM_MARKER,
+               develop, "--", "scripts/ci/batch_certify.py").split()
+    return next((s for s in out if s in set(history)), None)
+
+
+def pointer_lag(history: list[str], pointer: str | None, times: dict[str, float], now: float) -> dict | None:
+    """Pure: commits the pointer trails develop by, its age, and the tip-to-pointer gap in hours."""
+    if not pointer or pointer not in history or not history:
+        return None
+    behind = len(history) - 1 - history.index(pointer)
+    stamp, tip_stamp = times.get(pointer), times.get(history[-1])
+    return {"commits": behind,
+            "age_h": None if stamp is None else max(0.0, now - stamp) / 3600,
+            "gap_h": None if stamp is None or tip_stamp is None else max(0.0, tip_stamp - stamp) / 3600}
+
+
+def pointer_lag_line(lag: dict | None) -> str:
+    if lag is None:
+        return "certified pointer: not published (installs would stay on their current build)"
+    age = "?" if lag["age_h"] is None else f"{lag['age_h']:.1f}h"
+    gap = "?" if lag["gap_h"] is None else f"{lag['gap_h']:.1f}h"
+    return f"certified pointer: {lag['commits']} commit(s) behind develop, pointer {age} old, {gap} behind the tip"
+
+
+def run_pointer(ledger: dict, history: list[str], remote_pointer: str | None, bootstrap: str | None,
+                times: dict[str, float], *, push: bool, pusher: Callable[[str], None],
+                now: float, out: Callable[[str], None] = print,
+                introduced: dict[str, list[str]] | None = None, owed_from: str | None = None) -> int:
+    """Decide, print, and publish only when *push* is set. Dry run (default) never writes."""
+    base = remote_pointer or bootstrap
+    decision = pointer_decision(ledger, history, base, introduced, owed_from)
+    out(pointer_lag_line(pointer_lag(history, remote_pointer, times, now)))
+    if decision.target is None:
+        out(f"no advance: {decision.reason}")
+        return 0 if decision.blocked_by or decision.reason == "up to date" else 1
+    suffix = f", {decision.unrecorded} without a ledger entry" if decision.unrecorded else ""
+    out(f"{'publish' if push else 'would publish'} {POINTER_REF} -> {decision.target} ({decision.reason}{suffix})")
+    if push:
+        pusher(decision.target)
+    else:
+        out("dry run: nothing written; pass --push to publish")
+    return 0
+
+
+def _pointer_cli(args) -> int:
+    remote = _git("ls-remote", args.remote, POINTER_REF).split()
+    pointer = remote[0] if remote else None
+    history = _git("rev-list", "--first-parent", "--reverse", f"--max-count={POINTER_WINDOW}",
+                   args.develop).split()
+    stamps = dict(line.split() for line in _git("log", "--first-parent", f"--max-count={POINTER_WINDOW}",
+                                                "--format=%H %ct", args.develop).splitlines())
+
+    parents: dict[str, list[str]] = {}
+    for line in _git("rev-list", "--parents", args.develop).splitlines():
+        sha, *rest = line.split()
+        parents[sha] = rest
+
+    def pusher(sha: str) -> None:   # fast-forward only: git refuses a non-fast-forward ref update
+        subprocess.run(["git", "push", args.remote, f"{sha}:{POINTER_REF}"], cwd=ROOT, check=True, timeout=120)
+    return run_pointer(_load(ledger_path()), history, pointer, args.bootstrap,
+                       {k: float(v) for k, v in stamps.items()}, push=args.push, pusher=pusher, now=time.time(),
+                       introduced=introduced_map(history, parents), owed_from=owed_cutoff(args.develop, history))
 
 
 def _git(*args: str) -> str:
@@ -693,6 +975,12 @@ def main(argv: list[str] | None = None) -> int:
     hosted.add_argument("--runs", type=int, default=HOSTED_RUNS, help="newest completed runs per workflow")
     hosted.add_argument("--repo", default="gmanldn/smoothcast")
     hosted.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
+    ptr = sub.add_parser("certified-pointer",
+                         help="compute (dry run by default) the forward-only certified develop pointer")
+    ptr.add_argument("--develop", default="origin/develop")
+    ptr.add_argument("--remote", default="origin")
+    ptr.add_argument("--bootstrap", help="seed SHA when no pointer is published yet")
+    ptr.add_argument("--push", action="store_true", help="publish refs/heads/certified (explicit; never timed)")
     st = sub.add_parser("status")
     st.add_argument("sha")
     args = parser.parse_args(argv)
@@ -705,6 +993,8 @@ def main(argv: list[str] | None = None) -> int:
         entry = records[matches[0]]
         print(json.dumps({"sha": matches[0], **entry}))
         return 0 if entry["verdict"] == "certified" else 1
+    if args.cmd == "certified-pointer":
+        return _pointer_cli(args)
     if args.cmd == "consume":
         return _consume_cli(args)
     if args.cmd == "reconcile-hosted":

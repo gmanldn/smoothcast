@@ -279,7 +279,7 @@ def test_verify_portable_matrix_has_attributed_worker_timeout_and_preserves_cove
     commands = [line for line in job.splitlines() if "run: python -m pytest -q tests" in line]
     assert len(commands) == 2
     for command in commands:
-        assert "-n auto --timeout=180 --timeout-method=thread --max-worker-restart=8" in command
+        assert "-n logical --timeout=180 --timeout-method=thread --max-worker-restart=8" in command
         assert "--junitxml=verify-results.xml" in command
     assert "--cov=src --cov-report=term --cov-fail-under=38" in commands[1]
     assert 'coverage report --include="src/settings_catalog.py" --fail-under=97' in job

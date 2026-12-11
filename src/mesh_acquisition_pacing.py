@@ -10,7 +10,7 @@ import threading
 import time
 
 
-def background_rate(sample: dict) -> int:
+def background_rate(sample: dict, *, control_pressure: bool = False) -> int:
     """Conservative aggregate byte/s allowance, not a claim of available capacity."""
     mib = 1 << 20
     kind = sample.get("kind")
@@ -25,7 +25,8 @@ def background_rate(sample: dict) -> int:
     if ((isinstance(quality, (int, float)) and quality < 40)
             or (isinstance(errors, (int, float)) and errors >= 1)):
         rate = min(rate, mib)
-    return max(1, rate)
+    # Negative feedback only: a missing observation cannot raise the old ceiling.
+    return max(1, rate // 4 if control_pressure else rate)
 
 
 class _BackgroundPacer:

@@ -29,11 +29,25 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertNotIn("  pull_request:", text)
         self.assertNotIn("  schedule:", text)
 
+    def test_full_verify_skips_focused_suite_covered_by_full_regressions(self):
+        verify = workflow("verify.yml")
+        focused = verify.split("\n  focused-contracts:\n", 1)[1].split(
+            "\n  mesh-protocol-contract:\n", 1)[0]
+        self.assertIn("if: inputs.lane != 'full'", focused)
+        qualification = workflow("qualify-test.yml")
+        self.assertIn("lane: full", qualification)
+        regressions = workflow("develop-regressions.yml")
+        self.assertIn('python -m pytest -q tests "${coverage_args[@]}"', regressions)
+
     def test_develop_regression_gate_is_exact_sha_and_all_platforms(self):
         text = workflow("develop-regressions.yml")
-        self.assertIn("    branches: [develop]", triggers(text))
+        self.assertNotIn("  push:", triggers(text))
+        self.assertIn("  workflow_call:", triggers(text))
+        self.assertIn("  workflow_dispatch:", triggers(text))
         self.assertIn("ref: ${{ github.sha }}", text)
-        self.assertIn("group: smoothcast-develop-regression-${{ github.ref }}", text)
+        concurrency = re.search(r"(?m)^  group: (.+)$", text)
+        self.assertIsNotNone(concurrency)
+        self.assertEqual(concurrency.group(1), "smoothcast-develop-regression-${{ github.ref }}")
         self.assertIn("cancel-in-progress: false", text)
         self.assertIn("os: [ubuntu-24.04, macos-15, windows-2025]", text)
         self.assertIn("fail-fast: false", text)
@@ -84,7 +98,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
                 self.assertIn("    env:\n      SMOOTHCAST_TEST_PRIORITY: normal\n", block)
                 self.assertNotIn("self-hosted", block)
                 self.assertEqual(content.count("SMOOTHCAST_TEST_PRIORITY: normal"), 1)
-                self.assertIn(" -n auto ", block)
+                self.assertIn(" -n logical ", block)
                 self.assertIn("--timeout=180", block)
                 self.assertIn("--max-worker-restart=8", block)
 
@@ -98,7 +112,7 @@ class OwnerCIPolicyTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", hosted)
         self.assertIn("cache: pip", hosted)
         self.assertIn("cache-dependency-path: pyproject.toml", hosted)
-        self.assertIn("--durations=25 -n auto", hosted)
+        self.assertIn("--durations=25 -n logical", hosted)
 
     def test_portable_regression_lane_uses_actions_python_without_gtk(self):
         text = workflow("develop-regressions.yml")
@@ -221,3 +235,27 @@ class OwnerCIPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_qualification_runs_ubuntu_313_once_and_preserves_coverage():
+    verify = workflow("verify.yml")
+    assert "fromJSON(inputs.skip_native_suite" in verify
+    assert "'[\"3.10\"]'" in verify
+    regressions = workflow("develop-regressions.yml")
+    assert 'coverage_args=(--cov=src --cov-report=term --cov-fail-under=38)' in regressions
+    assert 'python -m coverage report --include="src/settings_catalog.py" --fail-under=97' in regressions
+    from scripts.ci.qualify_baseline import STRICT_RELEASE_JOBS
+    assert "Verify / Portable regressions (Python 3.13)" not in STRICT_RELEASE_JOBS
+    assert "Regressions / Regression suite (ubuntu-24.04)" in STRICT_RELEASE_JOBS
+
+
+def test_browser_shards_cache_chromium_by_playwright_version_but_install_system_packages_fresh():
+    text = workflow("qualify-test.yml")
+    assert "importlib.metadata as m; print(m.version(\"playwright\"))" in text
+    assert "path: ~/.cache/ms-playwright" in text
+    assert "key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}" in text
+    # The cache restore sits between the version read and the (always executed) install.
+    order = [text.index(marker) for marker in (
+        "id: playwright", "path: ~/.cache/ms-playwright",
+        "python -m playwright install --with-deps chromium")]
+    assert order == sorted(order)

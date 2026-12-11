@@ -18,8 +18,10 @@ from typing import Callable
 
 import cache_policy
 import cache_privacy
+import error_log
 import fingerprint
-import house_fetch
+import room_checkpoint
+from store import promote_file
 
 _LOG = logging.getLogger(__name__)
 COPY_CHUNK = 1024 * 1024
@@ -48,6 +50,7 @@ def _held_bytes(directory: Path) -> int:
 def store(path: Path, directory: Path, limit_bytes: int, *,
           disk_usage=shutil.disk_usage) -> str:
     """Cache ``path`` under its content key; returns cached/present/full/unavailable."""
+    import house_fetch  # network-capable module: loaded on first use, not at startup
     try:
         size = path.stat().st_size
         key = fingerprint.quick_hash(path)
@@ -71,7 +74,7 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         if part.stat().st_size != size or fingerprint.quick_hash(part) != key:
             part.unlink(missing_ok=True)
             return "unavailable"
-        os.replace(part, dest)
+        promote_file(part, dest)
         return "cached"
     except (OSError, house_fetch.FetchError):
         return "unavailable"
@@ -94,7 +97,8 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
             if outcome in {"full", "unavailable"}:
                 _LOG.info("Upload not added to the mesh cache: %s", outcome)
         except Exception:  # noqa: BLE001 - caching is a convenience beside the cast
-            pass
+            error_log.log_throttled("mesh.upload_cache", "Upload could not be copied into the mesh cache",
+                                    code="network.mesh_cleanup_failed")
         finally:
             _waiting.release()
 
@@ -112,14 +116,46 @@ def key_of(path: object) -> str | None:
         return None
 
 
+def _in_use(server) -> set[str] | None:
+    """Files the queue or playback still reference; None when that is unknown."""
+    uploads = getattr(server, "uploads", None)
+    held: set[str] = set()
+    checkpoint = getattr(uploads, "_checkpoint", None)
+    if checkpoint is not None:
+        result = room_checkpoint.load_checkpoint(checkpoint)
+        if result.error is not None:
+            return None
+        held.update(os.path.realpath(item) for item in result.items)
+    provider = getattr(uploads, "_active_playback_path", None)
+    if provider is not None:
+        try:
+            playing = provider()
+        except Exception:  # noqa: BLE001 - unknown playback state must block deletion
+            return None
+        if isinstance(playing, (str, os.PathLike)):
+            held.add(os.path.realpath(playing))
+        elif playing is not None:
+            return None
+    return held
+
+
 def forget(server, key: str | None) -> int:
-    """Remove this computer's cached copies of ``key``; returns how many went."""
+    """Remove this computer's cached copies of ``key``; returns how many went.
+
+    A copy the queue or playback still uses is left for normal cache eviction,
+    as is every copy when that state cannot be read: never pull a playing file.
+    """
     directory = cache_dir_for(server)
     if directory is None or fingerprint.valid_key(key) is None:
+        return 0
+    held = _in_use(server)
+    if held is None:
         return 0
     removed = 0
     try:
         for path in directory.glob(key[3:] + ".*"):  # type: ignore[index]
+            if os.path.realpath(path) in held:
+                continue
             path.unlink(missing_ok=True)
             removed += 1
     except OSError:

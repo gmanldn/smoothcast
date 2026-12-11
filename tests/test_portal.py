@@ -550,7 +550,13 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
     assert "Select Resume to retry" in page
     assert "Audio always goes into Up Next" in page
     assert "compatible video may start playing" in page
-    assert 'id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple' in page
+    from portal_upload_names import AUDIO_SUFFIXES, VIDEO_SUFFIXES
+    for field in ("videoFile", "smartUploadFiles"):
+        tag = re.search(r'<input\b[^>]*\bid="' + field + r'"[^>]*>', page)
+        assert tag is not None
+        accepted = re.search(r'\baccept="([^"]+)"', tag.group())
+        assert accepted is not None and "multiple" in tag.group()
+        assert set(accepted.group(1).split(",")) == AUDIO_SUFFIXES | VIDEO_SUFFIXES
     assert "while(batchIndex<batchFiles.length" in page
     assert "six-digit House PIN" in page
     assert 'inputmode="numeric"' in page
@@ -2593,8 +2599,33 @@ def test_request_reclaims_stale_uploads_for_a_long_running_host(tmp_path):
         now[0] += portal.portal_uploads.SWEEP_INTERVAL_SECONDS + 1
         status, _body, _headers = rig.request("GET", "/")
         assert status == 200
+        assert uploads.wait_for_sweep()
         assert not stale.exists()
     finally:
+        rig.close()
+
+
+def test_request_does_not_wait_for_a_slow_hourly_upload_sweep(tmp_path):
+    now = [time.time()]
+    uploads = portal.portal_uploads.UploadManager(tmp_path, clock=lambda: now[0],
+                                                  disk_usage=lambda _path: None)
+    release = threading.Event()
+    real = uploads.sweep_stale
+
+    def slow(*args, **kwargs):
+        release.wait(5)
+        return real(*args, **kwargs)
+    uploads.sweep_stale = slow
+    rig = PortalRig(uploads=uploads)
+    try:
+        now[0] += portal.portal_uploads.SWEEP_INTERVAL_SECONDS + 1
+        t0 = time.monotonic()
+        status, _body, _headers = rig.request("GET", "/")
+        assert status == 200
+        assert time.monotonic() - t0 < 2.0
+    finally:
+        release.set()
+        uploads.wait_for_sweep()
         rig.close()
 
 
@@ -2763,3 +2794,58 @@ def test_run_upload_matches_without_writing_unless_applied(tmp_path):
     assert cfg.read_text(encoding="utf-8") == "{}"
     with pytest.raises(importers.ImportError_):
         importers.run_upload("jellyfin", payload, config_file=cfg, folders=[])
+
+
+def test_explicit_local_login_reauthenticates_guest_without_promoting_old_cookie(rig):
+    guest, _, _ = rig.server.login("127.0.0.2", PIN, "Visitor")
+    cookie = "sc_portal_session=" + guest
+    origin = f"http://{rig.host}"
+    assert decode(rig.request("GET", "/api/session", cookie=cookie)[1])["room"]["can_rename"] is False
+    status, _, _ = rig.request("POST", "/api/login", {"pin": "wrong", "name": "Owner"},
+                               cookie=cookie, origin=origin)
+    assert status == 401
+    status, body, headers = rig.request("POST", "/api/login", {"pin": PIN, "name": "Owner"},
+                                       cookie=cookie, origin=origin)
+    assert status == 200 and decode(body)["room"]["can_rename"] is True
+    replacement = headers["Set-Cookie"].split(";", 1)[0]
+    assert replacement != cookie
+    assert not rig.server.session_is_host(guest)
+    assert rig.server.session_is_host(replacement.partition("=")[2])
+
+
+def test_remote_login_never_upgrades_existing_guest(rig, monkeypatch):
+    guest, _, _ = rig.server.login("127.0.0.2", PIN, "Visitor")
+    cookie = "sc_portal_session=" + guest
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
+    status, body, headers = rig.request("POST", "/api/login", {"pin": PIN, "name": "Owner"},
+                                       cookie=cookie, origin=f"http://{rig.host}")
+    assert status == 200 and decode(body)["room"]["can_rename"] is False
+    assert headers["Set-Cookie"].split(";", 1)[0] == cookie
+
+
+def test_room_rename_requires_persistence_confirmation(rig, monkeypatch):
+    status, data, cookie = login(rig, name="Owner")
+    assert status == 200
+    seen = []
+    monkeypatch.setattr(rig.server, "confirm_room_name", lambda name: seen.append(name) or False)
+    status, body, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                 cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert status == 503 and seen == ["Widget"]
+    assert decode(body).get("ok") is not True
+    monkeypatch.setattr(rig.server, "confirm_room_name", lambda name: name == "Widget")
+    status, body, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                 cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert status == 200 and decode(body)["room"]["name"] == "Widget"
+
+
+def test_room_rename_refuses_concurrent_save_without_dispatch(rig):
+    status, data, cookie = login(rig, name="Owner")
+    assert status == 200
+    rig.server._room_rename_lock.acquire()
+    try:
+        before = list(rig.calls)
+        status, _, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                   cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == 409 and rig.calls == before
+    finally:
+        rig.server._room_rename_lock.release()

@@ -1363,3 +1363,141 @@ def test_partial_listener_registration_rolls_back_and_can_retry(fault):
         assert all(call[0] == "update_status" for call in healthy.media_controller.calls)
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("error_name", ["NotConnected", "PyChromecastStopped", "ChromecastConnectionError"])
+def test_initial_status_request_on_a_not_yet_connected_receiver_is_not_a_cleanup_failure(error_name, monkeypatch):
+    # #5608: a receiver whose socket is still connecting or has just closed raises a typed
+    # connection error on the initial status request. That race is expected (status is
+    # refreshed on connect), so it must neither be recorded as a failed cleanup nor block
+    # admission of the receiver.
+    from pychromecast import error as cast_error
+
+    logged = []
+    monkeypatch.setattr("pychromecast_backend.error_log.log",
+                        lambda *a, **k: logged.append(k.get("code")))
+    cast = FakeCast()
+    cast.send_app_message = mock.Mock(side_effect=getattr(cast_error, error_name)("not connected"))
+    cast.socket_client.send_app_message = cast.send_app_message
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        assert cast.send_app_message.call_count == 1          # the request really was attempted
+        assert backend._casts[str(cast.uuid)] is cast           # and the receiver is still admitted
+        assert logged == []
+    finally:
+        backend.close()
+
+
+def test_unexpected_initial_status_failure_is_still_recorded(monkeypatch):
+    # Negative control: only the typed connection-state race is quiet.
+    logged = []
+    monkeypatch.setattr("pychromecast_backend.error_log.log",
+                        lambda *a, **k: logged.append(k.get("code")))
+    cast = FakeCast()
+    cast.send_app_message = mock.Mock(side_effect=RuntimeError("bug"))
+    cast.socket_client.send_app_message = cast.send_app_message
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        assert logged == ["cast.backend_cleanup_failed"]
+        assert str(cast.uuid) in backend._casts
+    finally:
+        backend.close()
+
+def _stop_backend(session_id, stop_error=None):
+    from pychromecast.error import RequestFailed
+    cast = FakeCast()
+    cast.media_controller.status.media_session_id = session_id
+
+    def stop(timeout=10.0):
+        cast.media_controller.calls.append(("stop", timeout))
+        if stop_error is not None:
+            raise stop_error
+        if session_id is None:
+            raise RequestFailed("stop")  # PyChromecast: no session is active
+    cast.media_controller.stop = stop
+    backend, _browser = discovered_backend([cast])
+    backend.scan(timeout=0)
+    return backend, cast
+
+
+def _codes():
+    import errors
+    return [entry["code"] for entry in errors.recent()]
+
+
+@pytest.mark.parametrize("status_gone", [False, True])
+def test_stop_without_active_media_session_is_success_and_not_a_failure(status_gone):
+    import errors
+    errors.reset_recent()
+    backend, cast = _stop_backend(None)
+    if status_gone:
+        cast.media_controller.status = None
+    with mock.patch("error_log.log") as log:
+        assert backend.command("Living Room", "stop") == (True, "")
+    log.assert_not_called()
+    assert "cast.command_failed" not in _codes()
+    backend.close()
+
+
+def test_stop_failure_with_active_session_still_reports_failure():
+    import errors
+    from pychromecast.error import RequestFailed
+    errors.reset_recent()
+    backend, _cast = _stop_backend(7, RequestFailed("stop"))
+    with mock.patch("error_log.log") as log:
+        accepted, _message = backend.command("Living Room", "stop")
+    assert accepted is False
+    log.assert_called_once()
+    assert "cast.command_failed" in _codes()
+    backend.close()
+
+
+@pytest.mark.parametrize("action", ["play", "pause"])
+def test_other_commands_without_session_still_fail(action):
+    from pychromecast.error import RequestFailed
+    backend, cast = _stop_backend(None)
+
+    def refuse(timeout=10.0):
+        raise RequestFailed(action)
+    setattr(cast.media_controller, action, refuse)
+    with mock.patch("error_log.log"):
+        assert backend.command("Living Room", action)[0] is False
+    backend.close()
+
+
+@pytest.mark.parametrize("status,verdict", [
+    (None, True), (SimpleNamespace(media_session_id=None), True), (SimpleNamespace(media_session_id=7), False)])
+def test_stop_rejection_verdict_depends_only_on_session_state(status, verdict):
+    from cast_stop_verdict import stop_rejection_is_success
+    from pychromecast.error import RequestFailed
+    assert stop_rejection_is_success(RequestFailed("stop"), status) is verdict
+
+
+def test_stop_rejection_verdict_ignores_other_errors_even_without_session():
+    from cast_stop_verdict import stop_rejection_is_success
+    from pychromecast.error import RequestTimeout
+    for exc in (RequestTimeout("stop", 1.0), RuntimeError("boom")):
+        assert stop_rejection_is_success(exc, None) is False
+
+
+def test_stop_media_runs_call_once_and_reraises_real_failures():
+    from cast_stop_verdict import stop_media
+    calls = []
+    stop_media(lambda: calls.append(1), lambda: pytest.fail("status read without a failure"))
+    assert calls == [1]
+    with pytest.raises(RuntimeError):
+        stop_media(mock.Mock(side_effect=RuntimeError("x")), lambda: None)
+
+
+def test_cast_contract_exposes_stop_media_lazily_so_cli_paths_stay_light():
+    import cast_contract
+    import cast_stop_verdict
+    assert cast_contract.stop_media is cast_stop_verdict.stop_media
+    with pytest.raises(AttributeError):
+        cast_contract.not_a_contract_name
+    code = ("import sys; sys.path.insert(0, %r); import cast_contract; "
+            "assert 'cast_stop_verdict' not in sys.modules")
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    assert subprocess.run([sys.executable, "-c", code % src]).returncode == 0

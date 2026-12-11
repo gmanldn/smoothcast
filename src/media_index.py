@@ -88,11 +88,34 @@ def _seconds(raw: object) -> float | None:
     return value if math.isfinite(value) and value >= 0 else None
 
 
+def _motion_video(row: dict) -> bool:
+    disposition = row.get("disposition") or {}
+    return (row.get("codec_type") == "video" and isinstance(disposition, dict)
+            and not disposition.get("attached_pic"))
+
+
+def _stream_duration(row: dict) -> float | None:
+    """Prefer reported seconds, then MKV duration tags, then native clock ticks."""
+    tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
+    upper = {str(k).upper(): v for k, v in tags.items()}
+    duration = _seconds(row.get("duration")) or _seconds(upper.get("DURATION"))
+    if duration:
+        return duration
+    ticks, base = row.get("duration_ts"), row.get("time_base")
+    if (type(ticks) is not int or not 0 < ticks <= 2**63 - 1
+            or not isinstance(base, str)
+            or not re.fullmatch(r"[1-9][0-9]{0,9}/[1-9][0-9]{0,9}", base)):
+        return None
+    numerator, denominator = map(int, base.split("/"))
+    return ticks * numerator / denominator
+
+
 def parse_probe(data: object) -> MediaSummary | None:
     """Summarise ffprobe ``-show_format -show_streams -show_chapters`` JSON.
 
-    Quirks handled: ``N/A``/missing format duration (fall back to stream
-    duration or MKV ``DURATION`` tags, then to the last chapter end); a start
+    Quirks handled: ``N/A``/missing format duration (fall back to playable
+    stream duration, MKV ``DURATION`` tags or native clock ticks, then chapter
+    end); ignore cover art, subtitle and data durations; a start
     offset from the container (MPEG-TS, some MKV remuxes), falling back to the
     motion-video stream; negative or non-finite offsets (treated as 0); cover
     art "video" streams (attached pictures are never the motion video).
@@ -102,8 +125,8 @@ def parse_probe(data: object) -> MediaSummary | None:
         return None
     fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
     streams = [s for s in (data.get("streams") or []) if isinstance(s, dict)]
-    video = next((s for s in streams if s.get("codec_type") == "video"
-                  and not (s.get("disposition") or {}).get("attached_pic")), None)
+    playable = [s for s in streams if s.get("codec_type") == "audio" or _motion_video(s)]
+    video = next((s for s in playable if s.get("codec_type") == "video"), None)
     video_index = None
     if video is not None:
         index = video.get("index")
@@ -111,10 +134,8 @@ def parse_probe(data: object) -> MediaSummary | None:
 
     duration = _seconds(fmt.get("duration"))
     if not duration:
-        for stream in ([video] if video else []) + streams:
-            tags = stream.get("tags") if isinstance(stream.get("tags"), dict) else {}
-            upper = {str(k).upper(): v for k, v in tags.items()}
-            duration = _seconds(stream.get("duration")) or _seconds(upper.get("DURATION"))
+        for stream in ([video] if video else []) + [s for s in playable if s is not video]:
+            duration = _stream_duration(stream)
             if duration:
                 break
 

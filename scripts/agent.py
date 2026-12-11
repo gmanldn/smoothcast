@@ -35,6 +35,7 @@ import agent_leases  # noqa: E402
 import queue_health  # noqa: E402
 import agent_network  # noqa: E402
 import agent_snapshot  # noqa: E402
+import gh_tally  # noqa: E402
 import ticket_digest as td  # noqa: E402
 from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers  # noqa: E402
 from ci import regression_attribution, selective_receipt  # noqa: E402
@@ -59,8 +60,12 @@ PRIORITY_SCORE = {"P0": 150, "P1": 50, "P2": 20, "P3": 0}
 SHARED = {"CHANGELOG.md", "pyproject.toml", "docs/complexity-baseline.json", ".github/workflows/verify.yml",
           "docs/a11y-baseline.json", "docs/silent-except-baseline.json"}
 # Cheap static ratchets that a src/ or baseline change can silently trip (red heads so far).
+# Every static ratchet belongs here: one left out is only reached when the pytest budget allows,
+# and develop then collects a fresh violation per merge behind the recorded red one (#5622).
 RATCHETS = ("tests/test_complexity_budget.py", "tests/test_a11y_inventory.py",
-            "tests/test_no_silent_swallow.py")
+            "tests/test_no_silent_swallow.py", "tests/test_broad_except_ratchet.py",
+            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py",
+            "tests/test_openapi_drift.py")
 PLAN_FIRST = {"src/cast_session.py", "src/streamer.py", "src/startup_cleanup.py", "src/dlna.py"}
 _MARK = re.compile(r"<!--\s*sc-(claim|release)\s+v1\s+([^>]*?)\s*-->")
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|scripts|setup|docs|packaging|fakecast|\.github)/[\w./-]+\.(?:py|md|yml|json|toml|sh))")
@@ -357,12 +362,30 @@ def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
 
 # ------------------------------------------------------------------- plumbing
 def gh(*args: str) -> object:
+    if _FEED_WRITE_FLAGS.intersection(args):
+        _feed_memo.clear()      # a write may change the claim feed: the next read must be fresh
     out = td._run_gh(["api", *args])
     return json.loads(out) if out.strip() else None
 
 
+_viewer_memo: list = []
+
+
+def viewer_login() -> str | None:
+    """The signed-in GitHub login, asked once per process; failures and empty answers are never remembered."""
+    if _viewer_memo:
+        return _viewer_memo[0]
+    who = gh("user")
+    login = who.get("login") if isinstance(who, dict) else None
+    if isinstance(login, str) and login:
+        _viewer_memo.append(login)
+        return login
+    return None
+
+
 def gh_cli(*args: str) -> subprocess.CompletedProcess:
     """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
+    gh_tally.note(args)
     return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
 
 
@@ -392,8 +415,17 @@ def git(*args: str, check: bool = True) -> str:
     return r.stdout
 
 
-def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
-    since = (utcnow() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+FEED_RECHECK_S = 600      # re-read this much recent history on every scan: it catches edits AND deletions
+FEED_OVERLAP_S = 120      # re-read slack before the newest cached update, for clock and ordering skew
+FEED_FULL_REFRESH_S = 1800  # a full read at least this often bounds any deletion the recheck window missed
+FEED_MEMO_S = 15          # same-process reuse; any write through gh() clears it
+_FEED_WRITE_FLAGS = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
+_feed_memo: dict = {}
+_feed_dir_cache: list = []
+
+
+def _fetch_feed(since: str, pages: int) -> list[dict]:
+    """Every comment updated since *since*; refuses a feed that fills *pages* full pages."""
     out: list[dict] = []
     for page in range(1, pages + 1):
         chunk = gh(f"repos/{ISSUE_REPO}/issues/comments?since={since}&per_page=100&page={page}&sort=created")
@@ -407,6 +439,172 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
     raise td.DigestError(
         f"global claim feed exceeded {100 * pages} recent comments; "
         "refusing an incomplete conflict check")
+
+
+def _feed_cache_dir() -> Path | None:
+    """Where the shared incremental feed cache lives; None disables it (SC_FEED_CACHE=off)."""
+    setting = os.environ.get("SC_FEED_CACHE", "")
+    if setting == "off":
+        return None
+    if setting:
+        return Path(setting)
+    if not _feed_dir_cache:
+        try:
+            _feed_dir_cache.append(ROOT / git("rev-parse", "--git-common-dir").strip())
+        except (OSError, subprocess.SubprocessError, SystemExit):
+            _feed_dir_cache.append(None)
+    return _feed_dir_cache[0]
+
+
+def _stamp(c: dict) -> str:
+    return str(c.get("updated_at") or c.get("created_at") or "")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _read_feed_cache(path: Path) -> dict:
+    """The cached feed, or an empty one when absent, unreadable or for another repo."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = data["comments"]
+        if (data["repo"] != ISSUE_REPO or not isinstance(rows, list)
+                or any(type(c) is not dict or type(c.get("id")) is not int for c in rows)):
+            raise ValueError("unusable cache")
+        return {"hours": float(data["hours"]), "full_at": float(data["full_at"]),
+                "comments": {c["id"]: c for c in rows}}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"hours": 0.0, "full_at": 0.0, "comments": {}}   # corrupt means a full read, never an empty feed
+
+
+def _write_feed_cache(path: Path, state: dict) -> None:
+    body = json.dumps({"repo": ISSUE_REPO, "hours": state["hours"], "full_at": state["full_at"],
+                       "comments": list(state["comments"].values())}, separators=(",", ":"))
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, path)       # atomic: a concurrent reader sees the old or the new file, never half
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+FEED_TMP_STALE_S = 300
+
+
+def _sweep_feed_tmp(directory: Path) -> None:
+    """Remove ``sc-feed-cache.json.<pid>.tmp`` left by a writer that died, once old and its pid is gone (#5805)."""
+    try:
+        names = [p for p in directory.iterdir() if p.name.startswith("sc-feed-cache.json.") and p.name.endswith(".tmp")]
+    except OSError:
+        return
+    for path in names:
+        pid = path.name[len("sc-feed-cache.json."):-len(".tmp")]
+        try:
+            if not pid.isdigit() or time.time() - path.stat().st_mtime < FEED_TMP_STALE_S:
+                continue
+            try:
+                os.kill(int(pid), 0)
+                continue                    # the writer is still alive (or not ours to signal)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue
+            path.unlink()
+        except (OSError, ValueError):
+            continue
+
+
+def _locked_feed_cache(directory: Path):
+    """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def lock():
+        try:
+            import fcntl
+            directory.mkdir(parents=True, exist_ok=True)
+            handle = open(directory / "sc-feed-cache.lock", "a+")
+        except (ImportError, OSError):
+            yield False
+            return
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        yield False
+                        return
+                    time.sleep(0.05)
+            yield True
+        finally:
+            handle.close()
+    return lock()
+
+
+def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
+    """Comments updated in the last *hours*, the same answer as a full read of the feed.
+
+    With the shared cache enabled this reads only what changed: every scan re-reads the last
+    FEED_RECHECK_S of history (or since the newest cached update, if older). A comment updated
+    in that range but absent from the read was deleted and is dropped, so a withdrawn
+    provisional claim never stays live; an edit is seen because ``since`` filters on
+    ``updated_at``. A full read happens when the cache is missing, corrupt, for another repo,
+    too narrow, or older than FEED_FULL_REFRESH_S. A feed that fills *pages* still raises.
+    """
+    directory = _feed_cache_dir()
+    if directory is None:
+        return _fetch_feed(_iso(utcnow() - timedelta(hours=hours)), pages)
+    memo = _feed_memo.get((hours, pages))
+    if memo is not None and time.monotonic() - memo[0] < FEED_MEMO_S:
+        return [dict(c) for c in memo[1]]
+    now = utcnow()
+    window_start = _iso(now - timedelta(hours=hours))
+    with _locked_feed_cache(directory) as locked:
+        if not locked:
+            return _fetch_feed(window_start, pages)       # no safe shared state: read it all
+        path = directory / "sc-feed-cache.json"
+        _sweep_feed_tmp(directory)
+        state = _read_feed_cache(path)
+        comments = state["comments"]
+        full = (state["hours"] < hours or time.time() - state["full_at"] > FEED_FULL_REFRESH_S
+                or time.time() < state["full_at"])
+        if full:
+            fetched = _fetch_feed(window_start, pages)
+            comments = {c["id"]: c for c in fetched if type(c.get("id")) is int}
+            state = {"hours": hours, "full_at": time.time(), "comments": comments}
+        else:
+            newest = max((_stamp(c) for c in comments.values()), default="")
+            horizon = _iso(now - timedelta(seconds=FEED_RECHECK_S))
+            if newest:
+                try:
+                    newest_cut = _iso(parse_time(newest) - timedelta(seconds=FEED_OVERLAP_S))
+                    horizon = min(horizon, newest_cut)
+                except (ValueError, TypeError):
+                    horizon = min(horizon, window_start)
+            horizon = max(horizon, window_start)
+            fetched = _fetch_feed(horizon, pages)
+            seen = {c["id"] for c in fetched if type(c.get("id")) is int}
+            for cid in [i for i, c in comments.items() if _stamp(c) > horizon and i not in seen]:
+                del comments[cid]            # updated inside the re-read range yet not returned: deleted
+            for c in fetched:
+                if type(c.get("id")) is int:
+                    old = comments.get(c["id"])
+                    if old is None or _stamp(c) >= _stamp(old):
+                        comments[c["id"]] = c    # the newer update wins
+        keep = _iso(now - timedelta(hours=state["hours"]))
+        state["comments"] = {i: c for i, c in comments.items() if _stamp(c) >= keep}
+        _write_feed_cache(path, state)
+    result = sorted((c for c in state["comments"].values() if _stamp(c) >= window_start),
+                    key=lambda c: (str(c.get("created_at") or ""), c["id"]))
+    _feed_memo[(hours, pages)] = (time.monotonic(), [dict(c) for c in result])
+    return result
 
 
 def issue_comments(number: int, max_pages: int = 10) -> list[dict]:
@@ -999,7 +1197,34 @@ def worktree_pool() -> Path:
     return Path(base).expanduser() / "smoothcast" / "worktrees"
 
 
-def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
+def pending_recovery_candidates(pending: dict[int, list[tuple[int, str]]]) -> list[tuple[int, tuple[int, str]]]:
+    """Advisory local match only; all delivery and lease checks run again at start."""
+    pool = worktree_pool().resolve()
+    matches: dict[tuple[int, str], int] = {}
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        path_line = next((x for x in lines if x.startswith("worktree ")), "")
+        branch_line = next((x for x in lines if x.startswith("branch refs/heads/")), "")
+        if not path_line or not branch_line or any(x.startswith(("locked", "prunable")) for x in lines):
+            continue
+        path = Path(path_line.removeprefix("worktree "))
+        number = _worktree_issue(path)
+        branch = branch_line.removeprefix("branch refs/heads/")
+        if (number not in pending or not (path / ".git").exists()
+                or not re.fullmatch(rf"sc/issue-{number}-[a-zA-Z0-9._-]+", branch)):
+            continue
+        try:
+            path.resolve().relative_to(pool)
+        except (OSError, ValueError):
+            continue
+        key = (number, branch)
+        matches[key] = matches.get(key, 0) + 1
+    candidates = [(number, prs[0]) for number, prs in pending.items()
+                  if len(prs) == 1 and matches.get((number, prs[0][1])) == 1]
+    return sorted(candidates, key=lambda item: (item[1][0], item[0]))
+
+
+def resumable_worktree(number: int, remote: str, *, expected_branch: str | None = None) -> tuple[Path, str] | None:
     """An existing clean, unmerged private worktree for this ticket, if any.
 
     Lets ``start`` genuinely resume a ticket whose lease expired or whose agent
@@ -1015,7 +1240,15 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
     except OSError:
         return None
     best: tuple[bool, float, Path, str] | None = None
+    matching = 0
     for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        if expected_branch is not None:
+            entries = block.splitlines()
+            if f"branch refs/heads/{expected_branch}" not in entries:
+                continue
+            matching += 1
+            if matching > 1 or any(x.startswith(("locked", "prunable")) for x in entries):
+                return None  # ambiguous or locked original checkout
         line = next((entry for entry in block.splitlines() if entry.startswith("worktree ")), "")
         if not line:
             continue
@@ -1040,18 +1273,22 @@ def resumable_worktree(number: int, remote: str) -> tuple[Path, str] | None:
             continue  # uncommitted work must never be silently adopted
         branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
-        if not branch.startswith(f"sc/issue-{number}-"):
+        if (not branch.startswith(f"sc/issue-{number}-")
+                or (expected_branch is not None and branch != expected_branch)):
             continue
         admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
                                capture_output=True, text=True).stdout.strip()
         marker = Path(admin) / "sc-agent-task.json" if admin else None
         pending = False
+        if expected_branch is not None and (marker is None or not marker.is_file()):
+            continue  # automatic recovery requires an agent-owned task journal
         if marker is not None and marker.exists():
             try:
                 prior = json.loads(marker.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue  # unreadable journal: never adopt it
-            if not isinstance(prior, dict) or prior.get("issue") != number:
+            if (not isinstance(prior, dict) or prior.get("issue") != number
+                    or (expected_branch is not None and prior.get("branch") != expected_branch)):
                 continue
             receipts = [prior[key] for key in ("pending_push", "pending_pr", "pending_handover")
                         if key in prior]
@@ -1173,6 +1410,25 @@ def cmd_fleet(a: argparse.Namespace) -> int:
     return 0
 
 
+FROZEN_RELEASE, NEXT_RELEASE = "release-2.8.0", "release-2.9.0"
+FREEZE_EXEMPT = frozenset({"bug", "regression", "2.8-must-ship"})
+
+
+def frozen_scope_labels(labels: str) -> list[str]:
+    """Labels for a new ticket under the 2.8 scope freeze (#5617).
+
+    2.8 takes only regressions and release blockers: a new ticket asking for
+    the frozen release without a ``bug``, ``regression`` or ``2.8-must-ship``
+    label is filed against the next release instead. Nothing existing moves.
+    """
+    wanted = list(dict.fromkeys(filter(None, (part.strip() for part in labels.split(",")))))
+    if FROZEN_RELEASE in wanted and not FREEZE_EXEMPT & set(wanted):
+        wanted = [NEXT_RELEASE if label == FROZEN_RELEASE else label for label in wanted]
+        print(f"2.8 scope is frozen (#5617): filed against {NEXT_RELEASE}; "
+              "label it bug or regression if it blocks the release")
+    return wanted
+
+
 def create_issue(title: str, labels: str = "P1") -> int:
     """File an ad-hoc task issue (#2341) and return its number; SystemExit on failure."""
     title = " ".join(title.split())
@@ -1180,7 +1436,7 @@ def create_issue(title: str, labels: str = "P1") -> int:
         raise SystemExit("start --new needs a non-empty title")
     body = "Ad-hoc owner-directed task created by `agent.py start --new`. Scope and acceptance are in the first comment."
     cmd = ["issue", "create", "--title", title, "--body", body]
-    for label in filter(None, (part.strip() for part in labels.split(","))):
+    for label in frozen_scope_labels(labels):
         cmd += ["--label", label]
     result = gh_cli(*cmd)
     match = re.search(r"/issues/(\d+)\s*$", (result.stdout or "").strip())
@@ -1192,8 +1448,23 @@ def create_issue(title: str, labels: str = "P1") -> int:
 
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
+    recovery = getattr(a, "recover_pending", False)
+    if recovery and (a.number is not None or a.files or getattr(a, "new", "")
+                     or getattr(a, "fresh", False) or getattr(a, "lane", "")):
+        raise SystemExit("--recover-pending cannot be combined with explicit issue, --files, --new, --fresh or --lane")
     git("fetch", "-q", "origin", "develop")
     sync_owner_quietly()
+    if recovery:
+        candidates = pending_recovery_candidates(open_ticket_prs())
+        for number, expected in candidates[:WORKER_ATTEMPTS]:
+            a.number, a.recovery_expected = number, expected
+            a.retry_selection = False
+            print(f"recovery-only: issue #{number}, existing PR #{expected[0]}")
+            code = _start_ticket(a, number)
+            if code != 3 or not a.retry_selection:
+                return code
+        print("no recoverable local pending delivery; inspect the original host and coordinator")
+        return 3
     if getattr(a, "new", ""):
         if a.number is not None:
             raise SystemExit("start --new creates its own issue; do not also give a number")
@@ -1290,12 +1561,22 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
         claimed = True
         # A losing worker must never scan worktrees or prepare a checkout.
         # Inspect resumable work only while holding the confirmed ticket lease.
-        if not getattr(a, "fresh", False):
+        expected = getattr(a, "recovery_expected", None)
+        if expected is not None:
+            resume = resumable_worktree(number, remote, expected_branch=expected[1])
+        elif not getattr(a, "fresh", False):
             resume = resumable_worktree(number, remote)
         # Recheck under the confirmed lease: a PR can appear after ranking.
         # Only a unique matching managed local worktree may resume it; never
         # adopt another host's branch or fork around pending delivery.
         pending = open_ticket_prs().get(number, [])
+        if expected is not None and (pending != [expected] or resume is None or resume[1] != expected[1]):
+            reason = "recovery-only: pending PR or original worktree changed; no replacement"
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
         if pending and (resume is None or len(pending) != 1 or resume[1] != pending[0][1]):
             reason = pending_pr_reason(pending)
             print(f"DEFER #{number}: {reason}")
@@ -1541,10 +1822,10 @@ def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: st
     if not getattr(a, "renewal", False):
         try:
             gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
-            login = gh("user")
-            if isinstance(login, dict) and login.get("login"):
+            login = viewer_login()
+            if login:
                 gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
-                   "-f", f"assignees[]={login['login']}")
+                   "-f", f"assignees[]={login}")
         except td.DigestError as exc:
             print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
     print(f"claimed #{a.number} as {me}; {phase} lease {ttl} min (heartbeat to extend). "
@@ -1882,12 +2163,14 @@ def release(number: int, note: str, as_agent: str | None = None) -> None:
         return
     left = active_claims(parse_events(current), utcnow())
     if not any(c["issue"] == number for c in left):
+        gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"])
         subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"],
                        capture_output=True)
-        me_login = gh("user")
-        if isinstance(me_login, dict) and me_login.get("login"):
+        me_login = viewer_login()
+        if me_login:
+            gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees"])
             subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees",
-                            "-f", f"assignees[]={me_login['login']}"], capture_output=True)
+                            "-f", f"assignees[]={me_login}"], capture_output=True)
 
 
 def local_holders(number: int, me: str) -> list[str]:
@@ -2004,29 +2287,80 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
-def own_tests(changed: list[str], tests: dict[str, str]) -> list[str]:
-    """Test files the change itself adds or edits: the only tests a ship runs before develop.
+# Owner direction 2026-12-11 (#5669): agents do not run test suites. Tests run centrally
+# (batch certification and the qualify-and-promote workflow). Twenty agents each running
+# hundreds of test files kept the shared host above the coordinator's load gate for hours.
+# ship therefore runs compile, ruff, mypy and these static guards only: each scans
+# source text for a class of drift that had gone red on develop within a day, and all of
+# them together take a few seconds. Every other selected test file is recorded for
+# central certification and reported UNVERIFIED. SC_SHIP_LOCAL_TESTS=1 restores local runs.
+STATIC_GUARDS = tuple("tests/" + name for name in (
+    "test_sync_pyproject.py", "test_installed_artifact_contract.py", "test_openapi_contract.py",
+    "test_raw_threads.py", "test_no_raw_replace.py", "test_store.py",
+    "test_settings_key_literals.py", "test_request_path_file_openers_ratchet.py",
+    "test_no_source_text_tests.py", "test_broad_except_ratchet.py",
+    "test_no_silent_swallow.py", "test_complexity_budget.py", "test_mypy_gate_paths.py"))
 
-    Owner direction 2026-12-11: develop merges are fast, test execution is throttled at
-    test-branch promotion. Every other impacted test is owed to batch certification.
+
+def ship_local_tests(environ=os.environ) -> bool:
+    """True only when the caller explicitly asks for local test suites."""
+    return environ.get("SC_SHIP_LOCAL_TESTS", "").strip() == "1"
+
+
+def central_split(selected: list[str], *, local: bool, root: Path | None = None,
+                  own: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    """(static guards and author-edited tests to run here, centrally owed tests)."""
+    if local:
+        return [], []
+    base = ROOT if root is None else root
+    guards = [g for g in STATIC_GUARDS if (base / g).is_file()]
+    chosen = list(dict.fromkeys([*guards, *own]))
+    return chosen, [t for t in selected if t not in chosen]
+
+
+def _mypy_version() -> str:
+    try:
+        from importlib import metadata
+        return metadata.version("mypy")
+    except Exception:  # noqa: BLE001 - an unreadable version only makes the cache key coarser
+        return "unknown"
+
+
+def mypy_cache_dir() -> str:
+    """One incremental mypy cache shared by every worktree, keyed by python and mypy version.
+
+    A per-worktree ``.mypy_cache`` is cold for every ticket, so a whole-scope run overran the
+    ship budget (#5794). mypy validates entries by source hash, so sharing across worktrees is safe.
     """
-    return sorted(f for f in changed if re.fullmatch(r"tests/test_[^/]+\.py", f) and f in tests)
+    override = os.environ.get("SMOOTHCAST_MYPY_CACHE_DIR")
+    base = Path(override) if override else (
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        / "smoothcast" / "mypy" / f"py{sys.version_info[0]}.{sys.version_info[1]}-mypy-{_mypy_version()}")
+    base.mkdir(parents=True, exist_ok=True)
+    return str(base)
 
 
-def plan_checks(changed: list[str], tests: dict[str, str], skip: list[str] = ()
-                ) -> list[tuple[str, list[str]]]:
-    """Static checks for *changed* plus the author's own test files (a red one blocks).
+def mypy_owed_note(cmd: list[str]) -> str:
+    """Loud, named record of a mypy run that did not finish: owed, never a pass."""
+    files = [c for c in cmd[1:] if c.endswith(".py")]
+    return f"mypy (UNVERIFIED; owed to batch certification: {', '.join(files) or 'whole gated scope'})"
 
-    *skip* drops own test files already proven unchanged (ship reuse)."""
+
+def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
+                skip: list[str] = ()) -> list[tuple[str, list[str]]]:
+    """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
     py = [f for f in changed if f.endswith(".py") and (ROOT / f).exists()]
     steps: list[tuple[str, list[str]]] = []
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
-    if any(f in mypy_gated() for f in changed):
-        steps.append(("mypy", ["mypy"]))
+    gated = mypy_gated()
+    typed = sorted(f for f in changed if f in gated)
+    if typed:
+        steps.append(("mypy", ["mypy", "--cache-dir", mypy_cache_dir(), *typed]))
     skipped = set(skip)
-    chosen = [t for t in own_tests(changed, tests) if t not in skipped]
+    chosen = [t for t in tests_for(changed, tests) if t not in skipped]
+    chosen += [t for t in extra if t not in chosen and t not in skipped]
     if chosen:
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
         steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
@@ -2049,6 +2383,7 @@ _TEST_FILE = re.compile(r"^tests/.+\.py$")
 PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
 PYTEST_BATCH_CAP = 2  # per-agent fan-out; the shared limiter caps the host
 PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
+_MYPY_SECONDS = 240      # mypy gets its own, longer cap: a cold cache fill is slow once, then incremental
 SHIP_CHECK_SECONDS = 90  # per-phase cap for ship's local checks; overflow is UNVERIFIED + deferred
 PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
 
@@ -2834,7 +3169,7 @@ def resume_queued_shipment(task: dict) -> int:
                         return 7
                 title = git("log", "-1", "--format=%s", source).strip()[:240]
                 created = gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "develop",
-                                 "--title", title, "--body",
+                                 "--title", title, "--label", QUEUE_LABEL, "--body",
                                  f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
                                  f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
                                  "Serial coordinator owns PATCH allocation; integrated tree unverified.")
@@ -3236,19 +3571,36 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if not a.skip_checks and recheck:
             tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
-            own = own_tests(changed, tests)
-            owed, note = ship_impact.defer_impacted(
-                changed, own, tests_for(changed, tests), issue=(task or {}).get("issue"))
+            near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
             if note:
                 print(f"  {note}")
-            proven, to_run, reuse_note = ship_impact.reuse(own)
+            selected = tests_for(changed, tests)
+            selected += [t for t in near if t not in selected]
+            own = tuple(sorted(set(changed) & tests.keys()))
+            local = ship_local_tests()
+            guards, central = central_split(selected, local=local, own=own)
+            if not local:
+                owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
+                        if central else None)
+                if central:
+                    where = f"ledger id {owed}" if owed else "no ledger id recorded"
+                    print(f"  tests: {len(central)} file(s) left to central certification ({where}); "
+                          "not run here (SC_SHIP_LOCAL_TESTS=1 to run)")
+                    unverified_checks.append(f"pytest ({len(central)} files) (UNVERIFIED; central certification"
+                                             + (f", ledger id {owed})" if owed else ")"))
+                near, selected = list(guards), list(guards)
+            proven, to_run, reuse_note = ship_impact.reuse(selected)
             if reuse_note:
                 print(f"  {reuse_note}")
             if proven and not to_run:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
-            for label, cmd in plan_checks(changed, tests, skip=proven):
+            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
                 started = time.time()
-                res, unavailable = run_headless_check(cmd)
+                res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
+                if res is None and label == "mypy":
+                    unverified_checks.append(mypy_owed_note(cmd))
+                    print(f"  MYPY NOT RUN: {unavailable}. {mypy_owed_note(cmd)}")
+                    continue
                 if res is None:
                     owed = (ship_impact.defer_unverified([t for t in cmd if _TEST_FILE.match(t)], changed,
                                                          issue=(task or {}).get("issue"))
@@ -3268,6 +3620,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                         print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:
                     ids = failing_ids(res.stdout)
+                    if label.startswith("pytest") and any(i.split("::")[0] in own for i in ids):
+                        print("Author-edited test failed; refusing shipment")
+                        return abandon_generated(remote_before, 1)
                     verdicts = (attribute_failures(ids, res.stdout)
                                 if ids and label.startswith("pytest") else
                                 {i: {"verdict": "new", "reason": "failed (not attributable to a base test)"}
@@ -4514,6 +4869,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="create an issue with this title, then claim it (no auto-pickup of another ticket)")
     start.add_argument("--new-label", default="P1", help="comma-separated labels for --new")
     start.add_argument("--ttl", type=int, default=None, help="lease minutes (default 30/45/60 by scope)")
+    start.add_argument("--recover-pending", action="store_true",
+                       help="recover an existing local pending delivery only; never start new coding")
     start.add_argument("--fresh", action="store_true",
                        help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")

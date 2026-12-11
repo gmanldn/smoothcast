@@ -60,24 +60,6 @@ def test_ship_runs_depth_one_and_defers_the_rest_durably(tmp_path):
     assert entry["files"] == ["src/leaf.py"] and "deferred 2" in note
 
 
-def test_everything_impacted_but_the_authors_own_tests_is_owed(tmp_path):
-    """Owner direction 2026-12-11: ship runs only own tests; every other impacted test is owed."""
-    repo, ledger = _repo(tmp_path), tmp_path / "l.json"
-    selected = ["tests/test_leaf.py"]  # what name/importer selection would have run at ship
-    owed, note = si.defer_impacted(["src/leaf.py"], [], selected, issue=7, root=repo, sha="abc", ledger=ledger)
-    entry = json.loads(ledger.read_text())["abc"]
-    assert owed == ["tests/test_leaf.py"]  # the selected test; deeper importers were recorded by the walk
-    assert entry["tests"] == ["tests/test_leaf.py", "tests/test_mid.py", "tests/test_top.py"]
-    assert entry["verdict"] == "deferred" and entry["issue"] == 7 and "owed" in note
-    assert "unverified" not in entry  # owed work is not a ship-selected UNVERIFIED step
-    # An own test is run by ship and never owed; with nothing else impacted nothing is recorded.
-    ledger2 = tmp_path / "l2.json"
-    owed, _ = si.defer_impacted(["src/leaf.py"], ["tests/test_top.py"], selected, root=repo, sha="def", ledger=ledger2)
-    assert "tests/test_top.py" not in owed
-    assert json.loads(ledger2.read_text())["def"]["tests"] == ["tests/test_leaf.py", "tests/test_mid.py"]
-    assert si.defer_impacted([], [], [], root=repo, sha="ghi", ledger=tmp_path / "l3.json") == ([], "")
-
-
 def test_already_chosen_tests_are_never_deferred(tmp_path):
     repo, ledger = _repo(tmp_path), tmp_path / "l.json"
     si.extra_tests(["src/leaf.py"], ["tests/test_top.py"], root=repo, sha="abc", ledger=ledger)

@@ -162,3 +162,68 @@ def test_elementary_stream_support_does_not_admit_manifests(tmp_path, manifest):
     assert subprocess.run(worker.command("ffmpeg", source, output, "video", 8 * 1024**2),
                           capture_output=True, timeout=15).returncode != 0
     assert not output.exists()
+
+
+@pytest.mark.parametrize("suffix,kind", [
+    (".m2ts", "video"), (".mts", "video"), (".vob", "video"),
+    (".flv", "video"), (".ogv", "video"), (".3gp", "video"),
+    (".3g2", "video"), (".wma", "audio"), (".oga", "audio"),
+    (".mka", "audio"),
+])
+def test_legacy_media_admission_agrees_across_local_surfaces(tmp_path, suffix, kind):
+    import library_index_v2
+    import portal_screens
+    import portal_upload_names
+    import portal_uploads
+    import streamer
+
+    name = "sample" + suffix.upper()
+    assert portal_upload_names._safe_name(name) == (name, suffix, kind == "audio")
+    assert portal_screens.media_kind(suffix.upper()) == kind
+    cast_suffixes = streamer.AUDIO_EXTS if kind == "audio" else streamer.VIDEO_EXTS
+    index_suffixes = library_index_v2.AUDIO_EXT if kind == "audio" else library_index_v2.VIDEO_EXT
+    assert suffix in cast_suffixes and suffix in index_suffixes
+    assert not portal_uploads.is_progressively_castable(name, tmp_path / name)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"),
+                    reason="requires FFmpeg tools")
+@pytest.mark.parametrize("suffix,kind,demux,codec,encoder,muxer", [
+    ("m2ts", "video", "mpegts", "mpeg2video", "mpeg2video", "mpegts"),
+    ("mts", "video", "mpegts", "mpeg2video", "mpeg2video", "mpegts"),
+    ("vob", "video", "mpeg", "mpeg2video", "mpeg2video", "vob"),
+    ("flv", "video", "flv", "flv1", "flv", "flv"),
+    ("ogv", "video", "ogg", "theora", "libtheora", "ogg"),
+    ("3gp", "video", "mov", "mpeg4", "mpeg4", "3gp"),
+    ("3g2", "video", "mov", "mpeg4", "mpeg4", "3g2"),
+    ("wma", "audio", "asf", "wmav2", "wmav2", "asf"),
+    ("oga", "audio", "ogg", "vorbis", "libvorbis", "ogg"),
+    ("mka", "audio", "matroska", "flac", "flac", "matroska"),
+])
+def test_legacy_media_decodes_through_bounded_preparation(
+        tmp_path, suffix, kind, demux, codec, encoder, muxer):
+    import hashlib
+
+    source, output = tmp_path / ("source." + suffix), tmp_path / "prepared.mp4"
+    signal = ("testsrc2=size=160x90:rate=25" if kind == "video"
+              else "sine=frequency=440:sample_rate=48000")
+    extra = ["-mpegts_m2ts_mode", "1"] if suffix in {"m2ts", "mts"} else []
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", signal, "-t", "1.2",
+        "-c:v" if kind == "video" else "-c:a", encoder, *extra,
+        "-f", muxer, str(source),
+    ], check=True, capture_output=True, timeout=20)
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    facts = json.loads(subprocess.check_output(probe.command("ffprobe", source), timeout=15))
+    assert demux in facts["format"]["format_name"].split(",")
+    assert facts["streams"][0]["codec_name"] == codec
+    subprocess.run(worker.command("ffmpeg", source, output, kind, 8 * 1024**2),
+                   check=True, capture_output=True, timeout=20)
+    result = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(output),
+    ], timeout=15))
+    assert result["streams"][0]["codec_name"] == ("h264" if kind == "video" else "aac")
+    assert 1.0 <= float(result["format"]["duration"]) <= 1.4
+    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(output), "-f", "null", "-"],
+                   check=True, capture_output=True, timeout=15)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before

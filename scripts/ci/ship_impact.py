@@ -37,28 +37,6 @@ def _shared_cache(root: Path):
     return rc.ResultCache(cache_path.with_name(RESULT_CACHE_NAME)), imp.build_index(root, cache_path)
 
 
-def defer_impacted(changed: list[str], own: list[str], selected: list[str], *, issue: int | None = None,
-                   root: Path = imp.ROOT, sha: str | None = None,
-                   ledger: Path | None = None) -> tuple[list[str], str]:
-    """Owe every impacted test the author did not add or edit to batch certification.
-
-    Owner direction 2026-12-11: develop merges are fast; test execution is throttled at
-    test-branch promotion. Ship runs only *own* (the change's own test files); every other
-    impacted test (*selected* by name/importer/ratchet, plus the dependency walk) is recorded
-    in the deferral ledger, never reported as passed. Returns (owed files, one-line note).
-    """
-    near, note = extra_tests(changed, list(own), root, sha, ledger)
-    owed = sorted(({*selected, *near}) - set(own))
-    if not owed:
-        return [], note
-    try:
-        head = sha or _head(root)
-        bc.record_deferral(head, owed, ledger, files=changed, issue=issue)
-        return owed, f"impact: {len(owed)} impacted test file(s) owed to batch certification (ledger id {head[:12]})"
-    except Exception as exc:  # noqa: BLE001 - never break ship, never hide it either
-        return owed, f"impact deferral UNVERIFIED ({type(exc).__name__}: {exc})"
-
-
 def reuse(chosen: list[str], root: Path = imp.ROOT) -> tuple[list[str], list[str], str]:
     """Split *chosen* into (already proven, still to run) plus a one-line note.
 

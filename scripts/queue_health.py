@@ -83,15 +83,12 @@ def _memo_path():
     return Path(common).resolve() / CONFLICTS_NAME if out.returncode == 0 and common else None
 
 
-def conflict_lines(now: datetime, path: Path | None = None) -> list[str]:
-    """PRs the coordinator has stopped retrying until their owner rebases (this host's memo)."""
-    path = path or _memo_path()
-    try:
-        memo = json.loads(path.read_text(encoding="utf-8")) if path else {}
-    except (OSError, ValueError):
+def _format_conflicts(now: datetime, memo: object,
+                      current_conflicts: dict[int, str] | None = None) -> list[str]:
+    if not isinstance(memo, dict):
         return []
     rows = []
-    for number, entry in memo.items() if isinstance(memo, dict) else ():
+    for number, entry in memo.items():
         if not isinstance(entry, dict) or not str(number).isdigit():
             continue
         since = entry.get("since")
@@ -100,12 +97,24 @@ def conflict_lines(now: datetime, path: Path | None = None) -> list[str]:
         rows.append((when or now, int(number), entry))
     out = []
     for when, number, entry in sorted(rows, key=lambda r: r[0]):
+        if current_conflicts is not None and current_conflicts.get(number) != entry.get("head"):
+            continue
         mins = int((now - when).total_seconds() // 60)
         paths = ", ".join((entry.get("paths") or sorted(entry.get("blobs") or {}))[:3])
         head = str(entry.get("head", ""))[:12]
         out.append(f"  waiting on owner rebase: #{number} since {when:%H:%M}Z ({mins // 60}h {mins % 60:02d}m) "
                    f"at {head}: {paths}")
     return out
+
+
+def conflict_lines(now: datetime, path: Path | None = None) -> list[str]:
+    """Read the local coordinator conflict memo without claiming its entries are current."""
+    path = path or _memo_path()
+    try:
+        memo = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        memo = {}
+    return _format_conflicts(now, memo)
 
 
 def report(fetch, now: datetime | None = None) -> list[str]:
@@ -116,14 +125,16 @@ def report(fetch, now: datetime | None = None) -> list[str]:
             raise ValueError("unexpected response")
         now = now or datetime.now(timezone.utc)
         health = summarize(rows, now)
-        return (lines(health, coordinator_reason() if health.count else None) + conflict_lines(now)
-                + recovery_lines(fetch, now))
+        recovery, conflicts = _recovery_snapshot(fetch, now)
+        return (lines(health, coordinator_reason() if health.count else None)
+                + conflicts + recovery)
     except Exception as exc:  # noqa: BLE001 - diagnostics must never break fleet/board
         return [f"integration queue: unavailable ({type(exc).__name__})"]
 
 
-def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10) -> list[str]:
-    """Bounded, read-only inventory; a local memo is evidence only for its exact head."""
+def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10
+                       ) -> tuple[list[str], list[str]]:
+    """One bounded open-PR read for both the inventory and exact-head conflict lines."""
     try:
         path = path or _memo_path()
         try:
@@ -133,10 +144,11 @@ def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages:
         if not isinstance(memo, dict):
             memo = {}
         found = []
+        current_conflicts = {}
         for page in range(1, max_pages + 1):
             rows = fetch(f"repos/gmanldn/smoothcast/pulls?state=open&base=develop&per_page=100&page={page}")
             if not isinstance(rows, list):
-                return ["PR recovery inventory: unavailable"]
+                return ["PR recovery inventory: unavailable"], []
             for row in rows:
                 if not isinstance(row, dict):
                     continue
@@ -166,6 +178,8 @@ def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages:
                     reason = "draft; review blocker before admission"
                 elif isinstance(entry, dict) and entry.get("head") == sha:
                     reason = "exact-head conflict; owner recovery required"
+                    if LABEL in labels:
+                        current_conflicts[n] = sha
                 elif isinstance(entry, dict) and LABEL in labels:
                     reason = "queued; head changed since last block; coordinator will retry"
                 elif LABEL in labels:
@@ -181,11 +195,16 @@ def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages:
             if len(rows) < 100:
                 break
         else:
-            return ["PR recovery inventory: incomplete (pagination bound)"]
+            return ["PR recovery inventory: incomplete (pagination bound)"], []
         out = [f"PR recovery inventory: {len(found)} open ticket PRs (oldest first)"]
         for age, n, sha, reason in sorted(found, key=lambda item: (-(item[0] if item[0] is not None else -1), item[1])):
             age_text = f"{age} min" if age is not None else "age unknown"
             out.append(f"  #{n} {sha[:12]} {age_text}: {reason}")
-        return out
+        return out, _format_conflicts(now, memo, current_conflicts)
     except Exception as exc:  # diagnostics must not interrupt dispatch
-        return [f"PR recovery inventory: unavailable ({type(exc).__name__})"]
+        return [f"PR recovery inventory: unavailable ({type(exc).__name__})"], []
+
+
+def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10) -> list[str]:
+    """Bounded, read-only inventory; a local memo is evidence only for its exact head."""
+    return _recovery_snapshot(fetch, now, path, max_pages=max_pages)[0]

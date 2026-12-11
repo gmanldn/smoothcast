@@ -657,6 +657,11 @@ def test_app_hook_wires_remote_acquisition_only_when_opted_in_and_restores_on_st
             if remote:
                 assert background["bytes_sent"] == 0
                 assert background["rate_bytes_s"] is None
+                sender = window._mesh_remote.server
+                assert sender._control_pressure == service.control_pressure
+                assert not sender._control_pressure()
+                monkeypatch.setattr(service.membership, "control_pressure", lambda: True)
+                assert sender._control_pressure()
         finally:
             cast_mesh.stop(window)
             assert wait_for(lambda: not mesh_threads())

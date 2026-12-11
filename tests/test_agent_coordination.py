@@ -697,6 +697,33 @@ def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
     assert "mypy" in [name for name, _ in agent.plan_checks(["src/cast_host.py"], {})]
 
 
+def test_ship_mypy_checks_only_changed_gated_files_with_a_shared_cache(monkeypatch, tmp_path):
+    """#5794: a cold per-worktree whole-scope mypy overran the ship budget every time."""
+    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/a.py", "src/b.py", "src/c.py"})
+    monkeypatch.setenv("SMOOTHCAST_MYPY_CACHE_DIR", str(tmp_path / "shared"))
+    (agent.ROOT / "src").mkdir(exist_ok=True)
+    cmd = dict(agent.plan_checks(["src/a.py", "src/other.py", "README.md"], {}))["mypy"]
+    assert cmd[0] == "mypy" and cmd[cmd.index("--cache-dir") + 1] == str(tmp_path / "shared")
+    assert cmd[cmd.index("--cache-dir") + 2:] == ["src/a.py"]  # not b.py, c.py or the whole table
+
+
+def test_mypy_cache_is_keyed_by_python_and_mypy_version(monkeypatch, tmp_path):
+    monkeypatch.delenv("SMOOTHCAST_MYPY_CACHE_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(agent, "_mypy_version", lambda: "1.0")
+    one = agent.mypy_cache_dir()
+    monkeypatch.setattr(agent, "_mypy_version", lambda: "2.0")
+    two = agent.mypy_cache_dir()
+    assert one != two and one.startswith(str(tmp_path)) and "mypy-1.0" in one
+    assert f"py{sys.version_info[0]}.{sys.version_info[1]}" in one
+
+
+def test_mypy_overrun_is_reported_loudly_and_owed_by_name():
+    note = agent.mypy_owed_note(["mypy", "--cache-dir", "/c", "src/a.py", "src/b.py"])
+    assert "UNVERIFIED" in note and "src/a.py" in note and "src/b.py" in note
+    assert "batch certification" in note and "/c" not in note
+
+
 def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeypatch):
     check, reason = agent.run_headless_check(["smoothcast-does-not-exist-584"])
     assert check is None and "unavailable" in reason
@@ -1457,34 +1484,11 @@ def test_work_heartbeat_preserves_advisory_phase(monkeypatch):
     assert calls[0].phase == "work" and calls[0].files == "src/hot.py"
 
 
-def test_ship_runs_only_the_authors_own_test_files_before_develop():
-    """Owner direction 2026-12-11: develop merges run static checks plus the change's own tests.
-
-    An importer's test, a name-matched test and a ratchet are impacted but never run at ship;
-    they are owed to batch certification through the deferral ledger.
-    """
-    tests = {"tests/test_widget.py": "import widget\n", "tests/test_importer.py": "import widget\n",
-             "tests/test_other.py": "x = 1\n"}
-    # A source change with no test edit: zero pytest, yet the impacted importer is still selected.
-    assert agent.own_tests(["src/widget.py"], tests) == []
-    assert "tests/test_importer.py" in agent.tests_for(["src/widget.py"], tests)
-    assert not any(n.startswith("pytest") for n, _ in agent.plan_checks(["src/widget.py"], tests))
-    # The author's edited test runs; the importer's test does not.
-    changed = ["src/widget.py", "tests/test_other.py"]
-    steps = dict(agent.plan_checks(changed, tests))
-    cmd = steps["pytest (1 files)"]
-    assert "tests/test_other.py" in cmd and "tests/test_importer.py" not in cmd
-    # A deleted or non-test file under tests/ is not an own test; subdirectories are not either.
-    assert agent.own_tests(["tests/test_gone.py", "tests/helper.py", "tests/sub/test_x.py"], tests) == []
-    # Static checks still run without any test change.
-    assert [n for n, _ in agent.plan_checks(["scripts/agent.py"], tests)][:2] == ["compile", "ruff"]
-
-
 def test_ship_pytest_checks_fail_fast_and_use_a_90s_cap(monkeypatch):
     """#3271: focused local checks stop at the first failure and are capped near 90 s."""
     monkeypatch.delenv("SMOOTHCAST_SHIP_CHECK_SECONDS", raising=False)
     tests = {"tests/test_widget.py": "import widget\n"}
-    steps = dict(agent.plan_checks(["src/widget.py", "tests/test_widget.py"], tests))
+    steps = dict(agent.plan_checks(["src/widget.py"], tests))
     assert "-x" in steps["pytest (1 files)"]
     assert agent._ship_check_seconds() == 90
     monkeypatch.setenv("SMOOTHCAST_SHIP_CHECK_SECONDS", "45")

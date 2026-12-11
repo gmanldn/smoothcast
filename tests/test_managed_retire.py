@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
@@ -114,3 +115,37 @@ def test_cwd_only_protects_live_generation_with_spaces(tmp_path, monkeypatch):
     live = mr.live_generations(root, proc)
     assert live == {C[0]}
     assert C[0] not in mr.retirement_candidates(root, live=live, keep=0)
+
+
+def _hidden_cwd(monkeypatch, entry):
+    real = os.readlink
+    def readlink(path):
+        if path == entry / "cwd":
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+    monkeypatch.setattr(mr.os, "readlink", readlink)
+
+
+def test_hidden_cwd_of_a_system_helper_does_not_disable_retirement(tmp_path, monkeypatch):
+    # Real user sessions always have systemd --user, (sd-pam) and ssh-agent (#5144).
+    root = make(tmp_path / "install", current=C[8], previous=C[7])
+    proc = tmp_path / "proc"
+    helper = proc / "7"
+    helper.mkdir(parents=True)
+    (helper / "cmdline").write_bytes(b"/usr/lib/systemd/systemd\0--user\0")
+    _hidden_cwd(monkeypatch, helper)
+    live = mr.live_generations(root, proc)
+    assert live == set()
+    assert mr.retire_generations(root, keep=2, live=live) == C[:7]
+
+
+def test_hidden_cwd_of_a_possible_smoothcast_process_stays_unknowable(tmp_path, monkeypatch):
+    root = make(tmp_path / "install", current=C[8], previous=C[7])
+    proc = tmp_path / "proc"
+    for name, line in (("8", b"python3\0worker.py\0"), ("9", b"/bin/smoothcast\0--daemon\0")):
+        entry = proc / name
+        entry.mkdir(parents=True)
+        (entry / "cmdline").write_bytes(line)
+        _hidden_cwd(monkeypatch, entry)
+        assert mr.live_generations(root, proc) is None
+        shutil.rmtree(entry)

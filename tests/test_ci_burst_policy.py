@@ -57,15 +57,13 @@ class BurstCiWorkflowTests(unittest.TestCase):
                 value, cancel = match.group(1), match.group(2)
                 self.assertIn("github.ref", value)
                 if filename == "package.yml":
-                    # #978/#981: the reusable Windows-only lane is keyed by the
-                    # exact SHA so every full-regression SHA keeps its own native
-                    # MSI + Wine build instead of being coalesced into another
-                    # push. The extra CI cost is intentional; standalone builds
-                    # stay one group per ref.
+                    # #978/#981/#5704: retain the exact SHA and give each
+                    # Windows-only run its own group so a pending MSI + Wine
+                    # build cannot be replaced by a duplicate request.
                     self.assertRegex(
                         value,
                         r"\$\{\{ inputs\.qualification && format\('qualify-\{0\}', github\.run_id\) \|\| "
-                        r"inputs\.windows_only && github\.sha \|\| "
+                        r"inputs\.windows_only && format\('windows-\{0\}-\{1\}', github\.sha, github\.run_id\) \|\| "
                         r"'standalone' \}\}$",
                     )
                 else:
@@ -74,7 +72,15 @@ class BurstCiWorkflowTests(unittest.TestCase):
                 seen.add(value)
                 # Only the cheap, risk-scoped portal check may drop a superseded run;
                 # full verification, scans and packaging always finish.
-                self.assertEqual(cancel, "true" if filename == "portal-security.yml" else "false")
+                if filename == "package.yml":
+                    # #5704: only a superseded standalone push may be cancelled.
+                    self.assertEqual(
+                        cancel,
+                        "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' "
+                        "&& !inputs.qualification "
+                        "&& !inputs.windows_only }}")
+                else:
+                    self.assertEqual(cancel, "true" if filename == "portal-security.yml" else "false")
 
     def test_portable_and_security_workflows_keep_their_branch_triggers(self):
         for filename in ("verify.yml", "codeql.yml"):
@@ -133,6 +139,33 @@ class BurstCiWorkflowTests(unittest.TestCase):
         self.assertNotIn("promote-release", source)
         self.assertNotIn("--match-head-commit", source)
         self.assertIn("contents: read", source.split("\njobs:", 1)[0])
+
+
+class PackageSupersessionTests(unittest.TestCase):
+    def test_standalone_push_cancels_but_qualification_and_windows_only_never_do(self):
+        text = workflow("package.yml")
+        match = re.search(r"(?m)^  cancel-in-progress: (.+)$", text)
+        self.assertIsNotNone(match)
+        expr = match.group(1)
+        # Evaluate the four-condition expression for each run kind.
+        def cancels(event_name, ref, qualification, windows_only):
+            self.assertEqual(
+                expr, "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' "
+                "&& !inputs.qualification "
+                "&& !inputs.windows_only }}")
+            return (event_name == "push" and ref == "refs/heads/develop"
+                    and not qualification and not windows_only)
+        self.assertTrue(cancels("push", "refs/heads/develop", False, False))
+        self.assertFalse(cancels("push", "refs/heads/develop", True, False))
+        self.assertFalse(cancels("push", "refs/heads/develop", False, True))
+        self.assertFalse(cancels("workflow_dispatch", "refs/heads/develop", False, False))
+        self.assertFalse(cancels("push", "refs/tags/v2.8.0", False, False))
+
+    def test_linux_and_macos_package_jobs_restore_the_pip_cache(self):
+        text = workflow("package.yml")
+        self.assertIn("path: ~/.cache/pip", text)
+        self.assertIn("path: ~/Library/Caches/pip", text)
+        self.assertIn("hashFiles('pyproject.toml')", text)
 
 
 if __name__ == "__main__":

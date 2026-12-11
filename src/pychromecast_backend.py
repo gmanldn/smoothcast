@@ -22,7 +22,7 @@ import errors
 import error_log
 from cast_contract import (
     CastError, COMMAND_TIMEOUT_MESSAGE, Device, NO_DEVICE_MESSAGE,
-    log_backend_failure, validate_manual_target,
+    log_backend_failure, stop_media, validate_manual_target,
 )
 from progress_model import ReceiverInfo
 
@@ -32,6 +32,11 @@ StatusListener = Callable[[ReceiverInfo], None]
 # MediaController.update_status() can implicitly LAUNCH its supporting app
 # when the receiver has no media namespace. Observation must never do that.
 _MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
+
+
+def _library_error() -> type[Exception]:
+    from pychromecast.error import PyChromecastError  # lazy: keeps the library off the import path
+    return PyChromecastError
 
 
 def _request_passive_media_status(receiver: Any) -> None:
@@ -383,6 +388,8 @@ class PyChromecastBackend:
             # Never hold the shared registry lock during that request.
             try:
                 _request_passive_media_status(cast)
+            except _library_error():
+                pass  # connecting or just closed (#5608): status is requested again on connect
             except Exception:  # noqa: BLE001 - the initial status request is optional
                 error_log.log("Initial Cast status request failed", exc_info=True, code="cast.backend_cleanup_failed")
             return identifier
@@ -563,7 +570,7 @@ class PyChromecastBackend:
                     # Never guess a toggle direction from an unknown state.
                     return _fail("cast.status_unavailable")
             elif action == "stop":
-                _media_call(media.stop, timeout=timeout)
+                stop_media(lambda: _media_call(media.stop, timeout=timeout), lambda: media.status)
             elif action == "seek" and len(args) > 1:
                 _media_call(media.seek, float(args[1]), timeout=timeout)
             elif action == "volume" and len(args) > 1:

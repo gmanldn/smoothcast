@@ -218,3 +218,25 @@ def test_concurrent_store_construction_preserves_normalised_lock_identity(tmp_pa
         live = list(executor.map(construct, range(8)))
     assert all(record._lock is live[0]._lock for record in live)
     assert store.Store(tmp_path / "other.json")._lock is not live[0]._lock
+
+
+def test_sqlite_corruption_classifier_prefers_primary_result_codes():
+    import sqlite3
+    from store import is_sqlite_corruption
+
+    for code in (1, 5, 6, 8, 10, 13, 14, 5 | (2 << 8), 11, 26, 11 | (2 << 8)):
+        exc = sqlite3.DatabaseError("database disk image is malformed")
+        exc.sqlite_errorcode = code
+        assert is_sqlite_corruption(exc) == (code & 0xff in (11, 26))
+
+
+def test_sqlite_corruption_classifier_legacy_messages_are_narrow():
+    import sqlite3
+    from store import is_sqlite_corruption
+
+    for message in ("database is locked", "database or disk is full", "no such module: fts5",
+                    "disk I/O error", "unknown", "database disk image is malformed",
+                    "file is not a database"):
+        assert is_sqlite_corruption(sqlite3.DatabaseError(message)) == (
+            message in ("database disk image is malformed", "file is not a database"))
+    assert not is_sqlite_corruption(OSError("file is not a database"))
