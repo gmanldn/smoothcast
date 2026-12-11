@@ -304,3 +304,30 @@ def test_restart_free_staged_candidate_does_not_raise_offline_restart_flag(monke
         status = pui.install_status({}, "/unused", playing=playing)
         assert status["available"] and status["state"] == "settlement_pending"
         assert status["restart_needed"] is False and status["tone"] == "info"
+
+
+def test_retained_failed_discovery_retries_earlier_without_overlap(monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    now = [0.0]
+    calls = []
+    def submit(*args):
+        future = Future()
+        calls.append(future)
+        return future
+    runtime = SimpleNamespace(scope=lambda **kw: None, submit=submit)
+    runner = SimpleNamespace(check=lambda: None)
+    def check(failed):
+        return pus.request_check(runner, {"state": "available", "discovery_failed": failed},
+                                 clock=lambda: now[0], runtime=runtime)
+    assert check(True) == "scheduled"
+    now[0] = 60
+    assert check(True) == "in_progress"
+    calls[0].set_result(None)
+    now[0] = 59
+    assert check(True) == "backoff"
+    now[0] = 60
+    assert check(False) == "backoff"
+    assert check(True) == "scheduled"
+    assert len(calls) == 2
