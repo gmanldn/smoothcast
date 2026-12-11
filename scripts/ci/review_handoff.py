@@ -136,10 +136,16 @@ def report_test_impact(number, source_head, body, *, root=None):
             print(f"{prefix}: INCOMPLETE (validator summary missing or inconsistent; retry next sweep)",
                   flush=True)
             return
+        incomplete = [line for line in output_lines if line.startswith("INCOMPLETE-TEST-AUDIT:")]
+        if incomplete:
+            print(f"{prefix}: INCOMPLETE (test-node audit; retry next sweep)", flush=True)
+            for line in incomplete:
+                print("  " + ascii(line[:300]), flush=True)
+            return
         remember()
         print(f"{prefix}: VALID (declaration only; evidence is self-reported)", flush=True)
         for line in output_lines:
-            if line.startswith("UNVERIFIED or nonpassing:"):
+            if line.startswith("UNVERIFIED or nonpassing:") or line.startswith("REVIEW-"):
                 print("  " + ascii(line[:300]), flush=True)
         return
 

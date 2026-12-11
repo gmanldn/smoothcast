@@ -16,6 +16,9 @@ import review_tripwires as review
     ("def test_a():\n assert x\n", "def test_a():\n assert True\n", {"tautological-assertion"}),
     ("def test_a():\n assert x == y\n", "def test_a():\n assert x == x\n", {"tautological-assertion"}),
     ("def test_a():\n assert x\n", "@pytest.mark.xfail\ndef test_a():\n assert x\n", {"test-disabled"}),
+    ("@pytest.mark.parametrize('kind', ['old'])\ndef test_a():\n assert x\n",
+     "@pytest.mark.parametrize('kind', ['new'])\ndef test_a():\n assert x\n",
+     {"test-parameterization-changed"}),
     ("def test_a():\n assert x\n", "def test_a():\n pytest.skip('later')\n assert x\n", {"test-disabled"}),
     ("class TestA:\n def test_a(self):\n  assert x\n", "@pytest.mark.skip\nclass TestA:\n def test_a(self):\n  assert x\n", {"test-disabled"}),
     ("def test_a():\n assert x\n", "def test_a():\n assert x\ndef test_a():\n assert x\n", {"test-scope-shadowed"}),
@@ -71,3 +74,22 @@ def test_real_git_audit_is_revision_bound_and_never_imports_candidate(tmp_path):
     assert strict.returncode == 1
     with pytest.raises(ValueError):
         review.audit(tmp_path, head, base)
+
+
+def test_static_node_inventory_finds_functions_and_test_class_methods(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    path = tmp_path / "tests/test_inventory.py"
+    path.parent.mkdir(parents=True)
+    path.write_text("def test_direct(): pass\nclass TestCast:\n def test_method(self): pass\n")
+    git("add", ".")
+    git("commit", "-qm", "inventory")
+    head = git("rev-parse", "HEAD")
+    nodes, params = review.test_inventory(tmp_path, head, ["tests/test_inventory.py"])
+    assert nodes == {"tests/test_inventory.py::test_direct",
+                     "tests/test_inventory.py::TestCast::test_method"}
+    assert params == {node: () for node in nodes}
