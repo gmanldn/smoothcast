@@ -171,3 +171,37 @@ def test_headless_bulk_queue_edits_preserve_order_and_revision_fence():
     assert room.submit_queue("remove", "remove_many", ["b", "d"],
                              expected_revision=room.queue_revision())
     assert [row["item"] for row in room.snapshot()["queue"]["items"]] == ["a", "c", "e"]
+
+
+def _churn(store, rounds):
+    for i in range(rounds):
+        assert store.submit(Command(ADD, f"a{i}", f"i{i}", "t")).ok
+        assert store.submit(Command(REMOVE, f"r{i}", f"i{i}")).ok
+
+
+def test_command_cost_does_not_grow_with_event_history(monkeypatch):
+    """A command folds only new events; it never replays the whole history (#5970)."""
+    import room_store
+    store = RoomStore()
+    _churn(store, 300)
+    calls = []
+    real = room_store.apply
+    monkeypatch.setattr(room_store, "apply", lambda q, e: calls.append(e.seq) or real(q, e))
+    assert store.submit(Command(ADD, "new", "keep", "t")).ok
+    assert store.snapshot().items == (("keep", "t"),) and store.snapshot().revision == 601
+    assert len(calls) <= 3, f"replayed {len(calls)} events"
+
+
+def test_incremental_queue_matches_full_replay_and_survives_event_list_replacement():
+    store = RoomStore()
+    _churn(store, 20)
+    store.submit(Command(ADD, "x", "x1", "tx"))
+    store.submit(Command(ADD, "y", "y1", "ty"))
+    store.submit(Command(MOVE, "m", "y1", index=0))
+    assert store.queue == replay(store.events) == [("y1", "ty"), ("x1", "tx")]
+    store.queue.append(("junk", "j"))  # a returned list is a copy, never the cache
+    assert store.queue == replay(store.events)
+    store.events = store.events[:-1]   # shortened/replaced history is rebuilt from scratch
+    assert store.queue == replay(store.events) == [("x1", "tx"), ("y1", "ty")]
+    store.events = store.events + [store.events[-1].__class__(len(store.events) + 1, CLEAR)]
+    assert store.queue == []
