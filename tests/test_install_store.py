@@ -643,6 +643,9 @@ def test_sustained_rollover_keeps_the_store_within_the_on_disk_budget(tmp_path, 
         lambda event_type, details: install_store.append_activity(event_type, details, path=target))
     monkeypatch.setattr(install_store, "_recorder", recorder)
 
+    # Keep the retention exercise representative without making thousands of
+    # SQLite writes in every platform's full regression lane.
+    monkeypatch.setattr(install_store, "ACTIVITY_LIMIT", 40)
     overfill = install_store.ACTIVITY_LIMIT + 200
     for i in range(overfill):
         assert install_store.record_event("cast_start", {"reason": "user", "duration_ms": i})
