@@ -85,9 +85,10 @@ def test_header_shows_runtime_notice_above_install_status(runtime, expect, can_s
     start = js.index('(function(){\n  const btn=document.getElementById("updateBtn")')
     block = js[start:js.index("\n})();", start) + len("\n})();")]
     payload = {"ok": True, "state": "current", "can_start": can_start,
-               "home": {"state": "current", "headline": "Up to date", "tone": "ok"},
+               "home": {"state": "current", "headline": "Up to date", "tone": "ok",
+                        "action": "check" if can_start else None},
                "install": {"available": True, "restart_needed": True, "tone": "info",
-                           "headline": "Staged update ready"} if runtime["stale"] else None,
+                           "headline": "Staged update ready"},
                "runtime": runtime}
     harness = """
 const assert=require("node:assert/strict");
@@ -104,16 +105,21 @@ BLOCK
   window.updateTick(); await new Promise(setImmediate);
   assert.equal(line.hidden,true);
   assert.equal(btn.hidden,false);
+  assert.equal(btn.disabled,!PAYLOAD.can_start);
+  assert.equal(btn.dataset.updateAction,PAYLOAD.can_start?"check":undefined);
   assert.ok(btn.title.includes(EXPECT));
   assert.ok(btn["aria-label"].includes(EXPECT));
   if(PAYLOAD.runtime.stale){
     assert.equal(btn.dataset.statusTone,"warn");
-    assert.equal(btn.dataset.statusDetail,"Restart needed");
+    assert.equal(btn.dataset.statusDetail,undefined);
     assert.ok(!btn.title.includes("Staged update ready"));
-    if(!PAYLOAD.can_start)assert.equal(btn.textContent,"Restart needed");
+    assert.doesNotMatch(btn.title,/up to date/i);
+    assert.equal(btn.textContent,"Restart needed");
   }else{
     assert.equal(btn.dataset.statusTone,"ok");
-    assert.equal(btn.dataset.statusDetail,"Up to date");
+    assert.equal(btn.textContent,"Up to date");
+    assert.equal(btn.dataset.statusDetail,undefined);
+    assert.doesNotMatch(btn.title,/Staged update ready|restart|reboot/i);
   }
 })().catch(e=>{console.error(e);process.exitCode=1});
 """.replace("PAYLOAD", json.dumps(payload)).replace("EXPECT", json.dumps(expect)).replace("BLOCK", block)
