@@ -43,11 +43,11 @@ MAX_LOAD_PER_CPU = 3.0  # #5535: 1.5 stood the queue down whenever a few agents 
 # lasting PRESSURE_CLEAR_GRACE does, which is what keeps the cap reachable on a host whose load
 # oscillates across the threshold. The temp-disk gate is never bypassed: publishing needs the
 # space, and a full disk is a durability problem rather than a transient busy host.
-PRESSURE_STARVATION_CAP = 600.0
+PRESSURE_STARVATION_CAP = 120.0  # #5535: ten minutes held every ticket behind a busy host
 # CPU load alone opens much sooner. On the coordinator host the load sat above the gate
 # for hours, so the gate protected nothing and every re-arm (each service restart for a
 # helper change) stopped the queue for the full cap: #5538 waited 9.5 minutes with its
-# required check already green (#5551). Low memory keeps the long cap.
+# required check already green (#5551). Low memory keeps the longer cap above.
 CPU_STARVATION_CAP = 60.0
 PRESSURE_CLEAR_GRACE = 60.0
 _pressure_since: list = [None]  # monotonic time the CPU/memory gate first stood down, or None
