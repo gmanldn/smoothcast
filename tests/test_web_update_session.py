@@ -41,7 +41,7 @@ BLOCK
 async function tick(){now+=5000;window.updateTick();await new Promise(setImmediate)}
 (async()=>{
   await tick();
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   // An old status body must not trigger even an identity check on a stale page.
   let pending=deferred();getPending=pending;await tick();
   const before=identity.length;stalePage=true;
@@ -57,7 +57,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   csrf="room-c";await tick();
   pending.reject(Error("old session error"));await click;
   assert.equal(errors.length,0);
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(btn.disabled,false);
   assert.equal(sent.length,1);
   // A successful old apply may ask for confirmation or claim a restart.
@@ -69,7 +69,7 @@ async function tick(){now+=5000;window.updateTick();await new Promise(setImmedia
   assert.equal(confirmations,0);
   assert.equal(rollovers,0);
   assert.equal(sent.length,2);
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   // Logout during an outstanding request must not schedule a replacement POST
   // or an old-session error/status refresh.
   pending=deferred();postPending=pending;click=btn.click();

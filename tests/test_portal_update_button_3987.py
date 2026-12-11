@@ -241,7 +241,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
 (async()=>{
   // idle: small and quiet
   await tick({state:"current"});
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(btn.dataset.updateReady,undefined);
   // ready, nothing casting: orange, no click needed, no splash yet
   await tick({state:"deferred",needs_restart:true,casting:false,home:{state:"deferred",headline:"Update prepared",action:"check"}});
@@ -649,7 +649,7 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
 (async()=>{
   // Up to date and idle: the control invites a check and is clickable.
   await tick({state:"current"});
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(btn.disabled,false);
   // The click is acknowledged before the request (and its refresh) can answer.
   applied={ok:true};
@@ -661,12 +661,13 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
   // The settled result stays visible instead of snapping back to the idle label.
   assert.equal(btn.textContent,"Checking updates…");
   assert.equal(btn.disabled,true);
-  assert.equal(btn.dataset.statusDetail,"Checking…");
+  assert.equal(btn.dataset.statusDetail,undefined);
+  assert.doesNotMatch(btn.title,/up to date|restart|reboot/i);
   // Only once the bounded window ends does the control return to its idle label.
   await tick({state:"current"});
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(btn.disabled,false);
-  assert.equal(btn.dataset.statusDetail,"Up to date");
+  assert.equal(btn.dataset.statusDetail,undefined);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     result = subprocess.run(["node", "-"], input=prefix + _block() + script,
@@ -730,7 +731,7 @@ def test_joined_room_stays_visible_across_automatic_restart_observation():
   payload={...base,state:"current"};
   back();await new Promise(setImmediate);
   assert.deepEqual(events,["drafts"]);
-  assert.equal(btn.textContent,"Check for updates");
+  assert.equal(btn.textContent,"Up to date");
   assert.equal(dashboard.hidden,false);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
