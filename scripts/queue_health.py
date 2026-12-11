@@ -125,15 +125,15 @@ def report(fetch, now: datetime | None = None) -> list[str]:
             raise ValueError("unexpected response")
         now = now or datetime.now(timezone.utc)
         health = summarize(rows, now)
-        recovery, conflicts = _recovery_snapshot(fetch, now)
+        recovery, conflicts, blocked = _recovery_snapshot(fetch, now)
         return (lines(health, coordinator_reason() if health.count else None)
-                + conflicts + recovery)
+                + conflicts + recovery + blocked + latency_lines(fetch, now))
     except Exception as exc:  # noqa: BLE001 - diagnostics must never break fleet/board
         return [f"integration queue: unavailable ({type(exc).__name__})"]
 
 
 def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10
-                       ) -> tuple[list[str], list[str]]:
+                       ) -> tuple[list[str], list[str], list[str]]:
     """One bounded open-PR read for both the inventory and exact-head conflict lines."""
     try:
         path = path or _memo_path()
@@ -148,7 +148,7 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
         for page in range(1, max_pages + 1):
             rows = fetch(f"repos/gmanldn/smoothcast/pulls?state=open&base=develop&per_page=100&page={page}")
             if not isinstance(rows, list):
-                return ["PR recovery inventory: unavailable"], []
+                return ["PR recovery inventory: unavailable"], [], []
             for row in rows:
                 if not isinstance(row, dict):
                     continue
@@ -205,14 +205,68 @@ def _recovery_snapshot(fetch, now: datetime, path: Path | None = None, *, max_pa
             if len(rows) < 100:
                 break
         else:
-            return ["PR recovery inventory: incomplete (pagination bound)"], []
+            return ["PR recovery inventory: incomplete (pagination bound)"], [], []
         out = [f"PR recovery inventory: {len(found)} open ticket PRs (oldest first)"]
         for age, n, sha, reason in sorted(found, key=lambda item: (-(item[0] if item[0] is not None else -1), item[1])):
             age_text = f"{age} min" if age is not None else "age unknown"
             out.append(f"  #{n} {sha[:12]} {age_text}: {reason}")
-        return out, _format_conflicts(now, memo, current_conflicts)
+        return out, _format_conflicts(now, memo, current_conflicts), blocked_age_lines(found)
     except Exception as exc:  # diagnostics must not interrupt dispatch
         return [f"PR recovery inventory: unavailable ({type(exc).__name__})"], []
+
+
+def blocked_age_lines(found: list[tuple]) -> list[str]:
+    """Open-PR wait since creation, grouped by blocking reason (not merge latency)."""
+    groups: dict[str, list[int]] = {}
+    for age, _n, _sha, reason in found:
+        if age is not None:
+            groups.setdefault(re.sub(r"^[A-Z]+: ", "", reason), []).append(age)
+    if not groups:
+        return []
+    out = ["blocked age by reason (open PRs, since creation):"]
+    for reason, ages in sorted(groups.items(), key=lambda kv: (-max(kv[1]), kv[0])):
+        out.append(f"  {len(ages)} x {reason}: max {max(ages)} min")
+    return out
+
+
+def _percentile(sorted_values: list[float], pct: float) -> float:
+    """Nearest-rank percentile of a non-empty ascending list."""
+    rank = max(1, -(-len(sorted_values) * pct // 100))
+    return sorted_values[int(rank) - 1]
+
+
+def latency_lines(fetch, now: datetime, *, window: int = 100) -> list[str]:
+    """p50/p95/max create-to-merge latency of the last ``window`` closed develop PRs (one REST page).
+
+    Qualification age is a different clock and is deliberately not mixed in.
+    """
+    try:
+        rows = fetch(f"repos/gmanldn/smoothcast/pulls?state=closed&base=develop"
+                     f"&sort=updated&direction=desc&per_page={min(window, 100)}")
+        if not isinstance(rows, list):
+            return ["integration latency: unavailable"]
+        mins = []
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("merged_at"):
+                continue
+            labels = row.get("labels")
+            if not isinstance(labels, list) or LABEL not in {
+                    label.get("name") for label in labels if isinstance(label, dict)}:
+                continue
+            try:
+                made = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+                done = datetime.fromisoformat(str(row["merged_at"]).replace("Z", "+00:00"))
+            except (KeyError, ValueError):
+                continue
+            mins.append(max(0.0, (done - made).total_seconds() / 60))
+        if not mins:
+            return ["integration latency: no recent integrated PRs"]
+        mins.sort()
+        return [f"integration latency (create to merge, last {len(mins)} integrated of {len(rows)} closed PRs): "
+                f"p50 {_percentile(mins, 50):.0f} min, p95 {_percentile(mins, 95):.0f} min, "
+                f"max {mins[-1]:.0f} min"]
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never break fleet/board
+        return [f"integration latency: unavailable ({type(exc).__name__})"]
 
 
 def recovery_lines(fetch, now: datetime, path: Path | None = None, *, max_pages: int = 10) -> list[str]:
