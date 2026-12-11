@@ -2836,3 +2836,16 @@ def test_room_rename_requires_persistence_confirmation(rig, monkeypatch):
     status, body, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
                                  cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
     assert status == 200 and decode(body)["room"]["name"] == "Widget"
+
+
+def test_room_rename_refuses_concurrent_save_without_dispatch(rig):
+    status, data, cookie = login(rig, name="Owner")
+    assert status == 200
+    rig.server._room_rename_lock.acquire()
+    try:
+        before = list(rig.calls)
+        status, _, _ = rig.request("POST", "/api/room/rename", {"name": "Widget"},
+                                   cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == 409 and rig.calls == before
+    finally:
+        rig.server._room_rename_lock.release()
