@@ -95,7 +95,9 @@ class ReceiverStatusMixin:
                 return  # superseded: the user stopped, switched or the receiver went away
             if event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
-                following = receiver_watch.next_item(event.item, items, self.settings())
+                following = receiver_watch.next_item(
+                    event.item, items, self.settings(),
+                    successor=self.room.successors.after(event.item, items))
                 if following:
                     self._play(port, following)
                     port = None  # the next item owns the stream now: nothing to retire

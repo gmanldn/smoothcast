@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
 import pathlib
+import queue_successor
 import recency_map
 
 from cast_ab_repeat_ui import AbRepeatUiMixin
@@ -700,6 +701,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             item, self.queue, repeat_current=playback.loop,
             auto_next=bool(self.cfg.get("autonext")),
             repeat_all=playback.loop_all,
+            successor=queue_successor.removed_successor(self, item),
         )
         if following.next_path is not None:
             next_path = following.next_path
