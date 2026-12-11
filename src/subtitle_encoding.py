@@ -84,10 +84,26 @@ def _read_regular(source: Path, limit: int) -> bytes:
         return handle.read(limit)
 
 
+_PREVIEW_BYTES = 64 * 1024
+
+
+def _whole_characters(raw: bytes) -> bytes:
+    """Drop a UTF-8 character cut by the preview read limit (it would read as cp1252)."""
+    if len(raw) < _PREVIEW_BYTES or raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in raw[:256]:
+        return raw  # short, or UTF-16 (whole code units are read already)
+    for cut in range(4):
+        try:
+            raw[:len(raw) - cut].decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        return raw[:len(raw) - cut]
+    return raw  # not UTF-8 (cp1252/UTF-16): leave it to decode_srt
+
+
 def cue_preview(source: Path) -> str:
     """Return a short plain-text sample from the first supported cue."""
     try:
-        raw = _read_regular(source, 64 * 1024)
+        raw = _whole_characters(_read_regular(source, _PREVIEW_BYTES))
         if source.suffix.lower() == ".srt":
             raw, _ = decode_srt(raw)
         text = raw.decode("utf-8-sig")
