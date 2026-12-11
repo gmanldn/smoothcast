@@ -35,6 +35,17 @@ class Renditions:
                     self._service = self._factory()
             return self._service
 
+    def offer(self, path, key):
+        """Verified identity of rendition *key* for the shared file at *path*, or ``None``.
+
+        For the mesh entry route (#5065): never starts the service or any work.
+        """
+        service = self.get()
+        try:
+            return None if service is None else service.offer(path, _generation(path), key)
+        except (OSError, ValueError, portal_media.MediaError):
+            return None
+
     def close(self):
         with self._lock:
             self._closed = True

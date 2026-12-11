@@ -379,7 +379,7 @@ class RenditionCache:
                     self._finish_close()
 
     def verified_rendition(self, source, generation, digest, kind, *, route=None,
-                           cancelled=lambda: False):
+                           cancelled=lambda: False, compute=True):
         """Reuse identity of one currently verified rendition, or ``None`` (#5065).
 
         The exact full-content SHA-256 of the prepared output is computed once,
@@ -397,6 +397,8 @@ class RenditionCache:
                 return None
             self._entries.move_to_end(key)
             known = entry.sha256
+        if known is None and not compute:
+            return None  # a request thread never hashes: the caller computes it elsewhere
         if known is None:
             known = _verified_sha256(entry.path, size=entry.size,
                                      generation=entry.generation, cancelled=cancelled)

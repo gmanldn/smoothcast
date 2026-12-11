@@ -336,6 +336,7 @@ py-modules = [
     "mesh_policy",
     "mesh_ports",
     "mesh_prepared_art",
+    "mesh_rendition_reuse",
     "mesh_roles",
     "mesh_rpc",
     "mesh_rpc_timing",
