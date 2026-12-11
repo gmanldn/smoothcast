@@ -315,14 +315,15 @@ class HttpRpc:
         try:
             if urgent and self._loop.call_soon_urgent(deliver):
                 return
-            # Preserve the result if the urgent queue is full. Its admission
-            # remains charged until this ordinary callback retires.
-            if self._loop.call_soon_threadsafe(deliver) is not False:
-                return
-            # A charged completion already occupies one of the single
-            # transport's 12 client/probe slots. The independent 16-slot
-            # overflow lane can retain all such results under timer pressure.
+            # Charged receipts already occupy one of this transport's 12
+            # client/probe slots. Prefer the independent 16-slot completion
+            # lane even when ordinary timers can still accept work: a receipt
+            # must not queue behind thousands of unrelated due timers.
             if retire is not None and self._loop.call_soon_completion(deliver):
+                return
+            # Preserve the ordinary fallback for a refused completion slot
+            # and uncharged notices; do not spend reserved slots on notices.
+            if self._loop.call_soon_threadsafe(deliver) is not False:
                 return
             # Closed generation or unadmitted overload reply. Never call
             # mesh state from a network worker, or report retryable busy
