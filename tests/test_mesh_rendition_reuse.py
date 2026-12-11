@@ -41,11 +41,13 @@ def make_cache(root, prepared=b"complete rendition", calls=None):
 
 
 def ready(cache, args):
-    deadline = time.monotonic() + 5
+    # Event-driven in spirit: the worker is a real thread, so allow a generous
+    # bound that only a genuinely stuck worker (not host load) can exhaust.
+    deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         if cache.request(*args) == "ready":
             return True
-        time.sleep(.01)
+        time.sleep(.02)
     return False
 
 

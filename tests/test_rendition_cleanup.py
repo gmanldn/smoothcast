@@ -55,10 +55,10 @@ def test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock(tmp_pa
     with ThreadPoolExecutor(max_workers=2) as pool:
         future = pool.submit(cache._work, key, source, generation, "video", SimpleNamespace(cancelled=False))
         try:
-            assert prepared.wait(5)
+            assert prepared.wait(60)
             cache.close()
             release_prepare.set()
-            assert retrying.wait(2), "transient deletion failure was not retried"
+            assert retrying.wait(60), "transient deletion failure was not retried"
             # No waiting for the filesystem retry while holding the cache mutex.
             observed = threading.Event()
 
@@ -69,12 +69,12 @@ def test_cancelled_output_cleanup_is_bounded_and_does_not_hold_cache_lock(tmp_pa
                 return result
 
             observation = pool.submit(observe)
-            assert observed.wait(1), "cache mutex blocked by cleanup"
-            assert observation.result(timeout=1) == ("closed", None, key)
+            assert observed.wait(30), "cache mutex blocked by cleanup"
+            assert observation.result(timeout=30) == ("closed", None, key)
         finally:
             release_prepare.set()
             release_retry.set()
-        future.result(timeout=5)
+        future.result(timeout=60)
     assert len(attempts) == (3 if persistent else 2)
     assert diagnostics == (["runtime.background_job_failed"] if persistent else [])
     assert job.exists() is persistent

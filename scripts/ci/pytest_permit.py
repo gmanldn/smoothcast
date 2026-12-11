@@ -59,8 +59,9 @@ DEFAULT_GATE_LOAD = 12.0
 DEFAULT_GATE_MEM_MIB = 1024
 DEFAULT_DAEMON_WEIGHT = 1
 # Test sources that start a real daemon, browser or e2e fixture cost far more than unit tests.
+# A source may also declare itself heavy with a ``# pytest-lane: heavy`` comment line.
 _DAEMON_SOURCE = re.compile(r"sc_core_daemon|daemon_isolation|headless_e2e|mark\.(e2e|major_browser)"
-                            r"|playwright")
+                            r"|playwright|^# pytest-lane: heavy$", re.MULTILINE)
 _STATE: dict = {}
 _TEST_FILE_ARG = re.compile(r"^[^\s:]+\.py(::\S+)?$")
 
