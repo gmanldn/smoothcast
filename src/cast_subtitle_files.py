@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import re
 
+import cue_search
 import streamer
 import subtitle_delay
 import subtitle_encoding
@@ -85,7 +86,7 @@ class SubtitleFileController:
         cached = self._caption_cue_cache
         if cached is None:
             return []
-        hits = subtitle_encoding.search_cues(cached[1], query)
+        hits = cue_search.search_cues(cached[1], query)
         if hits:
             self.w.subs_detail.set_text(
                 f"{self.w._subs_status_text()}\nFound at {fmt_time(hits[0][0])}: {hits[0][1]}")

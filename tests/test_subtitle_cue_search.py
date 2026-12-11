@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import cue_search
 import subtitle_encoding as se
 from cast_subtitle_files import SubtitleFileController
 
@@ -22,23 +23,23 @@ def cues():
 
 
 def test_search_matches_all_words_in_time_order_ignoring_case_and_punctuation():
-    hits = se.search_cues(cues(), "WORLD hello")
+    hits = cue_search.search_cues(cues(), "WORLD hello")
     assert [h[0] for h in hits] == [1.0, 120.0]
 
 
 def test_search_folds_accents_and_non_latin():
-    assert se.search_cues(cues(), "cafe")[0][0] == 65.5
-    assert se.search_cues(cues(), "こんにちは")[0][0] == 65.5
+    assert cue_search.search_cues(cues(), "cafe")[0][0] == 65.5
+    assert cue_search.search_cues(cues(), "こんにちは")[0][0] == 65.5
 
 
 def test_search_bounds_query_limit_and_bad_input():
     c = cues()
-    assert se.search_cues(c, "x" * 101) == []
-    assert se.search_cues(c, "!!!") == []
-    assert se.search_cues(c, None) == []
-    assert len(se.search_cues(c, "hello", limit=1)) == 1
-    assert se.search_cues(c, "hello", limit=True) == []
-    assert se.search_cues(se.TimedCues(), "hello") == []
+    assert cue_search.search_cues(c, "x" * 101) == []
+    assert cue_search.search_cues(c, "!!!") == []
+    assert cue_search.search_cues(c, None) == []
+    assert len(cue_search.search_cues(c, "hello", limit=1)) == 1
+    assert cue_search.search_cues(c, "hello", limit=True) == []
+    assert cue_search.search_cues(se.TimedCues(), "hello") == []
 
 
 def test_controller_searches_cache_only_and_reports_first_hit():

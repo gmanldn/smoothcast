@@ -139,6 +139,7 @@ py-modules = [
     "core_liveness",
     "core_process",
     "crossfade_plan",
+    "cue_search",
     "daemon_launch",
     "daemon_service",
     "daemon_spawn",
