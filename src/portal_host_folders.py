@@ -188,7 +188,7 @@ def state(cfg: dict) -> dict:
     }
 
 
-_repoint = _Repoint()
+_repoint = _Repoint(report_indexer)
 
 
 def _save_library(w, folders) -> None:
