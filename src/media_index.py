@@ -9,7 +9,7 @@ No GTK, no threads and no process is started here except in ``run_probe``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import math
 import os
@@ -197,14 +197,8 @@ def run_probe(path: str | os.PathLike[str], *, cancel: threading.Event | None = 
 
 
 def _supplement_facts(primary: dict, secondary: dict) -> dict:
-    """Fill absent allowlisted facts, never replace evidence or guess track identity."""
-    combined = {**secondary, **primary}
-    tags = {**secondary.get("tags", {}), **primary.get("tags", {})}
-    if tags:
-        combined["tags"] = tags
-    # Streams are kept as a complete observation. In particular, rows without
-    # explicit indexes cannot safely be matched by order, codec or language.
-    return combined
+    """Fill absent fields using validated content-keyed evidence."""
+    return media_probe_facts.merge(primary, secondary)
 
 
 class MediaIndexStore:
@@ -238,6 +232,9 @@ class MediaIndexStore:
             try:
                 import cache_privacy
                 cache_privacy.ensure_private_directory(self.root)
+                previous = self.get(key)
+                if previous is not None:
+                    summary = replace(summary, facts=_supplement_facts(summary.facts, previous.facts))
                 store.replace_bytes(target, json.dumps(summary.to_json()).encode("utf-8"),
                                     durable=False)
                 self._evict()
