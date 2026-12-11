@@ -86,7 +86,12 @@ def test_legacy_promotion_requires_query_title_and_year(tmp_path):
     assert promoted is not None
     assert promoted["identity_id"] == "apple:movie:700"
     assert promoted["title"] == "The Quiet Orchard"
-    assert promoted["metadata_revision"] == 1
+    with sqlite3.connect(path) as db:
+        revision = db.execute(
+            "SELECT metadata_revision FROM external_metadata_v2 WHERE identity_id=?",
+            ("apple:movie:700",),
+        ).fetchone()
+    assert revision == (1,)
     assert cache.get(wrong_title) is None
 
 
