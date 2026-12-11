@@ -222,10 +222,10 @@ def test_guest_upload_real_browser_smoke(guest_room, monkeypatch, tmp_path):
 
             page.locator('nav a[href="#homePanel"]').first.click()  # Cast now lives on Home
             expect(page.locator("#uploadCastNow")).to_be_visible()
-            page.on("dialog", lambda dialog: dialog.accept())
             with page.expect_file_chooser() as chooser:
                 page.locator("#uploadCastNow").click()
             chooser.value.set_files(str(video))
+            page.locator("#castConfirmYes").click()  # asked in the page, not a native popup (#5510)
             expect(page.locator("#transferDelivery")).to_have_text(
                 "Play requested — waiting for the TV or speaker", timeout=20000)
             expect(page.locator("#videoFile")).to_have_value("")
@@ -648,9 +648,13 @@ def test_cast_confirm_journey_no_target_and_declined(guest_room, tmp_path):
             page.locator("#videoFile").set_input_files(str(video))
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
+            # The question is asked in the page (#5510): a browser that hides native popups still asks.
+            expect(page.locator("#castConfirmHeading")).to_have_text("Cast to Test TV?")
+            expect(page.locator("#castConfirmDetail")).to_contain_text("This replaces what is playing now.")
+            page.locator("#castConfirmNo").click()
             expect(page.locator("#uploadStatus")).to_contain_text(
                 "Not sent. Choose Upload and add to keep it in Up Next.")
-            assert len(dialogs) == 1 and "Test TV" in dialogs[0] and "replaces current playback" in dialogs[0]
+            assert dialogs == []
             assert deliveries == []
             expect(page.locator("#uploadQueue")).to_be_checked()
         finally:
@@ -696,6 +700,7 @@ def test_cast_target_changes_after_confirm_requires_reconfirmation(guest_room, t
             page.locator("#videoFile").set_input_files(str(video))
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
+            page.locator("#castConfirmYes").click()
             expect(page.locator("#uploadStatus")).to_contain_text(
                 "Casting target changed. Confirm the current receiver again.")
             expect(page.locator("#uploadStatus")).to_contain_text("Your files are still selected")
@@ -746,6 +751,7 @@ def test_busy_receiver_at_completion_shows_guidance_without_false_success(guest_
             page.locator("#videoFile").set_input_files(str(video))
             page.locator("#uploadQueue").uncheck()
             page.locator("#uploadButton").click()
+            page.locator("#castConfirmYes").click()
             expect(page.locator("#uploadStatus")).to_contain_text("receiver is busy", timeout=20000)
             assert "Added to Up Next" not in page.locator("#transferDelivery").inner_text()
             assert deliveries == []

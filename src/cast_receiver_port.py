@@ -38,6 +38,9 @@ ATTACH_RETRY = 30.0  # back-off after a failed passive attach for external obser
 
 class CastReceiverPort:
     EXTERNAL_READ_IS_CACHED = True  # castctl.info on the pychromecast backend reads its push cache
+    # Every LOAD is a streamer transcode, and the streamer follows an upload that is still
+    # arriving, so a guest's film can start before its last byte lands (#5510).
+    GROWING_INPUTS = True
 
     def __init__(self, address: str, *, cfg: dict | None = None,
                  backend_factory: Callable[[Callable], Any] | None = None,

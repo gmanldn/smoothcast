@@ -434,6 +434,10 @@ current room using its current access settings.
   MP4) cannot be probed or cast until they are complete, so they are cast from
   the finished file. If an early cast cannot start, the completed file is cast
   instead; no upload is lost.
+- The headless daemon starts early in the same way on Cast receivers (#5510).
+  A DLNA receiver waits for the finished file. If the receiver refuses the early
+  start, the daemon casts the finished upload once, to the receiver the guest
+  confirmed; a cast someone else replaced is never restarted.
 - The Shared room card shows up to four active participant names and what
   connected clients are doing: each upload's
   name, progress, transfer rate, phase (receiving, casting while receiving, or
