@@ -100,7 +100,7 @@ _PANEL = r"""
 <div id="netLegend" aria-hidden="true"><span><i class="k-self"></i>This computer</span><span><i></i>In the mesh</span><span><i class="k-out"></i>Found, not joined</span><span><i class="k-recv"></i>TV, speaker or screen</span><span><i class="k-people"></i>People here</span></div></section>
 <div class="net-two">
 <section class="net-card" aria-labelledby="netMachinesHeading"><div class="net-head"><h3 id="netMachinesHeading">Machines on your network</h3><span id="netMachineCount" class="net-live"></span></div>
-<p class="field-hint">SmoothCast computers found on this Wi-Fi appear here even before they join the mesh, with the TVs, speakers and screens this room can see.</p>
+<p class="field-hint">SmoothCast computers found on your network appear here even before they join the mesh. Joined computers show a target count; select one below to inspect its reported targets.</p>
 <ul id="netMachines" aria-label="Machines on your network"><li><span class="nm-d idle" aria-hidden="true"></span><span class="nm-n">Looking…</span></li></ul>
 <section class="net-inspector" aria-labelledby="netInspectorHeading"><div><h4 id="netInspectorHeading">Inspect a mesh computer</h4>
 <div class="net-inspector-controls"><div><label for="netNodeSearch">Search mesh computers</label><input id="netNodeSearch" type="search" maxlength="120" autocomplete="off" placeholder="Name, role, platform or capability" aria-describedby="netNodeSearchHint"></div>
@@ -380,13 +380,13 @@ _PANEL = r"""
     const rows=[],link=net&&net.link;
     rows.push(machineRow("",m.roomName,"This computer",m.casting?"Casting":"Online",
       [m.mine&&m.mine.headline,link&&link.interface?(link.kind==="wifi"?"Wi-Fi":link.kind==="wired"?"Wired":"Network")+" "+link.interface:"",link&&link.address].filter(Boolean).join(" · ")));
+    // Keep per-target detail in the inspector; summarize one row per computer.
     for(const n of m.others){
       if(n.joined)rows.push(machineRow("",n.name,n.role==="Primary"?"Mesh · coordinating":"In the mesh",n.link&&n.link.text?n.link.text:"Online",
-        [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · ")));
+        [n.headline,n.platform,(n.capabilities||[]).slice(0,4).join(", "),Array.isArray(n.targets)&&n.targets.length?plural(n.targets.length,"reported target"):""].filter(Boolean).join(" · ")));
       else rows.push(machineRow("out",n.name,"Found · not joined",n.compatible?"Can join":"Needs an update",
         [n.version?"v"+n.version:"",n.compatible?"Compatible with this room":"Its version cannot join this mesh yet",(n.capabilities||[]).slice(0,4).join(", ")].filter(Boolean).join(" · "),
         /^http:\/\/[0-9.]+:\d+\/$/.test(n.url||"")?{text:"Open its room",href:n.url}:null));
-      for(const t of n.targets||[])rows.push(machineRow(t.state==="ready"||t.state==="busy"?"":"idle",t.name,t.kind||"Receiver",t.state||"Seen","Reached through "+n.name));
     }
     for(const r of m.receivers)rows.push(machineRow(r.playing||r.selected?"":"idle",r.name,r.kind||"Receiver",r.playing?"Playing":r.selected?"Selected":r.state||"Seen",
       r.playing?short(r.playing,80):r.selected?"This room's selected TV or speaker":""));
