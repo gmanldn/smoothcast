@@ -417,3 +417,22 @@ def test_move_file_keeps_the_source_when_the_rename_fails(tmp_path, monkeypatch)
     monkeypatch.undo()
     assert store.move_file(src, dst_dir / "media.mp4").read_bytes() == b"x"
     assert not src.exists()
+
+
+def test_unpublished_output_removal_outlasts_a_slow_sharing_violation(tmp_path, monkeypatch):
+    import portal_local_rendition_cache as module
+    directory = tmp_path / "job"
+    directory.mkdir()
+    (directory / "media.mp4").write_bytes(b"x")
+    real, attempts = module.shutil.rmtree, []
+
+    def busy_four_times(path, *a, **kw):
+        attempts.append(path)
+        if len(attempts) <= 4:
+            raise PermissionError(32, "sharing violation")
+        real(path, *a, **kw)
+
+    monkeypatch.setattr(module.shutil, "rmtree", busy_four_times)
+    monkeypatch.setattr(module.time, "sleep", lambda s: None)
+    module._discard_unpublished(directory)
+    assert not directory.exists() and len(attempts) == 5
