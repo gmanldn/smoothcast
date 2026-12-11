@@ -9,6 +9,7 @@ playback thread. A missing meter is a normal answer, never a delay.
 from __future__ import annotations
 
 import time
+import math
 
 FLOOR_DB = -60.0
 PEAK_HOLD_S = 1.5   # how long the peak tick lingers before it decays to the level
@@ -46,6 +47,7 @@ class Meter:
         self._peak_at = 0.0
         self._clip_at: float | None = None
         self._updated: float | None = None
+        self._dynamics: dict | None = None
 
     def update(self, sample: object, now: float | None = None) -> bool:
         """Fold one analysed window in; False when there is nothing usable."""
@@ -56,6 +58,18 @@ class Meter:
         right = _clamp(getattr(sample, "out_r", self._floor), self._floor)
         peak = _clamp(getattr(sample, "out_peak", max(left, right)), self._floor)
         self._l, self._r = left, right
+        # These are aligned analysed windows, not an isolated compressor tap.
+        raw = tuple(getattr(sample, name, None) for name in
+                    ("in_l", "in_r", "in_rms", "out_rms", "out_l", "out_r"))
+        self._dynamics = None
+        if all(type(value) in (int, float) and math.isfinite(value) for value in raw):
+            in_l, in_r, in_rms, out_rms, out_l, out_r = (
+                _clamp(value, self._floor) for value in raw)
+            # Near the analysis floor the ratio is not identifiable.
+            if in_rms > self._floor and out_rms > self._floor:
+                self._dynamics = {"in_l": round(in_l, 1), "in_r": round(in_r, 1),
+                                  "out_l": round(out_l, 1), "out_r": round(out_r, 1),
+                                  "net_gain_db": round(out_rms - in_rms, 1)}
         peak_l, peak_r = max(peak, left), max(peak, right)
         # A real hold: a quieter window keeps the tick until PEAK_HOLD_S passes;
         # only a louder one (or an expired hold) moves it and restarts the hold.
@@ -63,7 +77,7 @@ class Meter:
                 or max(peak_l, peak_r) >= max(self._peak_l, self._peak_r)):
             self._peak_l, self._peak_r = peak_l, peak_r
             self._peak_at = moment
-        if max(self._peak_l, self._peak_r) >= CLIP_DB:
+        if max(peak_l, peak_r) >= CLIP_DB:
             self._clip_at = moment
         self._updated = moment
         return True
@@ -98,6 +112,7 @@ class Meter:
             "peak_r": round(self._peak_r if holding else self._r, 1),
             "clip": self._clip_at is not None and moment - self._clip_at <= CLIP_HOLD_S,
             "floor": round(self._floor, 1),
+            **({"dynamics": dict(self._dynamics)} if self._dynamics is not None else {}),
         }
 
 
@@ -123,6 +138,7 @@ class Sampler:
         if key == self._key and self.monitor is not None:
             return True
         self.stop()
+        self.meter.reset()  # a prior source/chain/track must never appear live
         if self._factory is None:
             from audio_monitor import AudioMonitor
             self._factory = AudioMonitor
