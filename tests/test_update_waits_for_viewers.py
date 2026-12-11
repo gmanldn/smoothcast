@@ -342,10 +342,13 @@ def test_unreadable_screen_evidence_is_treated_as_watching(activity, screens):
 
 
 def test_a_tracker_that_cannot_answer_is_treated_as_watching(monkeypatch):
-    monkeypatch.setattr(media_activity, "shared", SimpleNamespace(busy=lambda: None))
-    assert portal_update_runner.room_viewers_active(SimpleNamespace()) is True
-    monkeypatch.setattr(media_activity, "shared", SimpleNamespace(busy=lambda: 1 / 0))
-    assert portal_update_runner.room_viewers_active(SimpleNamespace()) is True
+    real_tracker = media_activity.shared
+    with monkeypatch.context() as patch:
+        patch.setattr(media_activity, "shared", SimpleNamespace(busy=lambda: None))
+        assert portal_update_runner.room_viewers_active(SimpleNamespace()) is True
+        patch.setattr(media_activity, "shared", SimpleNamespace(busy=lambda: 1 / 0))
+        assert portal_update_runner.room_viewers_active(SimpleNamespace()) is True
+    assert media_activity.shared is real_tracker
 
 
 def test_a_room_with_no_screens_and_no_streams_is_idle(activity):
