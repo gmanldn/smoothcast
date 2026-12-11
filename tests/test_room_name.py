@@ -110,6 +110,7 @@ def test_live_room_label_updates_join_title_without_rebuilding(monkeypatch):
     helper = page[page.index("function renderRoomIdentity("):page.index("function renderRoom(room){")]
     harness = r"""
 const assert=require("node:assert/strict");
+const window={};
 let writes=0;
 const node={value:"Join the house",get textContent(){return this.value},set textContent(v){writes++;this.value=v}};
 const $=id=>id==="joinTitle"?node:null;
