@@ -10,11 +10,10 @@ bind is only a bind; ``server_name`` is the literal bound address.
 """
 from __future__ import annotations
 
-import functools
 import http.server
 import socket
 import socketserver
-import threading
+import task_runtime
 
 
 class _NoLookupBind:
@@ -32,6 +31,9 @@ class _NoLookupBind:
 # idle daemon (#5609), so the loop sleeps long and ``shutdown`` wakes it itself.
 IDLE_POLL_SECONDS = 2.0
 _WAKE_RETRY_SECONDS = 0.2
+# Listener stops can run while the shared runtime is closing, so they own a runtime that is never shut
+# down; it holds no thread until a stop is requested.
+_STOPPER = task_runtime.Runtime()
 
 
 class _PromptShutdown:
@@ -58,9 +60,9 @@ class _PromptShutdown:
             return  # the long poll still ends the loop; shutdown is merely slower
 
     def shutdown(self) -> None:
-        stopper = threading.Thread(
-            target=functools.partial(super().shutdown), name="http-listener-stop", daemon=True)  # type: ignore[misc]
-        stopper.start()
+        stopper = _STOPPER.spawn_daemon(
+            "http-listener-stop", _STOPPER.scope(), lambda _scope: super(_PromptShutdown, self).shutdown(),
+            thread_name="http-listener-stop", run_after_cancel=True)
         stopper.join(0.02)  # normally the flag is set by now: one wake is enough
         while stopper.is_alive():
             if self._accept_loop_running:
