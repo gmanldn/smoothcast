@@ -353,3 +353,29 @@ def test_owned_live_status_preserves_original_upload_title_and_source_clock(monk
     now[0] += 3
     assert h.status()["position"] == pytest.approx(123)
     assert h.status()["state"] == "PAUSED"
+
+
+def test_a_transport_press_during_a_slow_start_is_refused_in_words_not_stalled():
+    """#5502: the page gets a plain answer inside its own wait, and nothing reaches the TV."""
+    import headless_portal_transport as transport
+    from portal_errors import PortalRequestError
+    from test_headless_owner import FakeReceiver
+    budgets = []
+
+    class Starting(FakeReceiver):
+        def wait_loaded(self, timeout=60.0):
+            budgets.append(timeout)
+            return False
+
+    receiver = Starting()
+    owner = headless_owner.HeadlessOwner(port=receiver)
+    h = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    assert owner.handle("play", {"media": "/m/a.wav"})["accepted"]
+    calls = list(receiver.calls)
+    for operation, payload in (("stop", {}), ("seek", {"value": 30}), ("volume", {"value": 40})):
+        with pytest.raises(PortalRequestError) as refused:
+            h._transport(operation, payload)
+        assert refused.value.status == 409 and refused.value.code == "cast.still_starting"
+        assert refused.value.message == transport.STILL_STARTING
+    assert receiver.calls == calls
+    assert budgets and max(budgets) <= transport.OWNER_LOAD_WAIT < 4
