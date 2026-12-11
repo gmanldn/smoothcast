@@ -363,9 +363,24 @@ class HostedPortal:
         if listener is None:
             return
         try:
-            listener(pin)
+            try:
+                listener(pin)
+            except Exception:  # noqa: BLE001 - one retry covers a transient write failure
+                listener(pin)
         except Exception:  # noqa: BLE001 - the new PIN is already in force for the room
+            self._withdraw_stale_endpoint()
             error_log.log(error_log.site_tag("house_pin_republish") + "Could not republish the new House PIN",
+                          exc_info=True,
+                          code="runtime.background_job_failed")
+
+    @staticmethod
+    def _withdraw_stale_endpoint() -> None:
+        """Never leave the superseded PIN in the launcher endpoint as if it were current."""
+        import daemon_launch
+        try:
+            daemon_launch.clear_endpoint()
+        except Exception:  # noqa: BLE001 - best effort; the republish failure is logged by the caller
+            error_log.log(error_log.site_tag("house_pin_republish") + "Could not withdraw the stale launcher endpoint",
                           exc_info=True,
                           code="runtime.background_job_failed")
 
