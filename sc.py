@@ -111,7 +111,12 @@ def _missing_registered_root(target: str) -> Path | None:
 
 
 def _wait_install_idle(install_location, destination: Path, *, allow_update: bool = False) -> None:
-    """Let an already-running setup finish before routing another launch."""
+    """Let an already-running source-copy setup finish before routing a launch.
+
+    The background updater's lock never delays a launch: it serialises update
+    discovery and staging, which a running or starting app does not depend on.
+    """
+    allow_update = True
     def announce_wait() -> None:
         print("SmoothCast: another setup is finishing; waiting up to 2 minutes…",
               file=sys.stderr, flush=True)
