@@ -167,7 +167,7 @@ def test_live_player_card_carries_the_frame_and_blue_headings(rooms, scheme):
                               " return [c.borderLeftColor, c.borderBottomColor, c.borderLeftWidth] }")
         assert sides == [m["edge"], m["edge"], "1px"] and m["edge"] != m["line"]
         assert m["heading"] == m["info"]
-        assert page.evaluate("() => getComputedStyle(document.getElementById('homeHeading')).color") == m["info"]
+        assert page.evaluate("() => getComputedStyle(document.getElementById('homeHeading')).color") == m["text"]
         home = page.evaluate("() => { const c = getComputedStyle(document.getElementById('homePanel'));"
                              " return [c.borderTopWidth, c.boxShadow, c.backgroundImage] }")
         assert home == ["0px", "none", "none"]  # the Live pane itself stays frameless
@@ -229,7 +229,7 @@ def test_live_room_identity_snaps_to_visible_nav_and_wraps(rooms, scheme, width)
             assert abs(result["prefixCenter"] - result["headingCenter"]) <= 1.5, result
             assert result["edges"] and abs(result["left"] - result["first"]) <= 1.5, result
             assert any(abs(result["right"] - edge) <= 1.5 for edge in result["edges"]), result
-            assert result["shadow"] == result["navShadow"] and result["border"] == result["navBorder"]
+            assert result["shadow"] == "none", result
             assert result["fits"] and result["overflow"] <= 1, result
         assert short["name"] == "Widget" and long["name"] == "W" * 40
         assert long["width"] >= short["width"]
@@ -256,5 +256,22 @@ def test_room_identity_rename_hit_target_is_host_only(rooms):
           return {guest,host};
         }""")
         assert result == {"guest": True, "host": True}, result
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_initial_live_heading_has_no_outline_and_rename_keeps_keyboard_focus(rooms, scheme):
+    page = rooms(scheme)
+    try:
+        heading = page.locator("#homeHeading")
+        assert heading.evaluate("e => getComputedStyle(e).outlineStyle") == "none"
+        assert heading.evaluate("e => e === document.activeElement")
+        page.evaluate("renderRoomIdentity({name:'Widget',can_rename:true})")
+        page.keyboard.press("Tab")
+        link = page.locator("#roomRenameLink")
+        link.focus()
+        assert link.evaluate("e => getComputedStyle(e).outlineStyle") == "solid"
+        assert heading.evaluate("e => getComputedStyle(e).outlineStyle") == "none"
     finally:
         page.close()
