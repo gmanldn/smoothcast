@@ -3,9 +3,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import hashlib
+import os
 import unittest
 from unittest.mock import patch
 
+import growing_http
 import media_catalogue
 import portal_pool
 import portal_uploads
@@ -119,6 +121,38 @@ class RoomMediaRemovalTests(unittest.TestCase):
         self.assertEqual(self.remove(), 409)
         self.assertTrue(self.path.exists())
         self.assertEqual(self.catalogue.get(self.ident).state, "published")
+
+    def _make_progressive(self) -> Path:
+        """Reproduce a completed early-cast upload (#5470).
+
+        The live source stays at the partial name and a durable final-name
+        hard link shares its inode; growing_http owns the reader lease.
+        """
+        self.path.unlink()
+        partial = self.uploads._partial_path(self.ident)
+        partial.write_bytes(b"room copy")
+        os.link(partial, self.path)
+        self.addCleanup(growing_http.unregister, partial)
+        self.assertTrue(growing_http.register(
+            partial, growing_http.PartialFile(partial, 9, lambda: (9, 0.0))))
+        return partial
+
+    def test_live_progressive_reader_lease_blocks_room_removal(self):
+        partial = self._make_progressive()
+        self.assertEqual(self.remove(), 409)
+        self.assertTrue(partial.exists())
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.catalogue.get(self.ident).state, "published")
+
+    def test_released_progressive_reader_lease_reclaims_retained_partial(self):
+        partial = self._make_progressive()
+        growing_http.release_for(partial)  # authoritative reader lease released
+        self.assertFalse(growing_http.is_arriving(partial))
+        self.assertEqual(self.remove(), 200)
+        self.assertFalse(partial.exists())
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.catalogue.get(self.ident).state, "unavailable")
+        self.assertEqual(share_ledger.ShareLedger(self.root).entries(), [])
 
 
 if __name__ == "__main__":
