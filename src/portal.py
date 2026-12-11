@@ -76,6 +76,7 @@ import portal_network_panel
 import portal_pool
 import portal_survey
 import portal_survey_panel
+import portal_audio_panel
 import portal_pool_panel
 import portal_queue_http
 import portal_browser_ranges
@@ -273,6 +274,7 @@ def page_build() -> str:
     return version.__version__ + "-" + hashlib.sha256(
         (_HTML + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
+         + portal_audio_panel.panel_html()
          + portal_survey_panel.panel_html() + shortcut_map.browser_json()).encode("utf-8")
     ).hexdigest()[:12]
 
@@ -290,7 +292,8 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     markup = _HTML.replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
     markup = markup.replace(dashboard_close, portal_screen_page.panel_html()
-                            + portal_pool_panel.panel_html() + portal_survey_panel.panel_html()
+                            + portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
+                            + portal_survey_panel.panel_html()
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
