@@ -19,10 +19,32 @@ def _valid_duration(seconds):
     return type(seconds) in (int, float) and 0 < seconds <= MAX_EXTERNAL_RUNTIME
 
 
+def external_metadata_query(info, *, allowed):
+    if not allowed or not isinstance(info, dict):
+        return None
+    metadata = info.get("media_metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    mime = info.get("content_type")
+    audio = type(metadata.get("metadataType")) is int and metadata["metadataType"] == 4
+    audio = audio or (isinstance(mime, str)
+                      and mime.split(";", 1)[0].strip().lower().startswith("audio/"))
+    if audio:
+        title = metadata.get("title") or info.get("title")
+        artist = metadata.get("artist")
+        album = metadata.get("albumName") or ""
+        if (isinstance(title, str) and 1 <= len(title.strip()) <= 120
+                and isinstance(artist, str) and 1 <= len(artist.strip()) <= 120
+                and isinstance(album, str) and len(album) <= 120
+                and all(ch.isprintable() and ch not in "/\\:@" for ch in title + artist + album)):
+            return ("music", " ".join(title.split()), " ".join(artist.split()), " ".join(album.split()))
+    return external_title_query(info)
+
+
 class Observation:
-    def __init__(self, provider, start, *, clock=time.monotonic, knowledge=None):
+    def __init__(self, provider, start, *, clock=time.monotonic, knowledge=None, metadata_cache=None):
         self.provider = provider
         self.knowledge = knowledge
+        self.metadata_cache = metadata_cache
         self._key = None
         self.generation = 0
         # One superseded provider call may still be unwinding. Reserve a second
@@ -52,22 +74,49 @@ class Observation:
             except (OSError, ValueError, TimeoutError):
                 pass  # provider failure must not prevent the next qualified stage
         local = getattr(self.provider, "library_duration", None)
-        if not _valid_duration(seconds) and query and callable(local) and not cancelled():
+        if (not _valid_duration(seconds) and query and query[0] != "music"
+                and callable(local) and not cancelled()):
             try:
                 seconds = local(query, cancelled)  # local library: no third party, no consent
             except (OSError, ValueError, TimeoutError):
                 pass
-        if not _valid_duration(seconds) and query and cache is not None and not cancelled():
+        rich = self.metadata_cache.get(query) if self.metadata_cache is not None and query else None
+        if rich is None and network and query and not cancelled():
+            lookup = getattr(self.provider, "title_metadata", None)
+            base = getattr(self.provider, "base", self.provider)
+            if not callable(lookup):
+                lookup = getattr(base, "title_metadata", None)
+            try:
+                if callable(lookup):
+                    rich = lookup(query, cancelled)
+                else:
+                    from link_acquisition import catalogue_title_metadata
+                    rich = catalogue_title_metadata(query, cancelled, provider=base)
+            except (OSError, ValueError, TimeoutError):
+                rich = None
+            if rich is not None:
+                from external_metadata_cache import clean_record
+                rich = clean_record(rich)
+            if rich and self.metadata_cache is not None and not cancelled():
+                self.metadata_cache.put(query, rich)
+        if (not _valid_duration(seconds) and isinstance(rich, dict)
+                and _valid_duration(rich.get("runtime"))):
+            seconds = rich["runtime"]
+            if cache is not None and query[0] != "music" and not cancelled():
+                cache.put_title(query, seconds)
+        if (not _valid_duration(seconds) and query and query[0] != "music"
+                and cache is not None and not cancelled()):
             seconds = cache.title_duration(query)
-        if not _valid_duration(seconds) and query and network and not cancelled():
+        if (not _valid_duration(seconds) and query and query[0] != "music"
+                and network and not cancelled()):
             lookup = getattr(self.provider, "title_duration", None)
             if callable(lookup):
                 seconds = lookup(query, cancelled)
                 if cache is not None and _valid_duration(seconds) and not cancelled():
                     cache.put_title(query, seconds)
-        if not _valid_duration(seconds) or cancelled():
+        if (not _valid_duration(seconds) and not rich) or cancelled():
             return None
-        return ExternalDuration(identity, generation, seconds)
+        return ExternalDuration(identity, generation, seconds if _valid_duration(seconds) else 0.0, rich)
 
     def reset(self):
         if self._key is not None:
@@ -78,7 +127,8 @@ class Observation:
         from playback_state import external_is_mirroring
         youtube_id = external_video_identity(info) if enabled and not external_is_mirroring(info) else None
         local = callable(getattr(self.provider, "library_duration", None))
-        query = external_title_query(info) if (title_enabled or local or self.knowledge is not None) else None
+        query = external_metadata_query(
+            info, allowed=bool(title_enabled or local or self.knowledge is not None))
         identity = youtube_id or (external_title_identity(info) if query else None)
         media_session = info.get("media_session_id") if isinstance(info, dict) else None
         finite_hint = bool(youtube_id and isinstance(info, dict) and info.get("stream_type") == "BUFFERED")
@@ -88,7 +138,7 @@ class Observation:
         if key != self._key:
             self._key = key
             self.generation += 1
-        if key is None or external_display_duration(info)[1] in {"live", "receiver"}:
+        if key is None or external_display_duration(info)[1] == "live":
             return None, self.generation
         if request:
             self._resolver.request(identity, self.generation)

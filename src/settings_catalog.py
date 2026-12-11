@@ -274,12 +274,11 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "external_title_duration_lookup": {
         "group": "Shared room",
-        "title": "Estimate external film and episode duration",
-        "description": "When duration is missing, sends the receiver's recognised title and year "
-                       "or season/episode to Apple iTunes or TVmaze (tvmaze.com/api). "
-                       "On by default; disable to keep recognised titles off external metadata services. No private URLs or paths. Results are estimates.",
+        "title": "Look up external media details",
+        "description": "Sends a receiver-reported title and, for songs, artist and album, plus any year or episode to fixed Apple, TVmaze and Wikidata catalogues for exact-match release year, runtime, genres, synopsis and verified information links. "
+                       "Approved artwork uses the existing safe image resolver. Cached and receiver-reported details still work when off. Never sends stream URLs or private paths; IMDb ratings are not scraped.",
         "kind": "boolean", "default": True,
-        "apply_timing": "Applies to the next external video.",
+        "apply_timing": "Applies to the next external stream.",
     },
     "burn_subs": {
         "group": "Captions",
@@ -674,7 +673,7 @@ ADVANCED_SETTING_REASONS = {
     "music_autogain": "Enable if consecutive songs have noticeably different loudness.",
     "language_overrides": "Use when one series needs different languages from your general preferences.",
     "burn_subs": "Enable if a television cannot display the separate text track.",
-    "external_title_duration_lookup": "Disable if you prefer not to share recognised viewing titles with metadata services; local estimates still work.",
+    "external_title_duration_lookup": "Disable to stop online title, artwork and metadata lookups; cached and receiver-reported details still work.",
     "portal_port": "Keep 0 to prefer 8080 and retry it at startup; set a fixed high port only for a planned network configuration.",
     "hls_port": "Change only to avoid a port conflict or satisfy a local firewall configuration.",
     "mesh_cache_gb": "Raise to keep more media ready on this computer for the mesh; lower to reserve disk space for other uses.",
