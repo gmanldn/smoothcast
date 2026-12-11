@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import error_log
 import library_folders
 import paths
 from portal_repoint import Repoint as _Repoint

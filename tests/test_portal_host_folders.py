@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import portal_host_folders as hf
+import portal_repoint
 from portal_errors import PortalRequestError
 
 
@@ -280,7 +281,7 @@ def test_library_repoint_failure_is_logged_and_does_not_stop_later_repoints(home
     import config_persistence
     monkeypatch.setattr(config_persistence, "save_config", lambda cfg: None)
     logged = []
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
     calls = []
 
     def flaky(folders):
@@ -312,7 +313,7 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
     import task_runtime
     monkeypatch.undo()  # drop the autouse inline spawn: exercise the real runtime path
     logged = []
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     ran = []
@@ -325,7 +326,7 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
 
 
 def test_repoint_failure_is_retried_a_bounded_number_of_times_then_stops(monkeypatch):
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: None)
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
     calls = []
 
     def always(folders):
@@ -339,7 +340,7 @@ def test_repoint_failure_is_retried_a_bounded_number_of_times_then_stops(monkeyp
 
 
 def test_repoint_retry_succeeds_and_a_newer_edit_supersedes_the_retry(monkeypatch):
-    monkeypatch.setattr(hf.error_log, "log", lambda *a, **k: None)
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
     seen = []
     repoint = hf._Repoint()
 
