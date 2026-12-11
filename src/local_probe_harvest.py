@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from concurrent.futures import Future
+import hashlib
+import json
 import os
 from pathlib import Path
 import threading
@@ -12,6 +14,7 @@ import media_probe_facts
 
 MAX_PENDING = 8
 MAX_RECENT = 512
+MAX_SIGNATURES = 8
 
 
 def file_identity(path):
@@ -44,10 +47,8 @@ class LocalProbeHarvester:
         with self._lock:
             if identity in self._pending or len(self._pending) >= MAX_PENDING:
                 return
-            if self._recent.get(identity) is True:
-                self._recent.move_to_end(identity)
-                return
             self._pending.add(identity)
+            recent = self._recent.get(identity)
 
         started = threading.Event()
 
@@ -60,28 +61,38 @@ class LocalProbeHarvester:
                 key = self.key_of(path)
                 if key is None or file_identity(path) != identity:
                     return
-                if summary is not None:
+                if summary is not None and (recent is None or not recent[0]):
                     previous = self.index.get(key)
                     saved = previous == summary or self.index.put(key, summary)
+                elif summary is not None and self.index.get(key) is None:
+                    saved = self.index.put(key, summary)
                 else:
+                    # A later technical observation supplements, never resets,
+                    # the already measured timeline.
                     saved = self.index.put_facts(key, facts)
             finally:
                 with self._lock:
                     self._pending.discard(identity)
                     if saved:
-                        self._recent[identity] = summary is not None
+                        signatures = recent[1] if recent is not None else ()
+                        signatures = tuple(sig for sig in signatures if sig != signature)
+                        finite = summary is not None or (recent is not None and recent[0])
+                        self._recent[identity] = (finite, (*signatures, signature)[-MAX_SIGNATURES:])
+                        self._recent.move_to_end(identity)
                         while len(self._recent) > MAX_RECENT:
                             self._recent.popitem(last=False)
 
         try:
             summary = media_index.parse_probe(data)
             facts = summary.facts if summary is not None else media_probe_facts.extract(data)
+            signature = hashlib.sha256(json.dumps(facts, sort_keys=True,
+                                                separators=(",", ":")).encode("utf-8")).digest()
             with self._lock:
-                if summary is None and identity in self._recent:
-                    # Technical-only evidence is useful, but never marks a
-                    # finite timeline as complete. Suppress duplicate partial
-                    # observations without blocking a later measured length.
-                    self._recent.move_to_end(identity)
+                if recent is not None and (summary is None or recent[0]) and signature in recent[1]:
+                    # Only duplicate technical evidence is terminal. The same
+                    # facts may later carry a newly measured finite timeline.
+                    if identity in self._recent:
+                        self._recent.move_to_end(identity)
                     self._pending.discard(identity)
                     return
             if summary is not None or facts:
