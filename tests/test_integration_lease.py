@@ -495,6 +495,14 @@ def test_reuse_requires_fresh_remote_read(monkeypatch):
     assert not q.lease_acquire("host", now=1001)
 
 
+def test_stage_timing_is_monotonic_and_reports_elapsed_milliseconds(monkeypatch, capsys):
+    monkeypatch.setattr(q.time, "monotonic", lambda: 12.5)
+    assert q._stage_elapsed(42, "a" * 40, "prepare", 10.0, "prepared") == 12.5
+    assert capsys.readouterr().out == (
+        f"integration-stage pr=42 candidate={'a' * 40} stage=prepare "
+        "elapsed_ms=2500 outcome=prepared\n")
+
+
 def test_holder_identity_is_unique_even_with_same_host_and_pid():
     assert q.holder_name() != q.holder_name()
 
@@ -546,7 +554,7 @@ def test_remote_base_only_reads_exact_ref(monkeypatch):
 
 
 @pytest.mark.parametrize("needs_push, expected_reads", [(False, 2), (True, 3)])
-def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expected_reads):
+def test_publication_checks_only_when_publishing(monkeypatch, capsys, needs_push, expected_reads):
     base, head = "a" * 40, "b" * 40
     candidate = "c" * 40 if needs_push else head
     current = [head]
@@ -580,6 +588,16 @@ def test_publication_checks_only_when_publishing(monkeypatch, needs_push, expect
     assert len(pushes) == int(needs_push)
     assert len(leases) == expected_reads
     assert merges == [("pr", "merge", "42", "--merge", "--match-head-commit", candidate)]
+    stages = [line.split() for line in capsys.readouterr().out.splitlines()
+              if line.startswith("integration-stage ")]
+    assert [fields[3] for fields in stages] == [
+        "stage=prepare", "stage=publication", "stage=identity", "stage=merge"]
+    assert [fields[5] for fields in stages] == [
+        "outcome=prepared", "outcome=visible", "outcome=pass", "outcome=confirmed"]
+    for fields in stages:
+        assert fields[1:3] == ["pr=42", f"candidate={candidate}"]
+        assert int(fields[4].split("=")[1]) >= 0
+
 
 
 @pytest.mark.parametrize("visible_head, expected_prepared", [
@@ -729,7 +747,7 @@ def test_hosted_identity_requires_latest_exact_head():
 
 
 @pytest.mark.parametrize("verdict", ["pending", "fail"])
-def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, verdict):
+def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, capsys, verdict):
     base, head = "a" * 40, "b" * 40
     monkeypatch.setattr(q, "require_lease", lambda h: None)
     monkeypatch.setattr(q, "inspect", lambda n: {"headRefName": "sc/issue-1-x", "headRefOid": head})
@@ -743,6 +761,13 @@ def test_coordinator_does_not_merge_without_hosted_identity(monkeypatch, verdict
             q.integrate(1, True, "holder")
     else:
         assert not q.integrate(1, True, "holder")
+    lines = [line for line in capsys.readouterr().out.splitlines()
+             if line.startswith("integration-stage ")]
+    assert len(lines) == 3
+    assert f"candidate={head} stage=identity " in lines[-1]
+    assert lines[-1].endswith(f"outcome={verdict}")
+    assert not any("stage=merge " in line for line in lines)
+
 
 
 
