@@ -780,8 +780,14 @@ def test_clear_record_needs_no_item(tmp_path):
 
 def test_every_truncation_recovers_a_prefix_and_is_idempotent(tmp_path):
     raw = _seed(tmp_path / "src.log", 4)
+    path = tmp_path / "truncated.log"
+    commit = path.with_name(path.name + ".commit")
+    corrupt = path.with_name(path.name + ".corrupt")
     for cut in range(len(raw) + 1):
-        path = tmp_path / f"t{cut}.log"
+        # Reuse one path: every case has fresh bytes and no commit marker, but
+        # avoids creating a journal and lock sidecar for every possible cut.
+        commit.unlink(missing_ok=True)
+        corrupt.unlink(missing_ok=True)
         path.write_bytes(raw[:cut])
         first = room_journal.RoomJournal(path).recover()
         assert first == _events(4)[:len(first)]
