@@ -573,7 +573,16 @@ def await_identity(candidate, wait, while_waiting=None, *, clock=None, sleep=Non
         sleep(min(IDENTITY_POLL, remaining))
 
 
+def _stage_elapsed(number, candidate, stage, started, outcome):
+    """Emit a bounded, exact-candidate duration without another remote query."""
+    now = time.monotonic()
+    print(f"integration-stage pr={number} candidate={candidate} stage={stage} "
+          f"elapsed_ms={round((now - started) * 1000)} outcome={outcome}", flush=True)
+    return now
+
+
 def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
+    started = time.monotonic()
     if apply:
         require_lease(holder)
     try:
@@ -598,6 +607,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if not apply:
         print(f"PR #{number}: candidate {candidate[:12]} (dry run)", flush=True)
         return True
+    started = _stage_elapsed(number, candidate, "prepare", started, "prepared")
     # Trusted, advisory audit of the actual candidate, before publication.
     # The existing lease, source and hosted-identity fences remain authoritative.
     review_handoff.report(number, base, candidate)
@@ -622,11 +632,14 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if candidate != head and visible_head == head:
         # The push succeeded, but the PR API still shows the old head. Keep
         # this allocation at the front, just as when required checks are pending.
+        _stage_elapsed(number, candidate, "publication", started, "pending")
         print(f"PR #{number}: waiting for publication readback; retained {candidate[:12]}", flush=True)
         return False
     if visible_head != candidate:
         raise Refused("PR head changed before merge; preserve branch")
+    started = _stage_elapsed(number, candidate, "publication", started, "visible")
     verdict = await_identity(candidate, wait, while_waiting)
+    started = _stage_elapsed(number, candidate, "identity", started, verdict)
     if verdict == "fail":
         raise Refused("terminal hosted identity check failed; repair or rerun")
     if verdict != "pass":
@@ -649,6 +662,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         time.sleep(MERGE_SETTLE_POLL)
         require_lease(holder)
     if outcome is not None:
+        _stage_elapsed(number, candidate, "merge", started, "confirmed" if outcome else "pending")
         if outcome is False:
             print(f"PR #{number}: waiting for merge eligibility; retained {candidate[:12]}", flush=True)
         return outcome
@@ -660,6 +674,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         raise MutationUncertain("merge readback unavailable; reobserve next sweep") from exc
     if not integrated:
         raise MutationUncertain("merge outcome not yet confirmed; reobserve next sweep")
+    _stage_elapsed(number, candidate, "merge", started, "confirmed")
     print(f"PR #{number}: integrated {candidate[:12]}", flush=True)
     return True
 
