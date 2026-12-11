@@ -125,6 +125,32 @@ def test_cpu_gate_opens_after_the_starvation_cap_and_logs_it(tmp_path, capsys):
     assert "starvation cap reached: proceeding despite CPU load is high" in capsys.readouterr().out
 
 
+def test_stand_down_tuning_is_pinned_so_a_merge_cannot_quietly_undo_it():
+    """Regression: the conflict resolution merged for #5566 put the general cap back
+    to 600 s, silently undoing #5535, and nothing failed. These are deliberate
+    queue-latency limits; loosening one must be a deliberate, reviewed edit here."""
+    assert q.PRESSURE_STARVATION_CAP <= 120, "#5535: a memory stand-down holds the queue two minutes at most"
+    assert q.CPU_STARVATION_CAP <= 60, "#5551: CPU load alone holds the queue one minute at most"
+    assert q.CPU_STARVATION_CAP <= q.PRESSURE_STARVATION_CAP
+    assert q.MAX_LOAD_PER_CPU >= 3.0, "#5535: a few agents running tests is not a reason to stand down"
+    # Re-arming needs calm that lasts, but not longer than the shortest cap it guards.
+    assert 0 < q.PRESSURE_CLEAR_GRACE <= q.PRESSURE_STARVATION_CAP
+
+
+def test_low_memory_holds_the_queue_for_two_minutes_not_ten(tmp_path, capsys):
+    low = tmp_path / "low"
+    low.write_text("MemAvailable:     100000 kB\n")
+    _, big = _gates(tmp_path)
+    calm, now = (lambda: (0.1, 0, 0)), [1000.0]
+    _reset_pressure()
+    assert "memory" in q.pressure(str(low), calm, big, clock=lambda: now[0])
+    now[0] += 119
+    assert "memory" in q.pressure(str(low), calm, big, clock=lambda: now[0])
+    now[0] += 1
+    assert q.pressure(str(low), calm, big, clock=lambda: now[0]) == "", "open after 120 s, not 600"
+    assert "starvation cap reached: proceeding despite memory" in capsys.readouterr().out
+
+
 def test_cpu_load_alone_delays_the_queue_for_a_minute_not_ten(tmp_path):
     """A permanently loaded host cost ten minutes at every service restart (#5551)."""
     assert q.CPU_STARVATION_CAP <= 60 < q.PRESSURE_STARVATION_CAP
