@@ -929,9 +929,12 @@ const fetch=async(url,options)=>{
   syncExternalAcquire({state:"PLAYING"});timer();await stale;
   assert.equal(posts.length,1);assert.equal(button.disabled,true);
   assert.equal(status.hidden,true);assert.equal(timer,null);
+  console.log("completed");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=fixture+source+checks, text=True, check=True, timeout=10)
+    result = subprocess.run(["node", "-"], input=fixture+source+checks, text=True,
+                            check=True, timeout=10, capture_output=True)
+    assert result.stdout.strip() == "completed", result.stderr
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
@@ -965,7 +968,9 @@ const fetch=async(path,options)=>{
   assert.deepEqual(await post("/api/link-jobs",body),{message:"accepted"});
   assert.deepEqual(calls,[body,body]);
   assert.equal(timer,null);assert.equal(cleared,2);
+  console.log("completed");
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=fixture+SCRIPT[start:end]+checks,
-                   text=True, check=True, timeout=10)
+    result = subprocess.run(["node", "-"], input=fixture+SCRIPT[start:end]+checks,
+                            text=True, check=True, timeout=10, capture_output=True)
+    assert result.stdout.strip() == "completed", result.stderr
