@@ -812,7 +812,7 @@ def prune(stage_root: Path, keep: int = KEEP_STAGED, *, installed: Path | None =
 
     Always kept: every stage ``staged.json``, ``running-build.json`` or ``active.json`` (current/previous)
     names, plus the newest two. Any further stage inside ``keep`` is kept unless older than ``max_age``
-    or the total exceeds ``max_bytes`` (oldest first); every other stage is removed. Abandoned ``.fetch-*``/``.stage-*`` scratch directories
+    or the total exceeds ``max_bytes`` (oldest first); every other stage is removed. Abandoned ``.fetch-*``/``.stage-*``/``.cache-rebuild-*`` scratch directories
     older than an hour are removed; a younger one may be a fetch in progress and is never touched.
     """
     try:
@@ -834,8 +834,8 @@ def prune(stage_root: Path, keep: int = KEEP_STAGED, *, installed: Path | None =
             except OSError:
                 continue
             path = root / entry.name
-            if entry.name.startswith(".fetch-") or entry.name.startswith(".stage-"):
-                if now - mtime > ORPHAN_SCRATCH_AGE_S:
+            if entry.name.startswith((".fetch-", ".stage-", ".cache-rebuild-")):
+                if abs(now - mtime) > ORPHAN_SCRATCH_AGE_S:   # a future stamp is as untrustworthy as an old one
                     _remove_child(root, path)
             elif not entry.name.startswith("."):
                 stages.append((mtime, path))
