@@ -899,7 +899,7 @@ class CancelledPreparationTests(unittest.TestCase):
              mock.patch.object(session, "_first_segments_ready", return_value=False), \
              mock.patch.object(streamer.time, "sleep") as sleep:
             self.assertFalse(session._wait_for_segments(30, cancel=cancel))
-        cancel.wait.assert_called_once_with(0.25)
+        cancel.wait.assert_called_once_with(0.05)  # fast HLS poll remains interruptible
         sleep.assert_not_called()
 
     def test_cancelled_segment_wait_does_not_retry_or_dispatch_load(self):
