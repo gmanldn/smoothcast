@@ -151,11 +151,15 @@ def test_every_lane_is_forced_to_run_and_skipped_or_cancelled_never_promotes():
     gate = workflow("develop-regressions.yml")
     assert 'if [ "$FORCE_FULL" = true ]; then\n            echo "class=minor_major"' in gate
     assert gate.index("release_class.py --before") < gate.index('echo "class=minor_major"')
-    # Full qualification has a run-specific queue; ordinary pushes coalesce
-    # separately and neither may preempt a running qualification.
-    concurrency = gate.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
-    assert "group: smoothcast-develop-regression-${{ github.ref }}${{ inputs.full && format('-qualify-{0}', github.run_id) || '' }}" in concurrency
-    assert "cancel-in-progress: false" in concurrency
+    # #5714: qualification owns automatic scheduling; manual diagnostics and
+    # reusable regression runs share one non-preempting per-ref queue.
+    events = gate.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert {line.strip().rstrip(":") for line in events.splitlines()
+            if line.startswith("  ") and not line.startswith("   ")
+            and not line.strip().startswith("#") and line.strip()} == {"workflow_dispatch", "workflow_call"}
+    concurrency = gate.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
+    assert concurrency.strip().splitlines() == [
+        "group: smoothcast-develop-regression-${{ github.ref }}", "  cancel-in-progress: false"]
     verify = workflow("verify.yml")
     assert 'if [ "$FORCE_LANE" = full ]; then' in verify
     # A manual Verify run has no inputs (null): the native suite must still run.
