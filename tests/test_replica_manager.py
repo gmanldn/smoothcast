@@ -500,3 +500,38 @@ def test_replica_replay_comparison_preserves_real_changes(tmp_path, change):
                 "SELECT sort_title FROM rentries_tri WHERE rentries_tri MATCH 'orig'").fetchall()
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_replica_schema_failure_rolls_back_all_ddl_and_allows_retry(tmp_path, monkeypatch, existing):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "replica.sqlite3"
+    if existing:
+        original = rs.ReplicaStore(path)
+        original.touch_origin("peer", "Study", 1000.0)
+        original.close()
+    before = path.read_bytes() if existing else None
+    with monkeypatch.context() as patch:
+        patch.setattr(rs, "SCHEMA", rs.SCHEMA + """
+CREATE TABLE candidate_migration(id INTEGER);
+CREATE VIRTUAL TABLE impossible_migration USING nonexistent_test_module(text);
+""")
+        with pytest.raises(sqlite3.OperationalError, match="no such module"):
+            rs.ReplicaStore(path)
+    assert not list(tmp_path.glob("replica.sqlite3.corrupt-*"))
+    if existing:
+        assert path.read_bytes() == before
+    with closing(sqlite3.connect(path)) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "candidate_migration" not in tables
+        if not existing:
+            assert not tables
+    reopened = rs.ReplicaStore(path)
+    try:
+        assert not reopened.recovered
+        if existing:
+            assert reopened.origin("peer")["name"] == "Study"
+    finally:
+        reopened.close()
