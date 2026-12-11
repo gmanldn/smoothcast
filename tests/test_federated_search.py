@@ -237,3 +237,48 @@ def test_sse_stream_route_orders_events(tmp_path):
         assert status in (401, 403)
     finally:
         harness.close()
+
+
+def test_content_lookup_work_is_bounded_by_roster_not_catalogue(tmp_path):
+    """Exercise the real lookup methods and SQLite VM, not query text or wall time."""
+    local = node(tmp_path, "local", [])
+    mesh = mesh_library.MeshLibrary(local, store=rs.ReplicaStore(tmp_path / "replicas.sqlite3"))
+    store = mesh.store
+    try:
+        for i, state in enumerate(("fresh", "stale", "offline", "fresh")):
+            origin = f"peer-{i}"
+            store.touch_origin(origin, f"Peer {i}", float(i))
+            store.set_state(origin, state)
+        db = store.conn
+        db.executemany("INSERT INTO rentries(origin_id,content_key,title,sort_title,kind) "
+                       "VALUES(?,?,?,?,?)",
+                       [(f"peer-{i}", "shared", f"Title {i}", f"title {i}", "video")
+                        for i in range(3)])
+        db.commit()
+
+        def lookups():
+            calls = []
+            db.set_progress_handler(lambda: calls.append(1) or 0, 100)
+            try:
+                assert mesh.known_copy("shared") == {
+                    "title": "Title 2", "origin": "peer-2", "origin_name": "Peer 2"}
+                assert mesh._peers_with("shared") == ["peer-1", "peer-0"]
+                assert mesh.known_copy("absent") is None
+                assert mesh._peers_with("absent") == []
+            finally:
+                db.set_progress_handler(None, 0)
+            return len(calls)
+
+        small = lookups()
+        # Add unrelated entries using the real table and FTS triggers.
+        db.executemany("INSERT INTO rentries(origin_id,content_key,title,sort_title,kind) "
+                       "VALUES(?,?,?,?,?)",
+                       ((f"peer-{i % 4}", f"other-{i}", "Unrelated", "unrelated", "video")
+                        for i in range(4000)))
+        db.commit()
+        large = lookups()
+        assert large <= small + 4
+        assert large <= 10
+    finally:
+        mesh.stop()
+        local.close()
