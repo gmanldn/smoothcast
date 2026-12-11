@@ -196,8 +196,10 @@ def test_cap_stays_open_while_work_is_queued_and_rearms_after_sustained_calm(tmp
     assert real(mem, busy, big, clock=lambda: 10**6) == ""  # still open for the next ticket
     monkeypatch.setattr(q, "gh", lambda *a: "[]")
     q.sweep(True, 20, "host")
-    assert q._pressure_since[0] is None
-    assert "CPU" in real(mem, busy, big, clock=lambda: 10**6 + 1)
+    # #5530: an empty queue does not re-arm either; on a host that stays loaded
+    # the next burst of tickets must not wait out the whole cap again.
+    assert q._pressure_since[0] == 0.0
+    assert real(mem, busy, big, clock=lambda: 10**6 + 1) == ""
 
 
 @pytest.mark.parametrize("loss_at, expected_pushes", [(1, 0), (2, 0), (3, 1)])
