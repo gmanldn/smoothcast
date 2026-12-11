@@ -436,3 +436,40 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 "(el) => getComputedStyle(el).outlineStyle") == "solid"
         finally:
             journey.close()
+
+
+@VIEWPORTS
+def test_queue_and_smart_upload_share_live_entry_style(viewport):
+    with chromium() as browser:
+        journey = Journey(browser, viewport)
+        try:
+            page = journey.page
+            for scheme in ("dark", "light"):
+                page.emulate_media(color_scheme=scheme, forced_colors="none")
+                result = page.evaluate("""() => {
+                  const style = el => {
+                    const s = getComputedStyle(el);
+                    return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
+                            s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
+                  };
+                  const share = document.getElementById('queueShareFolder');
+                  const start = document.getElementById('smartUploadStart');
+                  const disabledGlow = getComputedStyle(start).boxShadow;
+                  const wasDisabled = start.disabled;
+                  start.disabled = false;
+                  const ids = ['openUploadEntry','queueAddNext','openLinkAcquisition',
+                               'openFindEntry','queueShareFolder','smartUploadStart'];
+                  const same = ids.every(id => JSON.stringify(style(document.getElementById(id))) ===
+                      JSON.stringify(style(document.getElementById('uploadCastNow'))));
+                  start.disabled = wasDisabled;
+                  share.hidden = true;
+                  return {same, disabledGlow, hiddenDisplay:getComputedStyle(share).display,
+                          neutral:getComputedStyle(document.getElementById('smartUploadPause')).backgroundImage,
+                          entry:style(start)[0]};
+                }""")
+                assert result["same"], result
+                assert result["disabledGlow"] == "none"
+                assert result["hiddenDisplay"] == "none"
+                assert result["neutral"] != result["entry"]
+        finally:
+            journey.close()
